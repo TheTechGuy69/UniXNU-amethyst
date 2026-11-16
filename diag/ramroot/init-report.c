@@ -1,9 +1,11 @@
 // Static, freestanding arm64 Darwin init stub v3 (diag5, "hardware report"). No dyld, no libc: raw BSD syscalls through svc #0x80.
-// Order: A (asm, no stack) / B (stack) / C (bss) ladder, early hw.activecpu, hardware report, 30 ticks, memory test (64 MiB steps, capped),
-// summary, final hw.activecpu, hw.activecpu every 5 s for 120 s (SMP check), reboot(0).
+// Order: A (asm, no stack) / B (stack) / C (bss) ladder, early hw.activecpu, hardware report, then (diag7) an SMP block every 5 s for 120 s:
+// hw cpu counts, perflevel0/1 active/max, and per-CPU ArmCpu bring-up rows read from the kernel's hw.armcpu_smp sysctl, then reboot(0).
+// The diag5 tick loop is kept behind TICKS (0 here); the diag5/6 memory test was removed (see git history).
 typedef unsigned long u64;
 typedef long i64;
 typedef unsigned int u32;
+typedef int i32;
 typedef unsigned char u8;
 
 #define SYS_exit 1
@@ -15,11 +17,8 @@ typedef unsigned char u8;
 #define SYS_mmap 197
 #define SYS_sysctlbyname 274
 
-// Test knobs. MEM_MARGIN keeps this much of vm.page_free_count untouched so the test cannot starve the kernel.
-#define MEM_STEP (64UL << 20)
-#define MEM_MARGIN (256UL << 20)
-#define MEM_CEILING (16UL << 30)
-#define TICKS 30
+// Knobs.
+#define TICKS 0
 #define HOLD_BEFORE_REBOOT 10
 #define SMP_PERIOD 5
 #define SMP_DURATION 120
@@ -126,6 +125,99 @@ static void line_num(const char *label, const char *name, int hex)
   *p++ = '\n'; *p = 0; out(l);
 }
 
+// Mirror of struct armcpu_smp_report in the kernel's hw.armcpu_smp sysctl (amethyst-armcpu-smp-sysctl.patch).
+struct armcpu_smp_report {
+  u64 ipi_sent, ipi_taken, timer_irqs;
+  u32 version, requested, running, conduit, boot_mpidr, pad;
+  u32 step[8], mpidr[8], seen[8], fail[8], timer[8], sgi[8];
+  i32 psci[8];
+  u32 sys[8][5], boot_sys[5];
+};
+
+static char *putsdec(char *p, i64 v) { if (v < 0) { *p++ = '-'; v = -v; } return putdec(p, (u64)v); }
+static char *padto(char *p, char *start, int width) { while (p - start < width) *p++ = ' '; return p; }
+
+static const char *psci_name(i32 rc, u32 step)
+{
+  if (rc == 0 && step < 4) return "not issued";   // slot untouched
+  switch (rc) {
+    case 0: return "SUCCESS";
+    case -1: return "NOT_SUPPORTED";
+    case -2: return "INVALID_PARAMETERS";
+    case -3: return "DENIED";
+    case -4: return "ALREADY_ON";
+    case -5: return "ON_PENDING";
+    case -6: return "INTERNAL_FAILURE";
+    case -7: return "NOT_PRESENT";
+    case -8: return "DISABLED";
+    case -9: return "INVALID_ADDRESS";
+    case -1000: return "start thread failed";
+    case -1001: return "no PSCI conduit";
+    default: return "?";
+  }
+}
+
+static void perf_line(int level)
+{
+  char name[40], l[200], key[48]; char *p = l; u64 a = 0, b = 0, c = 0, d = 0;
+  static const char *const base[2] = {"hw.perflevel0.", "hw.perflevel1."};
+  static const char *const names[] = {"physicalcpu", "physicalcpu_max", "logicalcpu", "logicalcpu_max", "name"};
+  u64 *vals[4] = {&a, &b, &c, &d};
+  int ok[4];
+  for (int i = 0; i < 4; i++) {
+    char *k = key; k = puts_(k, base[level]); k = puts_(k, names[i]); *k = 0;
+    ok[i] = ctl_num(key, vals[i]) == 0;
+  }
+  { char *k = key; k = puts_(k, base[level]); k = puts_(k, names[4]); *k = 0; if (ctl_str(key, name, sizeof name)) { name[0] = '?'; name[1] = 0; } }
+  p = puts_(p, "perflevel"); p = putdec(p, (u64)level); *p++ = ' '; p = puts_(p, name); p = puts_(p, ": physical ");
+  if (ok[0] && ok[1]) { p = putdec(p, a); *p++ = '/'; p = putdec(p, b); } else p = puts_(p, "n/a");
+  p = puts_(p, " logical ");
+  if (ok[2] && ok[3]) { p = putdec(p, c); *p++ = '/'; p = putdec(p, d); } else p = puts_(p, "n/a");
+  p = puts_(p, "  (active/max)\n"); *p = 0; out(l);
+}
+
+static void smp_block(int t)
+{
+  char l[220]; char *p = l; u64 v = 0;
+  p = puts_(p, "==== SMP t="); p = putdec(p, (u64)t); p = puts_(p, "s ====\n"); *p = 0; out(l);
+  p = l; p = puts_(p, "hw ncpu="); p = ctl_num("hw.ncpu", &v) ? puts_(p, "?") : putdec(p, v);
+  p = puts_(p, " activecpu="); p = ctl_num("hw.activecpu", &v) ? puts_(p, "?") : putdec(p, v);
+  p = puts_(p, " physical="); p = ctl_num("hw.physicalcpu", &v) ? puts_(p, "?") : putdec(p, v);
+  p = puts_(p, "/"); p = ctl_num("hw.physicalcpu_max", &v) ? puts_(p, "?") : putdec(p, v);
+  p = puts_(p, " logical="); p = ctl_num("hw.logicalcpu", &v) ? puts_(p, "?") : putdec(p, v);
+  p = puts_(p, "/"); p = ctl_num("hw.logicalcpu_max", &v) ? puts_(p, "?") : putdec(p, v);
+  *p++ = '\n'; *p = 0; out(l);
+  perf_line(0);
+  perf_line(1);
+  struct armcpu_smp_report r;
+  u64 len = sizeof r; int e;
+  i64 rc = sc(SYS_sysctlbyname, (i64)"hw.armcpu_smp", 13, (i64)&r, (i64)&len, 0, 0, &e);
+  if (e || len != sizeof r) {
+    p = l; p = puts_(p, "hw.armcpu_smp unavailable: errno "); p = putdec(p, e ? (u64)rc : 0); p = puts_(p, " len "); p = putdec(p, len); *p++ = '\n'; *p = 0; out(l);
+    return;
+  }
+  p = l; p = puts_(p, "armcpu requested="); p = putdec(p, r.requested); p = puts_(p, " running="); p = putdec(p, r.running);
+  p = puts_(p, " conduit="); p = puts_(p, r.conduit == 1 ? "smc" : r.conduit == 2 ? "hvc" : "none");
+  p = puts_(p, " boot_mpidr="); p = puthex(p, r.boot_mpidr);
+  p = puts_(p, " ipi_sent="); p = putdec(p, r.ipi_sent); p = puts_(p, " ipi_taken="); p = putdec(p, r.ipi_taken);
+  *p++ = '\n'; *p = 0; out(l);
+  out("cpu step psci(CPU_ON)                 expect_mpidr seen_mpidr fail timer sgi   EL MIDR\n");
+  for (int i = 0; i < 8; i++) {
+    char *s0 = p = l;
+    p = putdec(p, (u64)i); p = padto(p, s0, 4);
+    char *q = p; p = putdec(p, r.step[i]); p = padto(p, q, 5);
+    q = p; p = putsdec(p, r.psci[i]); *p++ = ' '; p = puts_(p, psci_name(r.psci[i], r.step[i])); p = padto(p, q, 31);
+    q = p; p = puthex(p, r.mpidr[i]); p = padto(p, q, 13);
+    q = p; p = puthex(p, r.seen[i]); p = padto(p, q, 11);
+    q = p; p = putdec(p, r.fail[i]); p = padto(p, q, 5);
+    q = p; p = putdec(p, r.timer[i]); p = padto(p, q, 6);
+    q = p; p = putdec(p, r.sgi[i]); p = padto(p, q, 6);
+    p = putdec(p, r.sys[i][0] >> 2 & 3); *p++ = ' '; p = puthex(p, r.sys[i][4]);
+    *p++ = '\n'; *p = 0; out(l);
+  }
+  out("steps: 1 nub 2 registered 3 thread 4 CPU_ON issued 5 entered 6 GIC ok 7 running. fail: 1 MPIDR mismatch 2 redist 3 remote GIC 4 register\n");
+}
+
 int main(void)
 {
   char l[200]; char *p;
@@ -160,59 +252,18 @@ int main(void)
   line_num("hw.pagesize", "hw.pagesize", 0);
   line_num("hw.cpufamily", "hw.cpufamily", 1);
 
-  // ticks (not part of the repeated summary)
+  // ticks (diag5; off here)
   gLogging = 0;
   for (int i = 1; i <= TICKS; i++) {
     p = l; p = puts_(p, "tick "); p = putdec(p, (u64)i); *p++ = '\n'; *p = 0; out(l);
     sleep_s(1);
   }
 
-  gLogging = 1;
-  // memory test: one anonymous mapping of growing size, every page touched, then unmapped
-  u64 page = 4096, v = 0;
-  if (!ctl_num("hw.pagesize", &v) && v >= 4096 && v <= 65536) page = v;
-  u64 freepages = 0, cap = MEM_CEILING;
-  const char *why = "ceiling";
-  if (ctl_num("vm.page_free_count", &freepages) || freepages * page <= MEM_MARGIN) {
-    cap = 0; why = "vm.page_free_count unavailable or too small";
-  } else if (freepages * page - MEM_MARGIN < cap) {
-    cap = freepages * page - MEM_MARGIN; why = "free memory minus margin";
-  }
-  p = l; p = puts_(p, "vm.page_free_count="); p = putdec(p, freepages);
-  p = puts_(p, " free_MiB="); p = putdec(p, freepages * page >> 20);
-  p = puts_(p, " test_cap_MiB="); p = putdec(p, cap >> 20); p = puts_(p, " ("); p = puts_(p, why); p = puts_(p, ")\n"); *p = 0; out(l);
-  u64 best = 0;
+  // SMP check: block at once, then every SMP_PERIOD s for SMP_DURATION s
   gLogging = 0;
-  const char *stop = "cap reached";
-  for (u64 sz = MEM_STEP; sz <= cap; sz += MEM_STEP) {
-    p = l; p = puts_(p, "mem try "); p = putdec(p, sz >> 20); p = puts_(p, " MiB\n"); *p = 0; out(l);
-    int me = 0;
-    i64 a = sc(SYS_mmap, 0, (i64)sz, 3, 0x1002 /* MAP_ANON|MAP_PRIVATE */, -1, 0, &me);
-    if (me) {
-      p = l; p = puts_(p, "mem mmap failed errno "); p = putdec(p, (u64)a); *p++ = '\n'; *p = 0; out(l);
-      stop = "mmap failed"; break;
-    }
-    volatile u8 *m = (volatile u8 *)a;
-    for (u64 o = 0; o < sz; o += page) m[o] = 1;
-    sc(SYS_munmap, a, (i64)sz, 0, 0, 0, 0, 0);
-    best = sz;
-  }
-  gLogging = 1;
-  p = l; p = puts_(p, "MEM MAX OK "); p = putdec(p, best >> 20); p = puts_(p, " MiB (stopped: "); p = puts_(p, stop); p = puts_(p, ")\n"); *p = 0; out(l);
-
-  // the report has scrolled away by now: print it again, hold, then reboot
-  gLogging = 0;
-  out("---- REPORT AGAIN ----\n");
-  gLog[gLogLen] = 0;
-  out(gLog);
-  line_num("final hw.activecpu", "hw.activecpu", 0);
-  line_num("final hw.ncpu", "hw.ncpu", 0);
-  gLogging = 0;
-  for (int t = SMP_PERIOD; t <= SMP_DURATION; t += SMP_PERIOD) {
-    sleep_s(SMP_PERIOD);
-    u64 n = 0; p = l; p = puts_(p, "smp t="); p = putdec(p, (u64)t); p = puts_(p, "s hw.activecpu=");
-    if (ctl_num("hw.activecpu", &n)) p = puts_(p, "n/a"); else p = putdec(p, n);
-    *p++ = '\n'; *p = 0; out(l);
+  for (int t = 0; t <= SMP_DURATION; t += SMP_PERIOD) {
+    if (t) sleep_s(SMP_PERIOD);
+    smp_block(t);
   }
   out("rebooting in 10 s, calling reboot(0)\n");
   sleep_s(HOLD_BEFORE_REBOOT);

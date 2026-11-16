@@ -1,0 +1,62 @@
+diff --git a/bsd/kern/kern_mib.c b/bsd/kern/kern_mib.c
+--- a/bsd/kern/kern_mib.c
++++ b/bsd/kern/kern_mib.c
+@@ -878,6 +878,58 @@
+ SYSCTL_PROC(_hw, OID_AUTO, physicalcpu_max, CTLTYPE_INT | CTLFLAG_RD | CTLFLAG_KERN | CTLFLAG_LOCKED, 0, HW_LOCAL_PHYSICALCPUMAX, sysctl_hw_generic, "I", "");
+ SYSCTL_PROC(_hw, OID_AUTO, logicalcpu, CTLTYPE_INT | CTLFLAG_RD | CTLFLAG_KERN | CTLFLAG_LOCKED, 0, HW_LOCAL_LOGICALCPU, sysctl_hw_generic, "I", "");
+ SYSCTL_PROC(_hw, OID_AUTO, logicalcpu_max, CTLTYPE_INT | CTLFLAG_RD | CTLFLAG_KERN | CTLFLAG_LOCKED, 0, HW_LOCAL_LOGICALCPUMAX, sysctl_hw_generic, "I", "");
++
++/*
++ * hw.armcpu_smp: read-only snapshot of the ArmCpu secondary-CPU bring-up counters (PSCI CPU_ON return code, progress step,
++ * expected and observed MPIDR, failure code, timer and SGI counts per logical core). Diagnostic only; the counters are
++ * defined by the ArmCpu driver, which this board always links.
++ */
++extern volatile uint32_t armcpu_smp_requested, armcpu_smp_running, armcpu_smp_conduit, armcpu_boot_mpidr;
++extern volatile uint32_t armcpu_smp_step[8], armcpu_smp_mpidr[8], armcpu_smp_seen_mpidr[8], armcpu_smp_fail[8];
++extern volatile uint32_t armcpu_smp_sys[8][5], armcpu_boot_sys[5], armcpu_core_timer[8], armcpu_core_sgi[8];
++extern volatile int32_t armcpu_smp_psci_rc[8];
++extern volatile uint64_t armcpu_ipi_sent, armcpu_ipi_interrupts, armcpu_timer_interrupts;
++
++struct armcpu_smp_report {
++	uint64_t ipi_sent, ipi_taken, timer_irqs;
++	uint32_t version, requested, running, conduit, boot_mpidr, pad;
++	uint32_t step[8], mpidr[8], seen[8], fail[8], timer[8], sgi[8];
++	int32_t  psci[8];
++	uint32_t sys[8][5], boot_sys[5];
++};
++
++static int
++sysctl_armcpu_smp SYSCTL_HANDLER_ARGS
++{
++#pragma unused(oidp, arg1, arg2)
++	struct armcpu_smp_report r;
++	bzero(&r, sizeof(r));
++	r.version = 1;
++	r.ipi_sent = armcpu_ipi_sent;
++	r.ipi_taken = armcpu_ipi_interrupts;
++	r.timer_irqs = armcpu_timer_interrupts;
++	r.requested = armcpu_smp_requested;
++	r.running = armcpu_smp_running;
++	r.conduit = armcpu_smp_conduit;
++	r.boot_mpidr = armcpu_boot_mpidr;
++	for (int i = 0; i < 8; i++) {
++		r.step[i] = armcpu_smp_step[i];
++		r.mpidr[i] = armcpu_smp_mpidr[i];
++		r.seen[i] = armcpu_smp_seen_mpidr[i];
++		r.fail[i] = armcpu_smp_fail[i];
++		r.timer[i] = armcpu_core_timer[i];
++		r.sgi[i] = armcpu_core_sgi[i];
++		r.psci[i] = armcpu_smp_psci_rc[i];
++		for (int j = 0; j < 5; j++) {
++			r.sys[i][j] = armcpu_smp_sys[i][j];
++		}
++	}
++	for (int j = 0; j < 5; j++) {
++		r.boot_sys[j] = armcpu_boot_sys[j];
++	}
++	return SYSCTL_OUT(req, &r, sizeof(r));
++}
++SYSCTL_PROC(_hw, OID_AUTO, armcpu_smp, CTLTYPE_OPAQUE | CTLFLAG_RD | CTLFLAG_LOCKED, 0, 0, sysctl_armcpu_smp, "S,armcpu_smp", "ArmCpu secondary bring-up counters");
+ SYSCTL_INT(_hw, HW_BYTEORDER, byteorder, CTLFLAG_RD | CTLFLAG_KERN | CTLFLAG_LOCKED, (int *)NULL, BYTE_ORDER, "");
+ SYSCTL_PROC(_hw, OID_AUTO, cputype, CTLTYPE_INT | CTLFLAG_RD | CTLFLAG_KERN | CTLFLAG_LOCKED, 0, HW_LOCAL_CPUTYPE, sysctl_hw_generic, "I", "");
+ SYSCTL_PROC(_hw, OID_AUTO, cpusubtype, CTLTYPE_INT | CTLFLAG_RD | CTLFLAG_KERN | CTLFLAG_LOCKED, 0, HW_LOCAL_CPUSUBTYPE, sysctl_hw_generic, "I", "");
