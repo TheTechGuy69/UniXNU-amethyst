@@ -1,5 +1,6 @@
 // Static, freestanding arm64 Darwin init stub v3 (diag5, "hardware report"). No dyld, no libc: raw BSD syscalls through svc #0x80.
-// Order: A (asm, no stack) / B (stack) / C (bss) ladder, hardware report, 30 ticks, memory test (64 MiB steps, capped), summary, reboot(0).
+// Order: A (asm, no stack) / B (stack) / C (bss) ladder, early hw.activecpu, hardware report, 30 ticks, memory test (64 MiB steps, capped),
+// summary, final hw.activecpu, hw.activecpu every 5 s for 120 s (SMP check), reboot(0).
 typedef unsigned long u64;
 typedef long i64;
 typedef unsigned int u32;
@@ -20,6 +21,8 @@ typedef unsigned char u8;
 #define MEM_CEILING (16UL << 30)
 #define TICKS 30
 #define HOLD_BEFORE_REBOOT 10
+#define SMP_PERIOD 5
+#define SMP_DURATION 120
 
 static i64 sc(i64 n, i64 a, i64 b, i64 c, i64 d, i64 e, i64 f, int *err)
 {
@@ -132,7 +135,8 @@ int main(void)
 
   rawout("diag5 B: main reached, stack usable\n");   // before any global is written
   out("diag5 C: global/bss write ok\n");
-  out("UNIXNU DIAG5 HARDWARE REPORT\n");
+  line_num("early hw.activecpu", "hw.activecpu", 0);
+  out("UNIXNU DIAG6 HARDWARE REPORT\n");
   // uname fields
   line_str("uname.sysname", "kern.ostype");
   line_str("uname.nodename", "kern.hostname");
@@ -201,6 +205,15 @@ int main(void)
   out("---- REPORT AGAIN ----\n");
   gLog[gLogLen] = 0;
   out(gLog);
+  line_num("final hw.activecpu", "hw.activecpu", 0);
+  line_num("final hw.ncpu", "hw.ncpu", 0);
+  gLogging = 0;
+  for (int t = SMP_PERIOD; t <= SMP_DURATION; t += SMP_PERIOD) {
+    sleep_s(SMP_PERIOD);
+    u64 n = 0; p = l; p = puts_(p, "smp t="); p = putdec(p, (u64)t); p = puts_(p, "s hw.activecpu=");
+    if (ctl_num("hw.activecpu", &n)) p = puts_(p, "n/a"); else p = putdec(p, n);
+    *p++ = '\n'; *p = 0; out(l);
+  }
   out("rebooting in 10 s, calling reboot(0)\n");
   sleep_s(HOLD_BEFORE_REBOOT);
   int re = 0;
