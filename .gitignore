@@ -44,3 +44,6 @@ uefi-amethyst
 *.key
 .env
 local.toml
+# owner signing keys must never be committed
+*.pem
+unixnu-keys/

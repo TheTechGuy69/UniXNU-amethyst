@@ -1,0 +1,44 @@
+--- a/bsd/kern/kern_mib.c
++++ b/bsd/kern/kern_mib.c
+@@ -930,6 +930,41 @@
+ 	return SYSCTL_OUT(req, &r, sizeof(r));
+ }
+ SYSCTL_PROC(_hw, OID_AUTO, armcpu_smp, CTLTYPE_OPAQUE | CTLFLAG_RD | CTLFLAG_LOCKED, 0, 0, sysctl_armcpu_smp, "S,armcpu_smp", "ArmCpu secondary bring-up counters");
++
++/*
++ * hw.vroot_proof: read-only snapshot of the VerifiedRoot RAM-only proof probe (offline-owner-root-check=1). The probe's
++ * variables are weak: without the probe archive linked, "present" is 0 and the rest is zero. Diagnostic only.
++ */
++extern volatile uint32_t native_verified_root_status __attribute__((weak));
++extern volatile uint32_t native_verified_root_results[8] __attribute__((weak));
++extern volatile uint32_t native_verified_root_signature_calls __attribute__((weak));
++extern volatile uint64_t native_verified_root_block_count __attribute__((weak));
++
++struct vroot_proof_report {
++	uint32_t version, present, status, sigcalls;
++	uint32_t results[8];
++	uint64_t blocks;
++};
++
++static int
++sysctl_vroot_proof SYSCTL_HANDLER_ARGS
++{
++#pragma unused(oidp, arg1, arg2)
++	struct vroot_proof_report r;
++	bzero(&r, sizeof(r));
++	r.version = 1;
++	if ((uintptr_t)&native_verified_root_status != 0) {
++		r.present = 1;
++		r.status = native_verified_root_status;
++		r.sigcalls = native_verified_root_signature_calls;
++		r.blocks = native_verified_root_block_count;
++		for (int i = 0; i < 8; i++) {
++			r.results[i] = native_verified_root_results[i];
++		}
++	}
++	return SYSCTL_OUT(req, &r, sizeof(r));
++}
++SYSCTL_PROC(_hw, OID_AUTO, vroot_proof, CTLTYPE_OPAQUE | CTLFLAG_RD | CTLFLAG_LOCKED, 0, 0, sysctl_vroot_proof, "S,vroot_proof", "VerifiedRoot RAM proof probe results");
+ SYSCTL_INT(_hw, HW_BYTEORDER, byteorder, CTLFLAG_RD | CTLFLAG_KERN | CTLFLAG_LOCKED, (int *)NULL, BYTE_ORDER, "");
+ SYSCTL_PROC(_hw, OID_AUTO, cputype, CTLTYPE_INT | CTLFLAG_RD | CTLFLAG_KERN | CTLFLAG_LOCKED, 0, HW_LOCAL_CPUTYPE, sysctl_hw_generic, "I", "");
+ SYSCTL_PROC(_hw, OID_AUTO, cpusubtype, CTLTYPE_INT | CTLFLAG_RD | CTLFLAG_KERN | CTLFLAG_LOCKED, 0, HW_LOCAL_CPUSUBTYPE, sysctl_hw_generic, "I", "");
