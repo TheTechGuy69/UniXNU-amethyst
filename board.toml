@@ -99,10 +99,9 @@ kernel_args = [
   # Controller/SMMU takeover is not yet qualified on SM7635. Observation only.
   "native-ufs-root=0",
   "native-ufs-allow-unverified=1",
-  "offline-apfs-load=1",
-  "-apfs_shared_datavolume",
   "sheng-data-persist=0",
   "sheng-log=0",
+  "rd=md0",
 ]
 
 [payload.adt]
@@ -110,7 +109,6 @@ kernel_args = [
 arm_io_base = "0x01000000"
 chip_id = "207"
 unique_chip_id = "required"
-root_match_volume_uuid = "04769D26-2CA0-4825-B443-E2E5F88300F2"
-packed_data_ramdisk = true
+packed_data_ramdisk = false
 persistent_data = false
 owned_memory_size = "0x130000000"

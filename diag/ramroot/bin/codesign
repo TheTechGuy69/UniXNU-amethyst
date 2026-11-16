@@ -1,0 +1,110 @@
+#!/usr/bin/env python3
+"""Minimal ad-hoc Mach-O signer for Linux, enough for scripts/build-native-user-fixture.py:
+   codesign --force --sign - --pagesize N --identifier ID FILE | --verify --strict FILE | --display --verbose=4 FILE
+Writes an embedded signature (CodeDirectory v0x20400 SHA-256, empty requirements, empty CMS wrapper) with the Apple
+toolchain's codesign_allocate making room. Test instrument only."""
+import hashlib, os, struct, subprocess, sys, tempfile, shutil
+
+ALLOC = '/opt/unixnu-linux/CommandLineTools/usr/bin/codesign_allocate'
+LC_CODE_SIGNATURE, LC_SEGMENT_64 = 0x1d, 0x19
+
+def lcs(d):
+    magic, = struct.unpack_from('<I', d)
+    if magic != 0xfeedfacf: sys.exit('not a thin 64-bit Mach-O')
+    ncmds, sizeofcmds = struct.unpack_from('<II', d, 16)
+    off = 32
+    for _ in range(ncmds):
+        cmd, size = struct.unpack_from('<II', d, off)
+        yield cmd, off, size
+        off += size
+
+def find(d):
+    sig = text = None
+    for cmd, off, size in lcs(d):
+        if cmd == LC_CODE_SIGNATURE: sig = struct.unpack_from('<II', d, off + 8)
+        if cmd == LC_SEGMENT_64 and d[off+8:off+24].rstrip(b'\0') == b'__TEXT':
+            text = struct.unpack_from('<QQQQ', d, off + 24)  # vmaddr vmsize fileoff filesize
+    return sig, text
+
+def blob(magic, payload=b''):
+    return struct.pack('>II', magic, 8 + len(payload)) + payload
+
+def build(d, limit, ident, pagelog, text):
+    req = struct.pack('>IIi', 0xfade0c01, 12, 0)
+    cms = blob(0xfade0b01)
+    ident_b = ident.encode() + b'\0'
+    nspecial, hsize, page = 2, 32, 1 << pagelog
+    ncode = (limit + page - 1) // page
+    hdr = 88
+    ident_off = hdr
+    hash_off = ident_off + len(ident_b) + nspecial * hsize
+    special = hashlib.sha256(req).digest() + b'\0' * 32  # slot -2 (requirements), then slot -1 (Info.plist)
+    codehashes = b''.join(hashlib.sha256(d[o:min(o + page, limit)]).digest() for o in range(0, limit, page))
+    length = hash_off + len(codehashes)
+    cd = struct.pack('>IIIIIIIII4B IIII QQQQ', 0xfade0c02, length, 0x20400, 0x2, hash_off, ident_off, nspecial, ncode, limit,
+                     hsize, 2, 0, pagelog, 0, 0, 0, 0, 0, text[2], text[3], 1)
+    assert len(cd) == hdr, len(cd)
+    cd += ident_b + special + codehashes
+    sb_hdr = 12 + 3 * 8
+    parts = [(0, cd), (2, req), (0x10000, cms)]
+    off, index, body = sb_hdr, b'', b''
+    for typ, b in parts:
+        index += struct.pack('>II', typ, off); body += b; off += len(b)
+    return struct.pack('>III', 0xfade0cc0, off, len(parts)) + index + body, cd
+
+def sign(path, ident, pagesize):
+    pagelog = pagesize.bit_length() - 1
+    d = open(path, 'rb').read()
+    sig, text = find(d)
+    if sig: sys.exit('already signed')
+    probe, _ = build(d, len(d), ident, pagelog, (0, 0, 0, 0))
+    size = (len(probe) + 64 + 15) // 16 * 16  # slack for one more page hash
+    # codesign_allocate wants the final size; hashes cover the file up to the signature, so size depends on pages only
+    with tempfile.TemporaryDirectory() as t:
+        out = os.path.join(t, 'o')
+        subprocess.run([ALLOC, '-i', path, '-a', 'arm64', str(size), '-o', out], check=True)
+        d = open(out, 'rb').read()
+    sig, text = find(d)
+    dataoff, datasize = sig
+    sb, cd = build(d, dataoff, ident, pagelog, text)
+    # codeLimit/hash count changed with the real offset; the size must still fit
+    if len(sb) > datasize: sys.exit('signature larger than allocated space')
+    d = d[:dataoff] + sb + b'\0' * (datasize - len(sb)) + d[dataoff + datasize:]
+    open(path, 'wb').write(d)
+
+def parse(path):
+    d = open(path, 'rb').read()
+    sig, text = find(d)
+    if not sig: sys.exit('code object is not signed at all')
+    sb = d[sig[0]:sig[0] + sig[1]]
+    magic, length, count = struct.unpack_from('>III', sb)
+    if magic != 0xfade0cc0: sys.exit('bad superblob')
+    for i in range(count):
+        typ, off = struct.unpack_from('>II', sb, 12 + 8 * i)
+        if typ == 0:
+            cd = sb[off:off + struct.unpack_from('>I', sb, off + 4)[0]]
+            return d, sig, cd
+    sys.exit('no CodeDirectory')
+
+def verify(path):
+    d, sig, cd = parse(path)
+    hoff, nslots, limit = struct.unpack_from('>I', cd, 16)[0], struct.unpack_from('>I', cd, 28)[0], struct.unpack_from('>I', cd, 32)[0]
+    page = 1 << cd[39]
+    if limit != sig[0] or cd[37] != 2: sys.exit('code directory does not cover the file up to the signature')
+    for i in range(nslots):
+        o = i * page
+        if hashlib.sha256(d[o:min(o + page, limit)]).digest() != cd[hoff + 32 * i:hoff + 32 * i + 32]:
+            sys.exit(f'a hash of page {i} does not match')
+    return cd
+
+def main(a):
+    if '--verify' in a:
+        verify(a[-1]); return
+    if '--display' in a:
+        cd = verify(a[-1])
+        ident = cd[struct.unpack_from('>I', cd, 20)[0]:].split(b'\0')[0].decode()
+        sys.stderr.write(f'Executable={a[-1]}\nIdentifier={ident}\nFormat=Mach-O thin (arm64)\nCodeDirectory v={struct.unpack_from(">I", cd, 8)[0]:x} size={len(cd)} flags=0x2(adhoc)\n'
+                         f'Page size={1 << cd[39]}\nCDHash={hashlib.sha256(cd).hexdigest()[:40]}\nSignature=adhoc\n'); return
+    ident = a[a.index('--identifier') + 1]; page = int(a[a.index('--pagesize') + 1])
+    sign(a[-1], ident, page)
+main(sys.argv[1:])
