@@ -349,15 +349,38 @@ Proof run on this kernel: `scripts/check-ufs-readonly.py` printed `RESULT ALL PA
   entry arrays, backup header, 8 userdata blocks). INQUIRY 0x12 exists in the object but only on the probe 3-5,9 path, which T0 does not select.
   The host test records only {0x25, 0x28} for `t0Run`; bring-up is stubbed there, so its commands come from reading the source (above), not from the test.
 
-### 11.2 What the owner should see
+### 11.2 What the owner should see (expectation corrected after the hardware run: 64 slots, not 128)
 
 A large banner repeated every 5 s for 120 s, then a reboot. `READ OK` with: DISK 61997056 sectors x 4096 B = 236.5 GiB; GPT primary OK, backup OK, copies identical;
-PARTITIONS 33 used of 128 slots (usable 6..61997050); USERDATA start LBA 2539520, end LBA 61997050, 61,997,051 - 2,539,520 = 59,457,531 sectors = 226.8 GiB;
+PARTITIONS 33 used of 64 slots (usable 6..61997050); USERDATA start LBA 2539520, end LBA 61997050, 61,997,051 - 2,539,520 = 59,457,531 sectors = 226.8 GiB;
 LAST USED LBA 61997050, FREE AFTER USERDATA 0, READ ERRORS 0, USERDATA READ 8 of 8 (the first 16 bytes are encrypted-F2FS or random data).
 `READ FAIL` names the first problem. `NOT RUN` means the probe did not run; `NO PROBE` means the kernel lacks `hw.ufs_t0`.
 
+### 11.3 T0 hardware result (owner, 2026-11-18): READ OK
+
+`diag9` booted and rebooted by itself. Banner `READ OK`: disk 236.5 GiB (61,997,056 sectors x 4096 B), GPT primary OK, backup OK, copies identical, userdata
+start LBA 2,539,520, end 61,997,050, 0 read errors, 8 of 8 userdata blocks read. This proves on hardware: UFS takeover on this build, READ CAPACITY, GPT parsing
+(primary and backup) and reads inside userdata. It does not prove anything about writes (none exist in this kernel) or about the root image. Tag `t0-readonly-ok`.
+
+**Slot count**: the banner showed `33 used of 64`, not 128. The T0 code prints `entryCount` straight from the GPT header (`NumberOfPartitionEntries`, offset 80),
+so 64 is what the phone's GPT says; my earlier "128" was a wrong expectation (my host fixture used 128), not a code assumption. The phone's layout is: 64 entries x 128 B =
+8,192 B of entries inside a 16,384 B reserved array (LBA 2..5, first usable LBA 6; backup entries at LBA total-5..total-2, backup header at total-1). The header CRC
+covers exactly 64 x 128 = 8,192 bytes.
+Audit of the code that parses or writes a GPT:
+- `drivers/ShengUfs` (`RootLayout.h`, `RootReadiness.h`): count from the header, CRC over `count*128`, entry-array blocks `ceil(count*128/4096)`. It refuses any header whose
+  entry size is not 128 and any count above 128 (a refusal, not a guess). No change made: those limits cover the phone.
+- Partitioner upstream (`gpt.c`, `apply.c`): count and entry size were read from the header but the stride was the constant 128 and a header entry size other than 128 was refused.
+  Fixed: every stride, the table length compared and CRC'd (`count*entry_size`), the primary/backup disagreement check and `gpt_verify_after` now use the header's entry size
+  (accepted: 128 x 2^n up to 4096, as UEFI allows; the 16 KiB minimum reserved array is unchanged and the entries LBA must equal 2 / total-1-blocks, otherwise refuse).
+  The phone's 64 x 128 case already worked before the change; the new stride code is what the 64 x 256 / 16 x 512 fixtures exercise (they fail on the old code).
+- Wipe mode (`wipe.c`): uses `gpt_t.count`, `.entry_size`, `.blocks`; no constant of its own.
+- Tests: `selftest.c` gained `test_phone_gpt_64_entries` (4096-byte sectors, 61,997,056 sectors, 64 x 128, 33 entries, userdata 33 = 2,539,520..61,997,050; 32 GiB wipe-split gives
+  unixnu 53,608,192..61,996,799 as in section 7; entries 33 and 34 only differ; CRC over 8,192 bytes; a CRC over 16,384 bytes is refused; 128x128, 32x128, 64x256, 16x512 parse;
+  entry sizes 64/192/8192 and a primary/backup count mismatch are refused). `tests/run_tests.sh` gained an end-to-end wipe-split block on a 64-entry fixture
+  (plan, apply, no-op re-apply, restore byte-identical, resume from "backup new / primary old", torn primary completed by apply and repaired by restore, refusals). Result of the whole offline suite: 243 passed, 18 failed; the 18 are the ZIP/installer checks (`unzip` is not installed on this host, and `dist/` was not rebuilt); every other test passes, including upstream's differential check, so the stride change leaves the GPT bytes unchanged.
+- The first run of the new end-to-end test found two defects in my wipe code and both are fixed: (1) after the first write the kernel's partition view is stale, so re-apply / restore / resume were refused by the strict state check; (2) the strict GPT reader cannot parse a half-written disk (primary and backup differ). Apply/restore now classify the raw copies against the plan instead (details in the partitioner's `docs/WIPE-MODE.md`).
+
 ## 12. Partitioner wipe mode (review only, never run)
 
-In `~/unixnu/Amethyst-UniXNU-Partitioner` (uncommitted there): `src/wipe.c` (`wipe-plan`, `wipe-apply`, `wipe-restore`), `installer/wipe-run.sh`,
-`docs/WIPE-MODE.md` (flow, checks and the crash-recovery table). Compiled only (`-Wall -Wextra -Werror`); no fixture tests were written and none of
-the existing tests was run on it. GPT-only; no F2FS probe or shrink; plan bundle in RAM and pulled to the PC right after Plan.
+In `~/unixnu/Amethyst-UniXNU-Partitioner` (branch `wipe-mode-review`, not pushed): `src/wipe.c` (`wipe-plan`, `wipe-apply`, `wipe-restore`), `installer/wipe-run.sh`,
+`docs/WIPE-MODE.md` (flow, checks and the crash-recovery table). Built with `-Wall -Wextra -Werror` and exercised only by offline fixture tests (section 11.3); never run on a device. GPT-only; no F2FS probe or shrink; plan bundle in RAM and pulled to the PC right after Plan.
