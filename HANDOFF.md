@@ -433,3 +433,23 @@ firmware (kernel hang before console; compare with T0, which printed). Photograp
 `TARGET_CC="zig cc -target aarch64-linux-musl" sh scripts/build.sh` (checked: ELF64, AArch64, statically linked, no INTERP, 200,048 B, sha256 `9658a8ba248f107635fd05e69c3a110bc387cf4e52f640b5e6afa706256e539a`, contains `wipe-plan`/`wipe-apply`/`wipe-restore`;
 it was not executed: the host is x86-64). The three dist ZIPs were rebuilt (modes inspect/plan/apply; wipe mode lives in the helper and is driven by `installer/wipe-run.sh`, not by a ZIP). Full offline suite: **258 passed, 0 failed**.
 Tag `wipe-mode-review` in `Amethyst-UniXNU-Partitioner` (branch `wipe-mode-review`, not pushed).
+
+### 13.1 Correction 2026-11-18: the 256 MiB payload image did NOT boot; rebuilt with a 160 MiB payload
+
+Hardware observation (owner): `fastboot boot boot-ownerroot.img` printed Sending OKAY / Booting OKAY, the screen stayed black and `fastboot devices` still listed the phone: the vendor loader never handed off.
+That image (`6f44de42…`, kept as `~/unixnu/artifacts/routea/boot-ownerroot-256mib-DID-NOT-BOOT.img`) had a decompressed kernel field of 271,581,376 B = 259 MiB.
+**Evidence for the size limit (decompressed, not compressed):** (1) MemoryMapLib reserves the `Kernel` region at 0xA8000000, size 0x10000000 = 256 MiB (`uefi-amethyst/Platforms/Xiaomi/amethystPkg/Library/MemoryMapLib/MemoryMapLib.c:41`);
+271,581,376 exceeds 268,435,456 by 3,145,920 B (= shim 192 B + firmware 3 MiB + the 256 MiB payload minus the region). (2) Upstream's own device notes (`ROOT-BRINGUP.md` "Clean seed / smaller Data candidate"): a candidate with a 400 MiB FAT payload
+(boot image 303,636,480 B) was received (Booting OKAY) and the device reappeared in fastboot; the same work restored "the known-working 160 MiB payload" (boot image 80,248,832 B) and that booted to userspace. (3) Our compressed size
+(79.9 MB) equals the proven one (80.2 MB), so compression is not the difference. **What is NOT established:** the vendor loader's exact limit (no source for it was found; the notes say the exact constraint is unconfirmed); the 256 MiB Kernel region is the best-supported explanation.
+**Fix:** `PAYLOAD_MIB=160` (new default in `scripts/build-routea.sh`; `SKIP_KERNEL=1` reuses the kernel byte for byte): decompressed image 170,918,080 B = 163.0 MiB (93 MiB below the region), payload files 118.9 MiB = 74.3 % of the volume
+(the tool's own limit is 95 %, so 126 MiB is the smallest it accepts). Same kernel `8678d73d…`, same libOwnerRoot, same ADT, trust bundle and boot args; only the FAT size and the BootShim lengths (image_size 170,918,080; embedded payload 167,772,160) changed.
+
+| Artifact (160 MiB payload) | Value |
+|---|---|
+| `~/unixnu/boot-ownerroot.img` (copy `artifacts/routea/boot-ownerroot-160mib.img`), 79,831,040 B | sha256 `5fb494bcd902875723b72ff30ed81d747035985acd1684da10e436950b5d8b97` |
+| `payload.img`, 167,772,160 B | `8c19e9a405c24c3a946e35915f6f2a5b7e0e857f3fa3798a045195442503df80` |
+| kernel (unchanged) | `8678d73d5f00cb1b5d6f68a8feb1e7644550a8dd089feb6a88f5c8a1df6dabcb` |
+
+Re-run results: `check-routea.py` ALL PASS (42 checks, one new: the decompressed image must leave at least 64 MiB below the 256 MiB region), `check-ufs-readonly.py` ALL PASS (9), `check-ufs-opcodes.py` ALL PASS (43; same kernel).
+If this image also stays in fastboot: the next bisect steps are (a) the proven T0 kernel in the same 160 MiB payload (separates payload size from kernel content), (b) 126-128 MiB payload; do not enlarge anything.

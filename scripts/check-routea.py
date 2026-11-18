@@ -120,11 +120,16 @@ dec = zlib.decompressobj(31)
 raw = dec.decompress(boot[4096:4096 + ksz])
 check('boot.img is an Android v4 image', boot[:8] == b'ANDROID!' and struct.unpack_from('<I', boot, 40)[0] == 4)
 check('arm64 header image_size equals the real decompressed length', struct.unpack_from('<Q', raw, 16)[0] == len(raw), f'{len(raw)} bytes')
-check('payload.img is the exact tail of the decompressed image', raw[-len(payload):] == payload and len(payload) == 268435456)
+check('payload.img is the exact tail of the decompressed image', raw[-len(payload):] == payload and len(payload) % (1 << 20) == 0)
 check('shim (192 B) + firmware + payload = decompressed image', 192 < len(raw) - len(payload) <= 8 << 20, len(raw) - len(payload))
 for name, size in (('boot.img', len(boot)), ('payload.img', len(payload)), ('kernel.macho', len(kernel)), ('decompressed boot kernel field', len(raw))):
     print(f'  {name}: {size} bytes = {size / 2**20:.1f} MiB')
 check('boot.img is under the 768 MiB fastboot download limit', len(boot) < LIMIT, f'{len(boot) / 2**20:.1f} MiB')
 check('payload.img and the decompressed image are also under 768 MiB', len(payload) < LIMIT and len(raw) < LIMIT)
+# The vendor loader unpacks the kernel image into the 256 MiB "Kernel" region (MemoryMapLib: 0xA8000000, 0x10000000). A 259 MiB decompressed image (256 MiB payload)
+# did NOT boot on this phone; upstream's hardware-proven payload is 160 MiB (163 MiB decompressed). Keep at least 64 MiB of margin below the region.
+REGION = 0x10000000
+check('decompressed image fits the 256 MiB Kernel region with >= 64 MiB margin', len(raw) <= REGION - (64 << 20), f'{len(raw) / 2**20:.1f} MiB of {REGION >> 20} MiB')
+print(f'  payload {len(payload) >> 20} MiB (hardware-proven upstream size: 160 MiB; failed here: 256 MiB)')
 print('RESULT', 'ALL PASS' if ok else 'FAILED')
 sys.exit(0 if ok else 1)
