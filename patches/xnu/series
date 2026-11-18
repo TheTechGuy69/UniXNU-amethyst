@@ -6,3 +6,4 @@ arch:../../../patches/xnu/zzzzzz-video-console-text.patch
 early-text-console.patch
 amethyst-vroot-proof-sysctl.patch
 amethyst-ufs-t0-sysctl.patch
+amethyst-boot-log-hook.patch

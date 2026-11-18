@@ -1,0 +1,21 @@
+--- a/bsd/kern/bsd_init.c
++++ b/bsd/kern/bsd_init.c
+@@ -802,6 +802,18 @@
+ 	bsd_init_kprintf("calling bsd_autoconf\n");
+ 	bsd_autoconf();
+ 
++	/*
++	 * Amethyst boot log: start the bounded UFS log writer (scripts/log/BootLog.c, BootLogMonitor.c) once the
++	 * block devices exist. Weak, so kernels that do not link the logger are unchanged; it only runs when the
++	 * logger objects are linked (CONFIG_XNU_EXTRA_LD_ARCHIVES) and the sheng-log boot-arg enables it.
++	 */
++	{
++		extern void amethyst_boot_log_start(void) __attribute__((weak_import));
++		if (amethyst_boot_log_start != NULL) {
++			amethyst_boot_log_start();
++		}
++	}
++
+ #if CONFIG_DTRACE
+ 	dtrace_postinit();
+ #endif

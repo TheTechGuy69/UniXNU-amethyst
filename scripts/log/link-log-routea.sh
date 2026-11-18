@@ -1,0 +1,18 @@
+#!/bin/bash
+# Route A kernel with the Amethyst boot log linked in (M4-log + logger): BUILD ONLY, never touches the phone.
+# 1. build-log.py compiles BootLog, BootLogStandins, AmethystCpuIdle and BootLogMonitor, gen-standins.py + build-stubs.py the remaining weak stand-ins, against the xnu build tree's recipe.
+# 2. build-routea.sh builds the kernel with configs/bootlog.overlay (UFS_READ_ONLY=n, CONFIG_XNU_EXTRA_LD_ARCHIVES = those objects); the
+#    xnu patch amethyst-boot-log-hook.patch (patches/xnu/series) calls amethyst_boot_log_start() after bsd_autoconf(). `unixnu build kernel`
+#    prelinks the result, so there is no separate prelink step. SHENG_LOG=1 puts sheng-log=1 and SHENG_AKS=1 sheng-aks=1 in the boot args (the logger is inert without sheng-log=1; M4 args).
+# Same seed as M4-log (seed-skipsetup.packed). Output never overwrites an existing image.
+# Usage: UNIXNU_UNIQUE_CHIP_ID=<hex> scripts/log/link-log-routea.sh [out.img]   (default ~/unixnu/boot-m4-log2.img)
+set -euo pipefail
+HERE=$(cd "$(dirname "$0")" && pwd); DEV=$(cd "$HERE/../.." && pwd)
+OUT=${1:-$HOME/unixnu/boot-m4-log2.img}
+python3 "$HERE/build-log.py"
+python3 "$HERE/gen-standins.py"   # weak zero stand-ins for BootLog.c's optional probes that this board does not build
+python3 "$HERE/build-stubs.py"
+for o in BootLog BootLogStandins AmethystCpuIdle BootLogMonitor BootLogStubsGenerated; do test -f "$HERE/$o.o"; done
+export EXTRA_OVERLAYS="$DEV/configs/bootlog.overlay" SHENG_LOG=1 SHENG_AKS=1
+export DATA_RAMDISK=${DATA_RAMDISK:-$HOME/unixnu/seed/out/seed-skipsetup.packed} OUT_IMG=$OUT
+exec "$DEV/scripts/build-routea.sh"

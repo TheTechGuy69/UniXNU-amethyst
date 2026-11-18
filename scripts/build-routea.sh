@@ -9,6 +9,7 @@
 # must stay well under the 256 MiB Kernel region of the memory map (0xA8000000, 0x10000000; the vendor loader unpacks the kernel image there): 160 MiB is
 # the size of upstream's hardware-proven payload; 256 MiB (259 MiB decompressed) did NOT boot on this phone (fastboot stayed in fastboot).
 # SKIP_KERNEL=1 reuses the kernel already in out/.../kernel/ (no .config change, no kernel build) and only rebuilds payload and boot image.
+# DATA_RAMDISK=<packed seed> adds --data-ramdisk (board.toml packed_data_ramdisk selects the packed ADT entry); OUT_IMG=<path> names the output (never overwritten).
 # Usage: UNIXNU_UNIQUE_CHIP_ID=<hex> UEFI=../uefi-amethyst scripts/build-routea.sh
 set -euo pipefail
 HERE=$(cd "$(dirname "$0")" && pwd); DEV=$(cd "$HERE/.." && pwd); UNIXNU=${UNIXNU:-$DEV/../UniXNU}
@@ -22,23 +23,27 @@ cp "$DEV/board.toml" "$B/board.toml.run"
 PAYLOAD_MIB=${PAYLOAD_MIB:-160}
 restore() { cp "$B/board.toml.run" "$DEV/board.toml"; [ "${KEEP_CONFIG:-0}" = 1 ] || [ "${SKIP_KERNEL:-0}" = 1 ] || cp "$B/.config" "$A/.config"; }
 trap restore EXIT
-[ "${SKIP_KERNEL:-0}" = 1 ] || python3 - "$A/.config" "$DEV/configs/ownerroot.overlay" "$HOME" <<'PY'
+[ "${SKIP_KERNEL:-0}" = 1 ] || python3 - "$A/.config" "$HOME" "$DEV/configs/ownerroot.overlay" ${EXTRA_OVERLAYS:-} <<'PY'
 import re, sys
-cfg, overlay, home = sys.argv[1:4]
+cfg, home = sys.argv[1:3]
 lines = open(cfg).read().splitlines()
-for want in open(overlay).read().replace('@HOME@', home).splitlines():
+for want in ''.join(open(o).read() + '\n' for o in sys.argv[3:]).replace('@HOME@', home).splitlines():
     if not want.strip() or want.startswith('#'): continue
     key = want.split('=', 1)[0]
     lines = [l for l in lines if not re.match(rf'^(# )?{key}( is not set|=)', l)]
     lines.append(want)
 open(cfg, 'w').write('\n'.join(lines) + '\n')
 PY
-python3 - "$DEV/board.toml" "$PAYLOAD_MIB" <<'PY'
+python3 - "$DEV/board.toml" "$PAYLOAD_MIB" "${SHENG_LOG:-0}" "${SHENG_AKS:-0}" <<'PY'
 import sys
-p = sys.argv[1]; mib = sys.argv[2]; t = open(p).read()
+p = sys.argv[1]; mib = sys.argv[2]; log, aks = sys.argv[3:5]; t = open(p).read()
 args_old = ('  "native-ufs-root=0",\n  "native-ufs-allow-unverified=1",\n  "sheng-data-persist=0",\n  "sheng-log=0",\n  "rd=md0",\n')
 assert args_old in t
 args_new = ('  "native-ufs-root=1",\n  "sheng-data-persist=0",\n  "sheng-log=0",\n  "offline-apfs-load=1",\n  "offline-owner-root-audit=1",\n')
+if aks == '1':  # M4: AppleKeyStore stand-in answers libaks/MobileKeyBag queries (HANDOFF M4); inserted after sheng-pmgr
+    assert t.count('  "sheng-pmgr=2",\n') == 1
+    t = t.replace('  "sheng-pmgr=2",\n', '  "sheng-pmgr=2",\n  "sheng-aks=1",\n')
+args_new = args_new.replace('sheng-log=0', f'sheng-log={log}')  # SHENG_LOG=1 turns the bounded UFS boot log on (needs the log objects and UFS_READ_ONLY=n)
 t = t.replace(args_old, args_new)
 assert 'size_mib = 80\n' in t
 t = t.replace('size_mib = 80\n', f'size_mib = {mib}\n')
@@ -49,6 +54,9 @@ open(p, 'w').write(t)
 PY
 cd "$UNIXNU"
 if [ "${SKIP_KERNEL:-0}" = 1 ]; then echo "reusing $A/kernel/kernel.macho $(sha256sum "$A/kernel/kernel.macho" | cut -c1-16)"; else ./unixnu build kernel -D "$DEV" -j "${JOBS:-8}"; fi
-./unixnu payload -D "$DEV" --unique-chip-id "${UNIXNU_UNIQUE_CHIP_ID:?}" --owner-trust-cache "$UNIXNU/build/original-static-system-trust/original-static-system.bundle"
+DATA_ARGS=(); [ -z "${DATA_RAMDISK:-}" ] || DATA_ARGS=(--data-ramdisk "$DATA_RAMDISK")
+./unixnu payload -D "$DEV" "${DATA_ARGS[@]}" --unique-chip-id "${UNIXNU_UNIQUE_CHIP_ID:?}" --owner-trust-cache "$UNIXNU/build/original-static-system-trust/original-static-system.bundle"
 ./unixnu bootimg -D "$DEV" --uefi "${UEFI:-$DEV/../uefi-amethyst}" --dtb "$DEV/live.dtb"
-cp "$A/boot/boot.img" "$HOME/unixnu/boot-ownerroot.img"; sha256sum "$HOME/unixnu/boot-ownerroot.img"
+OUT_IMG=${OUT_IMG:-$HOME/unixnu/boot-ownerroot.img}; [ ! -e "$OUT_IMG" ] || { echo "refusing to overwrite $OUT_IMG" >&2; exit 1; }
+[ "${SKIP_KERNEL:-0}" = 1 ] || cp "$A/.config" "${OUT_IMG%.img}.config"
+cp "$A/boot/boot.img" "$OUT_IMG"; sha256sum "$OUT_IMG"
