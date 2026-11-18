@@ -334,6 +334,21 @@ Proof run on this kernel: `scripts/check-ufs-readonly.py` printed `RESULT ALL PA
   The takeover has not been booted on this exact build; a hang there means the stub never runs (power-cycle). V60's logging ran through this
   takeover on this phone before.
 
+- **Per-opcode scan (added at the owner's request)**: `python3 -I scripts/check-ufs-opcodes.py <out/.../amethyst>` scans the kernel's ShengUfs code for the CDB
+  opcodes 0x04 FORMAT UNIT, 0x35 / 0x91 SYNC CACHE(10/16), 0x41 / 0x93 WRITE SAME(10/16), 0x42 UNMAP, 0x8a WRITE(16), 0xaa WRITE(12), 0x2e / 0x8e WRITE AND
+  VERIFY(10/16), plus 0x2a WRITE(10), 0x0a WRITE(6), 0x3b WRITE BUFFER. Two encodings are scanned (constant-pool templates such as the `{0x35}` array, and
+  computed CDBs stored to the stack frame). Not vacuous: a synthetic control compiled in both encodings is detected for every opcode (26 checks), and the
+  real control build (`NATIVE_UFS_READ_ONLY=0`) shows 0x2a and 0x35. Result on kernel `3a220edb…`: **13 of 13 opcodes absent, RESULT ALL PASS (43 checks)**.
+  Scanner history, for honesty: the first version also matched low bytes of larger immediates and any stored register; it reported five false positives
+  (stores of the constant 4 into diagnostic fields, and a compare against 65). They were inspected by hand and the scanner was tightened (exact value,
+  stack-frame store, register not redefined). Limits: it finds opcodes the compiler materialises as immediates or templates; a CDB assembled from
+  data at run time would not be seen, and the source has no such path (every CDB is a literal array passed to `hostScsi`/`hostScsiDir`/`command`).
+- **Every command T0 can issue** (read from `hostBringUp`, `hostStopQueue/StartQueue`, `hostNop`, `hostQueryRead`, `t0Run`): UPIU NOP OUT; UPIU QUERY
+  READ ATTRIBUTE (query opcode 0x03, idn 0x02 bCurrentPowerMode; the helper refuses any opcode but 0x03/0x05); SCSI TEST UNIT READY 0x00 (LUN 0, up to 20
+  times); SCSI START STOP UNIT 0x1b to LU 0xD0 only if the device is not already in active power mode; READ CAPACITY(10) 0x25; READ(10) 0x28 (GPT header,
+  entry arrays, backup header, 8 userdata blocks). INQUIRY 0x12 exists in the object but only on the probe 3-5,9 path, which T0 does not select.
+  The host test records only {0x25, 0x28} for `t0Run`; bring-up is stubbed there, so its commands come from reading the source (above), not from the test.
+
 ### 11.2 What the owner should see
 
 A large banner repeated every 5 s for 120 s, then a reboot. `READ OK` with: DISK 61997056 sectors x 4096 B = 236.5 GiB; GPT primary OK, backup OK, copies identical;
