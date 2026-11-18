@@ -1,6 +1,6 @@
 # Amethyst (Redmi Note 14 Pro+, SM7635) bring-up status
 
-RAM-only work from `fastboot boot`; nothing here writes to UFS, userdata or any partition. Updated 2026-11-16.
+Boots are `fastboot boot` images (nothing is flashed to a boot partition). Partitioning and the root image write were done by the owner on 2026-11-18 (see Milestones); the root is mounted read-only and no kernel in use can write the medium. Updated 2026-11-18.
 Device results are as reported from the phone; build results are from this tree. Branch `ramroot-userspace-ok`.
 **To resume in a fresh session read `HANDOFF.md` first** (rules, layout, hashes, next-step plan). This file is the short status.
 
@@ -15,6 +15,11 @@ Device results are as reported from the phone; build results are from this tree.
 | SMP (diag6, diag7) | `cc99d05` | See below |
 | Own owner key and Linux policy signer | UniXNU `e0e2ee3` | RSA-3072 key outside git (`~/unixnu-keys/`); OS (1,483,785 blocks, 54 s) and SystemOS (806,400 blocks, 13 s) signed and C-verified on the host; fixture tests pass |
 | diag8: VerifiedRoot anchor proof | `42906b6`, tag `diag8-vroot-verified` | **VERIFIED on hardware** (banner, all ten PASS lines, rebooted itself): the kernel's own RSA/SHA path accepted a volume signed by our key and refused every tamper. RAM only; this is not a mount or a UFS read |
+| T0 (diag9): read-only UFS readiness | tag `t0-readonly-ok` | **READ OK on hardware**: 236.5 GiB, GPT primary + backup OK and identical, 33 of 64 entries, userdata 2,539,520..61,997,050, 8 of 8 blocks read, 0 errors, rebooted itself |
+| Wipe-split partitioning (owner ran it) | partitioner tag `wipe-mode-review` | `unixnu` = LBA 53,608,192..61,996,799 (32 GiB, sda34), `userdata` = 2,539,520..53,608,191; Format Data; Android booted to setup; both GPT copies verified |
+| Route A root image written | `WRITE-PROCEDURE-unixnu.md`, `scripts/write-unixnu.sh` | 8,948 MiB image (`fd43ee70…`) written to `unixnu` and verified by the owner |
+| Route A with a 256 MiB payload | boot image `6f44de42…` | **did not boot**: Booting OKAY then back in fastboot (259 MiB decompressed > the 256 MiB Kernel region) |
+| **Route A, 160 MiB payload: root from `unixnu` + launchd** | tag `routea-launchd-ok`, boot image `5fb494bc…` | **PASS on hardware**: VerifiedRoot accepted the read-only root and SystemOS; launchd ran boot tasks with the shared cache (UMD_INIT, mount-phase-1/2, data-protection, keybag, init_featureflags, ...); errno 30 read-only errors; stopped at `tzinit: Unable to locate data: resetting to system partition`, pid 17 exited (exit 30), panic `(tzinit[17]) exited` = the predicted "no Data" boundary |
 
 ## SMP: 8 of 8 CPUs working, RAM-only
 
@@ -59,11 +64,11 @@ Owner public key SHA-256 (DER) `f1ae0d6c0ccf9fb8…`; anchor (395 bytes) SHA-256
 
 ## Next (details in HANDOFF.md)
 
-1. Kernel with ShengUfs verified-block build, our anchor and both signed policies, root from `unixnu` via VerifiedRoot.
-2. Build the `unixnu` root image and review it; only then plan partitioning (layout in HANDOFF.md).
-3. GPU add-on and Data seed through a fork of this repository on GitHub (own `ARTIFACT_PASSPHRASE`).
+1. A writable Data volume (RAM seed): section 14 of HANDOFF.md is the plan; nothing built yet.
+2. Watchdog-unavailable override, AppleKeyStore stand-in, then the CPU display presentation path toward SpringBoard (plan in HANDOFF.md 15).
+3. GPU add-on later (GitHub fork, own `ARTIFACT_PASSPHRASE`).
 
-## Storage options (all parked; any partition write needs a separate safety review)
+## Storage options (historical, 2026-11-16: superseded for the root by the `unixnu` partition; kept for the Data question)
 
 Fastboot facts from `fastboot getvar all` (run by the owner): no staging or append capability (only
 `parallel-download-flash`); `max-download-size` is 805306368 (768 MiB); `userdata` is `0x38B3FFB000` (about 243 GB);

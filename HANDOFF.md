@@ -453,3 +453,11 @@ That image (`6f44de42…`, kept as `~/unixnu/artifacts/routea/boot-ownerroot-256
 
 Re-run results: `check-routea.py` ALL PASS (42 checks, one new: the decompressed image must leave at least 64 MiB below the 256 MiB region), `check-ufs-readonly.py` ALL PASS (9), `check-ufs-opcodes.py` ALL PASS (43; same kernel).
 If this image also stays in fastboot: the next bisect steps are (a) the proven T0 kernel in the same 160 MiB payload (separates payload size from kernel content), (b) 126-128 MiB payload; do not enlarge anything.
+
+## 14. Route A result (owner, 2026-11-18): PASS
+
+Boot image `5fb494bc…` (160 MiB payload) booted from `fastboot boot` and reached the predicted boundary: UMD_INIT "Created Universal Persona Successfully" (the persona manifest save fails: read-only), many launchd boot tasks (exclaves-boot, fsck,
+mount-phase-1, data-protection, finish-obliteration, commit-boot-mode, detect-installed-roots, restore-datapartition optional/not present, mount-phase-2, init-with-data-volume, dirs_cleaner, keybag, init_featureflags ...), errno 30 (read-only) errors, then
+`tzinit: Unable to locate data: resetting to system partition: No such file or directory`, pid 17 exited (exit 30), panic `(tzinit[17]) exited`. **This is the T1 pass**: root from `unixnu` authenticated by our own anchor through VerifiedRoot, read-only,
+launchd and dyld with the shared cache from SystemOS, nothing written to the phone. Transcription is from the owner's report, not a captured log. Tag `routea-launchd-ok` (device repo, ShengUfs, UniXNU).
+Hardware-proven now: UFS takeover, GPT/unixnu read, verified block reads of both windows, owner-root acceptance, SystemOS mount and cache carrier, boot manifest, original trust caches. Not yet: any writable Data volume, SpringBoard, display of UI, touch, GPU.
