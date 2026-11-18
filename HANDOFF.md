@@ -429,5 +429,7 @@ firmware (kernel hang before console; compare with T0, which printed). Photograp
 
 **Not proven** (said plainly): the verified read path, the owner policy acceptance, SystemOS mounting and the shared cache on THIS phone; boot time with 72 MB of policy tables hashed per block; the `Cryptex` role lookup. `OWNER_DATA_MOUNT`/`NATIVE_AIR_INIT` are off (no Data seed).
 
-**Partitioner task (owner's task 1), status**: blocked on this host: `sudo` needs a password (`zip`/`unzip` cannot be installed by me) and there is no AArch64 musl clang/sysroot for the static helper (`~/AndroidBuilds` absent). The suite
-last ran 243 passed / 18 failed, the 18 being the ZIP/installer checks. Not tagged `wipe-mode-review` until it runs with 0 failures.
+**Partitioner task (owner's task 1), done 2026-11-18**: `zip`, `unzip` and `zig` installed by the owner; `scripts/build.sh` gained `TARGET_CC` and the helper is built with
+`TARGET_CC="zig cc -target aarch64-linux-musl" sh scripts/build.sh` (checked: ELF64, AArch64, statically linked, no INTERP, 200,048 B, sha256 `9658a8ba248f107635fd05e69c3a110bc387cf4e52f640b5e6afa706256e539a`, contains `wipe-plan`/`wipe-apply`/`wipe-restore`;
+it was not executed: the host is x86-64). The three dist ZIPs were rebuilt (modes inspect/plan/apply; wipe mode lives in the helper and is driven by `installer/wipe-run.sh`, not by a ZIP). Full offline suite: **258 passed, 0 failed**.
+Tag `wipe-mode-review` in `Amethyst-UniXNU-Partitioner` (branch `wipe-mode-review`, not pushed).
