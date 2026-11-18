@@ -5,3 +5,4 @@ arch:../../../patches/xnu/zzzzz-video-console-physical-fb.patch
 arch:../../../patches/xnu/zzzzzz-video-console-text.patch
 early-text-console.patch
 amethyst-vroot-proof-sysctl.patch
+amethyst-ufs-t0-sysctl.patch

@@ -23,7 +23,7 @@ its facts about the partitioner and the root image still hold, its "Blocker A/B"
 | Build system | `~/unixnu/UniXNU` (fork `IOS4Amethyst/UniXNU`), branch `amethyst-embedded-payload`, **diag8 signer commit `e0e2ee3`, tag `diag8-vroot-verified`** |
 | Device repo | `~/unixnu/UniXNU-amethyst` (fork `IOS4Amethyst/UniXNU-amethyst`, parent `andr0d1v/UniXNU-amethyst`), branch `ramroot-userspace-ok`, **diag8 commit `42906b6`, tag `diag8-vroot-verified`**; 6 commits ahead of `origin/main`; nothing pushed |
 | Partitioner (read-only inspect run) | `~/unixnu/Amethyst-UniXNU-Partitioner`; results `~/unixnu/inspect/` |
-| Build output | `~/unixnu/UniXNU/out/amethyst/ipados-17.7.11-21H461/amethyst/` (tree, kernel, payload, boot, logs). `kernel/kernel.macho` there is the **diag8 kernel** |
+| Build output | `~/unixnu/UniXNU/out/amethyst/ipados-17.7.11-21H461/amethyst/` (tree, kernel, payload, boot, logs). `kernel/kernel.macho` there is **no longer** the diag8 kernel (rebuilt 2026-11-16 17:12 and again 2026-11-18 for T0, section 11); the verified diag8 kernel is `~/unixnu/artifacts/diag8/kernel-diag8.macho` (`804c35a5…`) |
 | Backups | `~/unixnu/backups/pre-diag8/` (previous kernel, `.config`, `board.toml`, `SHA256SUMS`) |
 | Artifacts | `~/unixnu/artifacts/diag8/` (image, kernel, config, `ram-proof.json`, `SHA256SUMS`) |
 | Owner key | `~/unixnu-keys/owner.pem`, `owner-public.pem` |
@@ -271,9 +271,78 @@ Steps for the owner (GitHub account TheTechGuy69):
   decrypt /data in recovery before planning; read-only F2FS resize probe inconclusive; `/metadata` must be unmounted first). OrangeFox recovery;
   no OTG yet. fastboot: `max-download-size` 805,306,368, slot a active.
 
-## 10. Open decisions for the owner
+## 10. Decisions (owner, recorded 2026-11-18)
 
-1. Route A (policies linked into the kernel, about 72 MB) for T1, or invest in route C (read hash tables from `unixnu`, smaller boot image, driver work)?
-2. Run T0 (read-only UFS readiness) before partitioning?
-3. Approve writing the partitioner's no-shrink/wipe mode (about 60 lines, reviewed by you before any use).
-4. Fork trial timing (independent of the kernel work).
+1. **Route A** for the first root test (T1): our anchor is the only `verified_root_key`; both signed OS/SystemOS manifests linked into the
+   kernel; payload and BootShim resized. (Route C stays a later optimisation.)
+2. **T0 read-only UFS readiness test** before any partitioning:
+   a. No-write proof first (section 11.1), reviewed by the owner before booting anything. If any write path were reachable: stop and tell the owner.
+   b. Built RAM-only: `rd=md0` stub root (self-reboot like diag7/diag8), `sheng-log=0`, `sheng-data-persist=0`, no persistence. Reads only SCSI
+      capacity, the GPT (primary + backup) and the first blocks of userdata (sda33).
+   c. Result as a big repeated banner (disk size, sector size, GPT ok/bad, partition count, userdata start/size, last used LBA, free space after
+      userdata, read errors), then reboot. Stop for the owner's review before it is booted.
+3. **Partitioner no-shrink wipe mode**: written for review only, never run (section 12). Flow without OTG: tmpfs `/usb_otg` for `request.conf`,
+   `plan_dir` in `/tmp`, plan bundle (with the original GPT) adb-pulled to the PC right after Plan. OrangeFox supported
+   (`init.svc.recovery=running` and `orangefox.postinit.status=1`).
+4. **gpu-addon fork trial**: later.
+
+Standing rules unchanged: the assistant builds, the owner runs every device command; no partitioning until a unixnu-root image is built and
+reviewed; keys never in git; public name TheTechGuy69; commit, no push.
+
+
+## 11. T0 (read-only UFS readiness, "diag9"): status 2026-11-18
+
+Built, host-tested, **not booted** (waiting for the owner's review).
+
+| T0 artifact | SHA-256 |
+|---|---|
+| `~/unixnu/boot-diag9.img` (copy in `~/unixnu/artifacts/diag9/`) | `c83e1e7c386ea1d135f8ae0c909a2b1c70147b11698bb522cad4b31a693d4807` |
+| T0 kernel (`kernel-diag9.macho`) | `3a220edb05b836af028e86452303ade908a8acf8906a9867f7613a798a7b97be` |
+| `libShengUfs.a` it was linked from | `a3fc8de24a3be904e8f9dfa39ba471388bb1f51cf3a8ff04a9e13711553f72c1` |
+| build `.config` (has `CONFIG_XNU_UFS_READ_ONLY=y`) | `15266e1fbbe5bf866939cb545ee9bbb360d4390ace08e1906fd3b365e744b2c6` |
+
+Boot args in the image (checked with `strings`): `-v serial=3 debug=0x14e -enable_kprintf_spam -textconsole sheng-pmgr=2 native-ufs-root=0 native-ufs-allow-unverified=1 sheng-data-persist=0 sheng-log=0 native-ufs-probe=20 rd=md0`.
+Build: `UNIXNU_UNIQUE_CHIP_ID=$(tr -d ' \n' < ~/unixnu/unique-chip-id.txt) UEFI=$HOME/unixnu/uefi-amethyst diag/ramroot/build-diag9.sh`. Backup of the pre-T0 state: `~/unixnu/backups/pre-t0/`.
+Proof run on this kernel: `scripts/check-ufs-readonly.py` printed `RESULT ALL PASS` (9 checks).
+
+### 11.1 No-write proof (what the owner reviews before booting)
+
+- **Code**: `drivers/ShengUfs/RootReadiness.h` (`native-ufs-probe=20`). It calls only `hostBringUp`, READ CAPACITY(10) (`0x25`) and `hostRead4k`
+  (READ(10) `0x28`) on LUN 0; reads LBA 1, the entry array, LBA last, its entry array and 8 blocks at the userdata start. It never calls
+  `hostWrite4k`, `hostSyncCache`, `hostStoreOpen`, `hostLogOpen`. It keeps only counts and the first 16 bytes of one block. It does not panic and
+  returns false from `start()`.
+- **Write paths in the driver** (inventory, then verified by hand): `hostWrite4k` (WRITE(10) `0x2a`, DMA direction 1) called by
+  `native_ufs_store_write`, `native_ufs_log_write`, `native_ufs_export_write`; `hostSyncCache` (SYNCHRONIZE CACHE `0x35`) called by
+  `native_ufs_store_sync`, `native_ufs_log_sync`; windows opened by `hostStoreOpen`/`hostLogOpen` only when `sheng-data-persist=2` /
+  `sheng-log=1`; the older adopt-path `command` lambda (probes 3,4,5,9 only) which could in principle send data-out. Not present anywhere:
+  WRITE(6)/(16), UNMAP, SYNC CACHE(16), WRITE BUFFER, FORMAT UNIT, UFS query write/set/clear-flag (the query helper accepts opcodes 3 and 5 only).
+  Block-device side: `NativeUfsBlock::doAsyncReadWrite` refuses anything but a read; write-protect is reported true.
+- **Compile-time switch**: `CONFIG_XNU_UFS_READ_ONLY=y` (in the build `.config`) becomes `-DNATIVE_UFS_READ_ONLY=1` in `build-arm-driver.py`. In that build
+  `hostWrite4k`/`hostSyncCache` return BadArgument, the windows cannot open, `hostScsiDir` refuses direction 1 and never sets the UCD write flag, and
+  (added for T0) the adopt-path `command` lambda refuses data-out. So the boot-args `sheng-data-persist` and `sheng-log` cannot cause a write in this kernel
+  whatever their value; `native-ufs-root=0` and the absence of `native-ufs-probe` values 3-5,9 keep the older paths unreachable as well.
+- **Boot-args** in the T0 image: `-v native-ufs-root=0 native-ufs-allow-unverified=1 sheng-data-persist=0 sheng-log=0 rd=md0 native-ufs-probe=20`
+  (`allow-unverified=1` is the committed board value; it only matters when a root is published, which `native-ufs-root=0` prevents).
+- **Verification on the final kernel** (not only source): `python3 -I scripts/check-ufs-readonly.py <out/.../amethyst>` rebuilds the object twice
+  (read-only and control), proves the control contains the opcode `0x2a` and the read-only object and the kernel's ShengUfs span do not, that the
+  read-only rebuild is byte-identical to the archive object, and that the kernel's `log_write`/`export_write`/`log_sync` are `mov w0,#0; ret` and
+  `store_write`/`store_sync` only read the boot-arg. Host tests: `tests/ReadOnlyBuild.cpp` (both modes) and `tests/T0Readiness.cpp` (fixture of the
+  phone's 61,997,056-sector geometry; asserts only `0x25` and `0x28` are rung and none host-to-device).
+- **What is NOT a medium write but does touch hardware** (said plainly): the takeover writes UFS host-controller registers (stops the firmware's
+  request list, installs ours, masks interrupts), configures an SMMU context bank for stream `0x60`, issues NOP OUT, TEST UNIT READY, a query
+  READ of bPowerMode and, if the device is not active, START STOP UNIT (power condition ACTIVE) to the well-known LU. None of these writes user data.
+  The takeover has not been booted on this exact build; a hang there means the stub never runs (power-cycle). V60's logging ran through this
+  takeover on this phone before.
+
+### 11.2 What the owner should see
+
+A large banner repeated every 5 s for 120 s, then a reboot. `READ OK` with: DISK 61997056 sectors x 4096 B = 236.5 GiB; GPT primary OK, backup OK, copies identical;
+PARTITIONS 33 used of 128 slots (usable 6..61997050); USERDATA start LBA 2539520, end LBA 61997050, 61,997,051 - 2,539,520 = 59,457,531 sectors = 226.8 GiB;
+LAST USED LBA 61997050, FREE AFTER USERDATA 0, READ ERRORS 0, USERDATA READ 8 of 8 (the first 16 bytes are encrypted-F2FS or random data).
+`READ FAIL` names the first problem. `NOT RUN` means the probe did not run; `NO PROBE` means the kernel lacks `hw.ufs_t0`.
+
+## 12. Partitioner wipe mode (review only, never run)
+
+In `~/unixnu/Amethyst-UniXNU-Partitioner` (uncommitted there): `src/wipe.c` (`wipe-plan`, `wipe-apply`, `wipe-restore`), `installer/wipe-run.sh`,
+`docs/WIPE-MODE.md` (flow, checks and the crash-recovery table). Compiled only (`-Wall -Wextra -Werror`); no fixture tests were written and none of
+the existing tests was run on it. GPT-only; no F2FS probe or shrink; plan bundle in RAM and pulled to the PC right after Plan.

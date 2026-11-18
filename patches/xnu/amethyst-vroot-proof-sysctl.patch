@@ -7,12 +7,12 @@
 +
 +/*
 + * hw.vroot_proof: read-only snapshot of the VerifiedRoot RAM-only proof probe (offline-owner-root-check=1). The probe's
-+ * variables are weak: without the probe archive linked, "present" is 0 and the rest is zero. Diagnostic only.
++ * variables are weak definitions: the probe archive's strong ones win; without it all are zero. Diagnostic only.
 + */
-+extern volatile uint32_t native_verified_root_status __attribute__((weak));
-+extern volatile uint32_t native_verified_root_results[8] __attribute__((weak));
-+extern volatile uint32_t native_verified_root_signature_calls __attribute__((weak));
-+extern volatile uint64_t native_verified_root_block_count __attribute__((weak));
++volatile uint32_t native_verified_root_status __attribute__((weak)) = 0;
++volatile uint32_t native_verified_root_results[8] __attribute__((weak)) = {0};
++volatile uint32_t native_verified_root_signature_calls __attribute__((weak)) = 0;
++volatile uint64_t native_verified_root_block_count __attribute__((weak)) = 0;
 +
 +struct vroot_proof_report {
 +	uint32_t version, present, status, sigcalls;
@@ -27,7 +27,7 @@
 +	struct vroot_proof_report r;
 +	bzero(&r, sizeof(r));
 +	r.version = 1;
-+	if ((uintptr_t)&native_verified_root_status != 0) {
++	if (native_verified_root_status || native_verified_root_signature_calls || native_verified_root_block_count) {
 +		r.present = 1;
 +		r.status = native_verified_root_status;
 +		r.sigcalls = native_verified_root_signature_calls;

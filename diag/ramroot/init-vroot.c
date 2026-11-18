@@ -194,7 +194,7 @@ static void report(int t)
   }
   if (!r.present || (!r.status && !r.results[0] && !r.results[1] && !r.sigcalls)) {
     banner("NOT RUN");
-    out(r.present ? "probe linked but did not run: boot-arg offline-owner-root-check=1 missing?\n" : "probe archive not linked into this kernel\n");
+    out("the probe did not run (needs offline-owner-root-check=1 and the probe archive linked into the kernel)\n");
     return;
   }
   int ok = 1;

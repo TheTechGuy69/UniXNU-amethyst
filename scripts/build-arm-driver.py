@@ -108,6 +108,11 @@ if component == 'NativeUfs':
     # with native-ufs-allow-unverified=1.
     command += ['-I', str(ROOT / 'kits/VerifiedRoot/include'), '-I', str(ROOT / 'drivers/VirtioMmioBlock'),
                 '-mgeneral-regs-only']
+    # CONFIG_XNU_UFS_READ_ONLY=y: compile out every way to write the medium (WRITE(10), SYNCHRONIZE CACHE, host-to-device DMA,
+    # the store and log windows). For the read-only hardware checks (native-ufs-probe=10/11); see HANDOFF.md.
+    import os
+    if os.environ.get('XNU_UFS_READ_ONLY') == '1':
+        command += ['-DNATIVE_UFS_READ_ONLY=1']
 if component=='NativeOfflineGPU':
     command += ['-I',str(ROOT/'drivers/VirtioMmioConsole')]
 if component in ('NativeLegacyDisplay','NativeHidInput'):

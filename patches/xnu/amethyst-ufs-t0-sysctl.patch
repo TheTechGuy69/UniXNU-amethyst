@@ -1,0 +1,27 @@
+--- a/bsd/kern/kern_mib.c
++++ b/bsd/kern/kern_mib.c
+@@ -965,6 +965,24 @@
+ 	return SYSCTL_OUT(req, &r, sizeof(r));
+ }
+ SYSCTL_PROC(_hw, OID_AUTO, vroot_proof, CTLTYPE_OPAQUE | CTLFLAG_RD | CTLFLAG_LOCKED, 0, 0, sysctl_vroot_proof, "S,vroot_proof", "VerifiedRoot RAM proof probe results");
++/*
++ * hw.ufs_t0: read-only copy of the ShengUfs T0 readiness report (boot-arg native-ufs-probe=20). The driver's strong
++ * native_ufs_t0_words overrides this weak zero definition; the layout is struct UfsT0Report in drivers/ShengUfs/RootReadiness.h
++ * (256 bytes). The handler only copies; it never touches the controller. Diagnostic only.
++ */
++uint32_t native_ufs_t0_words[64] __attribute__((weak)) = {0};
++
++static int
++sysctl_ufs_t0 SYSCTL_HANDLER_ARGS
++{
++#pragma unused(oidp, arg1, arg2)
++	uint32_t copy[64];
++	for (int i = 0; i < 64; i++) {
++		copy[i] = native_ufs_t0_words[i];
++	}
++	return SYSCTL_OUT(req, copy, sizeof(copy));
++}
++SYSCTL_PROC(_hw, OID_AUTO, ufs_t0, CTLTYPE_OPAQUE | CTLFLAG_RD | CTLFLAG_LOCKED, 0, 0, sysctl_ufs_t0, "S,ufs_t0", "ShengUfs T0 read-only readiness report");
+ SYSCTL_INT(_hw, HW_BYTEORDER, byteorder, CTLFLAG_RD | CTLFLAG_KERN | CTLFLAG_LOCKED, (int *)NULL, BYTE_ORDER, "");
+ SYSCTL_PROC(_hw, OID_AUTO, cputype, CTLTYPE_INT | CTLFLAG_RD | CTLFLAG_KERN | CTLFLAG_LOCKED, 0, HW_LOCAL_CPUTYPE, sysctl_hw_generic, "I", "");
+ SYSCTL_PROC(_hw, OID_AUTO, cpusubtype, CTLTYPE_INT | CTLFLAG_RD | CTLFLAG_KERN | CTLFLAG_LOCKED, 0, HW_LOCAL_CPUSUBTYPE, sysctl_hw_generic, "I", "");
