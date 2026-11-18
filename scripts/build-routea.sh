@@ -1,0 +1,49 @@
+#!/bin/bash
+# Route A first root test (T1) image: root from `unixnu` through VerifiedRoot, read-only. BUILD ONLY: never flashes, never touches the phone.
+# Needs, built beforehand: ~/unixnu/UniXNU/build/owner-root/libOwnerRoot.a (make-owner-root-archive.py), the original trust bundle
+# (scripts/linux/build-original-trust-bundle.py) and the unixnu root image (`unixnu build userdata`).
+# What it does, each step reversible: backs up out/.../.config and board.toml to ~/unixnu/backups/pre-routea/, applies configs/ownerroot.overlay to the
+# .config, edits board.toml in memory of this run (boot args, payload size, ADT root match), builds the kernel, payload and boot image, then restores
+# board.toml and (unless KEEP_CONFIG=1) the T0 .config. Writes ~/unixnu/boot-ownerroot.img.
+# Usage: UNIXNU_UNIQUE_CHIP_ID=<hex> UEFI=../uefi-amethyst scripts/build-routea.sh
+set -euo pipefail
+HERE=$(cd "$(dirname "$0")" && pwd); DEV=$(cd "$HERE/.." && pwd); UNIXNU=${UNIXNU:-$DEV/../UniXNU}
+A=$UNIXNU/out/amethyst/ipados-17.7.11-21H461/amethyst
+B=$HOME/unixnu/backups/pre-routea
+for f in "$UNIXNU/build/owner-root/libOwnerRoot.a" "$UNIXNU/build/original-static-system-trust/original-static-system.bundle" "$A/userdata/userdata-root.img"; do
+  [ -f "$f" ] || { echo "missing $f" >&2; exit 1; }
+done
+mkdir -p "$B"; [ -f "$B/.config" ] || cp "$A/.config" "$B/.config"; [ -f "$B/board.toml" ] || cp "$DEV/board.toml" "$B/board.toml"
+cp "$DEV/board.toml" "$B/board.toml.run"
+restore() { cp "$B/board.toml.run" "$DEV/board.toml"; [ "${KEEP_CONFIG:-0}" = 1 ] || cp "$B/.config" "$A/.config"; }
+trap restore EXIT
+python3 - "$A/.config" "$DEV/configs/ownerroot.overlay" "$HOME" <<'PY'
+import re, sys
+cfg, overlay, home = sys.argv[1:4]
+lines = open(cfg).read().splitlines()
+for want in open(overlay).read().replace('@HOME@', home).splitlines():
+    if not want.strip() or want.startswith('#'): continue
+    key = want.split('=', 1)[0]
+    lines = [l for l in lines if not re.match(rf'^(# )?{key}( is not set|=)', l)]
+    lines.append(want)
+open(cfg, 'w').write('\n'.join(lines) + '\n')
+PY
+python3 - "$DEV/board.toml" <<'PY'
+import sys
+p = sys.argv[1]; t = open(p).read()
+args_old = ('  "native-ufs-root=0",\n  "native-ufs-allow-unverified=1",\n  "sheng-data-persist=0",\n  "sheng-log=0",\n  "rd=md0",\n')
+assert args_old in t
+args_new = ('  "native-ufs-root=1",\n  "sheng-data-persist=0",\n  "sheng-log=0",\n  "offline-apfs-load=1",\n  "offline-owner-root-audit=1",\n')
+t = t.replace(args_old, args_new)
+assert 'size_mib = 80\n' in t
+t = t.replace('size_mib = 80\n', 'size_mib = 256\n')
+anchor = 'owned_memory_size = "0x130000000"\n'
+assert t.count(anchor) == 1
+t = t.replace(anchor, anchor + 'root_match_volume_uuid = "04769D26-2CA0-4825-B443-E2E5F88300F2"\n')
+open(p, 'w').write(t)
+PY
+cd "$UNIXNU"
+./unixnu build kernel -D "$DEV" -j "${JOBS:-8}"
+./unixnu payload -D "$DEV" --unique-chip-id "${UNIXNU_UNIQUE_CHIP_ID:?}" --owner-trust-cache "$UNIXNU/build/original-static-system-trust/original-static-system.bundle"
+./unixnu bootimg -D "$DEV" --uefi "${UEFI:-$DEV/../uefi-amethyst}" --dtb "$DEV/live.dtb"
+cp "$A/boot/boot.img" "$HOME/unixnu/boot-ownerroot.img"; sha256sum "$HOME/unixnu/boot-ownerroot.img"

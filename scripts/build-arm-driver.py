@@ -103,9 +103,8 @@ if component in ('NativeVirtioBlock', 'NativeRamBlock', 'NativeUfs'):
     if args.verified_root_bundle:
         command += ['-DNATIVE_VERIFIED_BLOCK_MULTI_POLICY=1']
 if component == 'NativeUfs':
-    # amethyst: the verified-root bundle (owner keys and signed volume policies) is not built yet, so NativeUfs (our fork,
-    # rootstockos/NativeUfs amethyst) is built without NATIVE_VERIFIED_BLOCK; the kernel reads the root
-    # with native-ufs-allow-unverified=1.
+    # amethyst: NativeUfs (our fork) is built without NATIVE_VERIFIED_BLOCK by default (the kernel then reads the root only with
+    # native-ufs-allow-unverified=1); route A selects the verified build with CONFIG_XNU_UFS_VERIFIED_BLOCK=y (below).
     command += ['-I', str(ROOT / 'kits/VerifiedRoot/include'), '-I', str(ROOT / 'drivers/VirtioMmioBlock'),
                 '-mgeneral-regs-only']
     # CONFIG_XNU_UFS_READ_ONLY=y: compile out every way to write the medium (WRITE(10), SYNCHRONIZE CACHE, host-to-device DMA,
@@ -113,6 +112,13 @@ if component == 'NativeUfs':
     import os
     if os.environ.get('XNU_UFS_READ_ONLY') == '1':
         command += ['-DNATIVE_UFS_READ_ONLY=1']
+    # CONFIG_XNU_UFS_VERIFIED_BLOCK=y (route A): every 4096-byte block of each root window is verified against the owner-signed policy linked into
+    # the kernel (verified_root_policies / verified_root_key), root authorization is that policy and no boot-arg can bypass it.
+    if os.environ.get('XNU_UFS_VERIFIED_BLOCK') == '1':
+        command += ['-DNATIVE_VERIFIED_BLOCK=1', '-DNATIVE_VERIFIED_BLOCK_MULTI_POLICY=1']
+    # The read path polls the boot-progress hook only when the kernel defines it (CONFIG_XNU_BOOT_PROGRESS=y); a weak undefined reference does not link.
+    if os.environ.get('XNU_BOOT_PROGRESS') == '1':
+        command += ['-DNATIVE_BOOT_PROGRESS_HOOK=1']
 if component=='NativeOfflineGPU':
     command += ['-I',str(ROOT/'drivers/VirtioMmioConsole')]
 if component in ('NativeLegacyDisplay','NativeHidInput'):

@@ -1,0 +1,14 @@
+# Route A overlay (applied in place onto out/.../.config by scripts/build-routea.sh; amethyst_defconfig is not edited).
+# Root from the `unixnu` partition through VerifiedRoot, read-only: the ShengUfs read-only flag stays on, the owner policies are linked in.
+CONFIG_XNU_UFS_READ_ONLY=y
+CONFIG_XNU_UFS_VERIFIED_BLOCK=y
+CONFIG_XNU_VERIFIED_ROOT_PROBE=y
+CONFIG_XNU_VERIFIED_ROOT_ARCHIVE="@HOME@/unixnu/UniXNU/build/owner-root/libOwnerRoot.a"
+CONFIG_XNU_OWNER_ROOT_AUDIT=y
+CONFIG_XNU_OWNER_ROOT_TRUST=y
+CONFIG_XNU_OWNER_CACHE_MOUNT=y
+CONFIG_XNU_OWNER_CACHE_STARTUP=y
+CONFIG_XNU_OWNER_CACHE_CARRIER=y
+CONFIG_XNU_OWNER_BOOT_MANIFEST=y
+CONFIG_XNU_OWNER_ROOT_VOLUME_UUID="04769D26-2CA0-4825-B443-E2E5F88300F2"
+CONFIG_XNU_OWNER_CACHE_VOLUME_UUID="8846FE78-2910-4297-AF97-D59BB6F8FC16"

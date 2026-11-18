@@ -12,10 +12,11 @@ kit = "amethyst"
 include = ["ArmDTPlatform", "ArmCpu", "SoftwareAES", "RamBlock", "XnuPrelink", "DarwinBoot", "AppleKeyStoreState", "AdrenoFirmware", "ShengUfs"]#, "Sm7635Platform"]
 
 [userdata]
-first_lba = 0x26c000
-# Redmi Note 14 Pro+ 5G (amethyst) GPT captured by the read-only inspector:
-# /dev/block/sda33 spans 2539520..124477434 in 4096-byte LBAs.
-last_lba = 0x76b5ffa
+# The partition that carries the root image: `unixnu` on the owner's split layout (4096-byte LBAs, 32 GiB), read by the T0 run on
+# 2026-11-18: disk 61,997,056 sectors, userdata 2,539,520..61,997,050; unixnu = 53,608,192..61,996,799 (HANDOFF.md section 7).
+# Capacity check only: ShengUfs finds the partition by its GPT name.
+first_lba = 53608192
+last_lba = 61996799
 lba_bytes = 4096
 windows = [
   { name = "OS", component = "OS" },

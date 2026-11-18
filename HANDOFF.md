@@ -384,3 +384,50 @@ Audit of the code that parses or writes a GPT:
 
 In `~/unixnu/Amethyst-UniXNU-Partitioner` (branch `wipe-mode-review`, not pushed): `src/wipe.c` (`wipe-plan`, `wipe-apply`, `wipe-restore`), `installer/wipe-run.sh`,
 `docs/WIPE-MODE.md` (flow, checks and the crash-recovery table). Built with `-Wall -Wextra -Werror` and exercised only by offline fixture tests (section 11.3); never run on a device. GPT-only; no F2FS probe or shrink; plan bundle in RAM and pulled to the PC right after Plan.
+
+## 13. Route A / T1 (root from `unixnu`, VerifiedRoot, read-only): built and host-checked 2026-11-18, NOT booted
+
+Needs the phone: the partition split (section 12, not done) and the image written (`WRITE-PROCEDURE-unixnu.md`, draft). Boot with `fastboot boot`, never flash it (upstream's own note).
+
+| Artifact | SHA-256 |
+|---|---|
+| `~/unixnu/boot-ownerroot.img` (copy in `~/unixnu/artifacts/routea/`), 79,933,440 B = 76.2 MiB | `6f44de423b0ce768d967a56594a9b6f3f8f8957efd123e68ad1997b3967d55b8` |
+| kernel (`kernel-routea.macho`), 124,575,744 B | `8678d73d5f00cb1b5d6f68a8feb1e7644550a8dd089feb6a88f5c8a1df6dabcb` |
+| `payload.img` (FAT, 256 MiB, `size_mib` was 80) | `5eb63d24839b3795f9bc4f3c888c9a9dafc41a46a1be800f0e3b77f3b61bd4a9` |
+| `libOwnerRoot.a` (policies + anchor + probe) | `47f43dd84a9a2b1635c8a4fe330d0b2fc8be5bf778e71068e456a5275b91fce9` |
+| `libShengUfs.a` (verified + read-only build) | `02fa59aee9bd0571367547a1729805c22b12b5e07de21c04a7ad6c883e8e355f` |
+| build `.config` (`config-routea`; the working `.config` is restored to the T0 one afterwards) | `01e26c03f5eb0193a5e36a9a3007e5c8f8572aa2c8c75e4c1036599050d62bc1` |
+| original static+System trust bundle | `7416ca4f8377146626bb284e2133c76bee6cb4e3ee0af5d648b186235a7323a7` |
+| `userdata-root.img` 9,382,658,048 B = 8,948 MiB | `fd43ee7035ce185ce4215ac93fdc006fd784a54b3b7442e21457c226cbe03093` (manifest block `bc908a6c…`; 35 chunk hashes in `~/unixnu/artifacts/unixnu-root/chunks.sha256`) |
+
+**Design** (decision 1, route A): `CONFIG_XNU_UFS_VERIFIED_BLOCK=y` builds ShengUfs with `-DNATIVE_VERIFIED_BLOCK=1 -DNATIVE_VERIFIED_BLOCK_MULTI_POLICY=1` (and keeps `-DNATIVE_UFS_READ_ONLY=1`).
+HANDOFF 6.2's "pair with the verified VirtIO driver" was NOT used: the verified root queries (`native_verified_block_root_authorized`, `_manifest_sha384`, `_volume_device`) are now in
+ShengUfs itself (`verifiedVolumeQuery`, the UFS branch of the VirtIO driver's query); the unverified stubs and the `native-ufs-allow-unverified` bypass are compiled out of that build. The
+UniXNU build gate for `XNU_OWNER_ROOT_TRUST` accepts `XNU_UFS_VERIFIED_BLOCK` as verified block storage (an edit to `scripts/build-xnu-4k-baseline.sh`, committed in the UniXNU repo).
+`scripts/linux/owner-policy/make-owner-root-archive.py` builds `libOwnerRoot.a`: `verified_root_key` = our anchor (the only anchor), `verified_root_policies[2]` = OS and SystemOS manifests
+(47,481,664 + 25,805,344 B), the diag8 probe object (never run: no `offline-owner-root-check`), four real OS sample blocks. No `RootAnchor.c`.
+Config: `configs/ownerroot.overlay`; build: `UNIXNU_UNIQUE_CHIP_ID=$(tr -d ' \n' < ~/unixnu/unique-chip-id.txt) UEFI=$HOME/unixnu/uefi-amethyst scripts/build-routea.sh` (backs up and restores `board.toml` and, unless `KEEP_CONFIG=1`, `.config`).
+Boot args: `-v serial=3 debug=0x14e -enable_kprintf_spam -textconsole sheng-pmgr=2 native-ufs-root=1 sheng-data-persist=0 sheng-log=0 offline-apfs-load=1 offline-owner-root-audit=1`
+(no `rd=md0`, no `native-ufs-allow-unverified`, no probe argument). ADT `/chosen root-matching` = `04769D26-2CA0-4825-B443-E2E5F88300F2` (OS); the SystemOS UUID `8846FE78-2910-4297-AF97-D59BB6F8FC16` is compiled into the kernel
+(`owner-data-volume.h`) and signed in the second policy. `board.toml` `[userdata]` now holds the unixnu range 53,608,192..61,996,799 (capacity check only; the old values were stale) and `size_mib = 256` is applied only inside the build script.
+
+**Offline checks** (`python3 -I scripts/check-routea.py <out/.../amethyst>`: ALL PASS, 41 checks; plus `check-ufs-readonly.py` ALL PASS (9) and `check-ufs-opcodes.py` ALL PASS (43) on this kernel):
+each of the 13 symbols present once; the anchor bytes occur once in the kernel and equal `anchor.bin`; policy count 2 and both policies byte-equal to the signed manifests; both manifests open with the kernel-resident anchor (kernel's
+`verified_root.c`, host build) and are refused by a flipped anchor; signed UUIDs/sizes/digests as expected; payload kernel = built kernel; trust bundle `7416ca4f…`; boot args as above; ADT root match; the boot image's gzip'd field
+decompresses to 271,581,376 B = arm64 `image_size` field = 192 B shim + 3 MiB firmware + the payload as exact tail (the lengths match the real bytes); boot.img 76.2 MiB, payload 256 MiB, decompressed 259 MiB, all < 768 MiB.
+Host verification of the *image*: both windows of `userdata-root.img` verified block by block against the signed policies (`ownerpolicy.py check`: OS 1,483,785 blocks, SystemOS 806,400 blocks) and hash to the signed image digests;
+the real APFS volume UUIDs read out of the windows equal the signed ones (OS `04769D26…` "…J207J208OS", SystemOS `8846FE78…` "…SystemCryptex"), so the publisher's wait for the signed UUID can be satisfied.
+
+**What the first boot should show (expected, not yet seen on hardware)**: the same UEFI/XNU start as T0; ShengUfs takes over UFS (T0 proved this); log line `NativeUfs: split device: Data persistence disabled; diagnostic log window is in unixnu`;
+OS and SystemOS windows prepared and published after their signed UUIDs are seen; APFS root mounts read-only and root authentication is accepted through the owner policy (no `rootvp not authenticated after mounting` panic);
+`launchd` and dyld run with the original trust cache; SystemOS mounts and the shared cache maps; boot tasks start; the run then stops with tzinit unable to locate Data / read-only `/private/var` errors and a PID termination
+(upstream's own boundary on their device, `ROOT-BRINGUP.md`): **that is a PASS for T1**. Nothing is written (`sheng-log=0`, read-only kernel).
+**Failure indicators**: panic `rootvp not authenticated after mounting` (authorization refused: UUID/policy/window mismatch); a `UFS ROOT FAILURE` panic or `NativeUfs: root bring-up failed: <stage>` (takeover regression, not seen in T0);
+`no valid root manifest in unixnu (status N, magic ...)` (image not written, wrong partition, or the `unixnu` entry is missing); a stall at `Waiting for signed UUID` (media never published: the window did not authenticate); `read block integrity`
+stage / integrity-failure count (bytes on the partition differ from the signed image: rewrite and read back); firmware message `no boot entry found` (payload/BootShim length problem: checked above, should not occur); a black screen right after the
+firmware (kernel hang before console; compare with T0, which printed). Photograph any panic text: it names the stage.
+
+**Not proven** (said plainly): the verified read path, the owner policy acceptance, SystemOS mounting and the shared cache on THIS phone; boot time with 72 MB of policy tables hashed per block; the `Cryptex` role lookup. `OWNER_DATA_MOUNT`/`NATIVE_AIR_INIT` are off (no Data seed).
+
+**Partitioner task (owner's task 1), status**: blocked on this host: `sudo` needs a password (`zip`/`unzip` cannot be installed by me) and there is no AArch64 musl clang/sysroot for the static helper (`~/AndroidBuilds` absent). The suite
+last ran 243 passed / 18 failed, the 18 being the ZIP/installer checks. Not tagged `wipe-mode-review` until it runs with 0 failures.
