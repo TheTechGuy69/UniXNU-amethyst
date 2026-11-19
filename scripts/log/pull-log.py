@@ -130,10 +130,11 @@ def main():
                     help='block device holding the 32 MiB window at its end, read '
                          'with dd (only for a node that starts at the window; the '
                          'default path uses tail -c on the partition)')
-    ap.add_argument('--expect-first', type=int, default=90660608,
+    ap.add_argument('--expect-first', type=int, default=53608192,
                     help='expected first LBA in 4096-byte blocks; guards against '
-                         'reading the wrong region (default: unixnu first LBA per '
-                         'the partition plan). Pass 0 to disable.')
+                         'reading the wrong region (default: unixnu entry 34 of '
+                         'the applied plan-20261118 GPT, LBA 53608192..61996799, '
+                         '8388608 blocks). Pass 0 to disable.')
     args = ap.parse_args()
     use_serial(args.serial)
     args.out.mkdir(parents=True, exist_ok=True)

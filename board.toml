@@ -110,6 +110,6 @@ kernel_args = [
 arm_io_base = "0x01000000"
 chip_id = "207"
 unique_chip_id = "required"
-packed_data_ramdisk = false
+packed_data_ramdisk = true
 persistent_data = false
 owned_memory_size = "0x130000000"
