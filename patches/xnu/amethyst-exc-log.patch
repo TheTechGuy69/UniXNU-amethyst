@@ -1,0 +1,189 @@
+--- a/osfmk/kern/exception.c
++++ b/osfmk/kern/exception.c
+@@ -797,6 +797,10 @@
+ 
+ 	assert(codeCnt > 0);
+ 
++	/* Amethyst diagnostic: prints user hardware exceptions with boot-arg amethyst-exc-log=1 (osfmk/vm/bsd_vm.c); delivery unchanged */
++	extern void amethyst_exc_log(exception_type_t, mach_exception_data_t, mach_msg_type_number_t);
++	amethyst_exc_log(exception, code, codeCnt);
++
+ 	if (VM_MAP_PAGE_SIZE(task->map) < PAGE_SIZE) {
+ 		DEBUG4K_EXC("thread %p task %p map %p exception %d codes 0x%llx 0x%llx\n",
+ 		    thread, task, task->map, exception, code[0], codeCnt > 1 ? code[1] : 0);
+--- a/osfmk/vm/bsd_vm.c
++++ b/osfmk/vm/bsd_vm.c
+@@ -1386,3 +1386,173 @@
+ 
+ 	return VM_OBJECT_NULL;
+ }
++
++/*
++ * Amethyst diagnostic (boot-arg amethyst-exc-log=1, default off): one msgbuf line per user hardware exception (EXC_BAD_ACCESS,
++ * EXC_BAD_INSTRUCTION, EXC_ARITHMETIC, EXC_BREAKPOINT) as exception_triage starts delivering it: pid, name, Mach exception and codes, the
++ * signal the BSD layer will turn it into (ux_exception rule), ESR with its exception class decoded, FAR, PC and LR, and for PC and LR
++ * where they lie: "cache <uuid> unslid 0x..." inside the shared region (unslid = address - slide, the cache's own address) or
++ * "<vnode path> +0x<file offset>" from the map entry's vnode. First 5 per process name (32 names, then 200 lines in all). Prints only;
++ * delivery of the exception is unchanged.
++ */
++#include <kern/startup.h>
++#include <kern/locks.h>
++#include <vm/vm_shared_region.h>
++#include <mach/exception_types.h>
++#include <mach/arm/thread_status.h>
++#define AMETHYST_EXC_PATH 1024
++static TUNABLE(unsigned, amethyst_exc_log_enabled, "amethyst-exc-log", 0);
++extern int proc_pid(struct proc *);
++extern char *proc_name_address(struct proc *);
++extern int vnode_getwithvid(struct vnode *, uint32_t);
++extern int vnode_put(struct vnode *);
++extern int vn_getpath(struct vnode *, char *, int *);
++static LCK_GRP_DECLARE(amethyst_exc_log_grp, "amethyst-exc-log");
++static LCK_MTX_DECLARE(amethyst_exc_log_lock, &amethyst_exc_log_grp);
++static struct {
++	char name[20];
++	uint32_t count;
++} amethyst_exc_log_seen[32];
++static uint32_t amethyst_exc_log_total;
++
++static const char *
++amethyst_exc_log_class(uint32_t ec)
++{
++	switch (ec) {
++	case 0x00: return "unknown/undefined instruction";
++	case 0x07: return "FP/SIMD access";
++	case 0x0e: return "illegal execution state";
++	case 0x15: return "svc";
++	case 0x18: return "msr/mrs/system instruction";
++	case 0x20: return "instruction abort (lower EL)";
++	case 0x21: return "instruction abort (same EL)";
++	case 0x22: return "PC alignment";
++	case 0x24: return "data abort (lower EL)";
++	case 0x25: return "data abort (same EL)";
++	case 0x26: return "SP alignment";
++	case 0x2c: return "FP exception";
++	case 0x30: case 0x31: return "hw breakpoint";
++	case 0x32: case 0x33: return "software step";
++	case 0x34: case 0x35: return "watchpoint";
++	case 0x3c: return "brk (EXC_BREAKPOINT)";
++	default: return "other";
++	}
++}
++
++static void
++amethyst_exc_log_where(task_t task, vm_shared_region_t sr, uint64_t addr, char *out, size_t outlen, char *path, int pathlen)
++{
++	out[0] = '\0';
++	if (sr != NULL && addr >= sr->sr_base_address && addr - sr->sr_base_address < sr->sr_size) {
++		const uint8_t *u = sr->sr_uuid;
++		snprintf(out, outlen, "cache %02X%02X%02X%02X-%02X%02X-%02X%02X-%02X%02X-%02X%02X%02X%02X%02X%02X unslid 0x%llx",
++		    u[0], u[1], u[2], u[3], u[4], u[5], u[6], u[7], u[8], u[9], u[10], u[11], u[12], u[13], u[14], u[15],
++		    (unsigned long long)(addr - sr->sr_slide));
++		return;
++	}
++	struct proc_regioninfo_internal info;
++	uintptr_t vnodeaddr = 0;
++	uint32_t vid = 0;
++	bzero(&info, sizeof(info));
++	if (!fill_procregioninfo(task, addr, &info, &vnodeaddr, &vid) || addr < info.pri_address ||
++	    addr - info.pri_address >= info.pri_size) {
++		snprintf(out, outlen, "unmapped");
++		return;
++	}
++	uint64_t offset = addr - info.pri_address + info.pri_offset;
++	struct vnode *vp = (struct vnode *)vnodeaddr;
++	int len = pathlen;
++	if (vp != NULL && path != NULL && vnode_getwithvid(vp, vid) == 0) {
++		int error = vn_getpath(vp, path, &len);
++		vnode_put(vp);
++		if (error == 0) {
++			snprintf(out, outlen, "%s +0x%llx", path, (unsigned long long)offset);
++			return;
++		}
++	}
++	snprintf(out, outlen, "%s region 0x%llx +0x%llx", vp != NULL ? "file (no path)" : "anonymous",
++	    (unsigned long long)info.pri_address, (unsigned long long)(addr - info.pri_address));
++}
++
++void amethyst_exc_log(exception_type_t, mach_exception_data_t, mach_msg_type_number_t);
++void
++amethyst_exc_log(exception_type_t exception, mach_exception_data_t code, mach_msg_type_number_t codeCnt)
++{
++	if (!amethyst_exc_log_enabled) {
++		return;
++	}
++	if (exception != EXC_BAD_ACCESS && exception != EXC_BAD_INSTRUCTION && exception != EXC_ARITHMETIC &&
++	    exception != EXC_BREAKPOINT) {
++		return;
++	}
++	task_t task = current_task();
++	struct proc *p = task == kernel_task ? NULL : (struct proc *)get_bsdtask_info(task);
++	struct arm_saved_state *state = get_user_regs(current_thread());
++	if (p == NULL || state == NULL) {
++		return;
++	}
++	char name[20];
++	strlcpy(name, proc_name_address(p), sizeof(name));
++	int show = 0;
++	lck_mtx_lock(&amethyst_exc_log_lock);
++	if (amethyst_exc_log_total < 200) {
++		size_t i;
++		for (i = 0; i < sizeof(amethyst_exc_log_seen) / sizeof(amethyst_exc_log_seen[0]); i++) {
++			if (amethyst_exc_log_seen[i].name[0] == '\0') {
++				strlcpy(amethyst_exc_log_seen[i].name, name, sizeof(amethyst_exc_log_seen[i].name));
++			}
++			if (!strncmp(amethyst_exc_log_seen[i].name, name, sizeof(name))) {
++				break;
++			}
++		}
++		if (i == sizeof(amethyst_exc_log_seen) / sizeof(amethyst_exc_log_seen[0])) {
++			show = 1;       /* table full: still under the global cap */
++		} else if (amethyst_exc_log_seen[i].count < 5) {
++			amethyst_exc_log_seen[i].count++;
++			show = 1;
++		}
++		if (show) {
++			amethyst_exc_log_total++;
++		}
++	}
++	lck_mtx_unlock(&amethyst_exc_log_lock);
++	if (!show) {
++		return;
++	}
++	uint64_t esr = get_saved_state_esr(state), far = get_saved_state_far(state);
++	uint64_t pc = get_saved_state_pc(state), lr = get_saved_state_lr(state);
++	/* user pointers may carry pointer-authentication bits above the address space: strip to the map's address bits */
++	uint64_t top = vm_map_max(task->map), mask = 1;
++	while (mask && mask - 1 < top) {
++		mask <<= 1;
++	}
++	mask = mask ? mask - 1 : ~0ULL;
++	uint64_t c0 = codeCnt > 0 ? (uint64_t)code[0] : 0, c1 = codeCnt > 1 ? (uint64_t)code[1] : 0;
++	int sig = exception == EXC_BAD_ACCESS ? (c0 == KERN_INVALID_ADDRESS ? 11 : 10) : exception == EXC_BAD_INSTRUCTION ? 4 :
++	    exception == EXC_ARITHMETIC ? 8 : 5;
++	uint32_t ec = (uint32_t)(esr >> 26) & 0x3f;
++	printf("amethyst-exc: pid %d (%s) exc %d codes 0x%llx 0x%llx sig %d esr 0x%llx ec 0x%x %s%s iss 0x%llx far 0x%llx pc 0x%llx lr 0x%llx\n",
++	    proc_pid(p), name, exception, c0, c1, sig, esr, ec, amethyst_exc_log_class(ec), ec == 0x3c ? " imm" : "",
++	    ec == 0x3c ? (esr & 0xffff) : (esr & 0x1ffffff), far, pc, lr);
++	/* heap buffers: this runs on the faulting thread's kernel stack inside exception delivery */
++	char *path = kalloc_data(AMETHYST_EXC_PATH, Z_WAITOK);
++	char *where = kalloc_data(AMETHYST_EXC_PATH + 96, Z_WAITOK);
++	if (where == NULL) {
++		if (path != NULL) {
++			kfree_data(path, AMETHYST_EXC_PATH);
++		}
++		return;
++	}
++	vm_shared_region_t sr = vm_shared_region_get(task);
++	amethyst_exc_log_where(task, sr, pc & mask, where, AMETHYST_EXC_PATH + 96, path, path ? AMETHYST_EXC_PATH : 0);
++	printf("amethyst-exc: pid %d pc in %s\n", proc_pid(p), where);
++	amethyst_exc_log_where(task, sr, lr & mask, where, AMETHYST_EXC_PATH + 96, path, path ? AMETHYST_EXC_PATH : 0);
++	printf("amethyst-exc: pid %d lr in %s\n", proc_pid(p), where);
++	if (sr != NULL) {
++		vm_shared_region_deallocate(sr);
++	}
++	kfree_data(where, AMETHYST_EXC_PATH + 96);
++	if (path != NULL) {
++		kfree_data(path, AMETHYST_EXC_PATH);
++	}
++}

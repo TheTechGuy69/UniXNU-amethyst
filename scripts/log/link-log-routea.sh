@@ -12,6 +12,7 @@
 # log5: + sheng-cryptex-os=1 (patches/xnu/amethyst-cryptex-os-graft.patch: SystemOS System/usr shown at /private/preboot/Cryptexes/OS,
 #       so /System/Cryptexes/OS resolves; no GPU add-on; each stage printed as amethyst-cryptex-os: ...), off without the arg.
 # union1: LOG_EXTRA_OVERLAYS=$DEV/configs/union.overlay (SystemOS as union over /) with the log5 args minus sheng-cryptex-os.
+# union2: union1 + amethyst-exc-log=1 (patches/xnu/amethyst-exc-log.patch: user hardware exceptions with ESR/FAR/PC/LR and image+offset).
 #       EXTRA_KERNEL_ARGS overrides them; EXTRA_KERNEL_ARGS= (empty) gives log2's boot args.
 # Usage: UNIXNU_UNIQUE_CHIP_ID=<hex> scripts/log/link-log-routea.sh [out.img]   (default ~/unixnu/boot-m4-log5.img)
 set -euo pipefail
