@@ -29,6 +29,7 @@
 # touch1b (boot-m5-touch1b.img): touch1a's kernel (SKIP_KERNEL=1) + amethyst-touch-snapshot=1 (read-only GCC/TLMM; SE0 and SMMU only
 #       if the QUP0 clocks read on). No code change.
 # touch1c (boot-m5-touch1c.img): touch1b's kernel + amethyst-touch-snapshot=2 (adds the one QUP0 clock vote, GCC 0x152008 |= 0x7c0000).
+# touch2b1/2b2 (boot-m5-touch2b1.img, boot-m5-touch2b2.img): 2a's args + amethyst-touch-goodix=1, amethyst-home-touch-gate=2; one kernel.
 # touch2a1/2a2 (boot-m5-touch2a1.img, boot-m5-touch2a2.img): one kernel (LOG_TOUCH=1) with the 2a evidence/verdict code, the
 #       amethyst-touch-nolog entry (BootLog.c) and the Home gate; args add amethyst-touch-loopback=1 amethyst-home-touch-gate=1.
 #       2a1: LOG_SHENG_LOG=0 (sheng-log=0, no flash writes) + amethyst-touch-nolog=1. 2a2: SKIP_KERNEL=1, sheng-log=1.

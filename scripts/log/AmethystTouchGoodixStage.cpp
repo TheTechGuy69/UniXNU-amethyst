@@ -132,12 +132,28 @@ int voteRail(uintptr_t rsc,const QcomRscLayout &l,uint32_t address,uint32_t mv,u
 }
 }
 
+// touch stage 2b: the verdict amethyst-home-touch-gate=2 reads (0 the stage did not run, 1 PASS, -n the step that stopped it),
+// published once on every return path. PASS: both rail votes completed, the boot-option echo equals the 8 bytes written, the
+// identity parsed (BERLIN, valid checksum), IC_INFO parsed, and the engine is idle at the end.
+extern "C" { volatile int amethyst_touch_2b_verdict; }
+namespace {
+struct GoodixVerdict {
+    int step=1;bool pass=false;
+    ~GoodixVerdict() {
+        __atomic_store_n(&amethyst_touch_2b_verdict,pass?1:-step,__ATOMIC_RELEASE);
+        snapshotLog("AmethystTouch: goodix 2b verdict=%d\n",pass?1:-step);
+    }
+};
+// The cmd-db addresses upstream V11/V12 found for ldob13 (avdd, L13B) and ldob23 (iovdd, L23B); anything else stops before a write.
+constexpr uint32_t kAvddVrm=0x41f00,kIovddVrm=0x42900;
+}
 // Returns 0 when the engine is idle afterwards (mappings may be released),
 // negative when it may still own the buffers (caller must retain everything).
 extern "C" int amethyst_touch_goodix_stage(struct geni_spi *spi) {
     unsigned enabled=0;
     if(!PE_parse_boot_argn("amethyst-touch-goodix",&enabled,sizeof enabled) || enabled!=1)
         return 0;
+    GoodixVerdict verdict;
     QcomRpmhResource avdd{},iovdd{};
     int status=findRails(avdd,iovdd);
     Map rsc,reset,irq,spiPins[4];
@@ -148,11 +164,12 @@ extern "C" int amethyst_touch_goodix_stage(struct geni_spi *spi) {
         mapped=spiPins[i].open(AmethystTlmmBase+amethyst_spi_pins[i].pin*AmethystTlmmStride,
             AmethystTlmmStride,false);
     uint32_t rscId=mapped?rd(rsc.va,0):0;
-    if(status || !mapped || !avdd.address || !iovdd.address) {
-        snapshotLog("AmethystTouch: goodix stopped before power: cmddb=%d avdd=%x iovdd=%x map=%d\n",
-            status,avdd.address,iovdd.address,mapped);
+    if(status || !mapped || avdd.address!=kAvddVrm || iovdd.address!=kIovddVrm) {
+        snapshotLog("AmethystTouch: goodix stopped before power: cmddb=%d avdd=%x iovdd=%x map=%d (want %x/%x)\n",
+            status,avdd.address,iovdd.address,mapped,kAvddVrm,kIovddVrm);
         return 0;
     }
+    verdict.step=2;
     // Controller held in reset while the rails come up (vendor order).
     wr(reset.va,AmethystTlmmIo,0);
     wr(reset.va,AmethystTlmmCtl,amethyst_reset_ctl);
@@ -168,6 +185,7 @@ extern "C" int amethyst_touch_goodix_stage(struct geni_spi *spi) {
         rscId,avdd.address,iovdd.address,ioRc,ioStatus,aRc,aStatus,
         (ioRc || aRc)?" STOP reset held low":"");
     if(ioRc || aRc)return 0;
+    verdict.step=3;
     // Linux goodix_berlin_power_on order: the bus is ready before reset is
     // released; 4 ms later the boot option handshake (dev confirm), then 100 ms
     // for the firmware. V13 skipped the handshake and its event block stayed zero.
@@ -176,6 +194,7 @@ extern "C" int amethyst_touch_goodix_stage(struct geni_spi *spi) {
         snapshotLog("AmethystTouch: goodix stopped: buffers not available\n");
         return 0;
     }
+    verdict.step=4;
     // The loopback qualified the engine at 0.96 MHz; the controller is rated for 15 MHz (amethyst DT
     // spi-max-frequency). 4.8 MHz from the 19.2 MHz source cuts each frame's busy wait about fivefold.
     int clockRc=amethyst_touch_source_hz?geni_spi_set_clock(spi,4800000,amethyst_touch_source_hz,0):-1;
@@ -202,6 +221,7 @@ extern "C" int amethyst_touch_goodix_stage(struct geni_spi *spi) {
         rd(irq.va,AmethystTlmmCtl),rd(irq.va,AmethystTlmmIo),
         rd(spiPins[0].va,0),rd(spiPins[1].va,0),rd(spiPins[2].va,0),rd(spiPins[3].va,0),
         confirmRc,confirmed,confirmTry,echo[0],echo[7],low,clockRc,spi->cur_speed_hz);
+    verdict.step=confirmed?5:4;
     uint8_t data[GoodixBerlinVersionBytes]={0};
     unsigned attempt=0;
     struct GoodixBerlinIdentity id;memset(&id,0,sizeof id);
@@ -243,15 +263,18 @@ extern "C" int amethyst_touch_goodix_stage(struct geni_spi *spi) {
         snapshotLog("AmethystTouch: goodix id FAIL rc=%d try=%u raw=%02x%02x%02x%02x%02x%02x%02x%02x%02x%02x%02x%02x\n",
             rc,attempt,data[0],data[1],data[2],data[3],data[4],data[5],data[6],data[7],
             data[8],data[9],data[10],data[11]);
+    if(confirmed)verdict.step=!parsed?5:(infoRc?6:7);
     if(spi->se.rd(spi->se.ctx,SE_GENI_STATUS)&GENI_STATUS_M_ACTIVE) {
         snapshotLog("AmethystTouch: goodix engine still active; buffers quarantined\n");
         return -16;
     }
+    if(verdict.step==7)verdict.step=8;
     // Opt-in event poller: it keeps the claimed buffers and the engine, so the
     // caller must retain its mappings (nonzero return).
     if(parsed && wantEvents &&
         !amethyst_touch_events_start(spi,events,!infoRc?&icInfo:nullptr))
         return 1;
-    amethyst_touch_dma_idle();
+    const int released=amethyst_touch_dma_idle();
+    if(verdict.step==8 && !released)verdict.pass=true;
     return 0;
 }

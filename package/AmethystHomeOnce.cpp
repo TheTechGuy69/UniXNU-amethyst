@@ -124,10 +124,15 @@ static unsigned amethyst_home_widget_delay(void) {
 }
 // Asked once a second by NativeHidInput's timer, only while its event driver is attached and no press is held.
 extern volatile int amethyst_touch_2a_verdict __attribute__((weak_import));   // libAmethystTouch.a (AmethystTouchLoopbackStage.cpp)
-static bool amethyst_home_touch_gate(void) {
+extern volatile int amethyst_touch_2b_verdict __attribute__((weak_import));   // libAmethystTouch.a (AmethystTouchGoodixStage.cpp)
+// amethyst-home-touch-gate: 1 = the 2a loopback verdict must be PASS; 2 = the 2a and the 2b Goodix verdicts must both be PASS.
+static unsigned amethyst_home_touch_gate(void) {
     static int cached = -1;
-    if (cached < 0) { unsigned value = 0; cached = PE_parse_boot_argn("amethyst-home-touch-gate", &value, sizeof(value)) && value == 1; }
-    return cached == 1;
+    if (cached < 0) {
+        unsigned value = 0;
+        cached = PE_parse_boot_argn("amethyst-home-touch-gate", &value, sizeof(value)) && (value == 1 || value == 2) ? (int)value : 0;
+    }
+    return (unsigned)cached;
 }
 bool native_hid_input_requested(void) {
     static uint64_t widgetMs, nextMs, firstFrameMs;
@@ -155,8 +160,11 @@ bool native_hid_input_requested(void) {
     // touch stage 2a-1 (amethyst-home-touch-gate=1): the press is the boot's only visible verdict, since sheng-log=0 leaves no log. Home
     // is pressed only once the touch loopback stage published PASS (1); pending (0), a failure (<0) or no touch archive keeps the lock
     // screen. Reads one variable; software only.
-    if (amethyst_home_touch_gate()) {
-        const int verdict = &amethyst_touch_2a_verdict ? __atomic_load_n(&amethyst_touch_2a_verdict, __ATOMIC_ACQUIRE) : 0;
+    if (const unsigned gate = amethyst_home_touch_gate()) {
+        const int loopback = &amethyst_touch_2a_verdict ? __atomic_load_n(&amethyst_touch_2a_verdict, __ATOMIC_ACQUIRE) : 0;
+        const int goodix = &amethyst_touch_2b_verdict ? __atomic_load_n(&amethyst_touch_2b_verdict, __ATOMIC_ACQUIRE) : 0;
+        // One number for the log: 1 PASS; otherwise the first stage that is not PASS (2a's value, or 2b's value - 100).
+        const int verdict = loopback != 1 ? loopback : (gate == 2 && goodix != 1 ? goodix - 100 : 1);
         static int reported = 2;
         if (verdict != reported) { reported = verdict; printf("amethyst-home: touch gate verdict=%d -> %s\n", verdict, verdict == 1 ? "press" : "hold"); }
         if (verdict != 1) return false;
