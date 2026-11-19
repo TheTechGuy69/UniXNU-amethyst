@@ -26,6 +26,8 @@
 # touch1a (boot-m5-touch1a.img): display6 + LOG_TOUCH=1: build-touch.py builds the touch archive and configs/touch.overlay force-loads it;
 #       the display archive carries the patched NativeHidInput (0001 + 0002) and AmethystTouchHooks.cpp. No touch boot args: same args as
 #       display6.
+# touch1b (boot-m5-touch1b.img): touch1a's kernel (SKIP_KERNEL=1) + amethyst-touch-snapshot=1 (read-only GCC/TLMM; SE0 and SMMU only
+#       if the QUP0 clocks read on). No code change.
 # Usage: UNIXNU_UNIQUE_CHIP_ID=<hex> scripts/log/link-log-routea.sh [out.img]   (default ~/unixnu/boot-m4-log5.img)
 set -euo pipefail
 HERE=$(cd "$(dirname "$0")" && pwd); DEV=$(cd "$HERE/../.." && pwd)
