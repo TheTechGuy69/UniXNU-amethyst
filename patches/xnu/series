@@ -7,3 +7,4 @@ early-text-console.patch
 amethyst-vroot-proof-sysctl.patch
 amethyst-ufs-t0-sysctl.patch
 amethyst-boot-log-hook.patch
+amethyst-exit-reason-corpses.patch

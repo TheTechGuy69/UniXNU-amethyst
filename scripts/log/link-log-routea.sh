@@ -7,16 +7,18 @@
 # Same seed as M4-log (seed-skipsetup.packed). Output never overwrites an existing image.
 # log3: BootCrashExport.o (sheng-crash-export=10 streams the CrashReporter .ips files into the export region every 10 s) and
 #       msgbuf=1048576 (the kernel's maximum, MAX_MSG_BSIZE; fills the 1 MiB message area, which held only the default 128 KiB).
+# log4: + amethyst-exit-reason=1 (prints every userspace exit reason string, e.g. _objc_fatal's, to the msgbuf) and
+#       amethyst-corpses=30 (corpses in flight, stock 5); both from patches/xnu/amethyst-exit-reason-corpses.patch, off without the args.
 #       EXTRA_KERNEL_ARGS overrides them; EXTRA_KERNEL_ARGS= (empty) gives log2's boot args.
-# Usage: UNIXNU_UNIQUE_CHIP_ID=<hex> scripts/log/link-log-routea.sh [out.img]   (default ~/unixnu/boot-m4-log3.img)
+# Usage: UNIXNU_UNIQUE_CHIP_ID=<hex> scripts/log/link-log-routea.sh [out.img]   (default ~/unixnu/boot-m4-log4.img)
 set -euo pipefail
 HERE=$(cd "$(dirname "$0")" && pwd); DEV=$(cd "$HERE/../.." && pwd)
-OUT=${1:-$HOME/unixnu/boot-m4-log3.img}
+OUT=${1:-$HOME/unixnu/boot-m4-log4.img}
 python3 "$HERE/build-log.py"
 python3 "$HERE/gen-standins.py"   # weak zero stand-ins for BootLog.c's optional probes that this board does not build
 python3 "$HERE/build-stubs.py"
 for o in BootLog BootLogStandins AmethystCpuIdle BootLogMonitor BootLogStubsGenerated BootCrashExport; do test -f "$HERE/$o.o"; done
 export EXTRA_OVERLAYS="$DEV/configs/bootlog.overlay" SHENG_LOG=1 SHENG_AKS=1
-export EXTRA_KERNEL_ARGS=${EXTRA_KERNEL_ARGS-msgbuf=1048576 sheng-crash-export=10}
+export EXTRA_KERNEL_ARGS=${EXTRA_KERNEL_ARGS-msgbuf=1048576 sheng-crash-export=10 amethyst-exit-reason=1 amethyst-corpses=30}
 export DATA_RAMDISK=${DATA_RAMDISK:-$HOME/unixnu/seed/out/seed-skipsetup.packed} OUT_IMG=$OUT
 exec "$DEV/scripts/build-routea.sh"

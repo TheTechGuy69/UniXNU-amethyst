@@ -1,0 +1,83 @@
+--- a/bsd/kern/kern_sig.c
++++ b/bsd/kern/kern_sig.c
+@@ -382,6 +382,12 @@
+  *   2: Usual POSIX semantics.
+  */
+ static TUNABLE(unsigned, sigrestrict_arg, "sigrestrict", 0);
++/*
++ * Amethyst diagnostic (boot-arg amethyst-exit-reason=1, default off): print every userspace exit reason
++ * (abort_with_payload, exit_with_payload, terminate_with_payload; _objc_fatal and abort_with_reason land here)
++ * to the kernel message buffer, so the reason string reaches the UFS boot log even when no crash report is written.
++ */
++static TUNABLE(unsigned, amethyst_exit_reason_log, "amethyst-exit-reason", 0);
+ 
+ #if XNU_PLATFORM_WatchOS
+ static int
+@@ -1486,6 +1492,28 @@
+ 		}
+ 	}
+ 
++	if (amethyst_exit_reason_log) {
++		proc_t ap = current_proc();
++		char head[64];
++		char hex[sizeof(head) * 2 + 1];
++		uint32_t shown = 0;
++		hex[0] = '\0';
++		if (payload != USER_ADDR_NULL) {
++			shown = payload_size < sizeof(head) ? payload_size : (uint32_t)sizeof(head);
++			if (copyin(payload, head, shown) == 0) {
++				for (uint32_t i = 0; i < shown; i++) {
++					snprintf(hex + 2 * i, 3, "%02x", (unsigned char)head[i]);
++				}
++			} else {
++				shown = 0;
++			}
++		}
++		printf("amethyst-exit-reason: pid %d (%s) namespace %u code 0x%llx flags 0x%llx string \"%s\" payload %u bytes%s%s\n",
++		    proc_getpid(ap), proc_best_name(ap), reason_namespace, reason_code, reason_flags,
++		    (reason_user_desc != NULL && reason_user_desc_len != 0) ? reason_user_desc : "",
++		    payload != USER_ADDR_NULL ? payload_size : 0, shown ? " head " : "", hex);
++	}
++
+ 	if (num_items_to_copy != 0) {
+ 		uint32_t reason_buffer_size_estimate = 0;
+ 		mach_vm_address_t data_addr = 0;
+--- a/osfmk/corpses/corpse.c
++++ b/osfmk/corpses/corpse.c
+@@ -172,6 +172,18 @@
+ TUNABLE(bool, corpse_threshold_system_limit, "corpse_threshold_system_limit", false);
+ #endif /* DEBUG || DEVELOPMENT */
+ 
++/*
++ * Amethyst diagnostic (boot-arg amethyst-corpses=<n>, 1..64): corpses allowed in flight at once; default
++ * TOTAL_CORPSES_ALLOWED. A crash loop that outruns ReportCrash otherwise gets "Too many corpses" and no report.
++ */
++static TUNABLE(uint32_t, amethyst_corpses_allowed, "amethyst-corpses", TOTAL_CORPSES_ALLOWED);
++static uint32_t
++amethyst_corpse_limit(void)
++{
++	uint32_t n = amethyst_corpses_allowed;
++	return (n >= 1 && n <= 64) ? n : TOTAL_CORPSES_ALLOWED;
++}
++
+ /* bootarg to turn on corpse forking for EXC_RESOURCE */
+ TUNABLE(bool, exc_via_corpse_forking, "exc_via_corpse_forking", true);
+ 
+@@ -233,7 +245,7 @@
+ 				return KERN_RESOURCE_SHORTAGE;
+ 			}
+ 		}
+-		if (newgate.corpses++ >= TOTAL_CORPSES_ALLOWED) {
++		if (newgate.corpses++ >= amethyst_corpse_limit()) {
+ 			os_log(OS_LOG_DEFAULT, "%s[%d] Corpse failure, too many %d\n",
+ 			    proc_best_name(p), proc_pid(p), newgate.corpses);
+ 			return KERN_RESOURCE_SHORTAGE;
+@@ -244,7 +256,7 @@
+ 		    &oldgate.value, newgate.value, memory_order_relaxed,
+ 		    memory_order_relaxed)) {
+ 			os_log(OS_LOG_DEFAULT, "%s[%d] Corpse allowed %d of %d\n",
+-			    proc_best_name(p), proc_pid(p), newgate.corpses, TOTAL_CORPSES_ALLOWED);
++			    proc_best_name(p), proc_pid(p), newgate.corpses, amethyst_corpse_limit());
+ 			return KERN_SUCCESS;
+ 		}
+ 	}
