@@ -1,0 +1,89 @@
+--- a/bsd/kern/kern_exec.c
++++ b/bsd/kern/kern_exec.c
+@@ -7640,10 +7640,75 @@
+ 	(void)native_gpu_addon_write(marker, (const uint8_t *)"1\n", 2, 0644, ctx);
+ 	native_ls_store_status = removed;
+ }
++/* Amethyst (boot-arg sheng-cryptex-os=1, default off): the OS cryptex view alone, without any of the GPU add-on. In this build
++ * SystemOS is not the root union's upper layer: it is its own read-only mount at /private/preboot (offline-owner-systemos-mount,
++ * non-union mode), so the cryptex content (/usr/lib/libobjc-trampolines.dylib among it) is under /private/preboot/{System,usr}, and
++ * native_cryptex_os_view's sources (/System, /usr = the OS volume) would show the wrong volume. Here the two binds take the SystemOS
++ * directories instead, so /System/Cryptexes/OS (root link -> ../../private/preboot/Cryptexes/OS) leads to the SystemOS volume.
++ * Mount points: /private/var/ngpu/preboot/Cryptexes/OS/{System,usr} made on the Data volume (the RAM seed in the log builds), shown
++ * over /private/preboot as a read-only union, so everything SystemOS has at /private/preboot stays visible below it (the shared
++ * cache carrier path among it). Nothing else is written: no MobileGestalt or LaunchServices drops. Never fatal; every stage goes to
++ * the msgbuf and to native_cryptex_os_stage/status ([cryptex os] in the boot log): 1 mount points made, 2 preboot shown, 3 System
++ * bound, 4 usr bound, 5 /System/Cryptexes/OS/usr/lib/libobjc-trampolines.dylib visible. */
++static int amethyst_cryptex_os_grafted;
++static void
++amethyst_cryptex_os_graft(proc_t p, user_addr_t scratch)
++{
++	static const char *const points[] = {"/private/var/ngpu/preboot/Cryptexes/OS/System/", "/private/var/ngpu/preboot/Cryptexes/OS/usr/"};
++	static const char probe_path[] = "/System/Cryptexes/OS/usr/lib/libobjc-trampolines.dylib";
++	vnode_t probe = NULLVP;
++	int error = 0;
++	amethyst_cryptex_os_grafted = 1;
++	printf("amethyst-cryptex-os: start\n");
++	for (size_t i = 0; i < sizeof(points) / sizeof(points[0]) && !error; ++i) {
++		error = native_gpu_addon_parents(p, scratch, points[i]);
++	}
++	if (error) {
++		printf("amethyst-cryptex-os: stage 1 mount points under /private/var/ngpu/preboot failed: %d\n", error);
++		native_cryptex_os_status = error;
++		return;
++	}
++	native_cryptex_os_stage = 1;
++	printf("amethyst-cryptex-os: stage 1 mount points made\n");
++	if ((error = native_cryptex_os_bind(p, scratch, "/private/var/ngpu/preboot", "/private/preboot", MNT_UNION))) {
++		printf("amethyst-cryptex-os: stage 2 union over /private/preboot failed: %d\n", error);
++		native_cryptex_os_status = error;
++		return;
++	}
++	native_cryptex_os_stage = 2;
++	printf("amethyst-cryptex-os: stage 2 /private/preboot union shown\n");
++	if ((error = native_cryptex_os_bind(p, scratch, "/private/preboot/System", "/private/preboot/Cryptexes/OS/System", 0))) {
++		printf("amethyst-cryptex-os: stage 3 bind SystemOS System failed: %d\n", error);
++		native_cryptex_os_status = error;
++		return;
++	}
++	native_cryptex_os_stage = 3;
++	printf("amethyst-cryptex-os: stage 3 SystemOS System bound\n");
++	if ((error = native_cryptex_os_bind(p, scratch, "/private/preboot/usr", "/private/preboot/Cryptexes/OS/usr", 0))) {
++		printf("amethyst-cryptex-os: stage 4 bind SystemOS usr failed: %d\n", error);
++		native_cryptex_os_status = error;
++		return;
++	}
++	native_cryptex_os_stage = 4;
++	printf("amethyst-cryptex-os: stage 4 SystemOS usr bound\n");
++	error = vnode_lookup(probe_path, 0, &probe, vfs_context_current());
++	if (!error) {
++		vnode_put(probe);
++		native_cryptex_os_stage = 5;
++		printf("amethyst-cryptex-os: stage 5 %s visible\n", probe_path);
++	} else {
++		printf("amethyst-cryptex-os: stage 5 lookup %s failed: %d\n", probe_path, error);
++	}
++	native_cryptex_os_status = error;
++}
+ static void
+ native_gpu_addon_prepare(proc_t p, user_addr_t scratch)
+ {
+ 	uint32_t enabled = 0;
++	uint32_t cryptex_os = 0;
++	if (PE_parse_boot_argn("sheng-cryptex-os", &cryptex_os, sizeof(cryptex_os)) && cryptex_os == 1) {
++		amethyst_cryptex_os_graft(p, scratch);
++	}
+ 	if (!PE_parse_boot_argn("sheng-gpu-addon", &enabled, sizeof(enabled)) || enabled != 1) {
+ 		return;
+ 	}
+@@ -7667,7 +7732,9 @@
+ 	    "7570.iPadOS_17_Flat_Background-1024w-1366h@2x~ipad.ca/assets/J120.HEIC",
+ 	    "/Library/Wallpaper/Collections/iPadOS_17~ipad.wallpaperCollection/Wallpapers/7570.iPadOS_17_Flat-1024w-1366h@2x~ipad.wallpaper/"
+ 	    "7570.iPadOS_17_Flat_Background-1024w-1366h@2x~ipad.ca/J120.png", &native_gpu_addon3_stage, &native_gpu_addon3_status);
+-	native_cryptex_os_view(p, scratch);
++	if (!amethyst_cryptex_os_grafted) {
++		native_cryptex_os_view(p, scratch);
++	}
+ 	native_gestalt_cache_drop(p, scratch);
+ 	native_ls_store_drop(p, scratch);
+ }
