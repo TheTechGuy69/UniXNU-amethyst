@@ -1,5 +1,6 @@
 // Display-only copy of scripts/log/AmethystDisplayProbe.cpp for the M5 display archive (scripts/build-native-legacy-display.py).
-// Differences, nothing else: native_legacy_display_late_probe calls none of the twelve peripheral probes (keystore, cpufreq,
+// Differences, nothing else (display2 adds only the gated AppleKeyStore stand-in hooks, see AmethystKeyStoreState.cpp):
+// native_legacy_display_late_probe calls none of the twelve peripheral probes (keystore, cpufreq,
 // GPU power, touch, wifi, adsp, battery, audio, buttons, backlight, DPU, HID); the GOP presenter (GPU hand-off, sheng-fb-gpu, and
 // the phase-3 transport) is not built, so every frame takes the CPU copy into the UEFI GOP framebuffer.
 // SPDX-License-Identifier: BSD-2-Clause-Patent
@@ -20,6 +21,9 @@
 extern "C" kmod_info_t g_kernel_kmod_info;
 extern "C" void native_legacy_display_static_init(void) __asm__("__GLOBAL__sub_I_NativeLegacyDisplay.cpp");
 extern "C" IOService *native_legacy_display_allocate(void);
+// display2: AppleKeyStore stand-in (package/AmethystKeyStoreState.cpp), only with sheng-aks-nopasscode=1; software only.
+extern "C" void amethyst_aks_static_init(void);
+extern "C" void amethyst_aks_publish(void);
 static IOService *pendingLegacyDisplay;
 // Boot-long references held for diagnostics (never read back in the display-only build).
 #pragma clang diagnostic push
@@ -473,7 +477,7 @@ void native_legacy_display_probe(void) {
     if(native_legacy_stage)return;
     native_legacy_stage=1;void *handle=OSMetaClass::preModLoad(g_kernel_kmod_info.name);
     if(!handle){native_legacy_display_checkpoint();return;}
-    native_legacy_display_static_init();native_legacy_meta_status=OSMetaClass::postModLoad(handle);
+    native_legacy_display_static_init();amethyst_aks_static_init();native_legacy_meta_status=OSMetaClass::postModLoad(handle);
     if(native_legacy_meta_status){native_legacy_display_checkpoint();return;}
     PE_Video video={};native_legacy_stage=2;
     if(PE_current_console(&video) || !video.v_baseAddr || !video.v_width || !video.v_height || video.v_depth!=32
@@ -499,6 +503,7 @@ void native_legacy_display_probe(void) {
 }
 void native_legacy_display_late_probe(void);
 void native_legacy_display_late_probe(void) {
+    amethyst_aks_publish();
     IOService *display=pendingLegacyDisplay;if(!display)return;pendingLegacyDisplay=nullptr;
     native_legacy_surface_status=OSKextLoadKextWithIdentifier("com.apple.iokit.IOSurface");
     OSDictionary *matching=IOService::nameMatching("IOCoreSurfaceRoot");

@@ -308,8 +308,25 @@ require(code(raw) == code(late.read_bytes()), 'only the owned initializer sectio
 
 probe = ROOT / 'kits/amethyst/AmethystDisplayOnlyProbe.cpp'
 ownership = ROOT / 'kits/amethyst/BootScanoutOwnership.c'
+# display2: the AppleKeyStore stand-in (UniXNU AppleKeyStoreState) compiled here, late, with its amethyst publisher. Compiled from
+# source rather than taken from build/apple-key-store-state: that component step runs after this script in board.toml.
+keystore = ROOT / 'drivers/AppleKeyStoreState/NativeKeyStoreEvents.cpp'
+keystore_state = ROOT / 'kits/amethyst/AmethystKeyStoreState.cpp'
 compile_cpp(probe, OUT / 'AmethystDisplayOnlyProbe.o')
 compile_cpp(ownership, OUT / 'BootScanoutOwnership.o', 'c++')
+compile_cpp(keystore, OUT / 'NativeKeyStoreEvents.o')
+compile_cpp(keystore_state, OUT / 'AmethystKeyStoreState.o')
+keystore_late = OUT / 'NativeKeyStoreEvents.late.o'
+run(['llvm-objcopy', '--remove-section=__DATA,__mod_init_func', '--globalize-symbol=__GLOBAL__sub_I_NativeKeyStoreEvents.cpp',
+     OUT / 'NativeKeyStoreEvents.o', keystore_late])
+require(code((OUT / 'NativeKeyStoreEvents.o').read_bytes()) == code(keystore_late.read_bytes()), 'keystore instructions unchanged by late staging')
+# The stand-in and its publisher reach no hardware, storage or kext loading: only these kernel imports are allowed.
+allowed = re.compile(r'^(__ZN(K)?(9IOService|12IOUserClient|8OSObject|11OSMetaClass|15OSMetaClassBase|15IORegistryEntry|8OSSymbol|18IOMemoryDescriptor)'
+                     r'|__ZTV|_OSObject_typed_operator_(new|delete)$|___stack_chk_(fail|guard)$|_PE_parse_boot_argn$|_printf$'
+                     r'|_native_aks_|_native_keyevents_|__GLOBAL__sub_I_NativeKeyStoreEvents)')
+for o in ('NativeKeyStoreEvents.late.o', 'AmethystKeyStoreState.o'):
+    imports = run(['llvm-nm', '-u', OUT / o], text=True).split()
+    require(not [n for n in imports if not allowed.match(n)], f'{o} imports only IOKit object/registry calls: {[n for n in imports if not allowed.match(n)]}')
 # The display-only probe must not reference any peripheral probe or the presenter.
 forbidden = re.compile(r'sheng_[a-z_]+_probe|native_(touch|hid_input|keystore)_probe|native_gop_|NativeGOPPresenter')
 probe_symbols = [n for n, _, _ in symbol_table((OUT / 'AmethystDisplayOnlyProbe.o').read_bytes(), macho((OUT / 'AmethystDisplayOnlyProbe.o').read_bytes()))]
@@ -317,9 +334,10 @@ require(not [n for n in probe_symbols if forbidden.search(n)], 'display-only pro
 
 archive = OUT / 'libNativeLegacyDisplay.late.a'
 archive.unlink(missing_ok=True)
-run(['xcrun', 'ar', 'rcs', archive, late, OUT / 'original-bindings.o', OUT / 'AmethystDisplayOnlyProbe.o', OUT / 'BootScanoutOwnership.o'])
+run(['xcrun', 'ar', 'rcs', archive, late, OUT / 'original-bindings.o', OUT / 'AmethystDisplayOnlyProbe.o', OUT / 'BootScanoutOwnership.o',
+     keystore_late, OUT / 'AmethystKeyStoreState.o'])
 sources = [ROOT / 'drivers/NativeMobileDisplay/NativeLegacyDisplay.cpp', ROOT / 'drivers/NativeMobileDisplay/NativeLegacyRequest.h',
-           probe, ownership, ROOT / 'scripts/build-native-legacy-display.py']
+           probe, ownership, keystore, keystore_state, ROOT / 'scripts/build-native-legacy-display.py']
 (OUT / 'build-report.json').write_text(json.dumps(dict(
     source_sha256={str(p.relative_to(ROOT)): sha(p) for p in sources}, generated_abi_sha256=sha(OUT / 'OriginalLegacyFramebufferABI.h'),
     original_candidate_sha256=sha(candidate), original_audit_sha256=sha(audit_path),
@@ -327,5 +345,5 @@ sources = [ROOT / 'drivers/NativeMobileDisplay/NativeLegacyDisplay.cpp', ROOT / 
     bindings={n: hex(v) for n, v in sorted(bindings.items())}, base_vtable_calls={n: s for n, s in sorted(base_calls.items())},
     virtual_entries=358, owned_entries=owned, inherited_native_entries=native,
     guarded_backend_leaves=[i for i in pure if i not in (213, 337)], refresh_vsync_hooks='panic stubs (AmethystDisplayOnlyProbe.cpp)',
-    peripheral_probes=False, gop_presenter=False, original_instructions_modified=False, display_presented=False), indent=2) + '\n')
+    peripheral_probes=False, gop_presenter=False, keystore_stand_in='sheng-aks-nopasscode=1 only', original_instructions_modified=False, display_presented=False), indent=2) + '\n')
 print(f'PASS build-native-legacy-display: {archive.relative_to(ROOT)} {sha(archive)[:16]}, owned {owned}, {len(bindings)} bindings')

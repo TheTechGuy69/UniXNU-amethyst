@@ -15,6 +15,7 @@
 # union2: union1 + amethyst-exc-log=1 (patches/xnu/amethyst-exc-log.patch: user hardware exceptions with ESR/FAR/PC/LR and image+offset).
 # display1: LOG_EXTRA_OVERLAYS="$DEV/configs/union.overlay $DEV/configs/display.overlay" with union2's args plus the offline-legacy-*
 #       display set and sheng-gpu-power=0 (PLAN-m5-display.md).
+# display2: display1 + sheng-aks-nopasscode=1 (AppleKeyStore stand-in in the display archive: no passcode, unlocked since boot).
 #       EXTRA_KERNEL_ARGS overrides them; EXTRA_KERNEL_ARGS= (empty) gives log2's boot args.
 # Usage: UNIXNU_UNIQUE_CHIP_ID=<hex> scripts/log/link-log-routea.sh [out.img]   (default ~/unixnu/boot-m4-log5.img)
 set -euo pipefail
