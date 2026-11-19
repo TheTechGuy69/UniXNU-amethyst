@@ -18,6 +18,7 @@
 # display2: display1 + sheng-aks-nopasscode=1 (AppleKeyStore stand-in in the display archive: no passcode, unlocked since boot).
 # display3: display2 + amethyst-home-once=3 (ShengHidInput NativeHidInput in the display archive; three synthetic Home presses after the
 #       lock screen's frame stall; software only).
+# display4: display3 with the press trigger fixed (gaps only between real frames, 15 s apart, 420 s fallback), amethyst-home-once=5.
 #       EXTRA_KERNEL_ARGS overrides them; EXTRA_KERNEL_ARGS= (empty) gives log2's boot args.
 # Usage: UNIXNU_UNIQUE_CHIP_ID=<hex> scripts/log/link-log-routea.sh [out.img]   (default ~/unixnu/boot-m4-log5.img)
 set -euo pipefail

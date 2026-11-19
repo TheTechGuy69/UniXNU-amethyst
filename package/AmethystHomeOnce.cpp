@@ -4,8 +4,8 @@
 // asks native_hid_input_requested(); a true answer sends report 2 with bit 0, Consumer page 0x0C usage 0x40 (Menu, the Home button),
 // and the release 100 ms later.
 // When: the lock screen's frames stall for a long time while the system boots (WidgetRenderer_Default starts late; display1 120 s,
-// display2 158 s). The first press comes 5 s after the first frame that follows a gap of at least 30 s between frames, the next ones
-// 10 s apart. If no such gap is seen, the first press comes 360 s after boot.
+// display2 158 s). The first press comes 5 s after the first frame that follows a gap of at least 30 s between two real frames, the
+// next ones 15 s apart. If no such gap is seen, the first press comes 420 s after boot (after the usual resume at ~294 s).
 // Registration: IOHIDFamily and IOHIDEventDriver are loaded and the HID class is constructed inside the display probe's single
 // preModLoad/postModLoad window at bsd_init (as for the display and AppleKeyStore classes), so no second registration and no
 // OSKextRegisterBoardClasses patch. The device starts in the late display probe, on IOHIDResource, as AmethystButtonsHid.cpp did.
@@ -108,9 +108,10 @@ bool native_hid_input_requested(void) {
     if (!wanted || amethyst_home_presses >= wanted) return false;
     const uint64_t now = amethyst_now_ms();
     const uint32_t frames = native_legacy_transfer_calls;
-    if (!lastFrameMs) { lastFrameMs = now; lastFrames = frames; }   // tracking may start in the middle of the stall
+    // A gap is measured only between two real frames: display3 counted the wait for the first frame as a gap and pressed during
+    // the lock screen's first frames, before the stall.
     if (frames != lastFrames) {
-        if (lastFrameMs && !resumedMs && now - lastFrameMs >= 30000) {
+        if (lastFrames && lastFrameMs && !resumedMs && now - lastFrameMs >= 30000) {
             resumedMs = now;
             printf("amethyst-home: frames resumed after a %llu s gap (frame %u)\n", (now - lastFrameMs) / 1000, frames);
         }
@@ -119,12 +120,12 @@ bool native_hid_input_requested(void) {
     }
     if (!nextMs) {
         if (resumedMs) nextMs = resumedMs + 5000;
-        else if (now >= 360000) { nextMs = now; printf("amethyst-home: no frame gap seen by 360 s, pressing anyway\n"); }
+        else if (now >= 420000) { nextMs = now; printf("amethyst-home: no frame gap seen by 420 s, pressing anyway\n"); }
         else return false;
     }
     if (now < nextMs) return false;
     amethyst_home_presses = amethyst_home_presses + 1;
-    nextMs = now + 10000;
+    nextMs = now + 15000;
     printf("amethyst-home: Home press %u of %u requested\n", amethyst_home_presses, wanted);
     return true;
 }
