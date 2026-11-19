@@ -28,6 +28,7 @@
 #       display6.
 # touch1b (boot-m5-touch1b.img): touch1a's kernel (SKIP_KERNEL=1) + amethyst-touch-snapshot=1 (read-only GCC/TLMM; SE0 and SMMU only
 #       if the QUP0 clocks read on). No code change.
+# touch1c (boot-m5-touch1c.img): touch1b's kernel + amethyst-touch-snapshot=2 (adds the one QUP0 clock vote, GCC 0x152008 |= 0x7c0000).
 # Usage: UNIXNU_UNIQUE_CHIP_ID=<hex> scripts/log/link-log-routea.sh [out.img]   (default ~/unixnu/boot-m4-log5.img)
 set -euo pipefail
 HERE=$(cd "$(dirname "$0")" && pwd); DEV=$(cd "$HERE/../.." && pwd)
