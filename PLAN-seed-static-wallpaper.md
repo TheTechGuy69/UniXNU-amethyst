@@ -1,10 +1,11 @@
 # Plan: seed variant for a quieter lock screen (static wallpaper / poster off), 2026-11-19, plan only, nothing built
 
-## Why
-- **Slow frames:** in display2 every frame copy took ~1.75-1.9 s. The display copies only the 64-byte blocks that changed since the last frame, so almost the whole screen was redrawn each frame. display1 (same kernel display path) fell to 136 ms per frame after about frame 20.
-- **Poster crashes:** display2 had **CollectionsPoster** crash-looping (7 corpses from 348 s) with 7 launchd `extension check-in timeout` exits. display1 had 2 and 6.
-- **Wallpaper:** iPadOS 17's default lock-screen wallpaper is a *poster* from the Collections poster extension (PosterBoard hosts it). Its renderer crashing and restarting is a likely source of full-screen redraws.
-- **Stall:** in both runs the stall ends when WidgetRenderer_Default starts. Fewer poster/widget pieces may also shorten it, but that is not proven.
+## Why (corrected 2026-11-19 after the optimization survey)
+- **Correction:** the slow frames are **not** caused by full-screen redraws. Every image uses the plain full copy (`sheng-fb-diff` unset). The first **32** frames are slow because the display driver runs two diagnostic content scans on each of them (`scanBudget=32`). Frame 33 drops to 135-175 ms in display1 and display3. display2 never reached frame 33. See `~/unixnu/REPORT-optimization-survey-2026-11-19.md`.
+- What remains for the seed:
+  - **CollectionsPoster** crash-loops after the lock screen appears (display3: 11 launches, 9 corpses, 9 check-in timeouts, 77 sandbox denials, 325-425 s). That is cosmetic for the stall.
+  - **fitcored** crash-loops during the first-boot registration burst (15 respawns), competing for the single core.
+- The fitcored launchd label is almost certainly **`com.apple.fitcore`**: the .ips `coalitionName` matches launchd labels for other jobs, while `com.apple.fitcored` is the code-signing ID. To be confirmed against the LaunchDaemons plist.
 
 ## What the seed edit can touch (same mechanism as `scripts/log/skip-setup-seed.py`)
 The seed is the RAM-only Data volume (`seed-skipsetup.packed`, UUID 518CF83A-…, `ram_only: true`). The macOS runner edits it via `hdiutil` with ownership honored and symlinks refused. The input is never changed, and the volume UUID is checked. Two kinds of edit exist:
@@ -16,7 +17,7 @@ The seed is the RAM-only Data volume (`seed-skipsetup.packed`, UUID 518CF83A-…
    - Domain `com.apple.Accessibility`: `ReduceMotionEnabled = true`, `EnhancedBackgroundContrastEnabled = true`.
    - This turns off parallax, wallpaper motion and blur, which are full-screen effects on a CPU-copied display.
    - The key names come from general iOS knowledge. **Verify before building:** both strings must appear in the 21H461 dyld cache (Accessibility/AccessibilityUtilities, `strings`) under that domain. If not, STOP.
-2. **Fix the fitcored disable.** It is noise rather than wallpaper, but it is cheap.
+2. **Fix the fitcored disable** (now the most useful seed change): add `com.apple.fitcore`.
    - `com.apple.fitcored` is already in `DISABLED_JOBS`, but it is the wrong label (WORKING-BOOT.md: fitcored still crashes every 10 s; display2: 11 .ips files).
    - Read the real label from the root image's `/System/Library/LaunchDaemons/*fitcore*.plist` (7z listing of the OS DMG) and add it to `disabled.plist`.
 3. **Static wallpaper instead of the Collections poster.**
