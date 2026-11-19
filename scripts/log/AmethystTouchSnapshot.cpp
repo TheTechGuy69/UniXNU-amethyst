@@ -26,11 +26,14 @@ extern "C" void snapshotLog(const char *format,...) {
     // Rows 43-45 are kept for the Goodix stage and rows 46-47 for the live touch
     // event rows (amethyst_touch_row_set): v11 lost its identity row to button rows.
     const bool goodix=!strncmp(format,"AmethystTouch: goodix",21);
-    if(count>=46 || (!goodix && count>=43))return;
+    // touch 2a: every line reaches the message buffer; only the 128-byte row table is capped (it used to drop the line entirely).
+    char line[128];
     va_list arguments;va_start(arguments,format);
-    vsnprintf(amethyst_touch_snapshot_rows[count],128,format,arguments);
+    vsnprintf(line,sizeof line,format,arguments);
     va_end(arguments);
-    IOLog("%s",amethyst_touch_snapshot_rows[count]);
+    IOLog("%s",line);
+    if(count>=46 || (!goodix && count>=43))return;
+    strlcpy(amethyst_touch_snapshot_rows[count],line,sizeof amethyst_touch_snapshot_rows[count]);
     __atomic_store_n(&amethyst_touch_snapshot_count,count+1,__ATOMIC_RELEASE);
 }
 // Overwrites one fixed row (46, 47 or 48) in place; BootLog copies the table every round,

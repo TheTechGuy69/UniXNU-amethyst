@@ -1874,6 +1874,23 @@ static void boot_log_install_panic_hook(void) {
   PE_arm_debug_panic_hook = boot_log_panic_record;
 }
 
+// touch stage 2a-1 (amethyst-touch-nolog=1, only when sheng-log is not 1): runs the touch chain once, 2 s after this hook, from its own
+// thread, as the writer's first round would. No UFS access, no log window, no writer: with sheng-log=0 nothing in this boot writes flash.
+static void touch_nolog_thread(void *arg, wait_result_t result) {
+  (void)arg; (void)result;
+  IOSleep(2000);
+  IOLog("AmethystBootLog: touch without log: starting\n");
+  if (&amethyst_touch_snapshot) amethyst_touch_snapshot();
+  IOLog("AmethystBootLog: touch without log: returned\n");
+}
+static void touch_nolog_start(void) {
+  uint32_t nolog = 0;
+  if (!PE_parse_boot_argn("amethyst-touch-nolog", &nolog, sizeof nolog) || nolog != 1 || !&amethyst_touch_snapshot) return;
+  thread_t thread;
+  kern_return_t status = kernel_thread_start_priority(touch_nolog_thread, 0, BASEPRI_KERNEL, &thread);
+  IOLog("AmethystBootLog: touch without log: thread status=%d\n", status);
+  if (status == KERN_SUCCESS) thread_deallocate(thread);
+}
 // Called by the board page's monitor once a second; starts the writer the first time when sheng-log=1.
 void boot_log_tick(unsigned now) {
   (void)now;
@@ -1892,7 +1909,7 @@ void boot_log_tick(unsigned now) {
   uint32_t mode = 0;
   int found = PE_parse_boot_argn("sheng-log", &mode, sizeof mode);
   IOLog("AmethystBootLog: tick sheng-log found=%d mode=%u\n", found, mode);
-  if (!found || mode != 1) return;
+  if (!found || mode != 1) { touch_nolog_start(); return; }
   if (!&native_ufs_log_open || !&native_ufs_log_write || !&native_ufs_log_sync) return;
   boot_log_buffer = (uint8_t *)IOMallocAligned(LogMsgBlocks * LogBlock, LogBlock);
   if (!boot_log_buffer) { IOLog("AmethystBootLog: buffer allocation failed\n"); return; }

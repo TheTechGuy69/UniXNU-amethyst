@@ -29,6 +29,9 @@
 # touch1b (boot-m5-touch1b.img): touch1a's kernel (SKIP_KERNEL=1) + amethyst-touch-snapshot=1 (read-only GCC/TLMM; SE0 and SMMU only
 #       if the QUP0 clocks read on). No code change.
 # touch1c (boot-m5-touch1c.img): touch1b's kernel + amethyst-touch-snapshot=2 (adds the one QUP0 clock vote, GCC 0x152008 |= 0x7c0000).
+# touch2a1/2a2 (boot-m5-touch2a1.img, boot-m5-touch2a2.img): one kernel (LOG_TOUCH=1) with the 2a evidence/verdict code, the
+#       amethyst-touch-nolog entry (BootLog.c) and the Home gate; args add amethyst-touch-loopback=1 amethyst-home-touch-gate=1.
+#       2a1: LOG_SHENG_LOG=0 (sheng-log=0, no flash writes) + amethyst-touch-nolog=1. 2a2: SKIP_KERNEL=1, sheng-log=1.
 # touch1d (boot-m5-touch1d.img): touch1c + amethyst-touch-dma-preflight=1 (retained 8 KiB DMA buffer, SMMU route planned read-only, no commit).
 # Usage: UNIXNU_UNIQUE_CHIP_ID=<hex> scripts/log/link-log-routea.sh [out.img]   (default ~/unixnu/boot-m4-log5.img)
 set -euo pipefail
@@ -42,7 +45,7 @@ if [ "${LOG_TOUCH:-0}" = 1 ]; then
   python3 "$HERE/build-touch.py"
   LOG_EXTRA_OVERLAYS="${LOG_EXTRA_OVERLAYS:+$LOG_EXTRA_OVERLAYS }$DEV/configs/touch.overlay"
 fi
-export EXTRA_OVERLAYS="$DEV/configs/bootlog.overlay${LOG_EXTRA_OVERLAYS:+ $LOG_EXTRA_OVERLAYS}" SHENG_LOG=1 SHENG_AKS=1
+export EXTRA_OVERLAYS="$DEV/configs/bootlog.overlay${LOG_EXTRA_OVERLAYS:+ $LOG_EXTRA_OVERLAYS}" SHENG_LOG=${LOG_SHENG_LOG:-1} SHENG_AKS=1
 export EXTRA_KERNEL_ARGS=${EXTRA_KERNEL_ARGS-msgbuf=1048576 sheng-crash-export=10 amethyst-exit-reason=1 amethyst-corpses=30 sheng-cryptex-os=1}
 export DATA_RAMDISK=${DATA_RAMDISK:-$HOME/unixnu/seed/out/seed-skipsetup.packed} OUT_IMG=$OUT
 exec "$DEV/scripts/build-routea.sh"

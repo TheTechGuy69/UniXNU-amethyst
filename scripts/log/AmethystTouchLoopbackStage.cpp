@@ -8,8 +8,10 @@
 #include "AmethystTouchDfs.h"
 #include "AmethystTouchDma.h"
 #include "AmethystTouchRoute.h"
+#include "AmethystTouchEvidence.h"
 
 extern "C" {
+volatile int amethyst_touch_2a_verdict;
 void snapshotLog(const char *format,...);
 #include "GeniSpi.h"
 #include "AmethystTouchLoopback.h"
@@ -85,6 +87,27 @@ bool vote(uint32_t &before,uint32_t &after) {
     registers->release();
     return valid;
 }
+// touch stage 2a: read-only SMMU evidence and DMA canaries (AmethystTouchEvidence.h, host test check-touch-evidence.c).
+typedef AmethystSmmuEvidence SmmuEvidence;
+bool smmuEvidence(void *smmuContext,unsigned touchSlot,SmmuEvidence &e) {
+    return amethyst_smmu_evidence(Se::read,smmuContext,touchSlot,kSmmuBytes,&e);
+}
+void logEvidence(const char *when,const SmmuEvidence &e) {
+    snapshotLog("AmethystTouch: smmu %s ufs slot=%u smr=%08x s2cr=%08x bank=%u sctlr=%08x cbar=%08x cba2r=%08x\n",
+        when,e.ufsSlot,e.ufsSmr,e.ufsS2cr,e.bank,e.sctlr,e.cbar,e.cba2r);
+    snapshotLog("AmethystTouch: smmu %s touch smr=%08x s2cr=%08x gfsr=%08x gfsynr0=%08x\n",
+        when,e.touchSmr,e.touchS2cr,e.gfsr,e.gfsynr0);
+}
+constexpr uint8_t kRxCanary=0xa5,kTxCanary=0x3c;
+// The verdict amethyst-home-touch-gate reads: 0 pending (or the stage never ran), 1 PASS, -n the step that stopped it.
+// Published once, when the stage returns by any path.
+struct Verdict {
+    int step=1;bool pass=false;
+    ~Verdict() {
+        __atomic_store_n(&amethyst_touch_2a_verdict,pass?1:-step,__ATOMIC_RELEASE);
+        snapshotLog("AmethystTouch: 2a verdict=%d\n",pass?1:-step);
+    }
+};
 // Reads the divider back so the log records what the engine clocks, not only
 // what was requested.
 extern "C" { uint32_t amethyst_touch_source_hz; }
@@ -119,11 +142,13 @@ extern "C" void amethyst_touch_loopback_stage(void) {
         enabled!=1)return;
     static bool started=false;
     if(__atomic_exchange_n(&started,true,__ATOMIC_ACQ_REL))return;
+    Verdict verdict;
     uint32_t before=0,after=0;
     if(!vote(before,after)) {
         snapshotLog("AmethystTouch: loopback stopped: clock vote before=%08x after=%08x\n",before,after);
         return;
     }
+    verdict.step=2;
     IOMemoryMap *maps[2]={mapMemory(kStatusPage,4096,0),mapMemory(kAlternativeStatusPage,4096,0)};
     if(!maps[0] || !maps[1] || !maps[0]->getVirtualAddress() ||
         !maps[1]->getVirtualAddress()) {
@@ -154,7 +179,9 @@ extern "C" void amethyst_touch_loopback_stage(void) {
         dfsr,perf0,m0,n0,sourceHz);
     snapshotLog("AmethystTouch: loopback vote %08x->%08x wait=%u max=%u\n",
         before,after,attempt,kMaxVoteWait);
+    verdict.step=3;
     if(attempt==kMaxVoteWait)return;
+    verdict.step=4;
     IOMemoryMap *se=mapMemory(kSe0,0x4000,kIOMapInhibitCache);
     IOMemoryMap *wrapper=mapMemory(kQupWrapper,4096,kIOMapInhibitCache);
     IOMemoryMap *smmu=mapMemory(kSmmu,kSmmuBytes,kIOMapInhibitCache);
@@ -170,6 +197,7 @@ extern "C" void amethyst_touch_loopback_stage(void) {
     static Se seContext;seContext.base=se->getVirtualAddress();
     static Se smmuContext;smmuContext.base=smmu->getVirtualAddress();
     static Wrapper wrapperContext;wrapperContext.base=wrapper->getVirtualAddress();
+    verdict.step=5;
     if(Se::read(&seContext,SE_GENI_STATUS)&GENI_STATUS_M_ACTIVE) {
         snapshotLog("AmethystTouch: loopback skipped: engine already active\n");
         se->release();wrapper->release();smmu->release();
@@ -180,6 +208,7 @@ extern "C" void amethyst_touch_loopback_stage(void) {
     spi.wrapper.ctx=&wrapperContext;spi.wrapper.rd=Wrapper::read;spi.wrapper.wr=Wrapper::write;
     spi.poll_limit=200000;spi.poll_only=1;
     // Read-only identity first: the survey values must still hold before any write.
+    verdict.step=6;
     int status=geni_spi_read_info(&spi);
     snapshotLog("AmethystTouch: loopback identity info=%d proto=%u fifo=%d fw=%08x hw=%08x\n",
         status,spi.info.protocol,spi.info.fifo_disabled,spi.info.fw_revision,spi.info.hw_param0);
@@ -187,6 +216,7 @@ extern "C" void amethyst_touch_loopback_stage(void) {
         snapshotLog("AmethystTouch: loopback stopped: identity mismatch\n");
         return;
     }
+    verdict.step=7;
     uint8_t *tx=nullptr,*rx=nullptr;uint64_t dma=0;
     status=amethyst_touch_dma_prepare(&tx,&rx,&dma);
     if(!status)status=amethyst_touch_dma_bind(&spi);
@@ -197,6 +227,7 @@ extern "C" void amethyst_touch_loopback_stage(void) {
         snapshotLog("AmethystTouch: loopback stopped: buffers unavailable\n");
         return;
     }
+    verdict.step=8;
     AmethystTouchRoute plan=amethyst_touch_route(Se::read,&smmuContext,dma,AmethystTouchDmaBytes);
     snapshotLog("AmethystTouch: loopback route valid=%d slot=%u bank=%u reuse=%d\n",
         plan.valid,plan.slot,plan.bank,plan.reuse);
@@ -204,33 +235,60 @@ extern "C" void amethyst_touch_loopback_stage(void) {
         snapshotLog("AmethystTouch: loopback route refused; no mapping written\n");
         return;
     }
+    verdict.step=9;
     if(amethyst_touch_dma_claim()) {
         snapshotLog("AmethystTouch: loopback stopped: buffers already in use\n");
         return;
     }
+    verdict.step=10;
     status=amethyst_touch_dma_visibility_probe();
     snapshotLog("AmethystTouch: loopback cache visibility=%d\n",status);
     if(status) {
         snapshotLog("AmethystTouch: loopback skipped: DMA memory not coherently visible\n");
         return;
     }
+    verdict.step=11;
+    SmmuEvidence smmuBefore,smmuAfter;
+    if(!smmuEvidence(&smmuContext,plan.slot,smmuBefore)) {
+        snapshotLog("AmethystTouch: loopback stopped: SMMU evidence unreadable; no mapping written\n");
+        return;
+    }
+    logEvidence("before",smmuBefore);
+    verdict.step=12;
     status=amethyst_touch_route_commit(Se::read,Se::write,&smmuContext,&plan,dma,AmethystTouchDmaBytes);
     snapshotLog("AmethystTouch: loopback route commit=%d\n",status);
+    const bool afterRead=smmuEvidence(&smmuContext,plan.slot,smmuAfter);
+    if(afterRead)logEvidence("after",smmuAfter);
     if(status) {
         snapshotLog("AmethystTouch: loopback stopped: route not published; no DMA\n");
         return;
     }
+    verdict.step=13;
+    if(!afterRead || !amethyst_smmu_commit_clean(&smmuBefore,&smmuAfter)) {
+        snapshotLog("AmethystTouch: loopback stopped: SMMU state after commit differs; no DMA\n");
+        return;
+    }
+    verdict.step=14;
     spi.use_dma=1;
     status=geni_spi_init(&spi);
     snapshotLog("AmethystTouch: loopback init rc=%d\n",status);
     uint32_t divider=0,sclkHz=0;
+    if(status)return;
+    verdict.step=15;
     if(!status && !qualifyClock(&spi,sourceHz,sclkHz,divider)) {
         snapshotLog("AmethystTouch: loopback stopped: clock source unqualified; buffers quarantined\n");
         return;
     }
     if(!status)amethyst_touch_source_hz=sourceHz;   // the Goodix stage raises the bus clock from it
     if(!status)snapshotLog("AmethystTouch: loopback clock div=%u sclk=%u request=960000\n",divider,sclkHz);
+    verdict.step=16;
     if(!status)status=geni_spi_setup(&spi,0,0);
+    if(status)return;
+    // Canaries past the 16 transferred bytes of each retained half (the driver itself fills RX[0,16) with 0x5a before the transfer).
+    for(unsigned i=16;i<AmethystTouchDmaHalf;++i){tx[i]=kTxCanary;rx[i]=kRxCanary;}
+    spi.dma.clean(spi.dma.ctx,tx,AmethystTouchDmaHalf);
+    spi.dma.clean_inval(spi.dma.ctx,rx,AmethystTouchDmaHalf);
+    verdict.step=17;
     AmethystLoopbackResult result;memset(&result,0,sizeof result);
     if(!status)status=amethyst_touch_loopback(&spi,&result);
     snapshotLog("AmethystTouch: loopback rc=%d pre=%d idle=%d txb=%u rxb=%u\n",
@@ -238,8 +296,25 @@ extern "C" void amethyst_touch_loopback_stage(void) {
     snapshotLog("AmethystTouch: loopback match=%d st=%08x data=%02x%02x%02x%02x\n",
         result.matched,result.status,result.received[0],result.received[1],
         result.received[2],result.received[3]);
+    // The engine's DMA pointers still hold what was programmed: they must be the retained halves' physical addresses.
+    const uint64_t txPtr=(uint64_t)Se::read(&seContext,SE_DMA_TX_PTR_L)|((uint64_t)Se::read(&seContext,SE_DMA_TX_PTR_H)<<32);
+    const uint64_t rxPtr=(uint64_t)Se::read(&seContext,SE_DMA_RX_PTR_L)|((uint64_t)Se::read(&seContext,SE_DMA_RX_PTR_H)<<32);
+    spi.dma.inval(spi.dma.ctx,rx,AmethystTouchDmaHalf);
+    const bool rxCanary=amethyst_canary_intact(rx,16,AmethystTouchDmaHalf,kRxCanary),txCanary=amethyst_canary_intact(tx,16,AmethystTouchDmaHalf,kTxCanary);
+    const uint32_t gfsrEnd=Se::read(&smmuContext,0x48);
+    snapshotLog("AmethystTouch: loopback dma tx=%llx/%llx rx=%llx/%llx canary rx=%d tx=%d gfsr=%08x\n",
+        (unsigned long long)txPtr,(unsigned long long)spi.dma.tx_phys,(unsigned long long)rxPtr,(unsigned long long)spi.dma.rx_phys,
+        rxCanary,txCanary,gfsrEnd);
+    if(status || !result.idle || result.transferStatus)verdict.step=17;
+    else if(!result.matched || result.txBytes!=16 || result.rxBytes!=16)verdict.step=18;
+    else if(txPtr!=spi.dma.tx_phys || rxPtr!=spi.dma.rx_phys)verdict.step=19;
+    else if(!rxCanary || !txCanary)verdict.step=20;
+    else if(gfsrEnd!=smmuBefore.gfsr)verdict.step=21;
+    else verdict.step=22;
     if(result.idle && !result.transferStatus) {
-        snapshotLog("AmethystTouch: loopback buffers released=%d\n",amethyst_touch_dma_idle());
+        const int released=amethyst_touch_dma_idle();
+        snapshotLog("AmethystTouch: loopback buffers released=%d\n",released);
+        if(verdict.step==22 && !released)verdict.pass=true;
         // Opt-in controller bring-up only after a passing loopback.
         if(result.matched && amethyst_touch_goodix_stage(&spi))
             return; // Engine uncertain: retain mappings and buffers.
