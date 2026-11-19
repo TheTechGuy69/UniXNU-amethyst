@@ -5,6 +5,8 @@ The export is the newest complete blob a GPU client sent with the kernel's expor
 AdrenoMetal CacheExport.h writes it: "SHEXR001", u32 stream bytes, u32 0, then the stream "M2VCACH1", u32 directory
 length, directory, u32 file count, and per file u32 path length, u32 mode, u32 uid, u32 gid, u64 size, path, contents.
 On the springboard-oslog branch the directory is SpringBoard's Caches/amethyst-oslog and its file SpringBoard.txt.
+The crash export (BootCrashExport.c, sheng-crash-export; pull-log.py saves it as diag.bin) uses the same stream with directory
+"CrashReporter" and paths mobile/..., mobile/Retired/..., root/..., root/Retired/...
 
 Usage: read-export.py <export.bin> <output-dir>
 """
@@ -13,11 +15,9 @@ import sys
 from pathlib import Path
 
 
-def main():
-    if len(sys.argv) != 3:
-        sys.exit(__doc__)
-    data = Path(sys.argv[1]).read_bytes()
-    out = Path(sys.argv[2])
+def unpack(data, out, quiet=False):
+    """Write every file of an export stream under out; returns (directory, [(path, size), ...])."""
+    say = (lambda *_: None) if quiet else print
     if data[:8] == b'SHEXR001':
         streamed = struct.unpack_from('<I', data, 8)[0]
         data = data[16:16 + streamed]
@@ -30,7 +30,8 @@ def main():
     at += length
     count = struct.unpack_from('<I', data, at)[0]
     at += 4
-    print(f'directory {directory}: {count} files')
+    say(f'directory {directory}: {count} files')
+    files = []
     out.mkdir(parents=True, exist_ok=True)
     for _ in range(count):
         plen, mode, uid, gid, size = struct.unpack_from('<IIIIQ', data, at)
@@ -46,7 +47,16 @@ def main():
             sys.exit(f'{path}: outside the output directory')
         target.parent.mkdir(parents=True, exist_ok=True)
         target.write_bytes(body)
-        print(f'  {path} {size} bytes (mode {mode:o} uid {uid} gid {gid})')
+        files.append((path, size))
+        say(f'  {path} {size} bytes (mode {mode:o} uid {uid} gid {gid})')
+    return directory, files
 
 
-main()
+def main():
+    if len(sys.argv) != 3:
+        sys.exit(__doc__)
+    unpack(Path(sys.argv[1]).read_bytes(), Path(sys.argv[2]))
+
+
+if __name__ == '__main__':
+    main()

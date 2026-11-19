@@ -16,6 +16,7 @@ _amethyst_touch_snapshot_rows
 _boot_diag_errors
 _boot_diag_files
 _boot_diag_scan
+_boot_diag_scan_crash
 _boot_diag_scan_gpu
 _boot_diag_skipped
 _boot_diag_stream

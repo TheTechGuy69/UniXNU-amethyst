@@ -1,4 +1,5 @@
 # Boot-log overlay (EXTRA_OVERLAYS for scripts/build-routea.sh; used by scripts/log/link-log-routea.sh).
+# BootCrashExport.o reads the CrashReporter .ips files for sheng-crash-export (log3).
 # Opens the bounded write window at the tail of `unixnu` (ShengUfs hostLogOpen / hostSyncCache exist only with UFS_READ_ONLY=n) and links the log objects.
 CONFIG_XNU_UFS_READ_ONLY=n
-CONFIG_XNU_EXTRA_LD_ARCHIVES="@HOME@/unixnu/UniXNU-amethyst/scripts/log/BootLog.o @HOME@/unixnu/UniXNU-amethyst/scripts/log/BootLogStandins.o @HOME@/unixnu/UniXNU-amethyst/scripts/log/AmethystCpuIdle.o @HOME@/unixnu/UniXNU-amethyst/scripts/log/BootLogMonitor.o @HOME@/unixnu/UniXNU-amethyst/scripts/log/BootLogStubsGenerated.o"
+CONFIG_XNU_EXTRA_LD_ARCHIVES="@HOME@/unixnu/UniXNU-amethyst/scripts/log/BootLog.o @HOME@/unixnu/UniXNU-amethyst/scripts/log/BootLogStandins.o @HOME@/unixnu/UniXNU-amethyst/scripts/log/AmethystCpuIdle.o @HOME@/unixnu/UniXNU-amethyst/scripts/log/BootLogMonitor.o @HOME@/unixnu/UniXNU-amethyst/scripts/log/BootLogStubsGenerated.o @HOME@/unixnu/UniXNU-amethyst/scripts/log/BootCrashExport.o"

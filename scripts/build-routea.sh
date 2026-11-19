@@ -34,9 +34,9 @@ for want in ''.join(open(o).read() + '\n' for o in sys.argv[3:]).replace('@HOME@
     lines.append(want)
 open(cfg, 'w').write('\n'.join(lines) + '\n')
 PY
-python3 - "$DEV/board.toml" "$PAYLOAD_MIB" "${SHENG_LOG:-0}" "${SHENG_AKS:-0}" <<'PY'
+python3 - "$DEV/board.toml" "$PAYLOAD_MIB" "${SHENG_LOG:-0}" "${SHENG_AKS:-0}" "${EXTRA_KERNEL_ARGS:-}" <<'PY'
 import sys
-p = sys.argv[1]; mib = sys.argv[2]; log, aks = sys.argv[3:5]; t = open(p).read()
+p = sys.argv[1]; mib = sys.argv[2]; log, aks = sys.argv[3:5]; extra = sys.argv[5].split(); t = open(p).read()
 args_old = ('  "native-ufs-root=0",\n  "native-ufs-allow-unverified=1",\n  "sheng-data-persist=0",\n  "sheng-log=0",\n  "rd=md0",\n')
 assert args_old in t
 args_new = ('  "native-ufs-root=1",\n  "sheng-data-persist=0",\n  "sheng-log=0",\n  "offline-apfs-load=1",\n  "offline-owner-root-audit=1",\n')
@@ -44,6 +44,10 @@ if aks == '1':  # M4: AppleKeyStore stand-in answers libaks/MobileKeyBag queries
     assert t.count('  "sheng-pmgr=2",\n') == 1
     t = t.replace('  "sheng-pmgr=2",\n', '  "sheng-pmgr=2",\n  "sheng-aks=1",\n')
 args_new = args_new.replace('sheng-log=0', f'sheng-log={log}')  # SHENG_LOG=1 turns the bounded UFS boot log on (needs the log objects and UFS_READ_ONLY=n)
+for arg in extra:  # EXTRA_KERNEL_ARGS="a=1 b=2" (log3: msgbuf=1048576 sheng-crash-export=10)
+    assert all(c.isalnum() or c in '=-_.' for c in arg) and f'"{arg.split("=")[0]}=' not in t, f'bad or duplicate boot arg {arg}'
+extra_lines = ''.join(f'  "{arg}",\n' for arg in extra)  # placed right after sheng-log, in the order given
+args_new = args_new.replace(f'  "sheng-log={log}",\n', f'  "sheng-log={log}",\n' + extra_lines)
 t = t.replace(args_old, args_new)
 assert 'size_mib = 80\n' in t
 t = t.replace('size_mib = 80\n', f'size_mib = {mib}\n')

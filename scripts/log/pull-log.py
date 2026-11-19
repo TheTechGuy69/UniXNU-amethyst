@@ -117,6 +117,47 @@ def pull_export(log, region, skip, out):
     return target
 
 
+def pull_diag(log, region, skip, out):
+    """Copy the diagnostic export (version 4: diag_first/diag_bytes) beside log.bin as diag.bin and unpack it.
+
+    With sheng-crash-export=<s> (BootCrashExport.c) this is the newest complete set of CrashReporter .ips files, re-exported
+    every <s> seconds into the quarter of the export region the header does not name; it unpacks into <out>/crashes/
+    (mobile/, mobile/Retired/, root/, root/Retired/). Read-only on the phone, like pull_export.
+    """
+    import importlib.util
+    spec = importlib.util.spec_from_file_location('read_sheng_log', DECODER)
+    reader = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(reader)
+    h = reader.header(log.read_bytes())
+    size, below, first = h.get('diag_bytes', 0), h.get('export_below', 0), h.get('diag_first', 0)
+    if not size or not below or skip is None:
+        print('diag export: none (diag_bytes=0; sheng-crash-export not on, or no round finished)')
+        return None
+    if first * BLOCK + size > below * BLOCK or size < 16:
+        sys.exit(f'diag header out of range: first={first} bytes={size} region={below} blocks')
+    count = (size + BLOCK - 1) // BLOCK
+    remote = '/tmp/amethyst-diag.bin'
+    adb('shell', f'dd if={region} of={remote} bs={BLOCK} skip={skip - below + first} count={count}')
+    target = out / 'diag.bin'
+    adb('pull', remote, str(target))
+    adb('shell', f'rm -f {remote}', check=False)
+    data = target.read_bytes()
+    if len(data) < size:
+        sys.exit(f'diag short read: {len(data)} of {size} bytes')
+    data = data[:size]
+    target.write_bytes(data)
+    if data[:8] != b'SHEXR001':
+        sys.exit(f'diag.bin: no SHEXR001 envelope ({data[:8]!r})')
+    spec = importlib.util.spec_from_file_location('read_export', KIT / 'read-export.py')
+    unpacker = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(unpacker)
+    directory, files = unpacker.unpack(data, out / 'crashes', quiet=True)
+    print(f'diag export: {size} bytes at block {first}, {directory}: {len(files)} files -> {out / "crashes"}')
+    for path, n in files:
+        print(f'  {path} {n} bytes')
+    return target
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__,
                                  formatter_class=argparse.RawDescriptionHelpFormatter)
@@ -182,6 +223,7 @@ def main():
         sys.exit(f'short read: {log.stat().st_size} of {LOG_BLOCKS * BLOCK} bytes')
 
     pull_export(log, region, skip, args.out)
+    pull_diag(log, region, skip, args.out)
     result = subprocess.run([sys.executable, str(DECODER), '--decode', str(log),
                              '--out', str(args.out)])
     if result.returncode:

@@ -297,6 +297,8 @@ extern volatile uint32_t boot_diag_skipped __attribute__((weak_import));
 extern volatile uint32_t boot_diag_errors __attribute__((weak_import));
 extern uint64_t boot_diag_scan(uint64_t) __attribute__((weak_import));
 extern uint64_t boot_diag_scan_gpu(uint64_t) __attribute__((weak_import));
+// BootCrashExport.c: the CrashReporter .ips files (sheng-crash-export); rotates through the quarters like the GPU trace rounds.
+extern uint64_t boot_diag_scan_crash(uint64_t) __attribute__((weak_import));
 extern int boot_diag_stream(int (*)(const void *, uint32_t, void *), void *) __attribute__((weak_import));
 int boot_log_export_put(uint32_t generation, uint32_t total, uint32_t offset, const void *data, uint32_t size) {
   if (!export_lock || !generation || !total || !data || !size || offset > total || size > total - offset) return -1;
@@ -353,9 +355,11 @@ static int diag_emit(const void *data, uint32_t size, void *arg) {
   }
   return 0;
 }
+enum {DiagFull = 0, DiagGpu = 1, DiagCrash = 2};
 static void diag_thread(void *arg, wait_result_t wait) {
   (void)wait;
-  const int gpu = arg != NULL;   // a GPU trace round
+  const int kind = (int)(uintptr_t)arg;
+  const int gpu = kind != DiagFull;   // a repeated round (GPU trace or crash reports): one quarter, alternating
   IOLockLock(export_lock);
   const uint32_t half = export_region / 2, base = export_ready && export_ready_first == 0 ? half : 0, quarter = half / 2;
   uint32_t room = half;
@@ -367,7 +371,7 @@ static void diag_thread(void *arg, wait_result_t wait) {
   int status = -4;
   if (half && &native_ufs_export_write && (k.stage = (uint8_t *)IOMallocAligned(LogExportStage * LogBlock, LogBlock))) {
     const uint64_t budget = (uint64_t)room * LogBlock - 16;
-    const uint64_t stream = gpu ? boot_diag_scan_gpu(budget) : boot_diag_scan(budget);
+    const uint64_t stream = kind == DiagCrash ? boot_diag_scan_crash(budget) : gpu ? boot_diag_scan_gpu(budget) : boot_diag_scan(budget);
     const uint32_t head[4] = {0, 0, (uint32_t)stream, 0};
     if (!stream) status = -8;
     else {
@@ -1728,7 +1732,12 @@ static void writer(void *arg, wait_result_t result) {
   uint32_t gpu_every = 0, gpu_next = 0;
   int diag_full = 0;
   if (&boot_diag_scan_gpu && &boot_diag_stream) PE_parse_boot_argn("sheng-gpu-trace-export", &gpu_every, sizeof gpu_every);
-  gpu_next = gpu_every;
+  // sheng-crash-export=<seconds>: the CrashReporter .ips files, every so many seconds (BootCrashExport.c). It uses the same
+  // quarters as the GPU trace rounds, so it replaces them when both are given.
+  uint32_t crash_every = 0, crash_next = 0;
+  if (&boot_diag_scan_crash && &boot_diag_stream) PE_parse_boot_argn("sheng-crash-export", &crash_every, sizeof crash_every);
+  if (crash_every) gpu_every = 0;
+  gpu_next = gpu_every; crash_next = crash_every;
   uint32_t errors = 0;
   boot_log_state = 2;
   for (;;) {
@@ -1757,7 +1766,13 @@ static void writer(void *arg, wait_result_t result) {
       thread_t diag;
       gpu_next = now + gpu_every;
       boot_diag_status = 1;
-      if (kernel_thread_start_priority(diag_thread, (void *)1, MINPRI_KERNEL, &diag) == KERN_SUCCESS) thread_deallocate(diag);
+      if (kernel_thread_start_priority(diag_thread, (void *)(uintptr_t)DiagGpu, MINPRI_KERNEL, &diag) == KERN_SUCCESS) thread_deallocate(diag);
+      else boot_diag_status = -10;
+    } else if (crash_every && now >= crash_next && !diag_full && boot_diag_status != 1) {
+      thread_t diag;
+      crash_next = now + crash_every;
+      boot_diag_status = 1;
+      if (kernel_thread_start_priority(diag_thread, (void *)(uintptr_t)DiagCrash, MINPRI_KERNEL, &diag) == KERN_SUCCESS) thread_deallocate(diag);
       else boot_diag_status = -10;
     }
     h.uptime_s = now; h.rounds = ++boot_log_rounds; h.state = boot_log_state;

@@ -25,6 +25,8 @@ KIT = Path(__file__).resolve().parent
 TREE = ROOT.parent / 'UniXNU/out/amethyst/ipados-17.7.11-21H461/amethyst/tree'
 
 RECIPE = TREE / 'build/xnu/ios-obj/DEVELOPMENT_ARM64_BCM2837/osfmk/DEVELOPMENT/startup.o.json'
+# BootCrashExport.c uses the VFS KPIs (vnode_open, VNOP_READDIR, vn_rdwr), so it replays a bsd recipe that already does.
+BSD_RECIPE = TREE / 'build/xnu/ios-obj/DEVELOPMENT_ARM64_BCM2837/bsd/DEVELOPMENT/kern_symfile.o.json'
 STRICT = ['-mgeneral-regs-only', '-Wall', '-Wextra', '-Werror']
 FLAGS = ['-DXNU_BOOT_PROGRESS=1'] + STRICT + [
     '-I', str(TREE / '.cache/xnu-work/osfmk'), '-I', str(KIT)]
@@ -67,6 +69,11 @@ if __name__ == '__main__':
         obj = KIT / (Path(name).stem + '.o')
         objects.append(compile_command(record, KIT / name, obj, FLAGS, True))
         print('PASS: compiled', name)
+    bsd = json.loads(BSD_RECIPE.read_text().strip().rstrip(','))
+    if 'arguments' not in bsd:
+        bsd = bsd['jobs'][0] if 'jobs' in bsd else bsd
+    compile_command(bsd, KIT / 'BootCrashExport.c', KIT / 'BootCrashExport.o', STRICT + ['-I', str(KIT)], False)
+    print('PASS: compiled BootCrashExport.c (bsd recipe)')
     # Both must resolve their XNU symbols; check the log object's own imports.
     undefined = subprocess.check_output(['llvm-nm', '-u', str(KIT / 'BootLog.o')], text=True)
     (KIT / 'BootLog-undefined.txt').write_text(undefined)
