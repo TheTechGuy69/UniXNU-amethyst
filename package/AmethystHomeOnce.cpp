@@ -102,7 +102,7 @@ void native_hid_input_observed(unsigned event, int result) {
 // Asked once a second by NativeHidInput's timer, only while its event driver is attached and no press is held.
 bool native_hid_input_requested(void) {
     static uint32_t lastFrames;
-    static uint64_t lastFrameMs, resumedMs, nextMs;
+    static uint64_t lastFrameMs, resumedMs, nextMs, firstFrameMs;
     const unsigned wanted = amethyst_home_wanted();
     amethyst_home_requests = amethyst_home_requests + 1;
     if (!wanted || amethyst_home_presses >= wanted) return false;
@@ -115,11 +115,15 @@ bool native_hid_input_requested(void) {
             resumedMs = now;
             printf("amethyst-home: frames resumed after a %llu s gap (frame %u)\n", (now - lastFrameMs) / 1000, frames);
         }
+        if (!firstFrameMs) firstFrameMs = now;
         lastFrames = frames;
         lastFrameMs = now;
     }
     if (!nextMs) {
         if (resumedMs) nextMs = resumedMs + 5000;
+        // display5 (SMP, no frame scans) may shorten the stall below the 30 s gap: then press 240 s after the first frame (the lock
+        // screen is up by then in every run so far), and in any case by 420 s of uptime.
+        else if (firstFrameMs && now >= firstFrameMs + 240000) { nextMs = now; printf("amethyst-home: no frame gap within 240 s of the first frame, pressing\n"); }
         else if (now >= 420000) { nextMs = now; printf("amethyst-home: no frame gap seen by 420 s, pressing anyway\n"); }
         else return false;
     }

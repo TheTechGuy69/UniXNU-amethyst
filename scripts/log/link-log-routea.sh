@@ -19,6 +19,8 @@
 # display3: display2 + amethyst-home-once=3 (ShengHidInput NativeHidInput in the display archive; three synthetic Home presses after the
 #       lock screen's frame stall; software only).
 # display4: display3 with the press trigger fixed (gaps only between real frames, 15 s apart, 420 s fallback), amethyst-home-once=5.
+# display5 (boot-m5-display5.img): display4 + sheng-smp=1 armcpu-spi-ipi=1 armcpu-self-ipi=1 (diag7's SMP) + sheng-fb-scan=0; sheng-fb-wc
+#       is built in but off (not passed).
 #       EXTRA_KERNEL_ARGS overrides them; EXTRA_KERNEL_ARGS= (empty) gives log2's boot args.
 # Usage: UNIXNU_UNIQUE_CHIP_ID=<hex> scripts/log/link-log-routea.sh [out.img]   (default ~/unixnu/boot-m4-log5.img)
 set -euo pipefail

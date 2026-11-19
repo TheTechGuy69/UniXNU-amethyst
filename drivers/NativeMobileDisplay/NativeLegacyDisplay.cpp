@@ -477,7 +477,14 @@ public:
            !video.v_width || !video.v_height || video.v_depth!=32 || video.v_rotate ||
            video.v_width>16384 || video.v_height>16384 || video.v_rowBytes<video.v_width*4 ||
            video.v_rowBytes>UINT64_MAX/video.v_height)return false;
-        IOMemoryMap *mapping=provider->mapDeviceMemoryWithIndex(0,kIOMapInhibitCache);
+        // sheng-fb-scan=<n> (0..32, default 32): how many first frames get the two diagnostic content scans; each reads the whole
+        // source again, and on this device they cost ~1.6-2.2 s per frame (display1/3: frame 32 ~2 s, frame 33 135-175 ms).
+        {unsigned scans=32;if(PE_parse_boot_argn("sheng-fb-scan",&scans,sizeof(scans)) && scans<=32)scanBudget=scans;}
+        // sheng-fb-wc=1: map the GOP framebuffer write-combined (Normal non-cacheable) instead of Device-nGnRnE, which it gets as an
+        // address outside the ADT DRAM range. A CPU page-table attribute of this mapping only, no device register; every copy already
+        // ends with dsb sy. Off unless the argument is exactly 1.
+        unsigned wc=0;PE_parse_boot_argn("sheng-fb-wc",&wc,sizeof(wc));
+        IOMemoryMap *mapping=provider->mapDeviceMemoryWithIndex(0,wc==1?kIOMapWriteCombineCache:kIOMapInhibitCache);
         if(!mapping)return false;
         bool valid=mapping->getVirtualAddress() && mapping->getPhysicalAddress()==video.v_baseAddr &&
                    mapping->getLength()==video.v_rowBytes*video.v_height;
