@@ -1,0 +1,5 @@
+# Union-root overlay (union1): SystemOS mounted read-only with MNT_UNION over "/" instead of at /private/preboot
+# (offline-owner-systemos-mount.patch, XNU_OWNER_UNION_SYSTEMOS). The mount on "/" makes the SystemOS root the rootvnode, so the cryptex
+# content (/usr/lib/libobjc-trampolines.dylib) and the shared cache appear at their stock paths. No DYLD_SHARED_CACHE_DIR is set. Kernel only:
+# the root image, unixnu, userdata and the Data seed are not changed. Needs OWNER_CACHE_STARTUP=y and OWNER_CRYPTEX_FILES=0 (checked by build-xnu-4k-baseline.sh).
+CONFIG_XNU_OWNER_UNION_SYSTEMOS=y
