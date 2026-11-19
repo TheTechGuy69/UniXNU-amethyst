@@ -1,0 +1,94 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: BSD-2-Clause-Patent
+"""Route A touch archive (touch stage 1a): scripts/log/touch-build/libAmethystTouch.a + build-report.json. BUILD ONLY.
+
+The V60 hardware producer (Goodix frame mode on GENI SE0), compiled for Route A with the kernel's own recipes (as
+compile-touch.py did for the V series): C sources with osfmk startup.c's recipe, C++ with IOPlatformExpert's, both with
+-mgeneral-regs-only -Wall -Wextra -Werror and -DAMETHYST_TOUCH_ROUTEA=1. Route A differences from the V series:
+ - AMETHYST_TOUCH_ROUTEA drops the V-series hub from amethyst_touch_snapshot() (status rows 48/49, the cpufreq, buttons,
+   panel, keystore and GPU probes, the SPMI buttons survey), so its first action is the amethyst-touch-snapshot=1|2 gate;
+ - no CpuFreqProbe, AmethystButtonsHid, AmethystPanel or AmethystBacklight (V-series board files);
+ - the HID side (NativeHidInput, the touch sink, the Built-In checkpoint) lives in the display archive.
+The only entry point is amethyst_touch_snapshot(), which BootLog.c calls once per durable log round (sheng-log=1) through a
+weak reference that BootLogStubsGenerated.o otherwise fills with an empty weak function. The kernel force-loads this archive
+(configs/touch.overlay), so its strong definition replaces that stub.
+"""
+import hashlib
+import importlib.util
+import json
+import re
+import subprocess
+from pathlib import Path
+
+KIT = Path(__file__).resolve().parent
+DEV = KIT.parents[1]
+TREE = DEV.parent / 'UniXNU/out/amethyst/ipados-17.7.11-21H461/amethyst/tree'
+OBJ = TREE / 'build/xnu/ios-obj/DEVELOPMENT_ARM64_BCM2837'
+RECIPE_C = OBJ / 'osfmk/DEVELOPMENT/startup.o.json'
+RECIPE_CPP = OBJ / 'iokit/DEVELOPMENT/IOPlatformExpert.cpo.json'
+GENI = DEV.parent / 'UniXNU/drivers/QcomGeniSpi'
+OUT = KIT / 'touch-build'
+FLAGS = ['-mgeneral-regs-only', '-Wall', '-Wextra', '-Werror', '-DAMETHYST_TOUCH_ROUTEA=1',
+         '-I', str(TREE / '.cache/xnu-work/osfmk'), '-I', str(KIT), '-I', str(GENI)]
+SOURCES = [KIT / n for n in ('AmethystTouchSnapshot.cpp', 'AmethystTouchDma.cpp', 'AmethystTouchLoopbackStage.cpp',
+                             'AmethystTouchLoopback.c', 'GoodixBerlinGeni.c', 'AmethystTouchGoodixStage.cpp',
+                             'AmethystTouchEvents.cpp', 'QcomRpmh.c')] + [GENI / 'GeniSpi.c']
+# The one symbol the rest of the kernel may call into this archive (BootLog.c); everything else is internal or data.
+ENTRY = '_amethyst_touch_snapshot'
+
+spec = importlib.util.spec_from_file_location('build_log', KIT / 'build-log.py')
+build_log = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(build_log)
+
+
+def require(value, why):
+    if not value:
+        raise SystemExit('build-touch: ' + why)
+
+
+def sha(path):
+    return hashlib.sha256(Path(path).read_bytes()).hexdigest()
+
+
+def run(cmd):
+    return subprocess.check_output([str(c) for c in cmd], text=True, timeout=300)
+
+
+def recipe(path):
+    record = json.loads(path.read_text().strip().rstrip(','))
+    return record['jobs'][0] if 'jobs' in record else record
+
+
+def main():
+    OUT.mkdir(exist_ok=True)
+    objects = []
+    for src in SOURCES:
+        require(src.is_file(), f'missing {src}')
+        record = recipe(RECIPE_C if src.suffix == '.c' else RECIPE_CPP)
+        kept = [a for a in record['arguments'] if a.startswith('-Wno-')]   # XNU's own header suppressions (compile-touch.py)
+        obj = OUT / (src.stem + '.touch.o')
+        build_log.compile_command(record, src, obj, FLAGS + kept, False)
+        objects.append(obj)
+        print('PASS: compiled', src.name)
+    # No static initializers: nothing in the archive may run at load time, only from its entry point.
+    for obj in objects:
+        sections = run(['llvm-objdump', '-h', obj])
+        require('__mod_init_func' not in sections and '__mod_term_func' not in sections, f'{obj.name} has a static initializer')
+    # Route A really dropped the hub: the snapshot object references none of the V-series probes.
+    snap_refs = run(['llvm-nm', '-u', OUT / 'AmethystTouchSnapshot.touch.o']).split()
+    hub = [n for n in snap_refs if re.search(r'cpufreq|buttons_hid_start|panel_probe|keystore_probe|gpu_power_probe|spmi_read', n)]
+    require(not hub, f'Route A snapshot still references the V-series hub: {hub}')
+    archive = OUT / 'libAmethystTouch.a'
+    archive.unlink(missing_ok=True)
+    run(['llvm-ar', 'rcs', archive] + objects)
+    defined = sorted({l.split()[-1] for l in run(['llvm-nm', '-g', '--defined-only', archive]).splitlines() if len(l.split()) == 3})
+    require(ENTRY in defined, 'entry point defined')
+    (OUT / 'build-report.json').write_text(json.dumps(dict(
+        source_sha256={str(p): sha(p) for p in SOURCES + [Path(__file__)]},
+        object_sha256={o.name: sha(o) for o in objects}, archive_sha256=sha(archive), defines=['AMETHYST_TOUCH_ROUTEA=1'],
+        entry_point=ENTRY, defined_globals=defined, static_initializers=False), indent=2) + '\n')
+    print(f'PASS build-touch: {archive} {sha(archive)[:16]}, {len(objects)} objects, {len(defined)} globals')
+
+
+if __name__ == '__main__':
+    main()

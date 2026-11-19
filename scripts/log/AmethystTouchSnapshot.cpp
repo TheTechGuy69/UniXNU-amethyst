@@ -45,6 +45,7 @@ extern "C" void amethyst_touch_row_set(unsigned index,const char *format,...) {
         __atomic_store_n(&amethyst_touch_snapshot_count,index+1,__ATOMIC_RELEASE);
 }
 namespace {
+#if !(defined(AMETHYST_TOUCH_ROUTEA) && AMETHYST_TOUCH_ROUTEA)   // SPMI observer: the buttons survey only
 uint32_t observerRead(void *p,unsigned offset) {
     uint32_t value;uintptr_t address=reinterpret_cast<uintptr_t>(p)+offset;
     __asm__ volatile("ldr %w0, [%1]" : "=r"(value) : "r"(address) : "memory");
@@ -55,6 +56,7 @@ void observerWrite(void *p,unsigned offset,uint32_t value) {
     __asm__ volatile("str %w0, [%1]\n\tdsb sy" :: "r"(value),"r"(address) : "memory");
 }
 void observerDelay(void *) { IODelay(1); }
+#endif
 uint32_t load32(uintptr_t address) {
     uint32_t value;
     __asm__ volatile("ldr %w0, [%1]" : "=r"(value) : "r"(address) : "memory");
@@ -174,6 +176,7 @@ extern "C" volatile uint32_t native_legacy_rej_size[2] __attribute__((weak_impor
 extern "C" char native_legacy_rej_class[32] __attribute__((weak_import));
 extern "C" volatile uint64_t native_legacy_rej_surface[7] __attribute__((weak_import));
 extern "C" void amethyst_touch_snapshot(void) {
+#if !(defined(AMETHYST_TOUCH_ROUTEA) && AMETHYST_TOUCH_ROUTEA)
     // HID delivery (V30): NativeHidInput events (2 started, 3 driver attached, 6 touch reports), the
     // Built-In/PrimaryUsage publication, and what the touch thread handed over.
     if(&amethyst_hid_events && &amethyst_touch_hid_published) {
@@ -283,6 +286,10 @@ extern "C" void amethyst_touch_snapshot(void) {
             core->release();
         }
     }
+#endif
+    // Route A (scripts/log/build-touch.py, -DAMETHYST_TOUCH_ROUTEA=1): the V-series hub above (status rows 48/49, the cpufreq,
+    // buttons, panel, keystore and GPU probes and the SPMI buttons survey) is not compiled, so this gate is the first thing the
+    // BootLog round reaches: without amethyst-touch-snapshot=1|2 the call returns here and no touch code runs.
     unsigned enabled=0;
     if(!PE_parse_boot_argn("amethyst-touch-snapshot",&enabled,sizeof enabled) ||
         (enabled!=1 && enabled!=2))return;

@@ -1,0 +1,4 @@
+# Touch overlay (touch stage 1a; after bootlog.overlay, whose CONFIG_XNU_EXTRA_LD_ARCHIVES it replaces with the same six log objects plus
+# the touch archive). scripts/log/build-touch.py builds scripts/log/touch-build/libAmethystTouch.a; it is force-loaded so its strong
+# amethyst_touch_snapshot replaces BootLogStubsGenerated.o's empty weak one. Without amethyst-touch-snapshot=1|2 that call returns at once.
+CONFIG_XNU_EXTRA_LD_ARCHIVES="@HOME@/unixnu/UniXNU-amethyst/scripts/log/BootLog.o @HOME@/unixnu/UniXNU-amethyst/scripts/log/BootLogStandins.o @HOME@/unixnu/UniXNU-amethyst/scripts/log/AmethystCpuIdle.o @HOME@/unixnu/UniXNU-amethyst/scripts/log/BootLogMonitor.o @HOME@/unixnu/UniXNU-amethyst/scripts/log/BootLogStubsGenerated.o @HOME@/unixnu/UniXNU-amethyst/scripts/log/BootCrashExport.o -Wl,-force_load,@HOME@/unixnu/UniXNU-amethyst/scripts/log/touch-build/libAmethystTouch.a"

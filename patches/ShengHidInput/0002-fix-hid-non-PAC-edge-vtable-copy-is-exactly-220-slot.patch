@@ -1,0 +1,52 @@
+From 0061dc027ce1b017d15893c2cb2f7591772758c1 Mon Sep 17 00:00:00 2001
+From: TheTechGuy69 <327936100+TheTechGuy69@users.noreply.github.com>
+Date: Thu, 19 Nov 2026 19:10:12 +0800
+Subject: [PATCH] fix(hid): non-PAC edge vtable copy is exactly 220 slots,
+ class checked
+
+On arm64 iOS 17 (21H461, IOHIDFamily 7e4c5104) IOHIDEventDriver and
+AppleUserHIDEventService each have 220 vtable slots, with slot 198
+IOHIDEventService::dispatchEvent (both override it). The non-PAC
+edge::install copied 256 slots, reading 36 words past the table, and did
+not check the class. It now copies 220 and installs only on those two
+classes, as the arm64e path does; native_touch_edge_install reports it.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ NativeHidInput.cpp | 15 +++++++++++++--
+ 1 file changed, 13 insertions(+), 2 deletions(-)
+
+diff --git a/NativeHidInput.cpp b/NativeHidInput.cpp
+index 91f4f6f..a15967e 100644
+--- a/NativeHidInput.cpp
++++ b/NativeHidInput.cpp
+@@ -228,13 +228,24 @@ static void install(IORegistryEntry *driver) {
+     native_touch_edge_stats[0]=1;
+ }
+ #else
++// arm64 iOS 17 (21H461, IOHIDFamily 7e4c5104): IOHIDEventDriver and AppleUserHIDEventService each have exactly 220 slots, and slot 198
++// is IOHIDEventService::dispatchEvent, which both override (audited against the original kernelcache, touch stage 0, 2026-11-19). The
++// copy is exactly that table: kSlots (256) read 36 words past it. Any other class is left alone, as the arm64e path does.
++// [0] the outcome (1 another class, 3 installed), [1] the number of slots copied (0 = not installed), [2] unused (kSlots).
++extern "C" {volatile uint32_t native_touch_edge_install[3];}
++static constexpr unsigned kDriverSlots=220;
++static_assert(kDriverSlots>kDispatch && kDriverSlots<=kSlots,"the dispatch slot lies in the table");
+ static void install(IORegistryEntry *driver) {
+     if(originalDispatch || !driver)return;
++    const OSMetaClass *meta=driver->getMetaClass();
++    const char *name=meta?meta->getClassName():nullptr;
++    if(!name || (strcmp(name,"IOHIDEventDriver") && strcmp(name,"AppleUserHIDEventService"))) {native_touch_edge_install[0]=1;return;}
+     uintptr_t *table=*reinterpret_cast<uintptr_t **>(driver);
+-    uintptr_t *copy=static_cast<uintptr_t *>(IOMalloc(kSlots*sizeof(uintptr_t)));
++    uintptr_t *copy=static_cast<uintptr_t *>(IOMalloc(kDriverSlots*sizeof(uintptr_t)));
+     if(!copy)return;
+-    memcpy(copy,table,kSlots*sizeof(uintptr_t));
++    memcpy(copy,table,kDriverSlots*sizeof(uintptr_t));
+     originalDispatch=copy[kDispatch];copy[kDispatch]=(uintptr_t)&dispatch;
++    native_touch_edge_install[1]=kDriverSlots;native_touch_edge_install[2]=kSlots;native_touch_edge_install[0]=3;
+     __asm__ volatile("dmb ish":::"memory");
+     *reinterpret_cast<uintptr_t **>(driver)=copy;
+     native_touch_edge_stats[0]=1;
+-- 
+2.56.0
+

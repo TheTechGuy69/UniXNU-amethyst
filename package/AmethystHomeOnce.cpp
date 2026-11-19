@@ -9,7 +9,7 @@
 // Registration: IOHIDFamily and IOHIDEventDriver are loaded and the HID class is constructed inside the display probe's single
 // preModLoad/postModLoad window at bsd_init (as for the display and AppleKeyStore classes), so no second registration and no
 // OSKextRegisterBoardClasses patch. The device starts in the late display probe, on IOHIDResource, as AmethystButtonsHid.cpp did.
-// Touch (sheng-touch-hid) and the hardware button sink are not used: the button sink is a no-op here.
+// The hardware button sink is a no-op here. Touch (sheng-touch-hid) hooks are in AmethystTouchHooks.cpp; inert without touch args.
 #include <IOKit/IOService.h>
 #include <libkern/c++/OSSymbol.h>
 #include <kern/clock.h>
@@ -90,8 +90,7 @@ void amethyst_hid_publish(void) {
 }
 // NativeHidInput's imports.
 void native_buttons_set_sink(void (*)(void *, uint32_t), void *) {}   // no hardware button driver in this build
-void native_touch_set_sink(void (*)(void *), void *) {}               // no touch in this build
-void native_hid_live_checkpoint(IOService *) {}
+// native_touch_set_sink and native_hid_live_checkpoint: AmethystTouchHooks.cpp (touch stage 1a; no-op stubs here through display6).
 void native_hid_input_observed(unsigned event, int result) {
     if (event < 8) { amethyst_hid_events[event] = amethyst_hid_events[event] + 1; amethyst_hid_results[event] = result; }
     if (event == 3) {

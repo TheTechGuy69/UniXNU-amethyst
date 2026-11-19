@@ -23,6 +23,9 @@
 #       is built in but off (not passed).
 # display6 (boot-m5-display6.img): display5 + sheng-fb-wc=1 + amethyst-home-widget=10 (Home presses keyed on WidgetRenderer_Default).
 #       EXTRA_KERNEL_ARGS overrides them; EXTRA_KERNEL_ARGS= (empty) gives log2's boot args.
+# touch1a (boot-m5-touch1a.img): display6 + LOG_TOUCH=1: build-touch.py builds the touch archive and configs/touch.overlay force-loads it;
+#       the display archive carries the patched NativeHidInput (0001 + 0002) and AmethystTouchHooks.cpp. No touch boot args: same args as
+#       display6.
 # Usage: UNIXNU_UNIQUE_CHIP_ID=<hex> scripts/log/link-log-routea.sh [out.img]   (default ~/unixnu/boot-m4-log5.img)
 set -euo pipefail
 HERE=$(cd "$(dirname "$0")" && pwd); DEV=$(cd "$HERE/../.." && pwd)
@@ -31,6 +34,10 @@ python3 "$HERE/build-log.py"
 python3 "$HERE/gen-standins.py"   # weak zero stand-ins for BootLog.c's optional probes that this board does not build
 python3 "$HERE/build-stubs.py"
 for o in BootLog BootLogStandins AmethystCpuIdle BootLogMonitor BootLogStubsGenerated BootCrashExport; do test -f "$HERE/$o.o"; done
+if [ "${LOG_TOUCH:-0}" = 1 ]; then
+  python3 "$HERE/build-touch.py"
+  LOG_EXTRA_OVERLAYS="${LOG_EXTRA_OVERLAYS:+$LOG_EXTRA_OVERLAYS }$DEV/configs/touch.overlay"
+fi
 export EXTRA_OVERLAYS="$DEV/configs/bootlog.overlay${LOG_EXTRA_OVERLAYS:+ $LOG_EXTRA_OVERLAYS}" SHENG_LOG=1 SHENG_AKS=1
 export EXTRA_KERNEL_ARGS=${EXTRA_KERNEL_ARGS-msgbuf=1048576 sheng-crash-export=10 amethyst-exit-reason=1 amethyst-corpses=30 sheng-cryptex-os=1}
 export DATA_RAMDISK=${DATA_RAMDISK:-$HOME/unixnu/seed/out/seed-skipsetup.packed} OUT_IMG=$OUT
