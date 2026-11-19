@@ -24,6 +24,10 @@ extern "C" IOService *native_legacy_display_allocate(void);
 // display2: AppleKeyStore stand-in (package/AmethystKeyStoreState.cpp), only with sheng-aks-nopasscode=1; software only.
 extern "C" void amethyst_aks_static_init(void);
 extern "C" void amethyst_aks_publish(void);
+// display3: synthetic Home presses (package/AmethystHomeOnce.cpp), only with amethyst-home-once=N; software only.
+extern "C" void amethyst_hid_prepare(void);
+extern "C" void amethyst_hid_static_init(void);
+extern "C" void amethyst_hid_publish(void);
 static IOService *pendingLegacyDisplay;
 // Boot-long references held for diagnostics (never read back in the display-only build).
 #pragma clang diagnostic push
@@ -475,9 +479,9 @@ void native_legacy_display_probe(void) {
     // reach this boot-thread entry. Run class constructors only once; a second
     // postModLoad would attempt to register the same metaclasses again.
     if(native_legacy_stage)return;
-    native_legacy_stage=1;void *handle=OSMetaClass::preModLoad(g_kernel_kmod_info.name);
+    native_legacy_stage=1;amethyst_hid_prepare();void *handle=OSMetaClass::preModLoad(g_kernel_kmod_info.name);
     if(!handle){native_legacy_display_checkpoint();return;}
-    native_legacy_display_static_init();amethyst_aks_static_init();native_legacy_meta_status=OSMetaClass::postModLoad(handle);
+    native_legacy_display_static_init();amethyst_aks_static_init();amethyst_hid_static_init();native_legacy_meta_status=OSMetaClass::postModLoad(handle);
     if(native_legacy_meta_status){native_legacy_display_checkpoint();return;}
     PE_Video video={};native_legacy_stage=2;
     if(PE_current_console(&video) || !video.v_baseAddr || !video.v_width || !video.v_height || video.v_depth!=32
@@ -504,6 +508,7 @@ void native_legacy_display_probe(void) {
 void native_legacy_display_late_probe(void);
 void native_legacy_display_late_probe(void) {
     amethyst_aks_publish();
+    amethyst_hid_publish();
     IOService *display=pendingLegacyDisplay;if(!display)return;pendingLegacyDisplay=nullptr;
     native_legacy_surface_status=OSKextLoadKextWithIdentifier("com.apple.iokit.IOSurface");
     OSDictionary *matching=IOService::nameMatching("IOCoreSurfaceRoot");
