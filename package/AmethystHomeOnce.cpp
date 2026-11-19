@@ -3,9 +3,9 @@
 // boot-arg amethyst-home-once=N (1..10). Pure software: no key is read, no MMIO, no SPMI, no physical memory. NativeHidInput's 1 s timer
 // asks native_hid_input_requested(); a true answer sends report 2 with bit 0, Consumer page 0x0C usage 0x40 (Menu, the Home button),
 // and the release 100 ms later.
-// When: the lock screen's frames stall for a long time while the system boots (WidgetRenderer_Default starts late; display1 120 s,
-// display2 158 s). The first press comes 5 s after the first frame that follows a gap of at least 30 s between two real frames, the
-// next ones 15 s apart. If no such gap is seen, the first press comes 420 s after boot (after the usual resume at ~294 s).
+// When (display6): amethyst-home-widget=<s> seconds (default 10) after the process WidgetRenderer_Default is first seen; the lock screen
+// is ready about then in every run (see native_hid_input_requested). Presses 15 s apart. Fallbacks: 240 s after the first frame,
+// 420 s of uptime. (display3-5 used gaps between frames instead.)
 // Registration: IOHIDFamily and IOHIDEventDriver are loaded and the HID class is constructed inside the display probe's single
 // preModLoad/postModLoad window at bsd_init (as for the display and AppleKeyStore classes), so no second registration and no
 // OSKextRegisterBoardClasses patch. The device starts in the late display probe, on IOHIDResource, as AmethystButtonsHid.cpp did.
@@ -13,6 +13,8 @@
 #include <IOKit/IOService.h>
 #include <libkern/c++/OSSymbol.h>
 #include <kern/clock.h>
+#include <sys/proc.h>
+#include <libkern/libkern.h>
 #include <pexpert/pexpert.h>
 extern "C" kern_return_t OSKextLoadKextWithIdentifier(const char *);
 extern "C" void native_hid_static_init(void) __asm__("__GLOBAL__sub_I_NativeHidInput.cpp");
@@ -99,32 +101,49 @@ void native_hid_input_observed(unsigned event, int result) {
     }
     if (event == 4 || event == 5) printf("amethyst-home: Home %s rc=0x%x\n", event == 4 ? "press" : "release", (unsigned)result);
 }
+// display6: the lock screen is ready about when WidgetRenderer_Default starts (frames resumed 1-2 s after its launch in every run:
+// display1 247/248 s, display2 294/295, display3 292/294, display4 316/317, display5 135/135). The timer below looks for that process
+// by name once a second (proc_iterate over allproc, read only) and presses amethyst-home-widget=<s> seconds (default 10, 0..120) after
+// it is first seen. Fallbacks: 240 s after the first frame, and 420 s of uptime.
+typedef int (*amethyst_proc_fn)(proc_t, void *);
+void proc_iterate(unsigned int flags, amethyst_proc_fn callout, void *arg, amethyst_proc_fn filterfn, void *filterarg);
+char *proc_best_name(proc_t);
+int proc_pid(proc_t);
+static int amethyst_widget_callout(proc_t p, void *arg) {
+    const char *name = proc_best_name(p);
+    if (name && !strncmp(name, "WidgetRenderer_Default", 22)) *static_cast<int *>(arg) = proc_pid(p);
+    return 0;   // PROC_RETURNED
+}
+static unsigned amethyst_home_widget_delay(void) {
+    static int cached = -1;
+    if (cached < 0) {
+        unsigned value = 10;
+        if (!PE_parse_boot_argn("amethyst-home-widget", &value, sizeof(value)) || value > 120) value = 10;
+        cached = (int)value;
+    }
+    return (unsigned)cached;
+}
 // Asked once a second by NativeHidInput's timer, only while its event driver is attached and no press is held.
 bool native_hid_input_requested(void) {
-    static uint32_t lastFrames;
-    static uint64_t lastFrameMs, resumedMs, nextMs, firstFrameMs;
+    static uint64_t widgetMs, nextMs, firstFrameMs;
     const unsigned wanted = amethyst_home_wanted();
     amethyst_home_requests = amethyst_home_requests + 1;
     if (!wanted || amethyst_home_presses >= wanted) return false;
     const uint64_t now = amethyst_now_ms();
-    const uint32_t frames = native_legacy_transfer_calls;
-    // A gap is measured only between two real frames: display3 counted the wait for the first frame as a gap and pressed during
-    // the lock screen's first frames, before the stall.
-    if (frames != lastFrames) {
-        if (lastFrames && lastFrameMs && !resumedMs && now - lastFrameMs >= 30000) {
-            resumedMs = now;
-            printf("amethyst-home: frames resumed after a %llu s gap (frame %u)\n", (now - lastFrameMs) / 1000, frames);
+    if (!firstFrameMs && native_legacy_transfer_calls) firstFrameMs = now;
+    if (!widgetMs) {
+        int pid = 0;
+        proc_iterate(1 /* PROC_ALLPROCLIST */, amethyst_widget_callout, &pid, nullptr, nullptr);
+        if (pid) {
+            widgetMs = now;
+            printf("amethyst-home: WidgetRenderer_Default seen (pid %d, frame %u); first Home press in %u s\n", pid,
+                native_legacy_transfer_calls, amethyst_home_widget_delay());
         }
-        if (!firstFrameMs) firstFrameMs = now;
-        lastFrames = frames;
-        lastFrameMs = now;
     }
     if (!nextMs) {
-        if (resumedMs) nextMs = resumedMs + 5000;
-        // display5 (SMP, no frame scans) may shorten the stall below the 30 s gap: then press 240 s after the first frame (the lock
-        // screen is up by then in every run so far), and in any case by 420 s of uptime.
-        else if (firstFrameMs && now >= firstFrameMs + 240000) { nextMs = now; printf("amethyst-home: no frame gap within 240 s of the first frame, pressing\n"); }
-        else if (now >= 420000) { nextMs = now; printf("amethyst-home: no frame gap seen by 420 s, pressing anyway\n"); }
+        if (widgetMs) nextMs = widgetMs + 1000ull * amethyst_home_widget_delay();
+        else if (firstFrameMs && now >= firstFrameMs + 240000) { nextMs = now; printf("amethyst-home: no WidgetRenderer_Default within 240 s of the first frame, pressing\n"); }
+        else if (now >= 420000) { nextMs = now; printf("amethyst-home: no WidgetRenderer_Default by 420 s, pressing anyway\n"); }
         else return false;
     }
     if (now < nextMs) return false;

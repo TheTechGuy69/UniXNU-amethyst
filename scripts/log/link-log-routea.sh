@@ -21,6 +21,7 @@
 # display4: display3 with the press trigger fixed (gaps only between real frames, 15 s apart, 420 s fallback), amethyst-home-once=5.
 # display5 (boot-m5-display5.img): display4 + sheng-smp=1 armcpu-spi-ipi=1 armcpu-self-ipi=1 (diag7's SMP) + sheng-fb-scan=0; sheng-fb-wc
 #       is built in but off (not passed).
+# display6 (boot-m5-display6.img): display5 + sheng-fb-wc=1 + amethyst-home-widget=10 (Home presses keyed on WidgetRenderer_Default).
 #       EXTRA_KERNEL_ARGS overrides them; EXTRA_KERNEL_ARGS= (empty) gives log2's boot args.
 # Usage: UNIXNU_UNIQUE_CHIP_ID=<hex> scripts/log/link-log-routea.sh [out.img]   (default ~/unixnu/boot-m4-log5.img)
 set -euo pipefail
