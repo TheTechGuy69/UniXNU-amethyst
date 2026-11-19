@@ -34,6 +34,7 @@ archives = [
   "component:ArmCpu",
   "build-libpthread-kernel.py",
   "build-amethyst-platform-power.py",
+  "build-native-legacy-display.py",
   "component:ShengUfs",
   "build-ufs-original-bindings.py --candidate build/xnu-prelink/bootstrap-candidate.macho",
   "component:SoftwareAES",

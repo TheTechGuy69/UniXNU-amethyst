@@ -1,0 +1,6 @@
+# M5 display overlay (display1): links build/native-legacy-display/libNativeLegacyDisplay.late.a (scripts/build-native-legacy-display.py,
+# board.toml [kernel] archives), the display-only Legacy framebuffer bound to the original IOMobileFramebufferLegacy, CPU copies into the
+# UEFI GOP framebuffer only. The mobile (GopFramebuffer) provider stays off. Use with union.overlay and the offline-legacy-* boot args
+# (PLAN-m5-display.md).
+CONFIG_XNU_NATIVE_LEGACY_DISPLAY=y
+CONFIG_XNU_NATIVE_MOBILE_DISPLAY=n
