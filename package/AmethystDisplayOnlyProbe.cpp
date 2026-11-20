@@ -28,6 +28,12 @@ extern "C" void amethyst_aks_publish(void);
 extern "C" void amethyst_hid_prepare(void);
 extern "C" void amethyst_hid_static_init(void);
 extern "C" void amethyst_hid_publish(void);
+// touch3-3 surface measurement (amethyst-surface-pa=1): the IOSurface accessors the driver already uses, and pmap's managed range
+// (patches/xnu/amethyst-exc-mem.patch). Read only.
+extern "C" IOMemoryDescriptor *native_legacy_surface_descriptor(OSObject *);
+extern "C" uint64_t native_legacy_surface_width(OSObject *),native_legacy_surface_height(OSObject *);
+extern "C" uint64_t native_legacy_surface_stride(OSObject *),native_legacy_surface_allocation(OSObject *);
+extern "C" void amethyst_pmap_bounds(uint64_t out[6],const void **,unsigned *);
 static IOService *pendingLegacyDisplay;
 // Boot-long references held for diagnostics (never read back in the display-only build).
 #pragma clang diagnostic push
@@ -239,7 +245,54 @@ extern "C" unsigned native_legacy_prepare_report(char *out,unsigned cap) {
         (unsigned long long)(native_legacy_prepare_wait_us/1000),vsyncHz,(unsigned long long)vsyncEvents[1],(unsigned long long)vsyncEvents[0],
         (unsigned long long)vsyncEvents[2],(unsigned long long)vsyncEvents[3],(unsigned long long)vsyncEvents[4],(unsigned long long)vsyncEvents[5]);
 }
+// touch3-3 (amethyst-surface-pa=1, default off): once per distinct swapped IOSurface descriptor (first 24), print where its pages are:
+// class, flags, length, the surface geometry, the first 4 physical segments and, over the whole descriptor, how many bytes lie inside
+// pmap's managed range [vm_first_phys, vm_last_phys) (the ADT DRAM range) and how many outside (those get VM_WIMG_IO, Device, by
+// default). The descriptor is mapped read-only in the kernel for the walk and released; nothing is written.
+static void surfacePhysObserved(const void *surfaceObject) {
+    static int enabled=-1;
+    if(enabled<0){unsigned v=0;enabled=PE_parse_boot_argn("amethyst-surface-pa",&v,sizeof v) && v==1;}
+    if(!enabled || !surfaceObject)return;
+    OSObject *surface=const_cast<OSObject *>(static_cast<const OSObject *>(surfaceObject));
+    IOMemoryDescriptor *memory=native_legacy_surface_descriptor(surface);
+    if(!memory)return;
+    static const void *volatile seen[24];static volatile unsigned seenCount;
+    const unsigned known=__atomic_load_n(&seenCount,__ATOMIC_ACQUIRE);
+    for(unsigned i=0;i<known && i<24;i++)if(seen[i]==memory)return;
+    const unsigned slot=__atomic_fetch_add(&seenCount,1,__ATOMIC_ACQ_REL);
+    if(slot>=24)return;
+    seen[slot]=memory;
+    uint64_t bounds[6]={};const void *table=nullptr;unsigned ranges=0;
+    amethyst_pmap_bounds(bounds,&table,&ranges);
+    IOMemoryMap *map=memory->map(kIOMapAnywhere|kIOMapReadOnly);
+    uint64_t inside=0,outside=0,first[4]={},firstLen[4]={},lowest=~0ULL,highest=0;unsigned segments=0;
+    if(map) {
+        const uint64_t length=map->getLength();
+        for(uint64_t offset=0;offset<length && segments<16384;) {
+            IOPhysicalLength segment=0;
+            const uint64_t pa=map->getPhysicalSegment(offset,&segment,kIOMemoryMapperNone);
+            if(!pa || !segment)break;
+            if(segment>length-offset)segment=length-offset;
+            if(segments<4){first[segments]=pa;firstLen[segments]=segment;}
+            if(pa<lowest)lowest=pa;
+            if(pa+segment>highest)highest=pa+segment;
+            if(pa>=bounds[0] && pa+segment<=bounds[1])inside+=segment;else outside+=segment;
+            offset+=segment;segments++;
+        }
+        map->release();
+    }
+    printf("amethyst-surface: #%u %s flags 0x%x len 0x%llx %llux%llu stride %llu alloc 0x%llx segments %u pa [0x%llx,0x%llx) managed 0x%llx unmanaged 0x%llx (range [0x%llx,0x%llx))\n",
+        slot,memory->getMetaClass()->getClassName(),(unsigned)memory->getFlags(),(unsigned long long)memory->getLength(),
+        (unsigned long long)native_legacy_surface_width(surface),(unsigned long long)native_legacy_surface_height(surface),
+        (unsigned long long)native_legacy_surface_stride(surface),(unsigned long long)native_legacy_surface_allocation(surface),segments,
+        (unsigned long long)(segments?lowest:0),(unsigned long long)highest,(unsigned long long)inside,(unsigned long long)outside,
+        (unsigned long long)bounds[0],(unsigned long long)bounds[1]);
+    printf("amethyst-surface: #%u seg 0x%llx+0x%llx 0x%llx+0x%llx 0x%llx+0x%llx 0x%llx+0x%llx map %d\n",slot,
+        (unsigned long long)first[0],(unsigned long long)firstLen[0],(unsigned long long)first[1],(unsigned long long)firstLen[1],
+        (unsigned long long)first[2],(unsigned long long)firstLen[2],(unsigned long long)first[3],(unsigned long long)firstLen[3],map!=nullptr);
+}
 void native_legacy_swap_validation_observed(bool accepted,unsigned reason,const void *request,const void *surface) {
+    if(accepted)surfacePhysObserved(surface);
     if(accepted)native_legacy_swap_stage(0);
     if(accepted)native_legacy_swap_accepted_count=native_legacy_swap_accepted_count+1;
     else {native_legacy_swap_rejected_count=native_legacy_swap_rejected_count+1;recordRejectedSwap(reason,request,surface);}

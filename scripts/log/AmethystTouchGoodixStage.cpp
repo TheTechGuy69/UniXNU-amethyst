@@ -13,6 +13,7 @@
 #include <IOKit/IOLib.h>
 #include <pexpert/pexpert.h>
 #include <string.h>
+#include "AmethystTouchVerdict.h"
 #include "AmethystTouchPower.h"
 
 struct GoodixBerlinIcInfo;
@@ -140,8 +141,8 @@ namespace {
 struct GoodixVerdict {
     int step=1;bool pass=false;
     ~GoodixVerdict() {
-        __atomic_store_n(&amethyst_touch_2b_verdict,pass?1:-step,__ATOMIC_RELEASE);
-        snapshotLog("AmethystTouch: goodix 2b verdict=%d\n",pass?1:-step);
+        __atomic_store_n(&amethyst_touch_2b_verdict,amethyst_goodix_verdict_value(step,pass),__ATOMIC_RELEASE);
+        snapshotLog("AmethystTouch: goodix 2b verdict=%d\n",amethyst_goodix_verdict_value(step,pass));
     }
 };
 // The cmd-db addresses upstream V11/V12 found for ldob13 (avdd, L13B) and ldob23 (iovdd, L23B); anything else stops before a write.
@@ -272,9 +273,13 @@ extern "C" int amethyst_touch_goodix_stage(struct geni_spi *spi) {
     // Opt-in event poller: it keeps the claimed buffers and the engine, so the
     // caller must retain its mappings (nonzero return).
     if(parsed && wantEvents &&
-        !amethyst_touch_events_start(spi,events,!infoRc?&icInfo:nullptr))
+        !amethyst_touch_events_start(spi,events,!infoRc?&icInfo:nullptr)) {
+        // touch stage 3: the poller now owns the engine and the claimed buffers (kept on purpose), so step 8 (handshake, identity
+        // and IC_INFO all passed) is the PASS here. Without this the verdict stayed -8 and amethyst-home-touch-gate=2 never pressed.
+        verdict.pass=amethyst_goodix_exit_pass(verdict.step,1,0);
         return 1;
+    }
     const int released=amethyst_touch_dma_idle();
-    if(verdict.step==8 && !released)verdict.pass=true;
+    verdict.pass=amethyst_goodix_exit_pass(verdict.step,0,released);
     return 0;
 }

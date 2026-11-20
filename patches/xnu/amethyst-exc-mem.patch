@@ -1,0 +1,243 @@
+--- a/osfmk/arm/pmap/pmap.c
++++ b/osfmk/arm/pmap/pmap.c
+@@ -10436,6 +10436,62 @@
+ 	sync_tlb_flush();
+ }
+ 
++/*
++ * Amethyst diagnostic (amethyst-exc-mem=1, osfmk/vm/bsd_vm.c): read-only views for the user data-abort report. Nothing here writes a
++ * page table, a TLB or a physical-page attribute. amethyst_pmap_probe reads the leaf PTE of one user VA under the pmap's shared lock and
++ * reports the output page, its attribute index, shareability and AP, whether pmap manages the page (pa_valid, the
++ * [vm_first_phys, vm_last_phys) range) and the WIMG pmap_cache_attributes gives that page (VM_WIMG_IO for an unmanaged page outside
++ * every pmap-io-range). amethyst_pmap_bounds reports the managed range, gPhysBase/gPhysSize, max_mem, MAIR_EL1 and the io-range table.
++ */
++int amethyst_pmap_probe(pmap_t pmap, vm_map_address_t va, uint64_t *pte_out, uint64_t *pa_out, int *managed, unsigned *page_wimg, int *io_range);
++int
++amethyst_pmap_probe(pmap_t pmap, vm_map_address_t va, uint64_t *pte_out, uint64_t *pa_out, int *managed, unsigned *page_wimg, int *io_range)
++{
++	pt_entry_t pte = 0, *ptep;
++	*pte_out = 0;
++	*pa_out = 0;
++	*managed = -1;
++	*page_wimg = 0;
++	*io_range = 0;
++	if (pmap == NULL || pmap == kernel_pmap) {
++		return 0;
++	}
++	pmap_lock(pmap, PMAP_LOCK_SHARED);
++	ptep = pmap_pte(pmap, va);
++	if (ptep != PT_ENTRY_NULL) {
++		pte = *ptep;
++	}
++	pmap_unlock(pmap, PMAP_LOCK_SHARED);
++	*pte_out = (uint64_t)pte;
++	if ((pte & ARM_PTE_TYPE_VALID) != ARM_PTE_TYPE_VALID) {
++		return 0;
++	}
++	const pmap_paddr_t pa = (pmap_paddr_t)(pte & ARM_PTE_PAGE_MASK);
++	*pa_out = (uint64_t)pa;
++	*managed = pa_valid(pa) ? 1 : 0;
++	*page_wimg = pmap_cache_attributes((ppnum_t)atop(pa));
++	*io_range = pmap_find_io_attr(pa) != NULL;
++	return 1;
++}
++
++void amethyst_pmap_bounds(uint64_t out[6], const void **io_table, unsigned *io_count);
++void
++amethyst_pmap_bounds(uint64_t out[6], const void **io_table, unsigned *io_count)
++{
++	extern const pmap_io_range_t* io_attr_table;
++	extern const unsigned int num_io_rgns;
++	uint64_t mair;
++	__asm__ volatile ("mrs %0, MAIR_EL1" : "=r"(mair));
++	out[0] = (uint64_t)vm_first_phys;
++	out[1] = (uint64_t)vm_last_phys;
++	out[2] = (uint64_t)gPhysBase;
++	out[3] = (uint64_t)gPhysSize;
++	out[4] = (uint64_t)max_mem;
++	out[5] = mair;
++	*io_table = io_attr_table;
++	*io_count = num_io_rgns;
++}
++
+ unsigned int
+ pmap_cache_attributes(
+ 	ppnum_t pn)
+--- a/osfmk/kern/exception.c
++++ b/osfmk/kern/exception.c
+@@ -810,6 +810,10 @@
+ 		}
+ 	}
+ 
++	/* Amethyst diagnostic: memory attributes of a user data abort with boot-arg amethyst-exc-mem=1 (osfmk/vm/bsd_vm.c); read only */
++	extern void amethyst_exc_mem(exception_type_t, mach_exception_data_t, mach_msg_type_number_t);
++	amethyst_exc_mem(exception, code, codeCnt);
++
+ #if (DEVELOPMENT || DEBUG)
+ #ifdef MACH_BSD
+ 	if (proc_pid(get_bsdtask_info(task)) <= exception_log_max_pid) {
+--- a/osfmk/vm/bsd_vm.c
++++ b/osfmk/vm/bsd_vm.c
+@@ -58,6 +58,162 @@
+ 
+ #include <sys/kdebug_triage.h>
+ 
++/*
++ * Amethyst diagnostic (boot-arg amethyst-exc-mem=1, default off): for a user data abort (ESR EC 0x24/0x25) delivered as EXC_BAD_ACCESS,
++ * print what memory the faulting address is: the map entry (range, protection, user tag, object kind, the object's WIMG), the leaf PTE
++ * (output page, attribute index, whether pmap manages the page, the page's default WIMG), and once per boot pmap's managed range, MAIR_EL1
++ * and the pmap-io-range table. Then a histogram of the faulting task's map: one line per (user tag, object kind, attribute index of the
++ * entry's first page) with entry count and bytes. First 8 data aborts per boot. Reads only (map read lock, pmap shared lock); delivery
++ * of the exception is unchanged.
++ */
++#include <kern/startup.h>
++#include <mach/exception_types.h>
++#include <mach/arm/thread_status.h>
++static TUNABLE(unsigned, amethyst_exc_mem_enabled, "amethyst-exc-mem", 0);
++extern int amethyst_pmap_probe(pmap_t, vm_map_address_t, uint64_t *, uint64_t *, int *, unsigned *, int *);
++extern void amethyst_pmap_bounds(uint64_t out[6], const void **, unsigned *);
++extern int proc_pid(struct proc *);
++extern char *proc_name_address(struct proc *);
++static uint32_t amethyst_exc_mem_events;
++#define AMETHYST_EXC_MEM_WALK 2048
++#define AMETHYST_EXC_MEM_BUCKETS 40
++
++/* 0 null object, 1 internal (anonymous), 2 device pager, 3 other pager (vnode, ...), 4 submap */
++static int
++amethyst_exc_mem_kind(vm_map_entry_t e, unsigned *wimg, int *contig)
++{
++	*wimg = 0;
++	*contig = 0;
++	if (e->is_sub_map) {
++		return 4;
++	}
++	vm_object_t o = VME_OBJECT(e);
++	if (o == VM_OBJECT_NULL) {
++		return 0;
++	}
++	*wimg = o->wimg_bits;
++	*contig = o->phys_contiguous;
++	if (o->internal) {
++		return 1;
++	}
++	if (o->pager != MEMORY_OBJECT_NULL && is_device_pager_ops(o->pager->mo_pager_ops)) {
++		return 2;
++	}
++	return 3;
++}
++static const char *const amethyst_exc_mem_kinds[] = {"null", "anon", "device-pager", "pager", "submap"};
++
++void amethyst_exc_mem(exception_type_t, mach_exception_data_t, mach_msg_type_number_t);
++void
++amethyst_exc_mem(exception_type_t exception, mach_exception_data_t code, mach_msg_type_number_t codeCnt)
++{
++	if (!amethyst_exc_mem_enabled || exception != EXC_BAD_ACCESS) {
++		return;
++	}
++	task_t task = current_task();
++	struct proc *p = task == kernel_task ? NULL : (struct proc *)get_bsdtask_info(task);
++	struct arm_saved_state *state = get_user_regs(current_thread());
++	if (p == NULL || state == NULL || task->map == VM_MAP_NULL) {
++		return;
++	}
++	const uint64_t esr = get_saved_state_esr(state);
++	const uint32_t ec = (uint32_t)(esr >> 26) & 0x3f;
++	if (ec != 0x24 && ec != 0x25) {
++		return;
++	}
++	const uint32_t n = os_atomic_inc_orig(&amethyst_exc_mem_events, relaxed);
++	if (n >= 8) {
++		return;
++	}
++	const int pid = proc_pid(p);
++	const char *name = proc_name_address(p);
++	if (n == 0) {
++		uint64_t b[6];
++		const void *table = NULL;
++		unsigned count = 0;
++		amethyst_pmap_bounds(b, &table, &count);
++		printf("amethyst-mem: managed [0x%llx,0x%llx) gPhysBase 0x%llx gPhysSize 0x%llx max_mem 0x%llx MAIR_EL1 0x%016llx io-ranges %u\n",
++		    b[0], b[1], b[2], b[3], b[4], b[5], count);
++		const uint64_t *rows = (const uint64_t *)table;   /* pmap_io_range_t: addr, len, {wimg, signature} = 3 x 8 bytes */
++		for (unsigned i = 0; rows != NULL && i < count && i < 24; i++) {
++			printf("amethyst-mem: io-range %u addr 0x%llx len 0x%llx wimg 0x%08x sig 0x%08x\n", i, rows[3 * i], rows[3 * i + 1],
++			    (unsigned)(rows[3 * i + 2] & 0xffffffffu), (unsigned)(rows[3 * i + 2] >> 32));
++		}
++	}
++	uint64_t top = vm_map_max(task->map), mask = 1;
++	while (mask && mask - 1 < top) {
++		mask <<= 1;
++	}
++	mask = mask ? mask - 1 : ~0ULL;
++	const uint64_t far = get_saved_state_far(state) & mask;
++	const uint64_t c0 = codeCnt > 0 ? (uint64_t)code[0] : 0;
++	printf("amethyst-mem: #%u pid %d (%s) code 0x%llx esr 0x%llx far 0x%llx\n", n, pid, name, c0, esr, far);
++
++	struct {
++		uint16_t tag;
++		uint8_t kind;
++		int8_t attr;
++		uint32_t count;
++		uint64_t bytes;
++	} buckets[AMETHYST_EXC_MEM_BUCKETS];
++	unsigned nb = 0, walked = 0, dropped = 0;
++	vm_map_t map = task->map;
++	vm_map_lock_read(map);
++	vm_map_entry_t e = VM_MAP_ENTRY_NULL;
++	uint64_t pte = 0, pa = 0;
++	int managed = -1, io = 0, contig = 0;
++	unsigned pwimg = 0, owimg = 0;
++	if (vm_map_lookup_entry(map, far, &e)) {
++		const int kind = amethyst_exc_mem_kind(e, &owimg, &contig);
++		printf("amethyst-mem: #%u entry [0x%llx,0x%llx) prot %x/%x tag %u kind %s obj-wimg 0x%x contig %d offset 0x%llx\n", n,
++		    (uint64_t)e->vme_start, (uint64_t)e->vme_end, e->protection, e->max_protection, VME_ALIAS(e), amethyst_exc_mem_kinds[kind],
++		    owimg, contig, (uint64_t)VME_OFFSET(e));
++	} else {
++		vm_map_entry_t next = e != VM_MAP_ENTRY_NULL ? e->vme_next : VM_MAP_ENTRY_NULL;
++		printf("amethyst-mem: #%u no entry at far: previous ends 0x%llx, next starts 0x%llx\n", n,
++		    e != VM_MAP_ENTRY_NULL && e != vm_map_to_entry(map) ? (uint64_t)e->vme_end : 0ULL,
++		    next != VM_MAP_ENTRY_NULL && next != vm_map_to_entry(map) ? (uint64_t)next->vme_start : 0ULL);
++	}
++	const int valid = amethyst_pmap_probe(map->pmap, far, &pte, &pa, &managed, &pwimg, &io);
++	printf("amethyst-mem: #%u pte 0x%016llx valid %d pa 0x%llx attrindx %llu sh %llu ap %llu managed %d page-wimg 0x%x io-range %d\n", n,
++	    pte, valid, pa, (pte >> 2) & 7, (pte >> 8) & 3, (pte >> 6) & 3, managed, pwimg, io);
++	for (vm_map_entry_t it = vm_map_first_entry(map); it != vm_map_to_entry(map) && walked < AMETHYST_EXC_MEM_WALK; it = it->vme_next) {
++		walked++;
++		const int kind = amethyst_exc_mem_kind(it, &owimg, &contig);
++		int attr = -1;
++		if (kind != 4 && amethyst_pmap_probe(map->pmap, it->vme_start, &pte, &pa, &managed, &pwimg, &io)) {
++			attr = (int)((pte >> 2) & 7) + (managed == 0 ? 8 : 0);   /* +8 marks an unmanaged page */
++		}
++		unsigned i;
++		for (i = 0; i < nb; i++) {
++			if (buckets[i].tag == VME_ALIAS(it) && buckets[i].kind == kind && buckets[i].attr == attr) {
++				break;
++			}
++		}
++		if (i == nb) {
++			if (nb == AMETHYST_EXC_MEM_BUCKETS) {
++				dropped++;
++				continue;
++			}
++			buckets[nb].tag = (uint16_t)VME_ALIAS(it);
++			buckets[nb].kind = (uint8_t)kind;
++			buckets[nb].attr = (int8_t)attr;
++			buckets[nb].count = 0;
++			buckets[nb].bytes = 0;
++			nb++;
++		}
++		buckets[i].count++;
++		buckets[i].bytes += it->vme_end - it->vme_start;
++	}
++	vm_map_unlock_read(map);
++	printf("amethyst-mem: #%u map walk entries %u buckets %u dropped %u (attr: -1 not resident, 0-7 AttrIndx, +8 unmanaged page)\n", n,
++	    walked, nb, dropped);
++	for (unsigned i = 0; i < nb; i++) {
++		printf("amethyst-mem: #%u tag %u kind %s attr %d entries %u bytes 0x%llx\n", n, buckets[i].tag,
++		    amethyst_exc_mem_kinds[buckets[i].kind], buckets[i].attr, buckets[i].count, buckets[i].bytes);
++	}
++}
++
+ /* BSD VM COMPONENT INTERFACES */
+ int
+ get_map_nentries(
