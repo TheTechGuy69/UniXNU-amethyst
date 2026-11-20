@@ -228,7 +228,7 @@ extern "C" void amethyst_touch_snapshot(void) {
     if(amethyst_panel_probe)amethyst_panel_probe();   // once; returns at once without amethyst-panel or after its first run
     // AppleKeyStore stand-in (V47): only with sheng-aks=1 here (KeyStoreProbe defaults it on otherwise).
     {unsigned aks=0;if(native_keystore_probe && PE_parse_boot_argn("sheng-aks",&aks,sizeof aks) && aks==1)native_keystore_probe();}
-    // GPU (V42): asteroids' staged probe, only when sheng-gpu-power is given (the file defaults to mode 19).
+    // GPU (V42): asteroids' staged probe, only when sheng-gpu-power is given (G0: the file now treats an absent arg as 0).
     {unsigned gpu=0;if(sheng_gpu_power_probe && PE_parse_boot_argn("sheng-gpu-power",&gpu,sizeof gpu) && gpu)sheng_gpu_power_probe();}
     // Independent read-only button transport discovery; no observer commands.
     unsigned buttons=0;

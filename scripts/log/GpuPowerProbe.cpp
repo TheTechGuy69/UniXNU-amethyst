@@ -43,6 +43,7 @@ extern "C" {
 #include "ShengGmuCommandDbSource.h"
 #include "ShengGmu.h"
 #include "ShengGmuSource.h"     // build/sheng-gmu: generated registers and windows (prepare-asteroids-gmu.py)
+#include "GpuPowerMode.h"     // G0: absent sheng-gpu-power = 0
 #include "ShengGmuFirmware.h"   // build/sheng-gmu: the pinned gen80300_gmu.bin as an array; never committed
 #include "NativeAdrenoSha256.h"
 #include "NativeAdrenoGpuContext.h"
@@ -1871,12 +1872,14 @@ void probeThread(void *, wait_result_t) {
 }
 
 extern "C" void sheng_gpu_power_probe(void) {
-    // asteroids T33: mode 19 (the accelerator for the published Metal plugin) by default; sheng-gpu-power=0 leaves the GPU off.
-    unsigned mode = 19;
-    PE_parse_boot_argn("sheng-gpu-power", &mode, sizeof mode);
-    if (!mode || native_gpu_power_stage) return;
-    if (mode > GPB_MAX_MODE) {
-        IOLog("ASTEROIDS GPU: sheng-gpu-power=%u refused; this build has modes 1-%u only\n", mode, GPB_MAX_MODE);
+    // G0 (amethyst): a missing sheng-gpu-power means 0 = GPU untouched (asteroids T33 defaulted to mode 19). GpuPowerMode.h,
+    // host test check-gpu-mode.c.
+    unsigned value = 0, mode = 0;
+    const int present = PE_parse_boot_argn("sheng-gpu-power", &value, sizeof value) ? 1 : 0;
+    const int decision = gpb_boot_mode(present, value, GPB_MAX_MODE, &mode);
+    if (decision == GPB_MODE_OFF || native_gpu_power_stage) return;
+    if (decision == GPB_MODE_REFUSED) {
+        IOLog("ASTEROIDS GPU: sheng-gpu-power=%u refused; this build has modes 1-%u only\n", value, GPB_MAX_MODE);
         native_gpu_power_stage = 0xbad;
         return;
     }

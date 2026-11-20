@@ -1,0 +1,42 @@
+--- a/osfmk/arm/pmap/pmap.c
++++ b/osfmk/arm/pmap/pmap.c
+@@ -5832,6 +5832,29 @@
+ static TUNABLE(bool, amethyst_rt_normal, "amethyst-rt-normal", false);
+ volatile uint32_t amethyst_rt_normal_ptes;
+ 
++/*
++ * Amethyst diagnostic (boot-arg amethyst-rt-alias-check=1, default off, read-only): counts pmap_enter calls on a managed page
++ * where the WIMG this mapping uses differs from the page's own attribute and either side is VM_WIMG_RT. All XNU-internal paths
++ * (faults without explicit WIMG, CPU copy windows, bcopy_phys, the physical aperture rewrite) derive the attribute from the page;
++ * only an explicit-WIMG pmap_enter (e.g. a kext's physical or cache-mode descriptor over the same pages) can alias it differently.
++ * Zero over a test boot is the hardware evidence needed before amethyst-rt-normal=2 (cacheable). It changes no PTE.
++ */
++static TUNABLE(bool, amethyst_rt_alias_check, "amethyst-rt-alias-check", false);
++volatile uint32_t amethyst_rt_alias_mismatches;
++volatile uint32_t amethyst_rt_alias_checked;
++static void
++amethyst_rt_alias_note(unsigned int used, unsigned int page, pmap_paddr_t pa)
++{
++	used &= VM_WIMG_MASK; page &= VM_WIMG_MASK;
++	if (used != VM_WIMG_RT && page != VM_WIMG_RT) {
++		return;
++	}
++	os_atomic_inc(&amethyst_rt_alias_checked, relaxed);
++	if (used != page && os_atomic_inc(&amethyst_rt_alias_mismatches, relaxed) <= 8) {
++		printf("amethyst-rt-alias: pa 0x%llx used wimg 0x%x page wimg 0x%x\n", (unsigned long long)pa, used, page);
++	}
++}
++
+ MARK_AS_PMAP_TEXT static pt_entry_t
+ wimg_to_pte(unsigned int wimg, __unused pmap_paddr_t pa)
+ {
+@@ -6299,6 +6322,9 @@
+ 			} else {
+ 				wimg_bits = pmap_cache_attributes(pn);
+ 			}
++			if (amethyst_rt_alias_check) {
++				amethyst_rt_alias_note(wimg_bits, pmap_cache_attributes(pn), pa);
++			}
+ 
+ 			/* We may be retrying this operation after dropping the PVH lock.
+ 			 * Cache attributes for the physical page may have changed while the lock
