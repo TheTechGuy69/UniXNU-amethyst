@@ -4,3 +4,4 @@ BootLogStubsGenerated.c
 __pycache__/
 touch-build/
 gpu-read-build/
+gpu-cx-build/
