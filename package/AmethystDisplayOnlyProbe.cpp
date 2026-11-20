@@ -559,9 +559,13 @@ void native_legacy_display_probe(void) {
     native_legacy_display_checkpoint();
 }
 void native_legacy_display_late_probe(void);
+// G1 (PLAN-gpu-G1.md): libAmethystGpuRead.a's starter, weak: without that archive the symbol is null and nothing runs. The display
+// archive itself still does no GPU IO; the starter only acts on sheng-gpu-power=1 and runs its reads on its own thread.
+extern "C" void amethyst_gpu_read_start(void) __attribute__((weak_import));
 void native_legacy_display_late_probe(void) {
     amethyst_aks_publish();
     amethyst_hid_publish();
+    if (&amethyst_gpu_read_start) amethyst_gpu_read_start();
     IOService *display=pendingLegacyDisplay;if(!display)return;pendingLegacyDisplay=nullptr;
     native_legacy_surface_status=OSKextLoadKextWithIdentifier("com.apple.iokit.IOSurface");
     OSDictionary *matching=IOService::nameMatching("IOCoreSurfaceRoot");

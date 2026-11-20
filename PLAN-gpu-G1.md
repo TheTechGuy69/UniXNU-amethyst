@@ -22,7 +22,7 @@ All 11 reads are either always-clocked GCC, or GPUCC behind a clock that reads o
 
 ## 2. Build design (G1 only, smallest code)
 - **Do not link the full GpuPowerProbe.cpp** for G1. It carries modes 2-19 (writes, GMU, zap), the NativeAdreno objects and a second AKS stand-in (KeyStoreProbe + NativeKeyStoreEvents), which would duplicate the display archive's AmethystKeyStoreState.
-- **New small file `package/AmethystGpuReadProbe.cpp`**, kernel code written by Opus:
+- **New small file `scripts/log/AmethystGpuReadProbe.cpp`** (with the pure sequence in `AmethystGpuRead.h`, host test `check-gpu-read.c`), kernel code written by Opus. It maps only GCC GPU, GCC vote and GPUCC, never calls gpb_run, so the SMMU/GPU core are unreachable by construction:
   - It parses `sheng-gpu-power` through GpuPowerMode.h and accepts **only 1**. Any other nonzero value is refused and logged; absent or 0 does nothing.
   - It maps the five windows Inhibit-cache (as GpuPowerProbe does) and calls `gpb_run(&io, 1, have, &r)` with the constant 1, so the compiler folds the mode ≥ 2/3 branches away.
   - Its `write32` callback returns an error and never stores.
