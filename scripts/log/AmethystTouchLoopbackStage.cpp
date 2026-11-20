@@ -136,6 +136,17 @@ extern "C" void amethyst_touch_loopback_stage(void);
 // Opt-in DMA-only internal loopback. Installs the verified stream route, runs a
 // single 16-byte loopback and returns the buffers to prepared only when the
 // engine is proven idle. Touch reset, regulators and chip commands are not used.
+// touch stage 3: what the frame worker's periodic health check compares against. Set once, after a clean 2a commit; read only after.
+namespace {
+struct Health {
+    bool armed=false;
+    Se *se=nullptr,*smmu=nullptr;
+    struct geni_spi *spi=nullptr;
+    uint8_t *tx=nullptr,*rx=nullptr;
+    unsigned touchSlot=0,used=0;
+    SmmuEvidence before{};
+} health;
+}
 extern "C" void amethyst_touch_loopback_stage(void) {
     unsigned enabled=0;
     if(!PE_parse_boot_argn("amethyst-touch-loopback",&enabled,sizeof enabled) ||
@@ -268,6 +279,8 @@ extern "C" void amethyst_touch_loopback_stage(void) {
         snapshotLog("AmethystTouch: loopback stopped: SMMU state after commit differs; no DMA\n");
         return;
     }
+    health.se=&seContext;health.smmu=&smmuContext;health.spi=&spi;health.tx=tx;health.rx=rx;
+    health.touchSlot=plan.slot;health.before=smmuBefore;
     verdict.step=14;
     spi.use_dma=1;
     status=geni_spi_init(&spi);
@@ -323,4 +336,35 @@ extern "C" void amethyst_touch_loopback_stage(void) {
         return; // Retain mappings as well as buffers on an uncertain stop.
     }
     se->release();wrapper->release();smmu->release();
+}
+
+// touch stage 3 (amethyst-touch-events=2): the frame worker arms the tail canaries once, before its first transfer, with the largest
+// transfer it will make (`used` bytes of each retained half), then calls the health check every 256 frames. Both are CPU stores to
+// our own retained buffers and reads of SE0/SMMU only: no device register is written here.
+extern "C" int amethyst_touch_dma_canary_arm(unsigned used);
+extern "C" int amethyst_touch_dma_canary_arm(unsigned used) {
+    if(!health.spi || !health.tx || !health.rx || !used || used>=AmethystTouchDmaHalf)return -22;
+    for(unsigned i=used;i<AmethystTouchDmaHalf;++i){health.tx[i]=kTxCanary;health.rx[i]=kRxCanary;}
+    health.spi->dma.clean(health.spi->dma.ctx,health.tx,AmethystTouchDmaHalf);
+    health.spi->dma.clean_inval(health.spi->dma.ctx,health.rx,AmethystTouchDmaHalf);
+    health.used=used;health.armed=true;
+    return 0;
+}
+// 0 healthy; -1 not armed, -2/-3 TX/RX DMA pointer, -4/-5 RX/TX tail canary, -6 SMMU unreadable, -7 SMMU changed since 2a,
+// -8 last RX length (`expected`, 0 = skip).
+extern "C" int amethyst_touch_dma_health(unsigned expected);
+extern "C" int amethyst_touch_dma_health(unsigned expected) {
+    if(!health.armed)return -1;
+    const uint64_t txPtr=(uint64_t)Se::read(health.se,SE_DMA_TX_PTR_L)|((uint64_t)Se::read(health.se,SE_DMA_TX_PTR_H)<<32);
+    const uint64_t rxPtr=(uint64_t)Se::read(health.se,SE_DMA_RX_PTR_L)|((uint64_t)Se::read(health.se,SE_DMA_RX_PTR_H)<<32);
+    if(txPtr!=health.spi->dma.tx_phys)return -2;
+    if(rxPtr!=health.spi->dma.rx_phys)return -3;
+    health.spi->dma.inval(health.spi->dma.ctx,health.rx,AmethystTouchDmaHalf);
+    if(!amethyst_canary_intact(health.rx,health.used,AmethystTouchDmaHalf,kRxCanary))return -4;
+    if(!amethyst_canary_intact(health.tx,health.used,AmethystTouchDmaHalf,kTxCanary))return -5;
+    SmmuEvidence now;
+    if(!smmuEvidence(health.smmu,health.touchSlot,now))return -6;
+    if(!amethyst_smmu_commit_clean(&health.before,&now))return -7;
+    if(expected && health.spi->last_rx_in!=expected)return -8;
+    return 0;
 }

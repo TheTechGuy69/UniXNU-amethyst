@@ -32,6 +32,11 @@ int boot_log_export_put(uint32_t generation,uint32_t total,uint32_t offset,const
 extern volatile uint32_t native_touch_seq,native_touch_count;
 extern volatile int native_touch_xs[12],native_touch_ys[12],native_touch_ids[12];
 void native_touch_published(void);
+// touch stage 3 (AmethystTouchLoopbackStage.cpp): read-only DMA/SMMU health and the one-time tail canaries.
+int amethyst_touch_dma_canary_arm(unsigned used);
+int amethyst_touch_dma_health(unsigned expected);
+// 0 not started, 1 running, -n stopped (see frameStop).
+volatile int amethyst_touch_3_state;
 extern volatile uint32_t amethyst_hid_events[8] __attribute__((weak_import));   // AmethystButtonsHid.cpp
 volatile uint32_t amethyst_touch_hid_published,amethyst_touch_hid_downs,amethyst_touch_hid_shorts;
 volatile int amethyst_touch_hid_last[2];
@@ -241,24 +246,68 @@ void hidPublish() {
     amethyst_touch_hid_shorts=diff.shorts;
     amethyst_touch_hid_published=amethyst_touch_hid_published+1;
 }
+// touch stage 3: the worker stops (never panics, never retries) on a failed health check, 32 consecutive read or clear errors,
+// or an engine still active after a transfer. A finger that is down gets one release first, so iOS never keeps a stuck touch; then
+// nothing more is written to the chip and the thread returns (it ends).
+enum { kMaxErrorsInRow=32, kHealthEvery=256, kIdleAfterMs=2000 };
+unsigned idleMs=25,healthChecks,readErrorsInRow,clearErrorsInRow,idlePolls;
+int lastHealth;
+uint64_t lastPressMs;
+void hidRelease() {
+    if(!hidDown)return;
+    uint32_t seq=__atomic_load_n(&native_touch_seq,__ATOMIC_RELAXED);
+    __atomic_store_n(&native_touch_seq,seq+1,__ATOMIC_RELEASE);
+    __asm__ volatile("dmb ish" ::: "memory");
+    native_touch_count=0;
+    __asm__ volatile("dmb ish" ::: "memory");
+    __atomic_store_n(&native_touch_seq,seq+2,__ATOMIC_RELEASE);
+    native_touch_published();
+    hidDown=false;
+}
+void healthPublish() {
+    amethyst_touch_row_set(48,"AmethystTouch: fr health checks=%u last=%d idle=%u/%u idle-ms=%u errs=%u state=%d\n",
+        healthChecks,lastHealth,idlePolls,fstats.polls,idleMs,readErrorsInRow>clearErrorsInRow?readErrorsInRow:clearErrorsInRow,amethyst_touch_3_state);
+}
+void frameStop(int code,const char *why) {
+    if(hidEnabled)hidRelease();
+    __atomic_store_n(&amethyst_touch_3_state,code,__ATOMIC_RELEASE);
+    amethyst_touch_row_set(46,"AmethystTouch: fr STOPPED %s frames=%u clears=%u rd-err=%u clr-err=%u health=%d checks=%u\n",
+        why,fstats.reads,fstats.clears,fstats.readErrors,fstats.clearErrors,lastHealth,healthChecks);
+    healthPublish();
+}
+bool engineActive() {
+    return (engine->se.rd(engine->se.ctx,SE_GENI_STATUS)&GENI_STATUS_M_ACTIVE)!=0;
+}
 void frameWorker(void *,wait_result_t) {
-    framePublish();
+    __atomic_store_n(&amethyst_touch_3_state,1,__ATOMIC_RELEASE);
+    framePublish();healthPublish();
+    lastPressMs=nowMs();
     for(;;) {
         ++fstats.polls;
+        bool idle=idleMs && !diff.pressed && nowMs()-lastPressMs>kIdleAfterMs;
+        if(idle)++idlePolls;
         if(irqLevel()) {
-            if(!(fstats.polls&255))framePublish();
-            IOSleep(4);
+            if(!(fstats.polls&255)){framePublish();healthPublish();}
+            IOSleep(idle?idleMs:4);
             continue;
         }
         ++fstats.lows;
         int rc=amethyst_goodix_read(engine,frameBlock,frame,frameBytes,ftx,frx,sizeof ftx);
         if(rc) {
             ++fstats.readErrors;
+            if(++readErrorsInRow>=kMaxErrorsInRow){frameStop(-1,"read errors");return;}
             if(!(fstats.readErrors&63))framePublish();
             IOSleep(50);
             continue;
         }
+        readErrorsInRow=0;
         ++fstats.reads;
+        if(!(fstats.reads%kHealthEvery)) {
+            ++healthChecks;
+            lastHealth=amethyst_touch_dma_health(GoodixBerlinReadPrefix+(unsigned)frameBytes);
+            if(lastHealth){frameStop(-10+lastHealth,"health");return;}
+            healthPublish();
+        }
         if(!(frame[0]&0x80)) {            // line low but no frame: do not write
             ++fstats.notReady;
             if(!(fstats.notReady&63))framePublish();
@@ -278,12 +327,16 @@ void frameWorker(void *,wait_result_t) {
             if(fstats.last.max>fstats.peak){fstats.peak=fstats.last.max;fstats.peakIndex=fstats.last.maxIndex;fstats.peakFrame=fstats.reads;}
             if(fstats.last.min<fstats.floor){fstats.floor=fstats.last.min;fstats.floorIndex=fstats.last.minIndex;}
         }
-        if(frameClear())++fstats.clearErrors;
-        else ++fstats.clears;
+        if(frameClear()) {
+            ++fstats.clearErrors;
+            if(++clearErrorsInRow>=kMaxErrorsInRow){frameStop(-2,"clear errors");return;}
+        } else {++fstats.clears;clearErrorsInRow=0;}
+        if(engineActive()){frameStop(-3,"engine active");return;}
+        if(diff.pressed){lastPressMs=nowMs();idle=false;}
         if(press || !(fstats.reads&15))framePublish();
         const uint64_t ms=nowMs();
         if(ms-lastExportMs>=kExportEvery && sequence!=exported && (!recordButton || recordUntilMs)){lastExportMs=ms;ringExport(ms);framePublish();}
-        IOSleep(2);
+        IOSleep(idle?idleMs:2);
     }
 }
 
@@ -304,6 +357,22 @@ extern "C" int amethyst_touch_events_start(struct geni_spi *spi,unsigned mode,co
                 layout.headLen,layout.attrLen,layout.logLen,layout.drvNum,layout.senNum);
             return -22;
         }
+        // touch stage 3: only the layout upstream measured on this phone (V18: block 0x10400, h16 a30 l132, 18x40). The read is 1638
+        // bytes since V27 moved the grid to head+attr+log+20 (V18 read 1626 with +8). The per-frame clear writes one byte at frameBlock,
+        // so anything else stops here, before any write.
+        if(frameBlock!=0x10400 || layout.drvNum!=18 || layout.senNum!=40 || layout.headLen!=16 || layout.attrLen!=30 ||
+           layout.logLen!=132 || frameBytes!=1638) {
+            amethyst_touch_row_set(46,"AmethystTouch: fr stopped: layout @%x h%u a%u l%u %ux%u n%u != @10400 h16 a30 l132 18x40 n1638\n",
+                frameBlock,layout.headLen,layout.attrLen,layout.logLen,layout.drvNum,layout.senNum,(unsigned)frameBytes);
+            __atomic_store_n(&amethyst_touch_3_state,-20,__ATOMIC_RELEASE);
+            return -22;
+        }
+        if(int arm=amethyst_touch_dma_canary_arm(GoodixBerlinReadPrefix+(unsigned)frameBytes)) {
+            amethyst_touch_row_set(46,"AmethystTouch: fr stopped: canary arm %d\n",arm);
+            __atomic_store_n(&amethyst_touch_3_state,-21,__ATOMIC_RELEASE);
+            return -22;
+        }
+        {unsigned ms=25;if(PE_parse_boot_argn("amethyst-touch-idle-ms",&ms,sizeof ms))idleMs=ms>200?200:ms;}
     }
     IODeviceMemory *memory=IODeviceMemory::withRange(
         AmethystTlmmBase+AmethystPinIrq*AmethystTlmmStride,AmethystTlmmStride);
