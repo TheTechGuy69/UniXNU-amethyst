@@ -35,7 +35,7 @@ Location `~/unixnu/gpu-fw/` (outside both repos, like gpu-addon). **Never commit
 | gen80300_sqe.fw | 85,844 | `046f5aea37fd8ec09af247edb07b9266bfecdbf6220ed5b2b56ed988fc6f5d5f` | size equals the 85,844 bytes in NativeAdrenoGpuContext.h:10 |
 | gen80300_zap.mbn | 12,088 | `eb60fa4b8c4ccf75cd62e33b3815a0d3712b23dffa8ded180f8cbd126656c51f` | ELF32 QDSP6, 3 phdrs: NULL (ELF hdr), hash/signature segment 0xf38 @0x2000, one LOAD 0x378 @0x1000 (fits the 8 KiB gpu_microcode_region) |
 
-porting.toml:363 says gmu/sqe "match UniXNU-asteroids" and the zap is the OEM-signed amethyst copy; the asteroids hashes are not on this host, so that equality is **unverified here**.
+porting.toml:363 says gmu/sqe "match UniXNU-asteroids" and the zap is the OEM-signed amethyst copy; the equality is confirmed by WORKING-BOOT.md:273 (asteroids pins 046f5aea…/6adcbf43…). The zap differs from V42's amethyst zap 9a0a7c63…: open question for G5.
 
 ## 3. Still missing (blocks stage 0 completion)
 - `.scratch/gpu-src/NativeAdreno` (asteroids pin 5e2b23e), `.scratch/gpu-src/ArmSmmu4K` (83969cd) and `.scratch/gmu-gen` (prepare-asteroids-gmu.py output `build/sheng-gmu/Sheng{Gmu,Sqe,Zap}Firmware.h`): all absent. compile-gpu.py needs them. `kits/AdrenoFirmware` and `drivers/Adreno740` are present.
