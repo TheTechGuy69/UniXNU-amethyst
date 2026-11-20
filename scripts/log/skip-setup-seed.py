@@ -68,6 +68,11 @@ CA_FRAMEBUFFER = {'CAEnableDeepFramebuffer': False, 'CAEnableFramebufferCompress
 for _domain in ('backboardd', '.GlobalPreferences'):
     PREFERENCES[_domain] = dict(CA_FRAMEBUFFER)
 CONTAINERS = ('Bundle', 'Data/System', 'Shared/SystemGroup', 'Temp')
+# touch3-4: tzinit (/usr/libexec/tzinit) looks for the timezone dataset at /var/db/timezone/zoneinfo. The seed has only
+# db/timezone/localtime (-> /var/db/timezone/zoneinfo/US/Pacific), so every first boot took tzinit's "Unable to locate data; resetting to
+# system partition" path, which must write this link (force_system_dataset). With it present, the first boot needs no tzinit write.
+# The root image's /usr/share/zoneinfo -> /var/db/timezone/zoneinfo and /usr/share/zoneinfo.default exists there (21H461).
+TIMEZONE_LINKS = {'db/timezone/zoneinfo': '/usr/share/zoneinfo.default'}
 
 
 def merged(previous, values):
@@ -97,6 +102,32 @@ def disable_jobs(var):
     marker.chmod(0o644)
     assert plistlib.loads(policy.read_bytes()) == data
     return sorted(k for k, v in data.items() if v)
+
+
+def timezone_links(var):
+    """Create the TIMEZONE_LINKS symlinks (root:wheel, like the rest of /private/var/db). An existing link with the same target is kept;
+    anything else at that path, or a symlinked parent, is refused (never followed)."""
+    made = {}
+    for rel, target in TIMEZONE_LINKS.items():
+        path = var / rel
+        parent = path.parent
+        for part in (var / 'db', parent):
+            if part.is_symlink():
+                raise ValueError(f'refusing symlink {part}')
+        if not parent.is_dir():
+            raise ValueError(f'seed has no {parent.relative_to(var)}; wrong base image')
+        if path.is_symlink():
+            if os.readlink(path) != target:
+                raise ValueError(f'{rel} already links to {os.readlink(path)}, not {target}')
+        elif path.exists():
+            raise ValueError(f'{rel} exists and is not a symlink; refusing')
+        else:
+            os.symlink(target, path)
+            made[rel] = target
+        if os.geteuid() == 0:
+            os.lchown(path, 0, 0)
+        assert os.readlink(path) == target
+    return made
 
 
 def write_preferences(var):
@@ -183,7 +214,21 @@ def check():
                 plistlib.dumps({'com.apple.watchdogd': True, 'other': False}))
             jobs = disable_jobs(var)
             assert 'com.apple.watchdogd' in jobs and 'com.apple.locationd' in jobs and 'other' not in jobs
-    print('PASS: Setup preferences merged; existing keys preserved')
+    with tempfile.TemporaryDirectory() as td:
+        var = Path(td)
+        (var / 'db/timezone').mkdir(parents=True)
+        os.symlink('/var/db/timezone/zoneinfo/US/Pacific', var / 'db/timezone/localtime')
+        assert timezone_links(var) == {'db/timezone/zoneinfo': '/usr/share/zoneinfo.default'}
+        assert timezone_links(var) == {}                                   # idempotent: an equal link is kept
+        assert os.readlink(var / 'db/timezone/localtime') == '/var/db/timezone/zoneinfo/US/Pacific'   # untouched
+        os.remove(var / 'db/timezone/zoneinfo'); os.symlink('/elsewhere', var / 'db/timezone/zoneinfo')
+        try:
+            timezone_links(var)
+        except ValueError:
+            pass
+        else:
+            raise AssertionError('accepted a different zoneinfo link')
+    print('PASS: Setup preferences merged; existing keys preserved; timezone link created once, idempotent, conflicts refused')
 
 
 def main():
@@ -231,6 +276,7 @@ def main():
             raise ValueError('unexpected seed volume UUID; kernel configuration must not change')
         written, created = write_preferences(mount)
         disabled = disable_jobs(mount)
+        tzlinks = timezone_links(mount)
         after = plistlib.loads(subprocess.check_output(['diskutil', 'info', '-plist', str(mount)]))
         assert after['VolumeUUID'] == args.volume_uuid
     finally:
@@ -244,7 +290,7 @@ def main():
         'input_sha256': hashlib.sha256(args.input.read_bytes()).hexdigest(),
         'output_sha256': hashlib.sha256(args.output.read_bytes()).hexdigest(),
         'ram_only': True, 'hardware_tested': False, 'build': BUILD,
-        'preferences': written, 'containers_created': created, 'disabled_jobs': disabled,
+        'preferences': written, 'containers_created': created, 'disabled_jobs': disabled, 'timezone_links': tzlinks,
         'source': 'UniXNU scripts/seed-data-skip-setup.py 12c5d44 --no-auto-dim',
         'work_directory': str(work),
     }, indent=2) + '\n')

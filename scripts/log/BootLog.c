@@ -36,6 +36,10 @@ extern char boot_progress_ext[8][48] __attribute__((weak_import));
 extern char boot_progress_ext_wide[2][112] __attribute__((weak_import));
 extern char boot_progress_panic_text[2048] __attribute__((weak_import));
 extern volatile uint32_t native_data_persist_state __attribute__((weak_import));
+// touch3-4: RamBlock's counters (UniXNU drivers/RamBlock/NativeRamBlock.cpp) for the [ramblock] row and the pre-flush line.
+extern volatile uint32_t native_ram_block_ready __attribute__((weak_import));
+extern volatile uint64_t native_ram_block_reads __attribute__((weak_import)), native_ram_block_writes __attribute__((weak_import));
+extern volatile uint64_t native_ram_block_failures __attribute__((weak_import)), native_ram_block_resident_bytes __attribute__((weak_import));
 extern volatile uint32_t native_data_persist_header __attribute__((weak_import));
 extern volatile uint32_t native_data_persist_gpt __attribute__((weak_import));
 extern volatile uint32_t native_data_persist_gpt_after __attribute__((weak_import));
@@ -1574,6 +1578,14 @@ static size_t compose(char *out, size_t cap, uint32_t slot, unsigned now) {
              diag_bytes, diag_first, diag_rounds);
     at = put(out, at, cap, row, sizeof row);
   }
+  // touch3-4: the RAM Data disk (OwnerData's device): ready, I/O counts, failed I/Os (a failed write is what makes APFS go read-only), resident.
+  if (&native_ram_block_ready) {
+    char row[120];
+    snprintf(row, sizeof row, "[ramblock] ready=%u reads=%llu writes=%llu failures=%llu resident=%llu", native_ram_block_ready,
+             (unsigned long long)native_ram_block_reads, (unsigned long long)native_ram_block_writes,
+             (unsigned long long)native_ram_block_failures, (unsigned long long)native_ram_block_resident_bytes);
+    at = put(out, at, cap, row, sizeof row);
+  }
   // The signed-text fixups given as text-fixupN boot arguments: how many parsed and how many page writes they made.
   if (&cs_text_fixup_parsed && cs_text_fixup_parsed) {
     char row[64];
@@ -1677,6 +1689,30 @@ int amethyst_boot_log_flush(const char *why) {
   IOLog("AmethystBootLog: flush=%s ok=%d msg=%u\n", why ? why : "?", ok, h.msg_bytes);
   IOLockUnlock(export_lock);
   return ok ? 0 : -3;
+}
+
+// touch3-4 (amethyst-log-preflush=1, default off): called by the kernel (patches/xnu/amethyst-log-preflush.patch) in thread context
+// just before a userspace-initiated end of the boot: a critical process or pid 1 exiting (proc_exit, before panic_with_options) and the
+// reboot syscall (before reboot_kernel). Prints the RAM-disk counters, then does the checkpoint flush above (the existing message-region
+// + header write of this log window). The flush try-locks against the writer, so a busy writer is waited for: up to 50 x 20 ms. At most 4
+// pre-flushes per boot. Never called from panic context.
+int amethyst_boot_log_preflush(const char *why);
+int amethyst_boot_log_preflush(const char *why) {
+  static int enabled = -1;
+  if (enabled < 0) {unsigned v = 0; enabled = PE_parse_boot_argn("amethyst-log-preflush", &v, sizeof v) && v == 1;}
+  if (!enabled) return -1;
+  static volatile uint32_t calls;
+  if (__atomic_fetch_add(&calls, 1, __ATOMIC_RELAXED) >= 4) return -4;
+  if (&native_ram_block_ready)
+    printf("amethyst-preflush: %s ramblock ready=%u reads=%llu writes=%llu failures=%llu resident=%llu\n", why ? why : "?",
+           native_ram_block_ready, (unsigned long long)native_ram_block_reads, (unsigned long long)native_ram_block_writes,
+           (unsigned long long)native_ram_block_failures, (unsigned long long)native_ram_block_resident_bytes);
+  int rc = -2;
+  for (int i = 0; i < 50 && rc == -2; i++) {
+    rc = amethyst_boot_log_flush(why);
+    if (rc == -2) IOSleep(20);
+  }
+  return rc;
 }
 
 static void writer(void *arg, wait_result_t result) {

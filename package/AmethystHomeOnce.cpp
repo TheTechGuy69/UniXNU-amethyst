@@ -151,7 +151,14 @@ bool native_hid_input_requested(void) {
         }
     }
     if (!nextMs) {
-        if (widgetMs) nextMs = widgetMs + 1000ull * amethyst_home_widget_delay();
+        // touch3-4: the widget-keyed press also waits for the first frame (3-3: no frame by 101 s; a press into a UI that has not drawn
+        // yet is never useful). It is pressed at the later of widget + delay and the first frame. The fallbacks below are unchanged.
+        static bool waitReported;
+        if (widgetMs && !firstFrameMs && !waitReported) { waitReported = true; printf("amethyst-home: widget press waits for the first frame\n"); }
+        if (widgetMs && firstFrameMs) {
+            nextMs = widgetMs + 1000ull * amethyst_home_widget_delay();
+            if (nextMs < firstFrameMs) nextMs = firstFrameMs;
+        }
         else if (firstFrameMs && now >= firstFrameMs + 240000) { nextMs = now; printf("amethyst-home: no WidgetRenderer_Default within 240 s of the first frame, pressing\n"); }
         else if (now >= 420000) { nextMs = now; printf("amethyst-home: no WidgetRenderer_Default by 420 s, pressing anyway\n"); }
         else return false;

@@ -1,0 +1,117 @@
+--- a/bsd/kern/kern_exit.c
++++ b/bsd/kern/kern_exit.c
+@@ -1871,6 +1871,16 @@
+ 
+ 	sync(p, (void *)NULL, (int *)NULL);
+ 
++	{
++		/* Amethyst diagnostic (amethyst-log-preflush=1, bsd/kern/kern_xxx.c): keep the last seconds of the boot log before the panic */
++		extern int amethyst_preflush_on(void);
++		extern void amethyst_preflush(const char *);
++		if (amethyst_preflush_on()) {
++			printf("amethyst-preflush: critical exit %s (signal %d, exit status %d)\n", prefix_str, WTERMSIG(rv), WEXITSTATUS(rv));
++			amethyst_preflush("critical-exit");
++		}
++	}
++
+ 	if (p->p_exit_reason == OS_REASON_NULL) {
+ 		panic_with_options(0, NULL, DEBUGGER_OPTION_INITPROC_PANIC, "%s -- no exit reason available -- (signal %d, exit status %d %s)",
+ 		    prefix_str, WTERMSIG(rv), WEXITSTATUS(rv), ((proc_getcsflags(p) & CS_KILLED) ? "CS_KILLED" : ""));
+--- a/bsd/kern/kern_xxx.c
++++ b/bsd/kern/kern_xxx.c
+@@ -92,6 +92,31 @@
+ #include <kern/ext_paniclog.h>
+ 
+ #include <IOKit/IOBSD.h>
++#include <kern/startup.h>
++
++/*
++ * Amethyst diagnostic (boot-arg amethyst-log-preflush=1, default off). The boot log (UniXNU-amethyst scripts/log/BootLog.c) writes its
++ * message region every 2 s, so a userspace-initiated end of the boot loses its last seconds. These hooks print one line and call
++ * BootLog's amethyst_boot_log_preflush (its existing checkpoint flush of the same log window) in thread context, before the reboot or
++ * the panic: the reboot syscall (here) and a critical process or pid 1 exiting (kern_exit.c). Unmounts of /private/var, update mounts
++ * of it and any read-only flag change on a mount are printed only (vfs_syscalls.c, kpi_vfs.c). Nothing is flushed from panic context.
++ */
++static TUNABLE(unsigned, amethyst_log_preflush_arg, "amethyst-log-preflush", 0);
++extern int amethyst_boot_log_preflush(const char *) __attribute__((weak));
++int amethyst_preflush_on(void);
++int
++amethyst_preflush_on(void)
++{
++	return amethyst_log_preflush_arg == 1;
++}
++void amethyst_preflush(const char *why);
++void
++amethyst_preflush(const char *why)
++{
++	if (amethyst_log_preflush_arg == 1 && amethyst_boot_log_preflush != NULL) {
++		(void)amethyst_boot_log_preflush(why);
++	}
++}
+ 
+ /* Max panic string length */
+ #define kPanicStringMaxLen 1024
+@@ -150,6 +175,11 @@
+ skip_cred_check:
+ #endif
+ #endif
++	if (!error && amethyst_preflush_on()) {
++		printf("amethyst-preflush: reboot opt 0x%x by pid %d (%s)%s%s\n", uap->opt, proc_getpid(p), proc_best_name(p),
++		    message ? ": " : "", message ? message : "");
++		amethyst_preflush("reboot");
++	}
+ 	if (!error) {
+ 		OSBitOrAtomic(P_REBOOT, &p->p_flag);  /* No more signals for this proc */
+ 		error = reboot_kernel(uap->opt, message);
+--- a/bsd/vfs/kpi_vfs.c
++++ b/bsd/vfs/kpi_vfs.c
+@@ -473,6 +473,17 @@
+ {
+ 	uint32_t lflags = (uint32_t)(flags & (MNT_CMDFLAGS | MNT_VISFLAGMASK));
+ 
++	{
++		/* Amethyst diagnostic (amethyst-log-preflush=1, bsd/kern/kern_xxx.c): a mount turned read-only by its file system; print only */
++		extern int amethyst_preflush_on(void);
++		if ((lflags & MNT_RDONLY) && !(mp->mnt_flag & MNT_RDONLY) && amethyst_preflush_on()) {
++			char who[MAXCOMLEN + 1];
++			proc_selfname(who, sizeof(who));
++			printf("amethyst-mnt: vfs_setflags RDONLY on %s (%s) by pid %d (%s)\n", mp->mnt_vfsstat.f_mntonname, mp->mnt_vfsstat.f_mntfromname,
++			    proc_selfpid(), who);
++		}
++	}
++
+ 	mount_lock(mp);
+ 	mp->mnt_flag |= lflags;
+ 	mount_unlock(mp);
+--- a/bsd/vfs/vfs_syscalls.c
++++ b/bsd/vfs/vfs_syscalls.c
+@@ -1054,6 +1054,14 @@
+ 			goto out1;
+ 		}
+ 		mp = vp->v_mount;
++		{
++			/* Amethyst diagnostic (amethyst-log-preflush=1, bsd/kern/kern_xxx.c): update mounts of the RAM Data volume; print only */
++			extern int amethyst_preflush_on(void);
++			if (amethyst_preflush_on() && !strncmp(mp->mnt_vfsstat.f_mntonname, "/private/var", 12)) {
++				printf("amethyst-mnt: update mount %s flags 0x%llx%s by pid %d (%s)\n", mp->mnt_vfsstat.f_mntonname, (unsigned long long)flags,
++				    (flags & MNT_RDONLY) ? " RDONLY" : "", proc_getpid(vfs_context_proc(ctx)), proc_best_name(vfs_context_proc(ctx)));
++			}
++		}
+ 
+ 		/* if unmount or mount in progress, return error */
+ 		mount_lock_spin(mp);
+@@ -2766,6 +2774,14 @@
+ 	int forcedunmount = 0;
+ 	int lflags = 0;
+ 	struct vnode *devvp = NULLVP;
++	{
++		/* Amethyst diagnostic (amethyst-log-preflush=1, bsd/kern/kern_xxx.c): who unmounts the RAM Data volume; print only */
++		extern int amethyst_preflush_on(void);
++		if (amethyst_preflush_on() && !strncmp(mp->mnt_vfsstat.f_mntonname, "/private/var", 12)) {
++			printf("amethyst-mnt: unmount %s (%s) flags 0x%x by pid %d (%s)\n", mp->mnt_vfsstat.f_mntonname, mp->mnt_vfsstat.f_mntfromname,
++			    flags, proc_getpid(vfs_context_proc(ctx)), proc_best_name(vfs_context_proc(ctx)));
++		}
++	}
+ #if CONFIG_TRIGGERS
+ 	proc_t p = vfs_context_proc(ctx);
+ 	int did_vflush = 0;

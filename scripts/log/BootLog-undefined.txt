@@ -194,6 +194,11 @@ _native_mic_stats
 _native_panel_stats
 _native_qrtr_stats
 _native_qrtr_text
+_native_ram_block_failures
+_native_ram_block_reads
+_native_ram_block_ready
+_native_ram_block_resident_bytes
+_native_ram_block_writes
 _native_staged_apps_dirs
 _native_staged_apps_error
 _native_staged_apps_failed
@@ -238,6 +243,7 @@ _native_wifi_text
 _native_wifi_text_n
 _nw_wifi_stats
 _nw_wifi_where
+_printf
 _rootvnode
 _sheng_audio_diag
 _snprintf
