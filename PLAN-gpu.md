@@ -33,7 +33,7 @@ Location `~/unixnu/gpu-fw/` (outside both repos, like gpu-addon). **Never commit
 |---|---|---|---|
 | gen80300_gmu.bin | 88,708 | `6adcbf43b162fb4bdc00154824f44c5f96d82a223cfbe7012d5904098f5bf2fc` | block-list format (type/addr/len records); asteroids' pin not on disk to compare |
 | gen80300_sqe.fw | 85,844 | `046f5aea37fd8ec09af247edb07b9266bfecdbf6220ed5b2b56ed988fc6f5d5f` | size equals the 85,844 bytes in NativeAdrenoGpuContext.h:10 |
-| gen80300_zap.mbn | 12,088 | `eb60fa4b8c4ccf75cd62e33b3815a0d3712b23dffa8ded180f8cbd126656c51f` | ELF32 QDSP6, 3 phdrs: NULL (ELF hdr), hash/signature segment 0xf38 @0x2000, one LOAD 0x378 @0x1000 (fits the 8 KiB gpu_microcode_region) |
+| gen80300_zap.mbn (owner's xiaomi.eu OS3.0.306, own TZ) | 12,088 | `eb60fa4b8c4ccf75cd62e33b3815a0d3712b23dffa8ded180f8cbd126656c51f` | ELF32 QDSP6, 3 phdrs: NULL (ELF hdr), hash/signature segment 0xf38 @0x2000, one LOAD 0x378 @0x1000 (fits the 8 KiB gpu_microcode_region) |
 
 porting.toml:363 says gmu/sqe "match UniXNU-asteroids" and the zap is the OEM-signed amethyst copy; the equality is confirmed by WORKING-BOOT.md:273 (asteroids pins 046f5aea…/6adcbf43…). The zap differs from V42's amethyst zap 9a0a7c63…: open question for G5.
 
@@ -61,3 +61,11 @@ porting.toml:363 says gmu/sqe "match UniXNU-asteroids" and the zap is the OEM-si
 **Interactions:** `amethyst-rt-normal=2` (proposed WRITEBACK for RT surfaces, `~/unixnu/REPORT-touch4-artifacts-2026-11-20.md`) is CPU-only and must be off (=1 or 0) from G5 on, when the GPU can read/write IOSurfaces. The seed's CA_FRAMEBUFFER keys stay (no compressed framebuffers on the GOP path).
 
 **STOP and ask** before: any stage's first boot, the FD change, the zap/SCM call (G5), and the trust-cache change (G7).
+
+## 5. G0 status (2026-11-20): DONE, host-only, no GPU image
+- **Default:** a missing `sheng-gpu-power` = 0 (GpuPowerMode.h; check-gpu-mode.c PASS). Disassembly of the compiled GpuPowerProbe.o: the value starts at 0 and the function returns before any store when the arg is absent or 0; values >= 20 are refused.
+- **Sources restored (pins in `~/unixnu/.scratch/gpu-src/PINS.txt`):** NativeAdreno 5e2b23e and ArmSmmu4K 83969cd from local git; sm7635-common c9e36f6 from the local feed clone (V39's pin not recorded); UniXNU-asteroids bbf26b0 fetched read-only; linux 734bef5 (4 files sha256-checked by the generator).
+- **Generated headers** (`.scratch/gmu-gen/build/sheng-gmu`, never committed): the six headers; generator lines equal V38/V39's.
+- **Zap pin:** the generator's proprietary-files.txt pin is the owner's zap `eb60fa4b…` (xiaomi.eu OS3.0.306, flashed 2026-11-18, whose TZ firmware signs it). **V42 used a different firmware build** (zap `9a0a7c63…`, EvolutionX-era vendor tree), and asteroids pins `c236c61c…`; only the zap from the TZ actually on the phone is valid. Checked: ELF32 QDSP6 MBN, hash segment v7 with SHA-384 digests matching the ELF header and the one LOAD segment, 0x68-byte signature + 0xd20-byte cert chain, relocatable; the probe's gpb_mdt_parse returns 0 with the span 0x1000-0x2000 inside the 8 KiB gpu_microcode_region@9ea9a000 (inside PIL_Reserved). TZ acceptance can only be shown at G5.
+- **Host tests:** check-gpu-power.c PASS (modes 1-3 + pool round trip), check-gpu-mode.c PASS, the zap parse PASS; compile-gpu.py compiles all 38 objects (no link, no archive, no image).
+- **Next:** G1 (`sheng-gpu-power=1`, read-only MMIO) needs a plan of its own and approval; the GPU archive and image are built only then.
