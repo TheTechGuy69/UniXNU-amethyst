@@ -130,7 +130,10 @@ int main(void) {
     CHECK(r.verdict == -11 && r.writes == 1 && s.nstores == 1 && r.powered == 0 && r.cx_init == 0x0022f801u);
     CHECK(!agc_store_allowed(1, AGR_WIN_GPUCC, AGC_CX_GDSCR, 0x00228802u));   // a different value is never stored as store 2
     // 11. SMMU checks: any ID, gfsr, valid SMR or non-FAULT S2CR mismatch gives -10 (no store, reads only).
-    unsigned off_id[] = {0x00, 0x20, 0x24, 0x28, 0x48, 0x800, 0xc00};
+    // sCR0 alone never changes the verdict (G2-2 read 0x002a0406): informational only.
+    sim_reset(&s); io = IO(&s); agc_power(&io, 7, &r); s.smmu[0] = 0x002a0406u; agc_smmu(&io, &r); CHECK(r.verdict == 1 && r.scr0 == 0x002a0406u);
+    sim_reset(&s); io = IO(&s); agc_power(&io, 7, &r); s.smmu[0] = 0; agc_smmu(&io, &r); CHECK(r.verdict == 1 && s.nstores == 4);
+    unsigned off_id[] = {0x20, 0x24, 0x28, 0x48, 0x800, 0xc00};
     for (unsigned i = 0; i < sizeof off_id / sizeof off_id[0]; ++i) {
         sim_reset(&s); io = IO(&s); agc_power(&io, 7, &r);
         s.smmu[off_id[i] / 4] = off_id[i] == 0x800 ? 0x80000563u : s.smmu[off_id[i] / 4] ^ 0x10u;

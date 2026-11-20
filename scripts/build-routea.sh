@@ -9,7 +9,7 @@
 # must stay well under the 256 MiB Kernel region of the memory map (0xA8000000, 0x10000000; the vendor loader unpacks the kernel image there): 160 MiB is
 # the size of upstream's hardware-proven payload; 256 MiB (259 MiB decompressed) did NOT boot on this phone (fastboot stayed in fastboot).
 # SKIP_KERNEL=1 reuses the kernel already in out/.../kernel/ (no .config change, no kernel build) and only rebuilds payload and boot image.
-# DATA_RAMDISK=<packed seed> adds --data-ramdisk (board.toml packed_data_ramdisk selects the packed ADT entry); OUT_IMG=<path> names the output (never overwritten).
+# FD=<file> packs that firmware volume instead of the one under --uefi (G3a: the GMU_Pool FD). DATA_RAMDISK=<packed seed> adds --data-ramdisk (board.toml packed_data_ramdisk selects the packed ADT entry); OUT_IMG=<path> names the output (never overwritten).
 # Usage: UNIXNU_UNIQUE_CHIP_ID=<hex> UEFI=../uefi-amethyst scripts/build-routea.sh
 set -euo pipefail
 HERE=$(cd "$(dirname "$0")" && pwd); DEV=$(cd "$HERE/.." && pwd); UNIXNU=${UNIXNU:-$DEV/../UniXNU}
@@ -60,7 +60,7 @@ cd "$UNIXNU"
 if [ "${SKIP_KERNEL:-0}" = 1 ]; then echo "reusing $A/kernel/kernel.macho $(sha256sum "$A/kernel/kernel.macho" | cut -c1-16)"; else ./unixnu build kernel -D "$DEV" -j "${JOBS:-8}"; fi
 DATA_ARGS=(); [ -z "${DATA_RAMDISK:-}" ] || DATA_ARGS=(--data-ramdisk "$DATA_RAMDISK")
 ./unixnu payload -D "$DEV" "${DATA_ARGS[@]}" --unique-chip-id "${UNIXNU_UNIQUE_CHIP_ID:?}" --owner-trust-cache "$UNIXNU/build/original-static-system-trust/original-static-system.bundle"
-./unixnu bootimg -D "$DEV" --uefi "${UEFI:-$DEV/../uefi-amethyst}" --dtb "$DEV/live.dtb"
+./unixnu bootimg -D "$DEV" --uefi "${UEFI:-$DEV/../uefi-amethyst}" ${FD:+--fd "$FD"} --dtb "$DEV/live.dtb"
 OUT_IMG=${OUT_IMG:-$HOME/unixnu/boot-ownerroot.img}; [ ! -e "$OUT_IMG" ] || { echo "refusing to overwrite $OUT_IMG" >&2; exit 1; }
 [ "${SKIP_KERNEL:-0}" = 1 ] || cp "$A/.config" "${OUT_IMG%.img}.config"
 cp "$A/boot/boot.img" "$OUT_IMG"; sha256sum "$OUT_IMG"

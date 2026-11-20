@@ -153,7 +153,8 @@ static inline void agc_smmu(const struct agc_io *io, struct agc_result *r) {
         r->smmu_reads += 2;
         if (r->smr[i] & (1u << 31)) ++r->smr_valid;
     }
-    int ok = r->scr0 == 0x00290406u && r->id0 == 0x4c017e18u && r->id1 == 0x40000016u && r->id2 == 0x00005511u && r->gfsr == 0 && r->smr_valid == 0;
+    // sCR0 is logged only (owner decision 2026-11-20): it read 0x00290406 in T4/T5/V33 and G2-1 but 0x002a0406 in G2-2.
+    int ok = r->id0 == 0x4c017e18u && r->id1 == 0x40000016u && r->id2 == 0x00005511u && r->gfsr == 0 && r->smr_valid == 0;
     for (unsigned i = 0; i < r->num_smr; ++i) if (r->s2cr[i] != 0x00020000u) ok = 0;
     r->verdict = ok ? 1 : -10;
 }

@@ -16,7 +16,7 @@ Source: a read-only Sonnet survey of `~/unixnu/uefi-amethyst`, UniXNU's firmware
 {"DXE_Heap1", 0xE8440000, 0x004C0000, AddMem, SYS_MEM, SYS_MEM_CAP, Conv,   WRITE_BACK_XN},
 ```
 - **Sums:** 0xE6440000 + 0x02000000 = 0xE8440000, and 0xE8440000 + 0x004C0000 = 0xE8900000 = the old end. `Display_Reserved` (ends exactly at 0xE6440000) and `TZApps_Reserved` (0xE9500000) are untouched.
-- **What MEM_RES/Reserv does:** it builds a resource HOB but no allocation HOB, so the range is never conventional memory: not in DarwinBoot's window and not in the DXE allocator (`MemoryInitPei.c:87-100`). The table must stay sorted and overlap-free (`ValidateMemoryMap` dead-loops otherwise); 63 of 128 entries.
+- **What MEM_RES/Reserv does:** it builds a resource HOB but no allocation HOB, so the range is never conventional memory: not in DarwinBoot's window and not in the DXE allocator (`MemoryInitPei.c:87-100`). The table must stay sorted and overlap-free (`ValidateMemoryMap` dead-loops otherwise); 43 of 128 entries (44 with the pool; checked in the FD).
 - **Attribute column:** my choice (uncached). It avoids a cached alias against XNU's write-combined pool mapping. Asteroids' exact attributes are not on disk.
 - **DT/ADT:** no change; the pool is adopted by physical address.
 
