@@ -38,6 +38,7 @@ extern char boot_progress_panic_text[2048] __attribute__((weak_import));
 extern volatile uint32_t native_data_persist_state __attribute__((weak_import));
 // touch3-4: RamBlock's counters (UniXNU drivers/RamBlock/NativeRamBlock.cpp) for the [ramblock] row and the pre-flush line.
 extern volatile uint32_t native_ram_block_ready __attribute__((weak_import));
+extern volatile uint32_t amethyst_rt_normal_ptes __attribute__((weak_import));   // touch4: patches/xnu/amethyst-rt-normal.patch
 extern volatile uint64_t native_ram_block_reads __attribute__((weak_import)), native_ram_block_writes __attribute__((weak_import));
 extern volatile uint64_t native_ram_block_failures __attribute__((weak_import)), native_ram_block_resident_bytes __attribute__((weak_import));
 extern volatile uint32_t native_data_persist_header __attribute__((weak_import));
@@ -1584,6 +1585,12 @@ static size_t compose(char *out, size_t cap, uint32_t slot, unsigned now) {
     snprintf(row, sizeof row, "[ramblock] ready=%u reads=%llu writes=%llu failures=%llu resident=%llu", native_ram_block_ready,
              (unsigned long long)native_ram_block_reads, (unsigned long long)native_ram_block_writes,
              (unsigned long long)native_ram_block_failures, (unsigned long long)native_ram_block_resident_bytes);
+    at = put(out, at, cap, row, sizeof row);
+  }
+  // touch4: PTEs built with the amethyst-rt-normal fix (VM_WIMG_RT on managed RAM -> Normal non-cacheable instead of Device).
+  if (&amethyst_rt_normal_ptes) {
+    char row[64];
+    snprintf(row, sizeof row, "[rt-normal] ptes=%u", amethyst_rt_normal_ptes);
     at = put(out, at, cap, row, sizeof row);
   }
   // The signed-text fixups given as text-fixupN boot arguments: how many parsed and how many page writes they made.

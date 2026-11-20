@@ -1,0 +1,36 @@
+--- a/osfmk/arm/pmap/pmap.c
++++ b/osfmk/arm/pmap/pmap.c
+@@ -5819,6 +5819,19 @@
+ 	return success;
+ }
+ 
++/*
++ * Amethyst fix (boot-arg amethyst-rt-normal=1, default off): VM_WIMG_RT (kIORealTimeCache, CoreAnimation's real-time display
++ * IOSurfaces) maps to CACHE_ATTRINDX_RT, which is Normal non-cacheable (WRITECOMB) only when HAS_UCNORMAL_MEM (Apple H13/H14) and
++ * Device-nGnRnE (DISABLE) otherwise, as in this build. On Device memory the CPU software renderer's __bzero DC ZVA takes an alignment
++ * fault (touch3-5: backboardd SIGBUS on a tag-88 IOSurface, obj-wimg 0x17, AttrIndx 3, managed DRAM). With the arg, a VM_WIMG_RT
++ * mapping of a pmap-managed page (pa_valid: RAM, never MMIO) uses WRITECOMB, the H13/H14 behaviour. Nothing else changes: other WIMG
++ * modes, unmanaged addresses, the NX bits and the RT dcache clean in pmap_sync_wimg stay as they are. Every alias of a page (user
++ * mappings and the physical aperture) is derived here, so they stay consistent.
++ */
++#include <kern/startup.h>
++static TUNABLE(bool, amethyst_rt_normal, "amethyst-rt-normal", false);
++volatile uint32_t amethyst_rt_normal_ptes;
++
+ MARK_AS_PMAP_TEXT static pt_entry_t
+ wimg_to_pte(unsigned int wimg, __unused pmap_paddr_t pa)
+ {
+@@ -5839,7 +5852,12 @@
+ 		pte |= ARM_PTE_NX | ARM_PTE_PNX;
+ 		break;
+ 	case VM_WIMG_RT:
+-		pte = ARM_PTE_ATTRINDX(CACHE_ATTRINDX_RT);
++		if (amethyst_rt_normal && pa_valid(pa)) {
++			pte = ARM_PTE_ATTRINDX(CACHE_ATTRINDX_WRITECOMB);
++			os_atomic_inc(&amethyst_rt_normal_ptes, relaxed);
++		} else {
++			pte = ARM_PTE_ATTRINDX(CACHE_ATTRINDX_RT);
++		}
+ 		pte |= ARM_PTE_NX | ARM_PTE_PNX;
+ 		break;
+ 	case VM_WIMG_POSTED:

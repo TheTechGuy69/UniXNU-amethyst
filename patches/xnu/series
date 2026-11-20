@@ -12,3 +12,4 @@ amethyst-cryptex-os-graft.patch
 amethyst-exc-log.patch
 amethyst-exc-mem.patch
 amethyst-log-preflush.patch
+amethyst-rt-normal.patch
