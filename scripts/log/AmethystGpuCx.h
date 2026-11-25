@@ -54,7 +54,8 @@ struct agc_io {
 // verdict: 1 PASS; 0 powered, SMMU not yet read; -1 window missing; -2 GCC read failed; -3 interface clock off (no write); -4 GPUCC read
 // failed; -5 CX under HW control (no write); -6 CX PWR_ON timeout; -7 SMMU vote clock timeout; -8 a read or write failed; -9 CX already on
 // (no write); -10 SMMU check failed; -11 a pre-value or read-back differs from the expected one (stopped before the next store);
-// G3b: -12 the pool round trip found a mismatch; -13 the pool could not be mapped.
+// G3b: -12 the pool round trip found a mismatch; -13 the pool could not be mapped. G3c (AmethystGpuG3c.h): -14 gate, -15 SMMU window map,
+// -16 kit bring-up error, -17 post-check, -18 guard refusal.
 struct agc_result {
     uint32_t pre[AGR_READS];
     uint32_t cx_init, cx_after, hw_after, ahb_after, vote_after;
@@ -168,7 +169,7 @@ static inline void agc_smmu(const struct agc_io *io, struct agc_result *r) {
 #define AGC_POOL_BYTES 0x02000000u
 #define AGC_POOL_WORDS ((uint64_t)AGC_POOL_BYTES / 8u)
 struct agc_pool {uint64_t words, pattern_bad, zero_bad, first_bad;};
-static inline int agc_pool_allowed(int verdict, unsigned mode) {return mode == 4 && verdict == 1;}
+static inline int agc_pool_allowed(int verdict, unsigned mode) {return (mode == 4 || mode == 5) && verdict == 1;}   // mode 5 (G3c) repeats it first
 static inline uint64_t agc_pool_pattern(uint64_t index) {return (index * 0x9e3779b97f4a7c15ULL) ^ 0xa5a5a5a55a5a5a5aULL;}
 static inline void agc_pool_fill(volatile uint64_t *pool, uint64_t words) {for (uint64_t i = 0; i < words; ++i) pool[i] = agc_pool_pattern(i);}
 static inline void agc_pool_verify(volatile const uint64_t *pool, uint64_t words, struct agc_pool *r) {

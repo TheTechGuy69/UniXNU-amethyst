@@ -1,11 +1,15 @@
 // SPDX-License-Identifier: BSD-2-Clause-Patent
-// GPU stages G2/G3b (PLAN-gpu-G2.md, PLAN-gpu-G3.md): sheng-gpu-power=3 or 4. Runs AmethystGpuCx.h once on its own thread 10 s after the display
+// GPU stages G2/G3b/G3c (PLAN-gpu-G2.md, PLAN-gpu-G3.md): sheng-gpu-power=3, 4 or 5. Runs AmethystGpuCx.h once on its own thread 10 s after the display
 // probe's late window starts it: the 11 gated reads of G1, then the four GPUCC stores of the CX power-up (exact values and order in agc_stores[]),
 // then, only if the power-up succeeded, the read-only GPU SMMU global-space survey, and, for mode 4 only and only if all of that gave verdict 1,
-// the 32 MiB GMU_Pool round trip (RAM only, no register store). It publishes a verdict for amethyst-home-touch-gate=3.
+// the 32 MiB GMU_Pool round trip (RAM only, no register store), and for mode 5 only, and only if all of that gave verdict 1 and the G3c gate passes
+// (AmethystGpuG3c.h), the GMU's SMMU context: NativeAdrenoGmuContext::bringUp over the GPU SMMU window, bank 1 / ASID 1 / slot 2 / SID 5, with the
+// kit's Io wrapped by the G3c guard (the only device stores of mode 5, all in the SMMU window, are the guard's 15-store prefix plus recovery).
+// It publishes a verdict for amethyst-home-touch-gate=3.
 // This archive REPLACES libAmethystGpuRead.a in the image (same exported symbols; never link both).
-// Absent or 0: nothing. Any value other than 3 or 4 is refused (1 is G1's, 2 is skipped by the plan).
-// The only store to a mapped window is in wr(), which repeats AmethystGpuCx.h's allow-list (next entry of agc_stores[], exact tuple).
+// Absent or 0: nothing. Any value other than 3, 4 or 5 is refused (1 is G1's, 2 is skipped by the plan).
+// The only store to a GPUCC window is in wr(), which repeats AmethystGpuCx.h's allow-list (next entry of agc_stores[], exact tuple); the only
+// stores to the SMMU window are g3cWrite32/g3cWrite64 behind ag3_allow().
 #include <IOKit/IODeviceMemory.h>
 #include <IOKit/IOLib.h>
 #include <kern/thread.h>
@@ -14,13 +18,19 @@
 extern "C" {
 #include "GpuPowerMode.h"
 #include "AmethystGpuCx.h"
+#include "AmethystGpuG3c.h"
+#include "ArmSmmu4KMmio.h"
 }
+#include "NativeAdrenoGmuContext.h"
 
 extern "C" {
 volatile int amethyst_gpu_read_verdict;   // AmethystHomeOnce.cpp (gate 3): 0 pending, 1 PASS, <0 see AmethystGpuCx.h, -20 refused, -21 no thread
 struct agc_result amethyst_gpu_cx_result;
 struct agc_pool amethyst_gpu_cx_pool;
+struct ag3_guard amethyst_gpu_g3c_guard;
 void amethyst_gpu_read_start(void);
+// NativeAdrenoMemory.cpp reads this weakly; GpuPowerProbe.cpp (not in this image) defines the same zero stand-in.
+__attribute__((weak)) unsigned int native_pmap_user_mappings(ppnum_t, void **, uint64_t *, char *) {return 0;}
 }
 
 namespace {
@@ -29,7 +39,7 @@ const uint32_t kBytes[AGC_WIN_SMMU + 1] = {0x1000u, 0x1000u, 0x9800u, AGC_SMMU_B
 uintptr_t gVa[AGC_WIN_SMMU + 1];
 IOMemoryMap *gMap[AGC_WIN_SMMU + 1];
 unsigned gStores;   // stores performed through wr()
-unsigned gMode;     // 3 or 4
+unsigned gMode;     // 3, 4 or 5
 
 int rd(void *, unsigned w, uint32_t off, uint32_t *out) {
     if (w > AGC_WIN_SMMU || !gVa[w] || off > kBytes[w] - 4 || (off & 3)) return -1;
@@ -55,6 +65,92 @@ bool mapWindow(unsigned w) {
     if (!gMap[w] || !gMap[w]->getVirtualAddress()) return false;
     gVa[w] = static_cast<uintptr_t>(gMap[w]->getVirtualAddress());
     return true;
+}
+
+// ---- G3c: the guarded Io the kit gets (AmethystGpuG3c.h explains the allow-list). Reads pass through; a write reaches the bus only if allowed. ----
+ArmSmmu4KMmio gMmio;
+ArmSmmu4KIo gBaseIo;     // the kit's direct volatile adapter over the owned SMMU mapping
+ArmSmmu4KIo gGuardIo;    // what the kit is given
+struct {unsigned bytes; uint32_t offset; uint64_t value;} gStoreLog[AG3_MAX_STORES];
+int g3cRead32(void *, size_t at, uint32_t *v) {return gBaseIo.read32(gBaseIo.cookie, at, v);}
+int g3cRead64(void *, size_t at, uint64_t *v) {return gBaseIo.read64(gBaseIo.cookie, at, v);}
+int g3cBarrier(void *) {return gBaseIo.barrier(gBaseIo.cookie);}
+int g3cWrite32(void *, size_t at, uint32_t v) {
+    struct ag3_guard &g = amethyst_gpu_g3c_guard;
+    const unsigned n = g.stores;
+    if (!ag3_allow(&g, 4, at, v)) return 1;               // never reaches the bus
+    gStoreLog[n] = {4, static_cast<uint32_t>(at), v};
+    return gBaseIo.write32(gBaseIo.cookie, at, v);
+}
+int g3cWrite64(void *, size_t at, uint64_t v) {
+    struct ag3_guard &g = amethyst_gpu_g3c_guard;
+    const unsigned n = g.stores;
+    if (!ag3_allow(&g, 8, at, v)) return 1;
+    gStoreLog[n] = {8, static_cast<uint32_t>(at), v};
+    return gBaseIo.write64(gBaseIo.cookie, at, v);
+}
+IOMemoryMap *gSmmuFull;   // the whole SMMU window; kept for the rest of the boot once the context exists (the context bank points at kernel tables)
+constexpr const char *kStep[] = {"-", "allocate", "prepare", "program", "attach", "vm attach", "map", "ready"};
+void g3cProgress(uint32_t step) {IOLog("AMETHYST GPU-CX: g3c step %u %s\n", step, step < 8 ? kStep[step] : "?");}   // before each step: a hang names it
+
+// Returns the verdict. Called only when the survey and the pool test gave verdict 1.
+int g3cContext(const agc_result &r, const agc_pool &pool) {
+    const unsigned gate = ag3_gate(&r, &pool);
+    if (gate) {IOLog("AMETHYST GPU-CX: g3c skipped: %s (%u), nothing written\n", ag3_gate_text(gate), gate); return -14;}
+    IOLog("AMETHYST GPU-CX: g3c bank %u asid %u slot %u sid %u, mapping the SMMU 0x%llx + 0x%x\n", AG3_BANK, AG3_ASID, AG3_SLOT, AG3_SID,
+          static_cast<unsigned long long>(AGC_SMMU_PHYS), AG3_WINDOW);
+    IODeviceMemory *memory = IODeviceMemory::withRange(AGC_SMMU_PHYS, AG3_WINDOW);
+    if (memory) {gSmmuFull = memory->map(kIOMapAnywhere | kIOMapInhibitCache); memory->release();}
+    if (!gSmmuFull || !gSmmuFull->getVirtualAddress() || gSmmuFull->getLength() < AG3_WINDOW) {
+        IOLog("AMETHYST GPU-CX: g3c SMMU map failed\n");
+        if (gSmmuFull) {gSmmuFull->release(); gSmmuFull = nullptr;}
+        return -15;
+    }
+    volatile uint8_t *va = reinterpret_cast<volatile uint8_t *>(gSmmuFull->getVirtualAddress());
+    gMmio = {reinterpret_cast<volatile unsigned char *>(va), AG3_WINDOW};
+    if (ArmSmmu4KBindMmio(&gMmio, &gBaseIo) != ArmSmmu4KSuccess) {IOLog("AMETHYST GPU-CX: g3c bind failed\n"); return -15;}
+    gGuardIo = gBaseIo;
+    gGuardIo.cookie = nullptr;
+    gGuardIo.read32 = g3cRead32; gGuardIo.read64 = g3cRead64; gGuardIo.write32 = g3cWrite32; gGuardIo.write64 = g3cWrite64; gGuardIo.barrier = g3cBarrier;
+    amethyst_gpu_g3c_guard = {};
+    // Reads only: the global and the bank's fault status before anything is stored.
+    IOLog("AMETHYST GPU-CX: g3c before gfsr=%08x fsr=%08x\n", *reinterpret_cast<volatile const uint32_t *>(va + 0x48),
+          *reinterpret_cast<volatile const uint32_t *>(va + AG3_CB + 0x58));
+    NativeAdrenoGmuContextReport g;
+    NativeAdrenoGmuContext *context = new NativeAdrenoGmuContext;   // lives for the rest of the boot, as upstream's board_context
+    if (!context) {IOLog("AMETHYST GPU-CX: g3c no memory\n"); return -16;}
+    const IOReturn status = context->bringUp(&gGuardIo, AG3_BANK, AG3_ASID, AG3_SLOT, AG3_SID, g3cProgress, &g);
+    IOLog("AMETHYST GPU-CX: g3c s%u %s st=%x k%u/%u id2=%x oas=%u p%uw%ur%ue%u r%uw%uv%u spans=%u mismatch=%03x\n", g.step, g.step < 8 ? kStep[g.step] : "?",
+          static_cast<unsigned>(status), g.program_status, g.route_status, g.id2, g.output_bits, g.program_phase, g.program_writes,
+          g.program_readback_valid, g.program_enabled, g.route_phase, g.route_writes, g.routes_verified, g.spans, g.mismatch);
+    IOLog("AMETHYST GPU-CX: g3c ttbr0=%016llx sctlr=%08x cbar=%08x smr=%08x s2cr=%08x\n", static_cast<unsigned long long>(g.ttbr0), g.sctlr, g.cbar, g.smr, g.s2cr);
+    if (g.mismatch) {
+        const ArmSmmu4KContextImage &v = g.image;
+        IOLog("AMETHYST GPU-CX: g3c readback cbar=%08x cba2r=%08x tcr=%08x tcr2=%08x mair=%08x/%08x ttbr1=%016llx sctlr=%08x\n", v.cbar, v.cba2r, v.tcr, v.tcr2,
+              v.mair0, v.mair1, static_cast<unsigned long long>(v.ttbr1), v.sctlr);
+    }
+    const uint32_t gfsr = *reinterpret_cast<volatile const uint32_t *>(va + 0x48);
+    const uint32_t fsr = *reinterpret_cast<volatile const uint32_t *>(va + AG3_CB + 0x58);
+    IOLog("AMETHYST GPU-CX: g3c after gfsr=%08x fsr=%08x\n", gfsr, fsr);   // fsr is logged, not judged (V38 read 0x400 here)
+    const ag3_guard &gd = amethyst_gpu_g3c_guard;
+    IOLog("AMETHYST GPU-CX: g3c guard stores=%u prefix=%u/%u refused=%u recovering=%u tlbi=%u sync=%u ttbr0=%016llx\n", gd.stores, gd.next, AG3_PREFIX, gd.refused,
+          gd.recovering, gd.tlbi, gd.sync, static_cast<unsigned long long>(gd.ttbr0));
+    if (gd.refused)
+        IOLog("AMETHYST GPU-CX: g3c REFUSED first: %u-bit store at %05x value %016llx\n", gd.first_refused_bytes * 8, gd.first_refused_offset,
+              static_cast<unsigned long long>(gd.first_refused_value));
+    for (unsigned i = 0; i < gd.stores; ++i)   // every store that reached the bus, in order
+        IOLog("AMETHYST GPU-CX: g3c store %u: %u-bit %05x = %016llx\n", i + 1, gStoreLog[i].bytes * 8, gStoreLog[i].offset, static_cast<unsigned long long>(gStoreLog[i].value));
+    if (status == kIOReturnSuccess) {
+        NativeAdrenoGmuAllocator &a = context->allocator();
+        const NativeAdrenoGmuMemoryLayout &l = a.layout();
+        const NativeAdrenoMemory *objects[5] = {&a.icache(), &a.dummy(), &a.debug(), &a.log(), &a.hfi()};
+        const uint64_t iovas[5] = {l.icache_iova, l.dummy_iova, l.debug_iova, l.log_iova, l.hfi_iova};
+        for (unsigned i = 0; i < 5; ++i)
+            IOLog("AMETHYST GPU-CX: g3c payload %u iova %llx phys %llx bytes %llx spans %u\n", i, static_cast<unsigned long long>(iovas[i]),
+                  objects[i]->spanCount() ? static_cast<unsigned long long>(objects[i]->spans()[0].physical) : 0ULL,
+                  static_cast<unsigned long long>(objects[i]->bytes()), static_cast<unsigned>(objects[i]->spanCount()));
+    }
+    return ag3_verdict(&gd, static_cast<int>(status), g.step, g.routes_verified, g.mismatch, gfsr);
 }
 
 void cxThread(void *, wait_result_t) {
@@ -98,7 +194,9 @@ void cxThread(void *, wait_result_t) {
         }
         if (pool) pool->release();
     }
-    IOLog("AMETHYST GPU-CX: writes=%u verdict=%d (gpu core not mapped; no gcc, smmu or core store exists in this file)\n", r.writes, r.verdict);
+    if (gMode == 5 && r.verdict == 1) r.verdict = g3cContext(r, amethyst_gpu_cx_pool);
+    IOLog("AMETHYST GPU-CX: writes=%u smmu_stores=%u verdict=%d (gpu core not mapped; gpucc stores = the four of agc_stores[]; smmu stores only through the g3c guard)\n",
+          r.writes, amethyst_gpu_g3c_guard.stores, r.verdict);
     for (unsigned w = 0; w <= AGC_WIN_SMMU; ++w) {gVa[w] = 0; if (gMap[w]) {gMap[w]->release(); gMap[w] = nullptr;}}
     __atomic_store_n(&amethyst_gpu_read_verdict, r.verdict, __ATOMIC_RELEASE);
 }
@@ -110,10 +208,10 @@ void amethyst_gpu_read_start(void) {
     started = true;
     unsigned value = 0, mode = 0;
     const int present = PE_parse_boot_argn("sheng-gpu-power", &value, sizeof value) ? 1 : 0;
-    const int decision = gpb_boot_mode(present, value, 4u, &mode);
+    const int decision = gpb_boot_mode(present, value, 5u, &mode);
     if (decision == GPB_MODE_OFF) return;
-    if (decision == GPB_MODE_REFUSED || (mode != 3 && mode != 4)) {
-        IOLog("AMETHYST GPU-CX: sheng-gpu-power=%u refused (this build: modes 3 and 4 only)\n", value);
+    if (decision == GPB_MODE_REFUSED || (mode != 3 && mode != 4 && mode != 5)) {
+        IOLog("AMETHYST GPU-CX: sheng-gpu-power=%u refused (this build: modes 3, 4 and 5 only)\n", value);
         __atomic_store_n(&amethyst_gpu_read_verdict, -20, __ATOMIC_RELEASE);
         return;
     }
