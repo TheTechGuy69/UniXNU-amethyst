@@ -1,13 +1,15 @@
 // SPDX-License-Identifier: BSD-2-Clause-Patent
-// GPU stages G2/G3b/G3c (PLAN-gpu-G2.md, PLAN-gpu-G3.md): sheng-gpu-power=3, 4 or 5. Runs AmethystGpuCx.h once on its own thread 10 s after the display
+// GPU stages G2/G3b/G3c/G4a (PLAN-gpu-G2.md, PLAN-gpu-G3.md, PLAN-gpu-G4.md): sheng-gpu-power=3, 4, 5 or 6. Runs AmethystGpuCx.h once on its own thread 10 s after the display
 // probe's late window starts it: the 11 gated reads of G1, then the four GPUCC stores of the CX power-up (exact values and order in agc_stores[]),
 // then, only if the power-up succeeded, the read-only GPU SMMU global-space survey, and, for mode 4 only and only if all of that gave verdict 1,
 // the 32 MiB GMU_Pool round trip (RAM only, no register store), and for mode 5 only, and only if all of that gave verdict 1 and the G3c gate passes
 // (AmethystGpuG3c.h), the GMU's SMMU context: NativeAdrenoGmuContext::bringUp over the GPU SMMU window, bank 1 / ASID 1 / slot 2 / SID 5, with the
 // kit's Io wrapped by the G3c guard (the only device stores of mode 5, all in the SMMU window, are the guard's 15-store prefix plus recovery).
+// For mode 6 (G4a, READ ONLY) it then reads GpuPowerBoard.h's GMU clock-tree snapshot through an Io whose write callback refuses everything, copies
+// the AOP command DB from a read-only map and builds the HFI startup table from it (no store of any kind; AmethystGpuG4a.h).
 // It publishes a verdict for amethyst-home-touch-gate=3.
 // This archive REPLACES libAmethystGpuRead.a in the image (same exported symbols; never link both).
-// Absent or 0: nothing. Any value other than 3, 4 or 5 is refused (1 is G1's, 2 is skipped by the plan).
+// Absent or 0: nothing. Any value other than 3, 4, 5 or 6 is refused (1 is G1's, 2 is skipped by the plan).
 // The only store to a GPUCC window is in wr(), which repeats AmethystGpuCx.h's allow-list (next entry of agc_stores[], exact tuple); the only
 // stores to the SMMU window are g3cWrite32/g3cWrite64 behind ag3_allow().
 #include <IOKit/IODeviceMemory.h>
@@ -19,7 +21,11 @@ extern "C" {
 #include "GpuPowerMode.h"
 #include "AmethystGpuCx.h"
 #include "AmethystGpuG3c.h"
+#include "AmethystGpuG4a.h"
 #include "ArmSmmu4KMmio.h"
+#include "ShengGmuCommandDb.h"
+#include "ShengGmuCommandDbSource.h"
+#include "AdrenoHfiStartup.h"
 }
 #include "NativeAdrenoGmuContext.h"
 
@@ -28,6 +34,9 @@ volatile int amethyst_gpu_read_verdict;   // AmethystHomeOnce.cpp (gate 3): 0 pe
 struct agc_result amethyst_gpu_cx_result;
 struct agc_pool amethyst_gpu_cx_pool;
 struct ag3_guard amethyst_gpu_g3c_guard;
+struct gpb_gmu_clocks amethyst_gpu_g4a_clocks;
+struct ag4a_db amethyst_gpu_g4a_db;
+unsigned amethyst_gpu_g4a_mask;
 void amethyst_gpu_read_start(void);
 // NativeAdrenoMemory.cpp reads this weakly; GpuPowerProbe.cpp (not in this image) defines the same zero stand-in.
 __attribute__((weak)) unsigned int native_pmap_user_mappings(ppnum_t, void **, uint64_t *, char *) {return 0;}
@@ -39,7 +48,7 @@ const uint32_t kBytes[AGC_WIN_SMMU + 1] = {0x1000u, 0x1000u, 0x9800u, AGC_SMMU_B
 uintptr_t gVa[AGC_WIN_SMMU + 1];
 IOMemoryMap *gMap[AGC_WIN_SMMU + 1];
 unsigned gStores;   // stores performed through wr()
-unsigned gMode;     // 3, 4 or 5
+unsigned gMode;     // 3, 4, 5 or 6
 
 int rd(void *, unsigned w, uint32_t off, uint32_t *out) {
     if (w > AGC_WIN_SMMU || !gVa[w] || off > kBytes[w] - 4 || (off & 3)) return -1;
@@ -153,6 +162,93 @@ int g3cContext(const agc_result &r, const agc_pool &pool) {
     return ag3_verdict(&gd, static_cast<int>(status), g.step, g.routes_verified, g.mismatch, gfsr);
 }
 
+// ---- G4a: READ ONLY. The clock snapshot of GpuPowerBoard.h (gpb_read_gmu_clocks, asteroids' gmuPrerequisites) and the AOP command DB. ----
+void g4aLogClocks(const gpb_gmu_clocks &k, int io_error) {
+    IOLog("AMETHYST GPU-CX: g4a clk pll0 mode=%08x op=%x st=%08x l=%08x a=%08x user=%08x io=%d\n", k.pll0_mode, k.pll0_opmode, k.pll0_status, k.pll0_l,
+          k.pll0_alpha, k.pll0_user, io_error);
+    IOLog("AMETHYST GPU-CX: g4a clk rcg gmu=%08x/%08x hub=%08x/%08x div=%08x ff=%08x/%08x\n", k.gmu_cmd, k.gmu_cfg, k.hub_cmd, k.hub_cfg, k.hub_div, k.ff_cmd,
+          k.ff_cfg);
+    IOLog("AMETHYST GPU-CX: g4a clk br gmu=%08x cxo=%08x ahb=%08x hubcx=%08x hubaon=%08x memnoc=%08x\n", k.branch[0], k.branch[1], k.branch[2], k.branch[3],
+          k.branch[4], k.branch[5]);
+    IOLog("AMETHYST GPU-CX: g4a clk aon %u%u%u%u%u%u%u gcc axi=%08x mem=%08x vote=%08x\n", gpb_branch_digit(k.critical[0]), gpb_branch_digit(k.critical[1]),
+          gpb_branch_digit(k.critical[2]), gpb_branch_digit(k.critical[3]), gpb_branch_digit(k.critical[4]), gpb_branch_digit(k.critical[5]),
+          gpb_branch_digit(k.critical[6]), k.axi, k.memnoc, k.gpll0_vote);
+}
+alignas(8) uint8_t gCmdDb[SHENG_GMU_COMMAND_DB_BYTES];
+ShengGmuVoteInputs gVoteInputs;
+AdrenoHfiStartupConfig gStartup;
+constexpr const char *kDbStatus[] = {"ok", "argument", "version", "corrupt", "duplicate", "missing"};
+int g4aSurvey(const agc_result &r) {
+    IOLog("AMETHYST GPU-CX: g4a read-only survey (no store): GMU clock tree, then the AOP command DB 0x%llx + 0x%x\n",
+          static_cast<unsigned long long>(SHENG_GMU_COMMAND_DB_BASE), SHENG_GMU_COMMAND_DB_BYTES);
+    // The snapshot's Io: reads go to the three mapped windows (GCC GPU page, GCC vote page, GPUCC: the same window numbers as GpuPowerBoard.h);
+    // the write callback refuses everything.
+    gpb_io io{nullptr, rd, ag4a_refuse_write, nullptr, nullptr};
+    gpb_result scratch;
+    __builtin_memset(&scratch, 0, sizeof scratch);
+    scratch.cc = GPB_DONE;                       // G2/G3 already read GPUCC with the interface clock on
+    scratch.cfg_ahb_after = r.pre[0];            // gcc_gpu_cfg_ahb_clk, as read at the top of this stage
+    gpb_gmu_clocks &k = amethyst_gpu_g4a_clocks;
+    gpb_read_gmu_clocks(&io, &scratch, &k);
+    if (k.done) g4aLogClocks(k, scratch.io_error);
+    else IOLog("AMETHYST GPU-CX: g4a clk skipped (GPUCC not read) io=%d\n", scratch.io_error);
+    ag4a_db &d = amethyst_gpu_g4a_db;
+    d = {};
+    int mapped = 0;
+    IODeviceMemory *memory = IODeviceMemory::withRange(SHENG_GMU_COMMAND_DB_BASE, SHENG_GMU_COMMAND_DB_BYTES);
+    IOMemoryMap *map = nullptr;
+    if (memory) {map = memory->map(kIOMapAnywhere | kIOMapInhibitCache | kIOMapReadOnly); memory->release();}
+    if (map && map->getVirtualAddress() && map->getLength() >= SHENG_GMU_COMMAND_DB_BYTES) {
+        const volatile uint32_t *db = reinterpret_cast<const volatile uint32_t *>(map->getVirtualAddress());
+        for (uint32_t i = 0; i < SHENG_GMU_COMMAND_DB_BYTES / 4; ++i) {const uint32_t w = db[i]; __builtin_memcpy(gCmdDb + 4 * i, &w, 4);}
+        mapped = 1;
+    }
+    if (map) map->release();
+    if (!mapped) {
+        IOLog("AMETHYST GPU-CX: g4a cmddb map failed\n");
+        return ag4a_verdict(&k, scratch.io_error, 0, &d);
+    }
+    __builtin_memcpy(&d.version, gCmdDb, 4);
+    __builtin_memcpy(&d.magic, gCmdDb + 4, 4);
+    gVoteInputs = {};
+    gVoteInputs.chip_id = 0x44010000u;           // A810; sku_present 0: the bin listing 0 (KGSL's rule)
+    d.parse = ShengGmuCommandDbInputs(gCmdDb, SHENG_GMU_COMMAND_DB_BYTES, d.version, &gVoteInputs);
+    d.build = ~0u;
+    if (d.parse == ShengGmuDbSuccess) d.build = ShengGmuBuildStartup(&gVoteInputs, &gStartup);
+    d.gfx = unsigned(gVoteInputs.gfx.bytes); d.cx = unsigned(gVoteInputs.cx.bytes); d.mx = unsigned(gVoteInputs.mx.bytes);
+    d.sh0 = unsigned(gVoteInputs.sh0.aux.bytes); d.mc0 = unsigned(gVoteInputs.mc0.aux.bytes); d.acv = unsigned(gVoteInputs.acv.aux.bytes);
+    d.cn0 = gVoteInputs.cn0_address;
+    IOLog("AMETHYST GPU-CX: g4a cmddb v=%x magic=%08x parse=%u %s build=%d gmxc=%u aux gfx=%u cx=%u mx=%u sh0=%u mc0=%u acv=%u cn0=%x\n", d.version, d.magic,
+          d.parse, d.parse < 6 ? kDbStatus[d.parse] : "?", static_cast<int>(d.build), gVoteInputs.gmxc_present, d.gfx, d.cx, d.mx, d.sh0, d.mc0, d.acv, d.cn0);
+    if (d.parse != ShengGmuDbSuccess) {
+        for (unsigned i = 0; i < 8; ++i) {   // the slave table (cmd_db_header.header[i], 16 bytes from offset 8: le16 slv_id, ..., le16 cnt at +6)
+            uint16_t id, cnt;
+            __builtin_memcpy(&id, gCmdDb + 8 + 16 * i, 2);
+            __builtin_memcpy(&cnt, gCmdDb + 8 + 16 * i + 6, 2);
+            if (!id) break;
+            IOLog("AMETHYST GPU-CX: g4a cmddb slave %u id=%x cnt=%u\n", i, id, cnt);
+        }
+    } else if (!d.build) {
+        const AdrenoHfiStartupConfig &c = gStartup;
+        d.gpu_count = c.gpu_count; d.gmu_count = c.gmu_count; d.bw_count = c.bandwidth_count;
+        for (unsigned i = 0; i < c.gpu_count && i < 16; ++i) {d.gpu_hz[i] = c.gpu[i].hz; d.gpu_vote[i] = c.gpu[i].vote;}
+        for (unsigned i = 0; i < c.gmu_count && i < 4; ++i) {d.gmu_hz[i] = c.gmu[i].hz; d.gmu_vote[i] = c.gmu[i].vote;}
+        IOLog("AMETHYST GPU-CX: g4a hfi table=%u gpu=%u gmu=%u bw=%u cnoc=%u ddr=%u ifpc=%u\n", c.table_format, c.gpu_count, c.gmu_count, c.bandwidth_count,
+              c.cnoc_count, c.ddr_count, c.enable_ifpc);
+        for (unsigned i = 0; i < c.gpu_count && i < 16; ++i)
+            IOLog("AMETHYST GPU-CX: g4a hfi gpu%u %lluk vote=%08x dep=%08x\n", i, static_cast<unsigned long long>(c.gpu[i].hz / 1000), c.gpu[i].vote,
+                  c.gpu_dependency[i]);
+        for (unsigned i = 0; i < c.gmu_count && i < 4; ++i)
+            IOLog("AMETHYST GPU-CX: g4a hfi gmu%u %lluk vote=%08x\n", i, static_cast<unsigned long long>(c.gmu[i].hz / 1000), c.gmu[i].vote);
+    }
+    const unsigned mask = ag4a_v39_mask(&k, &d);
+    amethyst_gpu_g4a_mask = mask;
+    IOLog("AMETHYST GPU-CX: g4a v39 match=%04x of %04x (missing:", mask, AG4A_M_ALL);
+    for (unsigned b = 0; b < 13; ++b) if (!(mask & (1u << b))) IOLog(" %s", ag4a_mask_names[b]);
+    IOLog(")\n");
+    return ag4a_verdict(&k, scratch.io_error, mapped, &d);
+}
+
 void cxThread(void *, wait_result_t) {
     IOSleep(10000);
     unsigned have = 0;
@@ -194,7 +290,8 @@ void cxThread(void *, wait_result_t) {
         }
         if (pool) pool->release();
     }
-    if (gMode == 5 && r.verdict == 1) r.verdict = g3cContext(r, amethyst_gpu_cx_pool);
+    if (gMode >= 5 && r.verdict == 1) r.verdict = g3cContext(r, amethyst_gpu_cx_pool);
+    if (gMode >= 6 && r.verdict == 1) r.verdict = g4aSurvey(r);
     IOLog("AMETHYST GPU-CX: writes=%u smmu_stores=%u verdict=%d (gpu core not mapped; gpucc stores = the four of agc_stores[]; smmu stores only through the g3c guard)\n",
           r.writes, amethyst_gpu_g3c_guard.stores, r.verdict);
     for (unsigned w = 0; w <= AGC_WIN_SMMU; ++w) {gVa[w] = 0; if (gMap[w]) {gMap[w]->release(); gMap[w] = nullptr;}}
@@ -208,10 +305,10 @@ void amethyst_gpu_read_start(void) {
     started = true;
     unsigned value = 0, mode = 0;
     const int present = PE_parse_boot_argn("sheng-gpu-power", &value, sizeof value) ? 1 : 0;
-    const int decision = gpb_boot_mode(present, value, 5u, &mode);
+    const int decision = gpb_boot_mode(present, value, 6u, &mode);
     if (decision == GPB_MODE_OFF) return;
-    if (decision == GPB_MODE_REFUSED || (mode != 3 && mode != 4 && mode != 5)) {
-        IOLog("AMETHYST GPU-CX: sheng-gpu-power=%u refused (this build: modes 3, 4 and 5 only)\n", value);
+    if (decision == GPB_MODE_REFUSED || (mode < 3 || mode > 6)) {
+        IOLog("AMETHYST GPU-CX: sheng-gpu-power=%u refused (this build: modes 3 to 6 only)\n", value);
         __atomic_store_n(&amethyst_gpu_read_verdict, -20, __ATOMIC_RELEASE);
         return;
     }
