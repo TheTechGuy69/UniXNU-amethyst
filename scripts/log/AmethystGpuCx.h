@@ -53,7 +53,8 @@ struct agc_io {
 
 // verdict: 1 PASS; 0 powered, SMMU not yet read; -1 window missing; -2 GCC read failed; -3 interface clock off (no write); -4 GPUCC read
 // failed; -5 CX under HW control (no write); -6 CX PWR_ON timeout; -7 SMMU vote clock timeout; -8 a read or write failed; -9 CX already on
-// (no write); -10 SMMU check failed; -11 a pre-value or read-back differs from the expected one (stopped before the next store).
+// (no write); -10 SMMU check failed; -11 a pre-value or read-back differs from the expected one (stopped before the next store);
+// G3b: -12 the pool round trip found a mismatch; -13 the pool could not be mapped.
 struct agc_result {
     uint32_t pre[AGR_READS];
     uint32_t cx_init, cx_after, hw_after, ahb_after, vote_after;
@@ -158,4 +159,30 @@ static inline void agc_smmu(const struct agc_io *io, struct agc_result *r) {
     for (unsigned i = 0; i < r->num_smr; ++i) if (r->s2cr[i] != 0x00020000u) ok = 0;
     r->verdict = ok ? 1 : -10;
 }
+
+// ---- G3b (PLAN-gpu-G3.md section 2): the GMU_Pool round trip, mode 4 (sheng-gpu-power=4). RAM only: no register store. ----
+// The same test as GpuPowerBoard.h's gpb_pool_test (the host test compares them): fill the pool with an address-derived 64-bit pattern using
+// plain volatile 8-byte stores (never memset/bzero: uke's first pool mapping took an alignment abort in bzero's DC ZVA), read it back, zero it
+// the same way, read that back. Fixed loop counts, no waits. It runs only after the G2 sequence and the SMMU survey gave verdict 1.
+#define AGC_POOL_PHYS 0xE6440000ull           // the GMU_Pool the G3a firmware reserves (uncached map, write-combined here)
+#define AGC_POOL_BYTES 0x02000000u
+#define AGC_POOL_WORDS ((uint64_t)AGC_POOL_BYTES / 8u)
+struct agc_pool {uint64_t words, pattern_bad, zero_bad, first_bad;};
+static inline int agc_pool_allowed(int verdict, unsigned mode) {return mode == 4 && verdict == 1;}
+static inline uint64_t agc_pool_pattern(uint64_t index) {return (index * 0x9e3779b97f4a7c15ULL) ^ 0xa5a5a5a55a5a5a5aULL;}
+static inline void agc_pool_fill(volatile uint64_t *pool, uint64_t words) {for (uint64_t i = 0; i < words; ++i) pool[i] = agc_pool_pattern(i);}
+static inline void agc_pool_verify(volatile const uint64_t *pool, uint64_t words, struct agc_pool *r) {
+    for (uint64_t i = 0; i < words; ++i) if (pool[i] != agc_pool_pattern(i)) {if (!r->pattern_bad++) r->first_bad = i;}
+}
+static inline void agc_pool_zero(volatile uint64_t *pool, uint64_t words) {for (uint64_t i = 0; i < words; ++i) pool[i] = 0;}
+static inline void agc_pool_verify_zero(volatile const uint64_t *pool, uint64_t words, struct agc_pool *r) {
+    for (uint64_t i = 0; i < words; ++i) if (pool[i]) {if (!r->zero_bad++ && r->first_bad == ~0ULL) r->first_bad = i;}
+}
+static inline void agc_pool_test(volatile uint64_t *pool, uint64_t bytes, struct agc_pool *r) {
+    r->words = bytes / 8; r->pattern_bad = r->zero_bad = 0; r->first_bad = ~0ULL;
+    agc_pool_fill(pool, r->words); agc_pool_verify(pool, r->words, r);
+    agc_pool_zero(pool, r->words); agc_pool_verify_zero(pool, r->words, r);
+}
+// Verdict of the whole stage: 1 PASS, -12 the round trip found a mismatch or covered the wrong word count.
+static inline int agc_pool_verdict(const struct agc_pool *r) {return r->words == AGC_POOL_WORDS && !r->pattern_bad && !r->zero_bad ? 1 : -12;}
 #endif

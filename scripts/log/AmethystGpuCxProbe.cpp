@@ -1,9 +1,10 @@
 // SPDX-License-Identifier: BSD-2-Clause-Patent
-// GPU stage G2 (PLAN-gpu-G2.md): sheng-gpu-power=3 only. Runs AmethystGpuCx.h once on its own thread 10 s after the display probe's late
-// window starts it: the 11 gated reads of G1, then the four GPUCC stores of the CX power-up (exact values and order in agc_stores[]), then,
-// only if the power-up succeeded, the read-only GPU SMMU global-space survey. It publishes a verdict for amethyst-home-touch-gate=3.
-// This archive REPLACES libAmethystGpuRead.a in the G2 image (same exported symbols; never link both).
-// Absent or 0: nothing. Any value other than 3 is refused (1 is G1's, 2 is skipped by the plan).
+// GPU stages G2/G3b (PLAN-gpu-G2.md, PLAN-gpu-G3.md): sheng-gpu-power=3 or 4. Runs AmethystGpuCx.h once on its own thread 10 s after the display
+// probe's late window starts it: the 11 gated reads of G1, then the four GPUCC stores of the CX power-up (exact values and order in agc_stores[]),
+// then, only if the power-up succeeded, the read-only GPU SMMU global-space survey, and, for mode 4 only and only if all of that gave verdict 1,
+// the 32 MiB GMU_Pool round trip (RAM only, no register store). It publishes a verdict for amethyst-home-touch-gate=3.
+// This archive REPLACES libAmethystGpuRead.a in the image (same exported symbols; never link both).
+// Absent or 0: nothing. Any value other than 3 or 4 is refused (1 is G1's, 2 is skipped by the plan).
 // The only store to a mapped window is in wr(), which repeats AmethystGpuCx.h's allow-list (next entry of agc_stores[], exact tuple).
 #include <IOKit/IODeviceMemory.h>
 #include <IOKit/IOLib.h>
@@ -18,6 +19,7 @@ extern "C" {
 extern "C" {
 volatile int amethyst_gpu_read_verdict;   // AmethystHomeOnce.cpp (gate 3): 0 pending, 1 PASS, <0 see AmethystGpuCx.h, -20 refused, -21 no thread
 struct agc_result amethyst_gpu_cx_result;
+struct agc_pool amethyst_gpu_cx_pool;
 void amethyst_gpu_read_start(void);
 }
 
@@ -27,6 +29,7 @@ const uint32_t kBytes[AGC_WIN_SMMU + 1] = {0x1000u, 0x1000u, 0x9800u, AGC_SMMU_B
 uintptr_t gVa[AGC_WIN_SMMU + 1];
 IOMemoryMap *gMap[AGC_WIN_SMMU + 1];
 unsigned gStores;   // stores performed through wr()
+unsigned gMode;     // 3 or 4
 
 int rd(void *, unsigned w, uint32_t off, uint32_t *out) {
     if (w > AGC_WIN_SMMU || !gVa[w] || off > kBytes[w] - 4 || (off & 3)) return -1;
@@ -58,7 +61,7 @@ void cxThread(void *, wait_result_t) {
     IOSleep(10000);
     unsigned have = 0;
     for (unsigned w = 0; w < AGC_WIN_SMMU; ++w) if (mapWindow(w)) have |= 1u << w;   // the SMMU window is mapped only after the power-up
-    IOLog("AMETHYST GPU-CX: m3 windows %x; running\n", have);
+    IOLog("AMETHYST GPU-CX: m%u windows %x; running\n", gMode, have);
     agc_result &r = amethyst_gpu_cx_result;
     agc_io io = {nullptr, rd, wr, delayUs, stage};
     agc_power(&io, have, &r);
@@ -77,6 +80,24 @@ void cxThread(void *, wait_result_t) {
     } else if (r.powered) {
         r.verdict = -8;   // the SMMU window could not be mapped
     }
+    if (agc_pool_allowed(r.verdict, gMode)) {
+        // G3b: the GMU_Pool the G3a firmware reserves, mapped write-combined (uke's fix for the DC ZVA abort on the default map), filled and
+        // checked with plain 8-byte stores by agc_pool_test, then left zeroed. No register is written.
+        IOLog("AMETHYST GPU-CX: stage 6 (pool 0x%llx + 0x%x)\n", AGC_POOL_PHYS, AGC_POOL_BYTES);
+        IOMemoryMap *pool = nullptr;
+        IODeviceMemory *memory = IODeviceMemory::withRange(AGC_POOL_PHYS, AGC_POOL_BYTES);
+        if (memory) {pool = memory->map(kIOMapAnywhere | kIOMapWriteCombineCache); memory->release();}
+        if (!pool || !pool->getVirtualAddress() || pool->getLength() < AGC_POOL_BYTES) {
+            IOLog("AMETHYST GPU-CX: pool map failed\n");
+            r.verdict = -13;
+        } else {
+            agc_pool &pr = amethyst_gpu_cx_pool;
+            agc_pool_test(reinterpret_cast<volatile uint64_t *>(pool->getVirtualAddress()), AGC_POOL_BYTES, &pr);
+            IOLog("AMETHYST GPU-CX: pool words=%llu pattern_bad=%llu zero_bad=%llu first_bad=%llx\n", pr.words, pr.pattern_bad, pr.zero_bad, pr.first_bad);
+            r.verdict = agc_pool_verdict(&pr);
+        }
+        if (pool) pool->release();
+    }
     IOLog("AMETHYST GPU-CX: writes=%u verdict=%d (gpu core not mapped; no gcc, smmu or core store exists in this file)\n", r.writes, r.verdict);
     for (unsigned w = 0; w <= AGC_WIN_SMMU; ++w) {gVa[w] = 0; if (gMap[w]) {gMap[w]->release(); gMap[w] = nullptr;}}
     __atomic_store_n(&amethyst_gpu_read_verdict, r.verdict, __ATOMIC_RELEASE);
@@ -89,13 +110,14 @@ void amethyst_gpu_read_start(void) {
     started = true;
     unsigned value = 0, mode = 0;
     const int present = PE_parse_boot_argn("sheng-gpu-power", &value, sizeof value) ? 1 : 0;
-    const int decision = gpb_boot_mode(present, value, 3u, &mode);
+    const int decision = gpb_boot_mode(present, value, 4u, &mode);
     if (decision == GPB_MODE_OFF) return;
-    if (decision == GPB_MODE_REFUSED || mode != 3) {
-        IOLog("AMETHYST GPU-CX: sheng-gpu-power=%u refused (G2 build: mode 3 only)\n", value);
+    if (decision == GPB_MODE_REFUSED || (mode != 3 && mode != 4)) {
+        IOLog("AMETHYST GPU-CX: sheng-gpu-power=%u refused (this build: modes 3 and 4 only)\n", value);
         __atomic_store_n(&amethyst_gpu_read_verdict, -20, __ATOMIC_RELEASE);
         return;
     }
+    gMode = mode;
     thread_t thread = nullptr;
     if (kernel_thread_start(cxThread, nullptr, &thread) == KERN_SUCCESS) thread_deallocate(thread);
     else __atomic_store_n(&amethyst_gpu_read_verdict, -21, __ATOMIC_RELEASE);

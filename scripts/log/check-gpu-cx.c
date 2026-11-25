@@ -143,6 +143,32 @@ int main(void) {
     // 12. A store that is not the next allowed one is refused before the callback: wrong value, wrong register, repeat.
     CHECK(!agc_store_allowed(0, AGR_WIN_GPUCC, AGC_CX_GDSCR, 0x00228800u) && !agc_store_allowed(0, AGR_WIN_GCC_GPU, 0x004, 1));
     CHECK(!agc_store_allowed(4, AGR_WIN_GPUCC, AGC_GPUCC_VOTE, 0x80000001u) && !agc_store_allowed(3, AGC_WIN_SMMU, 0x00, 0));
-    if (!failures) printf("PASS: gpu cx (4 GPUCC stores in order with exact values = gpb_run mode 3; bounded polls; SMMU read only after power-up; refusals write nothing)\n");
+
+    // 13. G3b: the pool round trip. The constants, the pattern and the whole test equal GpuPowerBoard.h's gpb_pool_test; faults are detected.
+    CHECK(AGC_POOL_PHYS == GPB_GMU_POOL_BASE && AGC_POOL_BYTES == GPB_GMU_POOL_BYTES && AGC_POOL_WORDS == 4194304u);
+    for (uint64_t i = 0; i < 4096; ++i) CHECK(agc_pool_pattern(i) == gpb_pool_pattern(i));
+    CHECK(agc_pool_pattern(0xfffff) == gpb_pool_pattern(0xfffff) && agc_pool_pattern(AGC_POOL_WORDS - 1) == gpb_pool_pattern(AGC_POOL_WORDS - 1));
+    {
+        enum {BYTES = 1u << 20};
+        static uint64_t a[BYTES / 8], b[BYTES / 8];
+        memset(a, 0x5a, sizeof a); memset(b, 0x5a, sizeof b);
+        struct agc_pool mine; struct gpb_pool_result up;
+        agc_pool_test(a, BYTES, &mine); gpb_pool_test(b, BYTES, &up);
+        CHECK(mine.words == up.words && mine.pattern_bad == up.pattern_bad && mine.zero_bad == up.zero_bad && mine.first_bad == up.first_bad);
+        CHECK(mine.pattern_bad == 0 && mine.zero_bad == 0 && mine.first_bad == ~0ULL && memcmp(a, b, sizeof a) == 0);
+        for (unsigned i = 0; i < BYTES / 8; ++i) if (a[i]) {CHECK(0); break;}   // the pool is left zeroed
+        CHECK(agc_pool_verdict(&mine) == -12);                                   // 1 MiB is not the whole pool: wrong word count
+        mine.words = AGC_POOL_WORDS; CHECK(agc_pool_verdict(&mine) == 1);
+        mine.pattern_bad = 1; CHECK(agc_pool_verdict(&mine) == -12); mine.pattern_bad = 0; mine.zero_bad = 1; CHECK(agc_pool_verdict(&mine) == -12);
+        // Fault injection between the phases: one corrupted word, then one non-zero word.
+        struct agc_pool f = {BYTES / 8, 0, 0, ~0ULL};
+        agc_pool_fill(a, f.words); a[777] ^= 1; agc_pool_verify(a, f.words, &f); CHECK(f.pattern_bad == 1 && f.first_bad == 777);
+        agc_pool_zero(a, f.words); a[4000] = 1; agc_pool_verify_zero(a, f.words, &f); CHECK(f.zero_bad == 1 && f.first_bad == 777);
+        struct agc_pool g = {BYTES / 8, 0, 0, ~0ULL};
+        agc_pool_zero(a, g.words); a[5] = 3; agc_pool_verify_zero(a, g.words, &g); CHECK(g.zero_bad == 1 && g.first_bad == 5);
+    }
+    // The pool test runs only for mode 4 and only after the G2 sequence passed (verdict 1).
+    CHECK(agc_pool_allowed(1, 4) && !agc_pool_allowed(1, 3) && !agc_pool_allowed(0, 4) && !agc_pool_allowed(-10, 4) && !agc_pool_allowed(-6, 4) && !agc_pool_allowed(1, 5));
+    if (!failures) printf("PASS: gpu cx (4 GPUCC stores in order with exact values = gpb_run mode 3; bounded polls; SMMU read only after power-up; refusals write nothing; pool test = gpb_pool_test, faults detected, runs only after a passed power-up)\n");
     return failures != 0;
 }
