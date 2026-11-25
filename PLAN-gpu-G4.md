@@ -116,7 +116,8 @@ Same as G3: images from `build-routea.sh` with `configs/g3c.overlay`-style overl
 - **10 (V41):** `startup=0 stage=8 acked=000000c6 sent=4 polls .. t=582us health=0`; after: reset `0`, AO counter running, GMU log has words.
 - **11 (V41, level 6):** `gx ok step=6 vote=0 fw=0 oob=2 info .. gx 00000003>00000000`, rbbm status 1. Level 1 expected the same shape (perf 1, bw 1).
 
-## 9. Decisions needed from the owner
+## 9. Decisions (owner, 2026-11-25: G4a approved; yes to all four recommendations: first G4f vote at level 1, OOB clear on G4f failure paths, release GX after the first PASS, leave on PLL/RCG timeout; stages G4b..G4f still need their own approval)
+Original list:
 1. Approve stage by stage (G4a, then G4b, ..., G4f), each only after the previous X-2 log is read. G4a and G4c are read-only. G4d is the first GMU run and G4f the first power vote.
 2. Revert-on-timeout for the PLL/RCG (recommended: leave, like G2).
 3. First G4f at `sheng-gpu-level=1` (264 MHz, lowest ARC level and bandwidth) instead of upstream's 6, with a second pair at 6 afterwards? (recommended: yes).
