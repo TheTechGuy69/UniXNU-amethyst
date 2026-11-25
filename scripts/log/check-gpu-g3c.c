@@ -158,6 +158,12 @@ int main(void) {
         CHECK(get32(AG3_S2CR) == 1 && get32(AG3_SMR) == AG3_SMR_VALUE && get32(0x00) == 0x002a0406);
         for (unsigned i = 0; i < 24; ++i) if (i != AG3_SLOT) CHECK(get32(0xc00 + 4 * i) == AG3_FAULT && get32(0x800 + 4 * i) == 0);
         CHECK(r.state.tables.leaf_pages == 0xffc + 4 + 7 + 4 + 4);   // 4092 + 19 leaves: the five payloads
+        // the numbers the probe logs on the "g3c s7 ready" line (p<phase>w<writes>r<readback valid>e<enabled> r<phase>w<writes>v<verified>)
+        CHECK(r.program.phase == 5 && r.program.writes == 13 && r.program.readback_valid == 1 && r.program.enabled == 1);
+        CHECK(r.route.phase == 4 && r.route.writes == 2 && r.route.streams_verified == 1);
+        printf("table pages used: %zu (root + %zu)\n", pages.used, pages.used - 1);
+        printf("expected log: p%uw%ur%ue%u r%uw%uv%u spans=5\n", r.program.phase, r.program.writes, r.program.readback_valid, r.program.enabled,
+               r.route.phase, r.route.writes, r.route.streams_verified);
         {   // NativeAdrenoGmuContext's raw read-back mask against the freshly encoded image: V38's 0x108 with the live MMU-500's two quirks
             ArmSmmu4KContextConfig a = r.config; a.id0 = r.program.id0; a.id2 = r.program.id2;
             ArmSmmu4KContextImage want; CHECK(ArmSmmu4KEncodeContext(&a, &want) == ArmSmmu4KSuccess);
