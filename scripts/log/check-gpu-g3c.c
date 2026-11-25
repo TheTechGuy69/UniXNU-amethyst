@@ -258,7 +258,7 @@ int main(void) {
         CHECK(AGC_STORES == 4 && agc_stores[0].offset == 0x9080 && agc_stores[0].value == 0x00228801 && agc_stores[1].offset == 0x9080 &&
               agc_stores[1].value == 0x00228800 && agc_stores[2].offset == 0x90bc && agc_stores[2].value == 1 && agc_stores[3].offset == 0x7000 &&
               agc_stores[3].value == 0x80000001u);
-        CHECK(agc_pool_allowed(1, 4) && agc_pool_allowed(1, 5) && !agc_pool_allowed(1, 3) && !agc_pool_allowed(-10, 5) && agc_pool_allowed(1, 7) && !agc_pool_allowed(1, 8));
+        CHECK(agc_pool_allowed(1, 4) && agc_pool_allowed(1, 5) && !agc_pool_allowed(1, 3) && !agc_pool_allowed(-10, 5) && agc_pool_allowed(1, 8) && !agc_pool_allowed(1, 9));
         printf("gate and verdict: ok\n");
     }
     printf("PASS check-gpu-g3c\n");
