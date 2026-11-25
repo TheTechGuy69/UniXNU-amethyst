@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: BSD-2-Clause-Patent
-// GPU stages G2/G3b/G3c/G4a (PLAN-gpu-G2.md, PLAN-gpu-G3.md, PLAN-gpu-G4.md): sheng-gpu-power=3, 4, 5 or 6. Runs AmethystGpuCx.h once on its own thread 10 s after the display
+// GPU stages G2/G3b/G3c/G4a/G4b (PLAN-gpu-G2.md, PLAN-gpu-G3.md, PLAN-gpu-G4.md): sheng-gpu-power=3 to 7. Runs AmethystGpuCx.h once on its own thread 10 s after the display
 // probe's late window starts it: the 11 gated reads of G1, then the four GPUCC stores of the CX power-up (exact values and order in agc_stores[]),
 // then, only if the power-up succeeded, the read-only GPU SMMU global-space survey, and, for mode 4 only and only if all of that gave verdict 1,
 // the 32 MiB GMU_Pool round trip (RAM only, no register store), and for mode 5 only, and only if all of that gave verdict 1 and the G3c gate passes
@@ -7,9 +7,11 @@
 // kit's Io wrapped by the G3c guard (the only device stores of mode 5, all in the SMMU window, are the guard's 15-store prefix plus recovery).
 // For mode 6 (G4a, READ ONLY) it then reads GpuPowerBoard.h's GMU clock-tree snapshot through an Io whose write callback refuses everything, copies
 // the AOP command DB from a read-only map and builds the HFI startup table from it (no store of any kind; AmethystGpuG4a.h).
+// For mode 7 (G4b) it then runs GpuPowerBoard.h's gpb_gmu_clocks_on (V40's code) with every store behind the G4b guard: at most 34 stores, only the GCC
+// GPLL0 vote word and GPUCC, in plan order (AmethystGpuG4b.h); no GMU/RSCC/PDC/RPMh/SMMU/GPU window is reachable from it.
 // It publishes a verdict for amethyst-home-touch-gate=3.
 // This archive REPLACES libAmethystGpuRead.a in the image (same exported symbols; never link both).
-// Absent or 0: nothing. Any value other than 3, 4, 5 or 6 is refused (1 is G1's, 2 is skipped by the plan).
+// Absent or 0: nothing. Any value other than 3 to 7 is refused (1 is G1's, 2 is skipped by the plan).
 // The only store to a GPUCC window is in wr(), which repeats AmethystGpuCx.h's allow-list (next entry of agc_stores[], exact tuple); the only
 // stores to the SMMU window are g3cWrite32/g3cWrite64 behind ag3_allow().
 #include <IOKit/IODeviceMemory.h>
@@ -22,6 +24,7 @@ extern "C" {
 #include "AmethystGpuCx.h"
 #include "AmethystGpuG3c.h"
 #include "AmethystGpuG4a.h"
+#include "AmethystGpuG4b.h"
 #include "ArmSmmu4KMmio.h"
 #include "ShengGmuCommandDb.h"
 #include "ShengGmuCommandDbSource.h"
@@ -37,6 +40,8 @@ struct ag3_guard amethyst_gpu_g3c_guard;
 struct gpb_gmu_clocks amethyst_gpu_g4a_clocks;
 struct ag4a_db amethyst_gpu_g4a_db;
 unsigned amethyst_gpu_g4a_mask;
+struct ag4b_guard amethyst_gpu_g4b_guard;
+struct gpb_gmu_clock_on amethyst_gpu_g4b_on;
 void amethyst_gpu_read_start(void);
 // NativeAdrenoMemory.cpp reads this weakly; GpuPowerProbe.cpp (not in this image) defines the same zero stand-in.
 __attribute__((weak)) unsigned int native_pmap_user_mappings(ppnum_t, void **, uint64_t *, char *) {return 0;}
@@ -48,7 +53,7 @@ const uint32_t kBytes[AGC_WIN_SMMU + 1] = {0x1000u, 0x1000u, 0x9800u, AGC_SMMU_B
 uintptr_t gVa[AGC_WIN_SMMU + 1];
 IOMemoryMap *gMap[AGC_WIN_SMMU + 1];
 unsigned gStores;   // stores performed through wr()
-unsigned gMode;     // 3, 4, 5 or 6
+unsigned gMode;     // 3 to 7
 
 int rd(void *, unsigned w, uint32_t off, uint32_t *out) {
     if (w > AGC_WIN_SMMU || !gVa[w] || off > kBytes[w] - 4 || (off & 3)) return -1;
@@ -163,14 +168,14 @@ int g3cContext(const agc_result &r, const agc_pool &pool) {
 }
 
 // ---- G4a: READ ONLY. The clock snapshot of GpuPowerBoard.h (gpb_read_gmu_clocks, asteroids' gmuPrerequisites) and the AOP command DB. ----
-void g4aLogClocks(const gpb_gmu_clocks &k, int io_error) {
-    IOLog("AMETHYST GPU-CX: g4a clk pll0 mode=%08x op=%x st=%08x l=%08x a=%08x user=%08x io=%d\n", k.pll0_mode, k.pll0_opmode, k.pll0_status, k.pll0_l,
+void g4aLogClocks(const char *tag, const gpb_gmu_clocks &k, int io_error) {
+    IOLog("AMETHYST GPU-CX: %s pll0 mode=%08x op=%x st=%08x l=%08x a=%08x user=%08x io=%d\n", tag, k.pll0_mode, k.pll0_opmode, k.pll0_status, k.pll0_l,
           k.pll0_alpha, k.pll0_user, io_error);
-    IOLog("AMETHYST GPU-CX: g4a clk rcg gmu=%08x/%08x hub=%08x/%08x div=%08x ff=%08x/%08x\n", k.gmu_cmd, k.gmu_cfg, k.hub_cmd, k.hub_cfg, k.hub_div, k.ff_cmd,
+    IOLog("AMETHYST GPU-CX: %s rcg gmu=%08x/%08x hub=%08x/%08x div=%08x ff=%08x/%08x\n", tag, k.gmu_cmd, k.gmu_cfg, k.hub_cmd, k.hub_cfg, k.hub_div, k.ff_cmd,
           k.ff_cfg);
-    IOLog("AMETHYST GPU-CX: g4a clk br gmu=%08x cxo=%08x ahb=%08x hubcx=%08x hubaon=%08x memnoc=%08x\n", k.branch[0], k.branch[1], k.branch[2], k.branch[3],
+    IOLog("AMETHYST GPU-CX: %s br gmu=%08x cxo=%08x ahb=%08x hubcx=%08x hubaon=%08x memnoc=%08x\n", tag, k.branch[0], k.branch[1], k.branch[2], k.branch[3],
           k.branch[4], k.branch[5]);
-    IOLog("AMETHYST GPU-CX: g4a clk aon %u%u%u%u%u%u%u gcc axi=%08x mem=%08x vote=%08x\n", gpb_branch_digit(k.critical[0]), gpb_branch_digit(k.critical[1]),
+    IOLog("AMETHYST GPU-CX: %s aon %u%u%u%u%u%u%u gcc axi=%08x mem=%08x vote=%08x\n", tag, gpb_branch_digit(k.critical[0]), gpb_branch_digit(k.critical[1]),
           gpb_branch_digit(k.critical[2]), gpb_branch_digit(k.critical[3]), gpb_branch_digit(k.critical[4]), gpb_branch_digit(k.critical[5]),
           gpb_branch_digit(k.critical[6]), k.axi, k.memnoc, k.gpll0_vote);
 }
@@ -190,7 +195,7 @@ int g4aSurvey(const agc_result &r) {
     scratch.cfg_ahb_after = r.pre[0];            // gcc_gpu_cfg_ahb_clk, as read at the top of this stage
     gpb_gmu_clocks &k = amethyst_gpu_g4a_clocks;
     gpb_read_gmu_clocks(&io, &scratch, &k);
-    if (k.done) g4aLogClocks(k, scratch.io_error);
+    if (k.done) g4aLogClocks("g4a clk", k, scratch.io_error);
     else IOLog("AMETHYST GPU-CX: g4a clk skipped (GPUCC not read) io=%d\n", scratch.io_error);
     ag4a_db &d = amethyst_gpu_g4a_db;
     d = {};
@@ -249,6 +254,53 @@ int g4aSurvey(const agc_result &r) {
     return ag4a_verdict(&k, scratch.io_error, mapped, &d);
 }
 
+// ---- G4b: the GMU clock bring-up (gpb_gmu_clocks_on), every store behind ag4b_allow. The two callbacks are noinline: exactly one device store site. ----
+struct {unsigned window; uint32_t offset, value;} gStoreLog4b[AG4B_MAX_STORES];
+__attribute__((noinline)) int g4bRead(void *, unsigned w, uint32_t off, uint32_t *out) {
+    if (w > 2 || !gVa[w] || (off & 3) || off > kBytes[w] - 4) return -1;
+    const uint32_t v = *reinterpret_cast<volatile const uint32_t *>(gVa[w] + off);
+    ag4b_note_read(&amethyst_gpu_g4b_guard, w, off, v);
+    *out = v;
+    return 0;
+}
+__attribute__((noinline)) int g4bWrite(void *, unsigned w, uint32_t off, uint32_t value) {
+    ag4b_guard &g = amethyst_gpu_g4b_guard;
+    const unsigned n = g.stores;
+    if (w > 2 || !gVa[w] || !ag4b_allow(&g, w, off, value)) return -1;   // never reaches the register
+    gStoreLog4b[n] = {w, off, value};
+    *reinterpret_cast<volatile uint32_t *>(gVa[w] + off) = value;
+    __asm__ volatile("dsb sy" ::: "memory");
+    return 0;
+}
+int g4bClocks(const agc_result &r) {
+    IOLog("AMETHYST GPU-CX: g4b gmu clocks on: GPLL0 vote, critical branches, PLL0 700 MHz, hub 200 MHz, gmu 350 MHz, gpu_cc_ahb (GCC vote word + GPUCC stores only, behind the guard)\n");
+    amethyst_gpu_g4b_guard = {};
+    gpb_io io{nullptr, g4bRead, g4bWrite, nullptr, delayUs};
+    gpb_result scratch;
+    __builtin_memset(&scratch, 0, sizeof scratch);
+    scratch.cc = GPB_DONE;
+    scratch.cfg_ahb_after = r.pre[0];
+    scratch.cx_gdscr = r.cx_after;               // G2's read-backs: CX power on (f8228800) and the hw-ctrl status (80000202)
+    scratch.cx_hwctrl = r.hw_after;
+    gpb_gmu_clock_on &o = amethyst_gpu_g4b_on;
+    gpb_gmu_clocks_on(&io, &scratch, &amethyst_gpu_g4a_clocks, &o);
+    static const char *const kFail[] = {"ok", "refused", "timeout", "io"};
+    const ag4b_guard &g = amethyst_gpu_g4b_guard;
+    IOLog("AMETHYST GPU-CX: g4b clk on step=%u %s writes=%u running=%u lock=%u hub=%u/%u gmu=%u/%u\n", o.step, o.failed < 4 ? kFail[o.failed] : "?", o.writes,
+          o.pll_was_running, o.lock_polls, o.hub_root_polls, o.hub_polls, o.gmu_root_polls, o.gmu_polls);
+    IOLog("AMETHYST GPU-CX: g4b clk on vote=%08x pll0=%08x/%x/%08x hub=%08x/%08x gmu=%08x/%08x ahb=%08x\n", o.vote, o.pll0_mode, o.pll0_opmode, o.pll0_user,
+          o.hub_cmd, o.hub_cfg, o.gmu_cmd, o.gmu_cfg, o.ahb);
+    IOLog("AMETHYST GPU-CX: g4b guard stores=%u next=%u/%u refused=%u\n", g.stores, g.next, AG4B_ENTRIES, g.refused);
+    if (g.refused)
+        IOLog("AMETHYST GPU-CX: g4b REFUSED first: window %u offset %05x value %08x\n", g.first_refused_window, g.first_refused_offset, g.first_refused_value);
+    for (unsigned i = 0; i < g.stores; ++i)
+        IOLog("AMETHYST GPU-CX: g4b store %u: %s %04x = %08x\n", i + 1, gStoreLog4b[i].window == 1 ? "gcc-vote" : "gpucc", gStoreLog4b[i].offset, gStoreLog4b[i].value);
+    gpb_gmu_clocks after;
+    gpb_read_gmu_clocks(&io, &scratch, &after);
+    if (after.done) g4aLogClocks("g4b clk after", after, scratch.io_error);
+    return ag4b_verdict(&g, &o);
+}
+
 void cxThread(void *, wait_result_t) {
     IOSleep(10000);
     unsigned have = 0;
@@ -292,6 +344,7 @@ void cxThread(void *, wait_result_t) {
     }
     if (gMode >= 5 && r.verdict == 1) r.verdict = g3cContext(r, amethyst_gpu_cx_pool);
     if (gMode >= 6 && r.verdict == 1) r.verdict = g4aSurvey(r);
+    if (gMode >= 7 && r.verdict == 1) r.verdict = g4bClocks(r);
     IOLog("AMETHYST GPU-CX: writes=%u smmu_stores=%u verdict=%d (gpu core not mapped; gpucc stores = the four of agc_stores[]; smmu stores only through the g3c guard)\n",
           r.writes, amethyst_gpu_g3c_guard.stores, r.verdict);
     for (unsigned w = 0; w <= AGC_WIN_SMMU; ++w) {gVa[w] = 0; if (gMap[w]) {gMap[w]->release(); gMap[w] = nullptr;}}
@@ -305,10 +358,10 @@ void amethyst_gpu_read_start(void) {
     started = true;
     unsigned value = 0, mode = 0;
     const int present = PE_parse_boot_argn("sheng-gpu-power", &value, sizeof value) ? 1 : 0;
-    const int decision = gpb_boot_mode(present, value, 6u, &mode);
+    const int decision = gpb_boot_mode(present, value, 7u, &mode);
     if (decision == GPB_MODE_OFF) return;
-    if (decision == GPB_MODE_REFUSED || (mode < 3 || mode > 6)) {
-        IOLog("AMETHYST GPU-CX: sheng-gpu-power=%u refused (this build: modes 3 to 6 only)\n", value);
+    if (decision == GPB_MODE_REFUSED || (mode < 3 || mode > 7)) {
+        IOLog("AMETHYST GPU-CX: sheng-gpu-power=%u refused (this build: modes 3 to 7 only)\n", value);
         __atomic_store_n(&amethyst_gpu_read_verdict, -20, __ATOMIC_RELEASE);
         return;
     }
