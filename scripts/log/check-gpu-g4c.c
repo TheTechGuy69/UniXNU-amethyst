@@ -49,14 +49,20 @@ int main(void) {
     for (unsigned i = 0; i < AG4C_CLOCKS; ++i) {
         const uint32_t bad[3] = {0x0, 0x80000001u, 0x80000000u};
         for (unsigned b = 0; b < 3; ++b) {
+            if (i == 1 && b == 0) continue;   // the AHB entry only needs CLK_OFF clear: reading 0 is ON (tested below)
             sim_reset(&s); s.clk[i] = bad[b];
             CHECK(run(&s, &off, &g) == -61 && off == (1 << i) && s.gmu_reads == 0 && s.rscc_reads == 0 && s.writes == 0);
         }
     }
-    // the observed G4b state (ahb reads 0): the stage stops with -61 and touches nothing
-    sim_reset(&s); s.clk[1] = 0; CHECK(run(&s, &off, &g) == -61 && off == 2 && s.gmu_reads == 0 && s.rscc_reads == 0);
+    // G4c2: the observed state (ahb reads exactly 0 = CLK_OFF clear) passes the gate; ahb with CLK_OFF set still stops it
+    sim_reset(&s); s.clk[1] = 0; CHECK(run(&s, &off, &g) == 1 && off == 0 && s.gmu_reads == 16 && s.rscc_reads == 1 && s.writes == 0);
+    sim_reset(&s); s.clk[1] = 0x80000000u; CHECK(run(&s, &off, &g) == -61 && off == 2 && s.gmu_reads == 0 && s.rscc_reads == 0);
+    sim_reset(&s); s.clk[1] = 0x1; CHECK(run(&s, &off, &g) == 1);
+    // the other five stay strict: 0 on any of them stops it even when ahb reads 0
+    for (unsigned i = 0; i < AG4C_CLOCKS; ++i) if (i != 1) {sim_reset(&s); s.clk[1] = 0; s.clk[i] = 0; CHECK(run(&s, &off, &g) == -61 && off == (1 << i) && s.gmu_reads == 0);}
     // several off: mask has all of them
     sim_reset(&s); s.clk[0] = 0; s.clk[5] = 0; CHECK(run(&s, &off, &g) == -61 && off == 0x21);
+    sim_reset(&s); s.clk[0] = 0; s.clk[1] = 0x80000000u; s.clk[5] = 0; CHECK(run(&s, &off, &g) == -61 && off == 0x23);
     // a clock read error: -63, windows untouched
     for (unsigned i = 0; i < AG4C_CLOCKS; ++i) {sim_reset(&s); s.fail_clock = (int)i; CHECK(run(&s, &off, &g) == -63 && s.gmu_reads == 0 && s.rscc_reads == 0);}
     // GMU state not clean: -64 (read, not a pass)
@@ -72,7 +78,7 @@ int main(void) {
     // the diagnostics stay inside the GPUCC window the probe maps (0x9800) and are aligned; the watched registers are in the list
     for (unsigned i = 0; i < AG4C_DIAG; ++i) CHECK(!(ag4c_diag[i] & 3) && ag4c_diag[i] <= 0x9800 - 4);
     for (unsigned i = 0; i < AG4C_WATCH; ++i) {unsigned f = 0; for (unsigned j = 0; j < AG4C_DIAG; ++j) f |= ag4c_diag[j] == ag4c_watch[i]; CHECK(f);}
-    printf("g4c: gate on 6 clocks (each off/0/CLK_OFF stops it, windows never read), 16+1 reads when clean, 0 writes, verdicts -61..-64\n");
+    printf("g4c2: gate on 6 clocks (five need enable + CLK_OFF clear, ahb only CLK_OFF clear; a failing clock keeps the windows unread), 16+1 reads when clean, 0 writes, verdicts -61..-64\n");
     printf("PASS check-gpu-g4c\n");
     return 0;
 }

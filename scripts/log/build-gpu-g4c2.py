@@ -1,0 +1,125 @@
+#!/usr/bin/env python3
+"""G4c2 (PLAN-gpu-G4.md): build scripts/log/gpu-g4c2-build/libAmethystGpuG4c2.a (G4c with the ahb gate entry relaxed to CLK_OFF clear).
+
+The archive = AmethystGpuCxProbe.cpp (modes 3 to 6; replaces libAmethystGpuCx.a and libAmethystGpuG4c2.a: same exported symbols, never link two) + the objects
+NativeAdrenoGmuContext needs, + ShengGmuVotes/ShengGmuCommandDb/AdrenoHfiVotes/AdrenoHfiStartup (the command DB parser and HFI startup table builder, pure functions) (NativeAdreno at asteroids' pin 5e2b23e, ArmSmmu4K at UniXNU's pin 83969cd; the recipe and flags of compile-gpu.py).
+Checks, all fatal:
+  * the host tests check-gpu-g3c.c (the real kit against a software GPU SMMU: pinned encoder values, 17-store flow, failure paths, guard) and
+    check-gpu-g4a.c (mode 6 = 29 reads, 0 writes, V39 mask, verdicts) and
+    check-gpu-g4b.c (mode 7: the 29/34 guarded GPUCC+vote stores, leave-on-timeout, bounded waits, guard refusals, verdicts) and
+    check-gpu-g4c.c (mode 8: read only, the GMU clock gate keeps the windows untouched, verdicts) pass;
+  * no static initializer in any object;
+  * every undefined symbol is defined inside the archive or is on IMPORTS below (kernel / IOKit): nothing that maps or writes device memory other than
+    IODeviceMemory::withRange + IOMemoryDescriptor::map (the probe's own GPUCC / SMMU windows and NativeAdrenoMemory's pool wrap);
+  * every undefined symbol that is not defined here exists in the kernel the images are linked against (if the kernel file is present).
+The store proof on the probe object (which addresses, which store instructions) is done separately (verify-g4a)."""
+import hashlib, json, re, subprocess
+from pathlib import Path
+
+KIT = Path(__file__).resolve().parent
+PROJECT = KIT.parents[2]
+spec = __import__('importlib.util').util.spec_from_file_location('compile_gpu', KIT / 'compile-gpu.py')
+cg = __import__('importlib.util').util.module_from_spec(spec); spec.loader.exec_module(cg)
+ct = cg.ct
+OUT = KIT / 'gpu-g4c2-build'
+OBJ = OUT / 'obj'
+ARCHIVE = OUT / 'libAmethystGpuG4c2.a'
+PROBE = KIT / 'AmethystGpuCxProbe.cpp'
+ADRENO_OBJS = ['NativeAdrenoMemory', 'NativeAdrenoSmmuMemory', 'NativeAdrenoVm', 'NativeAdrenoGmuMemory', 'NativeAdrenoSmmuContext',
+               'NativeAdrenoGmuContext', 'NativeAdrenoCpu']
+KIT_OBJS = ['ArmSmmu4K', 'ArmSmmu4KContext', 'ArmSmmu4KLive', 'ArmSmmu4KMmio', 'ArmSmmu4KProgram', 'ArmSmmu4KStreams', 'ArmSmmu4KTableMemory',
+            'ArmSmmu4KAudit']
+KIT_C_EXTRA = [(KIT / 'ShengGmuVotes.c', 'ShengGmuVotes'), (cg.SOC / 'ShengGmuCommandDb.c', 'ShengGmuCommandDb'), (cg.HFI / 'AdrenoHfiVotes.c', 'AdrenoHfiVotes'),
+               (cg.HFI / 'AdrenoHfiStartup.c', 'AdrenoHfiStartup'), (cg.HFI / 'AdrenoHfi.c', 'AdrenoHfi')]
+KERNEL = PROJECT / 'UniXNU/out/amethyst/ipados-17.7.11-21H461/amethyst/kernel/kernel.macho'
+# Imports from the kernel / IOKit / compiler runtime (the closure of the objects above minus what they define, checked 2026-11-25).
+IMPORTS = {
+    '_IOFreeData', '_IOMalloc_internal', '_KHEAP_DATA_BUFFERS', '_KHEAP_DEFAULT', '_PAGE_SHIFT_CONST', '__ZN14IODeviceMemory9withRangeEyy',
+    '__ZN18IOMemoryDescriptor16withAddressRangeEyyjP4task', '__ZN24IOBufferMemoryDescriptor17inTaskWithOptionsEP4taskjmm',
+    '__ZN24IOBufferMemoryDescriptor22inTaskWithPhysicalMaskEP4taskjyy', '__Znwm', '___stack_chk_fail', '___stack_chk_guard',
+    '___ubsan_handle_negate_overflow_minimal', '__disable_preemption', '__enable_preemption', '_bzero', '_gPhysBase', '_gPhysSize', '_kernel_map',
+    '_kernel_task', '_mach_absolute_time', '_memmove', '_page_size', '_phystokv', '_pmap_cache_attributes', '_pmap_set_cache_attributes',
+    '_vm_map_page_size',
+    # the probe itself
+    '__ZN18IOMemoryDescriptor3mapEj', '__ZN11IOMemoryMap17getVirtualAddressEv', '__ZN11IOMemoryMap9getLengthEv', '__ZNK11IOMemoryMap9getLengthEv',
+    '__ZNK8OSObject7releaseEv', '__ZNK15OSMetaClassBase7releaseEv', '_IOLog', '_IOSleep', '_IODelay', '_PE_parse_boot_argn', '_kernel_thread_start',
+    '_thread_deallocate', '_memcpy',
+}
+
+
+def run(cmd):
+    return subprocess.run([str(c) for c in cmd], check=True, capture_output=True, text=True).stdout
+
+
+def sha(p):
+    return hashlib.sha256(Path(p).read_bytes()).hexdigest()
+
+
+def symbols(obj):
+    defined, undefined = set(), set()
+    for line in run(['llvm-nm', '-g', obj]).splitlines():
+        p = line.split()
+        if len(p) == 3 and p[1] in 'TDSBtdsbW': defined.add(p[2])
+        elif len(p) == 3 and p[1] in 'wW': defined.add(p[2])
+        elif len(p) == 2 and p[0] == 'U': undefined.add(p[1])
+    return defined, undefined
+
+
+def main():
+    OUT.mkdir(exist_ok=True); OBJ.mkdir(exist_ok=True)
+    # 1. host test: the real kit against the software SMMU
+    host = OUT / 'check-gpu-g3c'
+    smmu = cg.SMMU4K
+    run(['cc', '-Wall', '-Wextra', '-Wno-unused-function', '-I', KIT, '-I', smmu, '-I', cg.ADRENO, '-I', cg.GEN, KIT / 'check-gpu-g3c.c',
+         *[smmu / f'{n}.c' for n in ('ArmSmmu4KProgram', 'ArmSmmu4KStreams', 'ArmSmmu4KContext', 'ArmSmmu4KLive', 'ArmSmmu4KAudit', 'ArmSmmu4K')], '-o', host])
+    print(run([host]).strip()); host.unlink()
+    host4c = OUT / 'check-gpu-g4c'
+    run(['cc', '-Wall', '-Wextra', '-Wno-unused-function', '-Wno-unused-parameter', '-I', KIT, '-I', cg.ADRENO, '-I', cg.GEN, KIT / 'check-gpu-g4c.c', '-o', host4c])
+    print(run([host4c]).strip()); host4c.unlink()
+    host4b = OUT / 'check-gpu-g4b'
+    run(['cc', '-Wall', '-Wextra', '-Wno-unused-function', '-Wno-unused-parameter', '-I', KIT, '-I', cg.ADRENO, '-I', cg.GEN, KIT / 'check-gpu-g4b.c', '-o', host4b])
+    print(run([host4b]).strip()); host4b.unlink()
+    host4 = OUT / 'check-gpu-g4a'
+    run(['cc', '-Wall', '-Wextra', '-Wno-unused-function', '-Wno-unused-parameter', '-I', KIT, '-I', cg.ADRENO, '-I', cg.GEN, KIT / 'check-gpu-g4a.c', '-o', host4])
+    print(run([host4]).strip()); host4.unlink()
+    # 2. compile
+    objs = []
+    for name in ADRENO_OBJS:
+        o = OBJ / (name + '.o'); cg.compile_with(ct.RECIPE_CPP, cg.ADRENO / (name + '.cpp'), o); objs.append(o)
+    for name in KIT_OBJS:
+        o = OBJ / (name + '.o'); cg.compile_with(ct.RECIPE_C, smmu / (name + '.c'), o); objs.append(o)
+    for src, name in KIT_C_EXTRA:
+        o = OBJ / (name + '.o'); cg.compile_with(ct.RECIPE_C, src, o); objs.append(o)
+    probe = OBJ / 'AmethystGpuCxProbe.o'; cg.compile_with(ct.RECIPE_CPP, PROBE, probe); objs.insert(0, probe)
+    # 3. checks
+    defined, undefined = set(), set()
+    for o in objs:
+        sections = run(['llvm-objdump', '-h', o])
+        if '__mod_init_func' in sections or '__mod_term_func' in sections:
+            raise SystemExit(f'static initializer in {o.name}')
+        d, u = symbols(o); defined |= d; undefined |= u
+    external = undefined - defined
+    bad = sorted(external - IMPORTS)
+    if bad:
+        raise SystemExit(f'unexpected imports: {bad}')
+    if KERNEL.exists():
+        ksyms = set()
+        for line in run(['llvm-nm', '-m', KERNEL]).splitlines():
+            m = re.match(r'^[0-9a-f]+ \(.*?\) (?:weak )?(?:external|non-external \(was a private external\)) (\S+)', line)
+            if m: ksyms.add(m.group(1))
+        missing = sorted(s for s in external if s not in ksyms and s not in defined)
+        # symbols the probe defines weakly itself (native_pmap_user_mappings) are in `defined`
+        if missing:
+            raise SystemExit(f'imports absent from the kernel: {missing}')
+        print(f'PASS: {len(external)} imports all present in the kernel')
+    ARCHIVE.unlink(missing_ok=True)
+    run(['llvm-ar', 'rcs', ARCHIVE, *objs])
+    exported = sorted(l.split()[-1] for l in run(['llvm-nm', '-g', '--defined-only', ARCHIVE]).splitlines() if len(l.split()) == 3)
+    (OUT / 'build-report.json').write_text(json.dumps(dict(
+        source_sha256={p.name: sha(p) for p in (PROBE, KIT / 'AmethystGpuCx.h', KIT / 'AmethystGpuG3c.h', KIT / 'AmethystGpuG4a.h', KIT / 'AmethystGpuG4b.h', KIT / 'AmethystGpuG4c.h', KIT / 'AmethystGpuRead.h', KIT / 'GpuPowerMode.h',
+                                                KIT / 'check-gpu-g3c.c', KIT / 'check-gpu-g4a.c', KIT / 'check-gpu-g4b.c', KIT / 'check-gpu-g4c.c', Path(__file__))},
+        object_sha256={o.name: sha(o) for o in objs}, archive_sha256=sha(ARCHIVE), imports=sorted(external), globals=exported), indent=2) + '\n')
+    print(f'PASS build-gpu-g4c2: {ARCHIVE} {sha(ARCHIVE)[:16]}, {len(objs)} objects, {len(external)} imports')
+
+
+main()

@@ -343,12 +343,13 @@ int g4cState(const agc_result &) {
     gpb_io io{nullptr, g4cRead, ag4a_refuse_write, g4cStage, delayUs};
     uint32_t v[AG4C_CLOCKS];
     const int offmask = ag4c_gate(&io, v);
+    IOLog("AMETHYST GPU-CX: g4c gate rule: gmu/cxo/hubcx/gcc-memnoc/gcc-axi need enable + CLK_OFF clear; ahb needs CLK_OFF clear only\n");
     IOLog("AMETHYST GPU-CX: g4c gate gmu=%08x ahb=%08x cxo=%08x hubcx=%08x gcc-memnoc=%08x gcc-axi=%08x offmask=%d\n", v[0], v[1], v[2], v[3], v[4], v[5], offmask);
     gpb_gmu_state gs;
     __builtin_memset(&gs, 0, sizeof gs);
     if (offmask) {
         IOLog("AMETHYST GPU-CX: g4c %s: the GMU and RSCC windows are NOT mapped and NOT touched\n",
-              offmask < 0 ? "a clock read failed" : "a GMU clock reads off or 0 (mask bits: 0 gmu, 1 ahb, 2 cxo, 3 hubcx, 4 gcc-memnoc, 5 gcc-axi)");
+              offmask < 0 ? "a clock read failed" : "a GMU clock fails the gate (ahb: CLK_OFF set; the others: off or 0) (mask bits: 0 gmu, 1 ahb, 2 cxo, 3 hubcx, 4 gcc-memnoc, 5 gcc-axi)");
         return ag4c_verdict(offmask, 0, &gs);
     }
     IOMemoryMap *map[2] = {nullptr, nullptr};
