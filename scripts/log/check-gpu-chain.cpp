@@ -187,6 +187,7 @@ static void seed() {
         {0x931c, 0x100000}, {0x93f0, 0x100000}, {0x942c, 1}, {0x9478, 0x100505}, {0x90e4, 1}, {0x90e8, 1}, {0x93a4, 1}, {0x9064, 0x80000001},
         {0x93a8, 1}, {0x9004, 1}, {0x90cc, 1}, {0x900c, 0x80000000}, {0x9060, 0x80000000}, {0x9068, 0x80000000}, {0x90c0, 0x80000000}};
     for (const auto &e : cc) poke(CC + e[0], e[1]);
+    poke(SMMU + 0x20000, 0x1ff9e506);   // bank 0 SCTLR as G5a read it (PLAN-gpu-G5 section 15)
     poke(SMMU + 0x00, 0x002a0406); poke(SMMU + 0x20, 0x4c017e18); poke(SMMU + 0x24, 0x40000016); poke(SMMU + 0x28, 0x00005511);
     for (unsigned i = 0; i < 24; ++i) poke(SMMU + 0xc00 + 4 * i, 0x00020000);
     poke(GMU + ag4d_core_offset(REG_GMU_CM3_SYSRESET), 1);
@@ -223,6 +224,9 @@ static const Stage kStages[] = {
         "g5 slumber reset=00000001 verified=1 rsc=00010000 gx after=00000003", "stores=12/12", "g5 slumber done", "g5 verdict=1"}},
     {AGC_MODE_G5A, AGC_MODE_MAX, "G5a", "GPU-CX: g5a checks stage", {"g5a reading 0 cx_misc sw_fuse_value", "g5a reading 21 smmu_cb0_fsr", "g5 slumber ok step=9",
         "g5a read 22/22 refused=0", "g5a checks ok (mask 0", "stores=12/12", "g5a verdict=1"}},
+    {AGC_MODE_G5B0, AGC_MODE_MAX, "G5b0", "GPU-CX: g5b0 bank survey", {"g5b0 reading bank 0", "g5b0 reading bank 21", "g5b0 reading bank 1\n",
+        "g5b0 bank 0 cbar=00000000 cba2r=00000000 sctlr=1ff9e506", "g5b0 bank 1 cbar=0001f300 cba2r=00000001 sctlr=00000167", "g5b0 read 22/22 banks, gfsr 00000000 -> 00000000",
+        "g5b0 verdict=1"}},
 };
 static_assert(sizeof kStages / sizeof *kStages == AGC_MODE_MAX - AGC_MODE_POWER + 1, "a mode was added: give its stage a row (start line and PASS rows) here");
 

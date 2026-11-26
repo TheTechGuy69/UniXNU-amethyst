@@ -166,3 +166,8 @@ and split into batches if needed.
 G5a-2 passed: fuse 0, freq limit 0, RBBM 1, CP at reset, smr0 0, s2cr0 fault, bank 0 FSR 0. **Bank 0 SCTLR reads `0x1ff9e506`, not 0.** Only its
 translation-enable bit (0) is clear. The G5b gate is therefore "SCTLR bit 0 clear" (with S2CR[0] = fault and SMR[0] = 0); the kit writes SCTLR = 0
 as its first store anyway. The host simulator for G5b must start bank 0's SCTLR at `0x1ff9e506`.
+
+## 16. Bank survey (g5b0-2, 2026-11-26)
+All unused banks (0, 2..21): CBAR/CBA2R/FSR 0, ACTLR 3, translation off; SCTLR/TCR/TCR2/TTBR/MAIR differ per bank and per boot (bank 0 SCTLR:
+0x1ff9e506, then 0x3fe9e50e). Uninitialised content, not a configuration. G5b stays on bank 0. Its gate must not compare any of those values:
+CBAR[0] = 0, CBA2R[0] = 0, SCTLR bit 0 clear, FSR 0, S2CR[0] = fault, SMR[0] = 0. The simulator must seed these registers with arbitrary values.

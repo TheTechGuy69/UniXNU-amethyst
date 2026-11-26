@@ -16,11 +16,11 @@ FAULTS = [('10', f) for f in ('stuck-reset', 'no-reply-1', 'no-reply-2', 'no-rep
          [('11', f) for f in ('no-vote-reply', 'vote-error', 'no-oob-ack', 'gx-stays-off', 'gx-drops', 'fault-after-oob', 'stuck-reset', 'no-reply-2')] + \
          [('12', f) for f in ('not-idle', 'no-halt-ack', 'slumber-error', 'no-slumber-reply', 'cx-busy', 'no-rsc-sleep', 'gx-stays-on', 'stuck-reset', 'no-oob-ack')] + \
          [('13', f) for f in ('sw-fuse', 'rbbm-differs', 'cp-not-reset', 'cx-busy', 'gx-stays-off')]
-MODES = ['absent', '0', '1', '2', '3', '4', '5', '6', '7', '8', '9', '10', '11', '12', '13', '14', '19']
+MODES = ['absent', '0', '1', '2', '3', '4', '5', '6', '7', '8', '9', '10', '11', '12', '13', '14', '15', '19']
 
 # (name, file, old, new): each must be found exactly once and must make some mode fail.
 MUTANTS = [
-    ('the G4d-2 bug again: pool test stops one mode short', 'AmethystGpuCx.h', 'mode <= AGC_MODE_MAX && verdict == 1', 'mode <= 12 && verdict == 1'),
+    ('the G4d-2 bug again: pool test stops one mode short', 'AmethystGpuCx.h', 'mode <= AGC_MODE_MAX && verdict == 1', 'mode <= 13 && verdict == 1'),
     ('payloads from the kit board entry (never built here)', 'AmethystGpuCxProbe.cpp', 'if (g3cPayloads(payloads) != kIOReturnSuccess)',
      'if (NativeAdrenoGmuContextPayloads(payloads) != kIOReturnSuccess)'),
     ('G3c skipped in mode 5', 'AmethystGpuCxProbe.cpp', 'gMode >= AGC_MODE_G3C &&', 'gMode >= AGC_MODE_G3C + 1 &&'),
@@ -32,6 +32,8 @@ MUTANTS = [
     ('G4f skipped in mode 11', 'AmethystGpuCxProbe.cpp', 'gMode == AGC_MODE_G4F &&', 'gMode == AGC_MODE_G4F + 100 &&'),
     ('G5-0 skipped in mode 12', 'AmethystGpuCxProbe.cpp', 'gMode == AGC_MODE_G5_0 &&', 'gMode == AGC_MODE_G5_0 + 100 &&'),
     ('G5a skipped in mode 13', 'AmethystGpuCxProbe.cpp', 'gMode >= AGC_MODE_G5A &&', 'gMode >= AGC_MODE_G5A + 1 &&'),
+    ('G5b0 skipped in mode 14', 'AmethystGpuCxProbe.cpp', 'gMode >= AGC_MODE_G5B0 &&', 'gMode >= AGC_MODE_G5B0 + 1 &&'),
+    ('bank survey leaves a bank out', 'AmethystGpuG5b0.h', 'i < AG5B_BANKS - 1u ? i + 1u : 1u', 'i < AG5B_BANKS - 1u ? i + 1u : 2u'),
     ('mode 13 runs G5-0 first, then starts again', 'AmethystGpuCxProbe.cpp', 'gMode == AGC_MODE_G5_0 &&', 'gMode >= AGC_MODE_G5_0 &&'),
     ('survey not run while GX is held', 'AmethystGpuG4f.h', '    if (io->held) AG4F_TRY(io->held(io->cookie));\n    // 7:', '    // 7:'),
     ('survey values not judged', 'AmethystGpuCxProbe.cpp', 'if (survey && verdict == 1) verdict = ag5a_verdict(&z);', ''),
@@ -50,7 +52,7 @@ MUTANTS = [
     ('an expected performance-table word altered', 'AmethystGpuG4e.h', '0x00380201u, 0x00400302u, 0x00800403u, 0x00c00504u', '0x00380202u, 0x00400302u, 0x00800403u, 0x00c00504u'),
     ('table logged from inside the doorbell write', 'AmethystGpuCxProbe.cpp', 'if (gStores4e < AG4E_STORES + 4) gStoreLog4e',
      'if (off == AG4E_DOORBELL) for (int i = 0; i < 20; ++i) IOLog("x\\n");\n    if (gStores4e < AG4E_STORES + 4) gStoreLog4e'),
-    ('boot-arg limit stays at 12', 'AmethystGpuCxProbe.cpp', 'value, AGC_MODE_MAX, &mode)', 'value, 12u, &mode)'),
+    ('boot-arg limit stays at 13', 'AmethystGpuCxProbe.cpp', 'value, AGC_MODE_MAX, &mode)', 'value, 13u, &mode)'),
 ]
 
 

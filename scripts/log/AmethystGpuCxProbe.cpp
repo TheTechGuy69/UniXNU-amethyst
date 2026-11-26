@@ -22,6 +22,7 @@
 // held in reset, RSC sleep), through the same store site.
 // For mode 13 (G5a) it additionally reads, while GX is held, the CX_MISC fuse words, 15 GPU-block registers and 5 SMMU words (AmethystGpuG5a.h; reads
 // only, through g5aRead behind its gate), then powers GX down as mode 12.
+// For mode 14 (G5b0) it then reads every context bank of the GPU SMMU (AmethystGpuG5b0.h; reads only).
 // It publishes a verdict for amethyst-home-touch-gate=3.
 // This archive REPLACES libAmethystGpuRead.a in the image (same exported symbols; never link both).
 // Absent or 0: nothing. Any value other than AGC_MODE_POWER (3) to AGC_MODE_MAX (AmethystGpuCx.h) is refused (1 is G1's, 2 is skipped by the plan).
@@ -45,6 +46,7 @@ extern "C" {
 #include "AmethystGpuG4f.h"
 #include "AmethystGpuG5.h"
 #include "AmethystGpuG5a.h"
+#include "AmethystGpuG5b0.h"
 #include "ArmSmmu4KMmio.h"
 #include "ShengGmuCommandDb.h"
 #include "ShengGmuCommandDbSource.h"
@@ -76,6 +78,7 @@ struct ag4f_result amethyst_gpu_g4f_result;
 struct ag5_guard amethyst_gpu_g5_guard;
 struct ag5_result amethyst_gpu_g5_result;
 struct ag5a_survey amethyst_gpu_g5a_survey;
+struct ag5b_survey amethyst_gpu_g5b0_survey;
 void amethyst_gpu_read_start(void);
 // NativeAdrenoMemory.cpp reads this weakly; GpuPowerProbe.cpp (not in this image) defines the same zero stand-in.
 __attribute__((weak)) unsigned int native_pmap_user_mappings(ppnum_t, void **, uint64_t *, char *) {return 0;}
@@ -850,6 +853,34 @@ int g4fStage(const agc_result &, bool powerDown, bool survey) {   // powerDown: 
     return verdict;
 }
 
+// ---- G5b0: read every context bank of the GPU SMMU (reads only, through G3c's retained map). ----
+__attribute__((noinline)) int g5bRead(void *, uint32_t off, uint32_t *out) {
+    if ((off != 0x48u && !ag5b_read_allowed(off)) || !gSmmuFull) return 1;
+    *out = AG_MMIO_READ32(static_cast<uintptr_t>(gSmmuFull->getVirtualAddress()) + off);
+    return 0;
+}
+void g5bName(void *, unsigned bank) {IOLog("AMETHYST GPU-CX: g5b0 reading bank %u\n", bank);}
+int g5bSurveyStage() {
+    IOLog("AMETHYST GPU-CX: g5b0 bank survey (read only, no store): %u context banks, %u registers each\n", AG5B_BANKS, AG5B_REGS);
+    ag5b_survey &v = amethyst_gpu_g5b0_survey;
+    __builtin_memset(&v, 0, sizeof v);
+    const ag5b_io io = {nullptr, g5bRead, g5bName};
+    const int error = ag5b_run(&io, &v);
+    for (unsigned i = 0; i < v.banks; ++i) {
+        const unsigned b = ag5b_order(i);
+        const uint32_t *x = v.value[b];
+        IOLog("AMETHYST GPU-CX: g5b0 bank %u cbar=%08x cba2r=%08x sctlr=%08x actlr=%08x tcr2=%08x ttbr0=%08x%08x\n", b, x[0], x[1], x[2], x[3], x[4], x[6], x[5]);
+        IOLog("AMETHYST GPU-CX: g5b0 bank %u ttbr1=%08x%08x tcr=%08x mair=%08x/%08x fsr=%08x fsynr0=%08x\n", b, x[8], x[7], x[9], x[10], x[11], x[12], x[13]);
+    }
+    if (v.banks == AG5B_BANKS)
+        for (unsigned r = 0; r < AG5B_REGS; ++r)
+            IOLog("AMETHYST GPU-CX: g5b0 bank0 %s=%08x same in %u of the 20 other non-GMU banks\n", ag5b_name[r], v.value[0][r], ag5b_same(&v, 0, r));
+    IOLog("AMETHYST GPU-CX: g5b0 read %u/%u banks, gfsr %08x -> %08x\n", v.banks, AG5B_BANKS, v.gfsr_before, v.gfsr_after);
+    const int verdict = ag5b_verdict(error, &v);
+    IOLog("AMETHYST GPU-CX: g5b0 verdict=%d\n", verdict);
+    return verdict;
+}
+
 void cxThread(void *, wait_result_t) {
     IOSleep(10000);
     unsigned have = 0;
@@ -900,6 +931,7 @@ void cxThread(void *, wait_result_t) {
     if (gMode == AGC_MODE_G4F && r.verdict == 1) r.verdict = g4fStage(r, false, false);   // mode 11 only: mode 12 contains it
     if (gMode == AGC_MODE_G5_0 && r.verdict == 1) r.verdict = g4fStage(r, true, false);   // mode 12 only: mode 13 contains it
     if (gMode >= AGC_MODE_G5A && r.verdict == 1) r.verdict = g4fStage(r, true, true);
+    if (gMode >= AGC_MODE_G5B0 && r.verdict == 1) r.verdict = g5bSurveyStage();
     IOLog("AMETHYST GPU-CX: writes=%u smmu_stores=%u verdict=%d (gpu core not mapped; gpucc stores = the four of agc_stores[]; smmu stores only through the g3c guard)\n",
           r.writes, amethyst_gpu_g3c_guard.stores, r.verdict);
     for (unsigned w = 0; w <= AGC_WIN_SMMU; ++w) {gVa[w] = 0; if (gMap[w]) {gMap[w]->release(); gMap[w] = nullptr;}}
