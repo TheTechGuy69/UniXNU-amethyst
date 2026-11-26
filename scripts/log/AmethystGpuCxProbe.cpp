@@ -55,6 +55,7 @@ extern "C" {
 #include "AmethystGpuG5c.h"
 #include "AmethystGpuG5d.h"
 #include "AmethystGpuG5dScreen.h"
+#include "AmethystGpuG5e.h"
 #include "ArmSmmu4KMmio.h"
 #include "ShengGmuCommandDb.h"
 #include "ShengGmuCommandDbSource.h"
@@ -67,6 +68,8 @@ extern "C" {
 #include "ShengSqeFirmware.h"   // the pinned gen80300_sqe.fw as an array
 #include "NativeAdrenoGmuContext.h"
 #include "NativeAdrenoGpuContext.h"
+#include "NativeAdrenoRing.h"
+#include "NativeAdrenoCpInit.h"
 #include "NativeAdrenoMemory.h"
 #include "NativeAdrenoSha256.h"
 
@@ -95,6 +98,8 @@ struct ag5c_result amethyst_gpu_g5b_result;
 struct ag5d_result amethyst_gpu_g5c_result;
 struct ag5e_guard amethyst_gpu_g5d_guard;
 struct ag5e_result amethyst_gpu_g5d_result;
+struct ag5f_guard amethyst_gpu_g5e_guard;
+struct ag5f_result amethyst_gpu_g5e_result;
 int amethyst_boot_log_flush(const char *why);   // BootLog.c (in every image): the message buffer to the log window now; -1 no log, -2 writer busy
 extern volatile uint32_t native_adreno_pool_mib;   // NativeAdrenoMemory.cpp: default 1536 MiB, forced to 0 here before the GPU context
 // NativeAdrenoGpuContext.cpp refers to these; their owners (UserClient, Ring) are not in this image. The paths that read them are not taken without a pool.
@@ -850,26 +855,33 @@ void g5dShow(const char *line1, const char *line2) {
     ag5s_draw(gFb, gFbRowBytes, gFbWidth, line1, line2);
     __asm__ volatile("dsb sy" ::: "memory");
 }
-void g5dFlush() {
-    ag5e_result &r = amethyst_gpu_g5d_result;
+void g5Flush(unsigned &ok, unsigned &failed) {
     int rc = amethyst_boot_log_flush("g5d");
     for (unsigned i = 0; rc == -2 && i < 40; ++i) {IOSleep(5); rc = amethyst_boot_log_flush("g5d");}
-    if (!rc) ++r.flushes;
-    else if (rc != -1) ++r.flush_failed;
+    if (!rc) ++ok;
+    else if (rc != -1) ++failed;
 }
+void g5dFlush() {g5Flush(amethyst_gpu_g5d_result.flushes, amethyst_gpu_g5d_result.flush_failed);}
+bool gLightHwInit;      // mode 18: hw_init passed on hardware (G5d), so it is logged and flushed once per step; the screen still shows every access
+unsigned gLightStep;
 void g5dAnnounce(bool write, unsigned number, unsigned window, uint32_t offset, uint32_t value) {
     const char *where = window == GPB_WIN_GPU ? "gpu" : "gmu";
     const unsigned total = write ? AG5E_WRITES : AG5E_READS, step = amethyst_gpu_g5d_result.hw.step;
     char line1[AG5S_COLS + 1], line2[AG5S_COLS + 1];
     snprintf(line1, sizeof line1, "G5D %s %03u/%u STEP %u", write ? "W" : "R", number, total, step);
-    if (write) {
-        snprintf(line2, sizeof line2, "%s %05X = %08X", where, offset, value);
-        IOLog("AMETHYST GPU-CX: g5d write %03u/%u %s %05x = %08x step %u\n", number, total, where, offset, value, step);
+    if (write) snprintf(line2, sizeof line2, "%s %05X = %08X", where, offset, value);
+    else snprintf(line2, sizeof line2, "%s %05X", where, offset);
+    if (gLightHwInit) {
+        if (step != gLightStep) {
+            gLightStep = step;
+            IOLog("AMETHYST GPU-CX: g5d step %u begins\n", step);
+            g5dFlush();
+        }
     } else {
-        snprintf(line2, sizeof line2, "%s %05X", where, offset);
-        IOLog("AMETHYST GPU-CX: g5d read %03u/%u %s %05x step %u\n", number, total, where, offset, step);
+        if (write) IOLog("AMETHYST GPU-CX: g5d write %03u/%u %s %05x = %08x step %u\n", number, total, where, offset, value, step);
+        else IOLog("AMETHYST GPU-CX: g5d read %03u/%u %s %05x step %u\n", number, total, where, offset, step);
+        g5dFlush();
     }
-    g5dFlush();
     g5dShow(line1, line2);   // last, so that nothing printed meanwhile covers it
 }
 uintptr_t g5dAddress(unsigned window, uint32_t offset) {
@@ -929,7 +941,9 @@ unsigned g5dHwInit() {
     }
     g = {};
     g.enabled = 1;
-    IOLog("AMETHYST GPU-CX: g5d hw_init: %u writes, %u reads, each logged, flushed and shown before it is made\n", AG5E_WRITES, AG5E_READS);
+    gLightStep = 0;
+    IOLog("AMETHYST GPU-CX: g5d hw_init: %u writes, %u reads, %s\n", AG5E_WRITES, AG5E_READS,
+          gLightHwInit ? "each shown, logged and flushed per step" : "each logged, flushed and shown before it is made");
     const ag5e_io io = {nullptr, g5dGate, g5dRead, g5dWrite};
     ag5e_run(&io, &g, &r);
     g.enabled = 0;
@@ -954,9 +968,193 @@ unsigned g5dHwInit() {
     return as_g4f[r.stop];
 }
 
-bool gWithContext;   // modes 15 to 17
-bool gWithSqe;       // modes 16, 17
-bool gWithHwInit;    // mode 17
+// ---- G5e: the command processor (AmethystGpuG5e.h), with NativeAdreno's ring and CP-init classes. ----
+NativeAdrenoRing *gRing;           // live for the rest of the boot
+NativeAdrenoCpInit *gCpInit;
+unsigned gFencePolls;
+bool g5eGate() {
+    const unsigned e = g5dGate(nullptr);
+    if (e && !amethyst_gpu_g5e_result.stop) amethyst_gpu_g5e_result.stop = e;
+    return !amethyst_gpu_g5e_result.stop;
+}
+__attribute__((noinline)) int g5eRead(unsigned window, uint32_t offset, uint32_t *out) {
+    if (!ag5f_read_listed(window, offset)) return 1;
+    uintptr_t va = 0;
+    if (window == AG5F_WIN_GPU) va = gG4dVa[AG4D_WIN_GPU];
+    else if (window == AG5F_WIN_GMU) va = gG4dVa[AG4D_WIN_GMU];
+    else if (gSmmuFull) va = static_cast<uintptr_t>(gSmmuFull->getVirtualAddress());
+    if (!va) return 1;
+    *out = AG_MMIO_READ32(va + offset);
+    return 0;
+}
+__attribute__((noinline)) int g5eStore(uint32_t offset, uint32_t value) {
+    ag5f_guard &g = amethyst_gpu_g5e_guard;
+    ag5f_result &r = amethyst_gpu_g5e_result;
+    if (!gG4dVa[AG4D_WIN_GPU] || (offset & 3u) || offset > kG4dBytes[AG4D_WIN_GPU] - 4u || !g5eGate()) return 1;
+    const int allowed = ag5f_write_allowed(&g, offset, value);   // never reaches the bus when refused
+    if (!allowed) return 1;
+    if (allowed == 2) {   // a repeated write pointer is not announced again
+        char line1[AG5S_COLS + 1], line2[AG5S_COLS + 1];
+        const unsigned number = g.aperture ? g.aperture : g.next, total = g.aperture ? 2u : AG5F_STORES;
+        snprintf(line1, sizeof line1, "G5E %s %02u/%u", g.aperture ? "AP" : "W", number, total);
+        snprintf(line2, sizeof line2, "GPU %05X = %08X", offset, value);
+        IOLog("AMETHYST GPU-CX: g5e %s %02u/%u gpu %05x = %08x\n", g.aperture ? "aperture" : "store", number, total, offset, value);
+        g5Flush(r.flushes, r.flush_failed);
+        g5dShow(line1, line2);
+    }
+    AG_MMIO_WRITE32(gG4dVa[AG4D_WIN_GPU] + offset, value);
+    __asm__ volatile("dsb sy" ::: "memory");
+    return 0;
+}
+int g5eRingWrite(void *, uint32_t reg, uint32_t value) {return g5eStore(reg * 4u, value);}
+int g5eRingRead(void *, uint32_t reg, uint32_t *value) {return g5eRead(AG5F_WIN_GPU, reg * 4u, value);}
+int g5eBarrier(void *) {__asm__ volatile("dsb sy" ::: "memory"); return 0;}
+// The GMU's AHB register fence: bit 0 = the last fenced write (the write pointer) was dropped; the kit then writes it again.
+int g5eFenceStatus(void *, int clear, uint32_t *status) {
+    if (clear) {IODelay(10); return 0;}   // nothing to clear (a6xx_fenced_write only writes again)
+    if (g5eRead(AG5F_WIN_GMU, AG5F_FENCE_STATUS, status)) return 1;
+    amethyst_gpu_g5e_result.fence_status = *status;
+    amethyst_gpu_g5e_guard.dropped = *status & 1u;
+    return 0;
+}
+// The context's buffers keep their cacheable kernel mapping (as G5c): the ring is cleaned to memory before the write pointer moves, a page the CP
+// writes is cleaned+invalidated before every CPU read. After the CP starts the CPU writes neither memptrs nor scratch.
+int g5ePublish(void *, const volatile uint32_t *words, size_t bytes) {
+    if (NativeAdrenoMaintainOwnedPages(const_cast<uint32_t *>(words), bytes, NativeAdrenoClean) != kIOReturnSuccess) return 1;
+    return g5eBarrier(nullptr);
+}
+int g5eAcquire(void *, volatile uint32_t *words, size_t bytes) {
+    if (NativeAdrenoMaintainOwnedPages(const_cast<uint32_t *>(words), bytes, NativeAdrenoCleanInvalidate) != kIOReturnSuccess) return 1;
+    return g5eBarrier(nullptr);
+}
+uint64_t g5eNow(void *) {return g4fNow(nullptr);}
+int g5eIdle(void *) {   // between two looks at the fence: no log line here
+    static const ag4f_io gmu = {nullptr, g4fSeqRead, g4fSeqWrite, g4dBarrier, delayUs, g4fNow, nullptr};
+    IODelay(20);
+    if (++gFencePolls > AG5F_FENCE_POLLS) return 1;
+    const unsigned e = ag4f_health(&gmu, 0, 0);
+    if (e) {amethyst_gpu_g5e_result.stop = e == AG4F_IO ? AG5E_IO : AG5E_FAULT; return 1;}
+    return 0;
+}
+bool g5eState() {   // the non-aperture status words
+    ag5f_result &r = amethyst_gpu_g5e_result;
+    if (!g5eGate()) return false;
+    if (g5eRead(AG5F_WIN_GPU, 0x2018, &r.rptr) || g5eRead(AG5F_WIN_GPU, 0x0048, &r.rbbm) || g5eRead(AG5F_WIN_GPU, 0x01a8, &r.int0) ||
+        g5eRead(AG5F_WIN_GPU, 0x22d4, &r.cp_global) || g5eRead(AG5F_WIN_SMMU, 0x20058, &r.fsr) || g5eRead(AG5F_WIN_SMMU, 0x20060, &r.far_lo) ||
+        g5eRead(AG5F_WIN_SMMU, 0x20064, &r.far_hi) || g5eRead(AG5F_WIN_SMMU, 0x20068, &r.fsynr0) || g5eRead(AG5F_WIN_SMMU, 0x00048, &r.gfsr) ||
+        g5eRead(AG5F_WIN_GMU, AG5F_CX_BUSY, &r.cx_busy)) {r.stop = AG5E_IO; return false;}
+    r.state_read = 1;
+    return true;
+}
+// One submission's fence: wait, then log. true: seen.
+bool g5eWait(unsigned n, uint32_t fence, const char *what) {
+    ag5f_result &r = amethyst_gpu_g5e_result;
+    ag5f_guard &g = amethyst_gpu_g5e_guard;
+    if (g.dropped) r.wptr_dropped = 1;   // the kit gives up quietly after 200 repeats
+    if (r.submit_status[n] || r.wptr_dropped || g.refused || r.stop) {
+        IOLog("AMETHYST GPU-CX: g5e %s not waited for: submit=%x dropped=%u refused=%u stop=%u\n", what, r.submit_status[n], r.wptr_dropped, g.refused, r.stop);
+        return false;
+    }
+    const NativeAdrenoRingClock clock = {nullptr, g5eNow, g5eIdle};
+    gFencePolls = 0;
+    uint32_t observed = 0;
+    r.fence_state[n] = static_cast<unsigned>(gRing->wait(fence, &clock, AG5F_FENCE_US, &observed));
+    r.observed[n] = observed;
+    const bool seen = !r.fence_state[n] && !r.stop && fence == n + 1u;
+    if (seen) {r.fences_ok = n + 1u; g.fences_seen = n + 1u;}
+    g5eState();
+    IOLog("AMETHYST GPU-CX: g5e fence %u %s %s seen=%u polls=%u rptr=%u rbbm=%08x int=%08x cp_int=%08x fsr=%08x\n", n + 1u, what, seen ? "done" : "MISSING", observed,
+          gFencePolls, r.rptr, r.rbbm, r.int0, r.cp_global, r.fsr);
+    return seen && !ag5f_faulted(&r);
+}
+void g5eSequence() {
+    ag5f_result &r = amethyst_gpu_g5e_result;
+    ag5f_guard &g = amethyst_gpu_g5e_guard;
+    for (unsigned i = 0; i < 2; ++i) if (g5eRingWrite(nullptr, ag5f_store[i][0] / 4u, ag5f_store[i][1])) return;   // SQE base
+    const NativeAdrenoRegisters *gen8 = NativeAdrenoRegisterTable::gen8();
+    if (gRing->setRegisters(gen8) || gCpInit->setRegisters(gen8)) {r.precondition = 2; return;}
+    const NativeAdrenoRingIo rio = {nullptr, g5eRingWrite, g5eRingRead, g5eBarrier, nullptr, g5eFenceStatus};
+    const NativeAdrenoRingCache cache = {nullptr, g5ePublish, g5eAcquire};
+    void *ring = gGpuContext->buffer(1).mapping(), *memptrs = gGpuContext->buffer(2).mapping();
+    r.attach_status = static_cast<unsigned>(gRing->attach(&rio, &cache, ring, AG5F_RING_BYTES, GpuRingIova, memptrs, AG5F_PAGE, GpuMemptrsIova));
+    if (r.attach_status || g5ePublish(nullptr, static_cast<uint32_t *>(memptrs), AG5F_PAGE)) return;   // attach zeroed memptrs: to memory, now
+    if (g5eStore(0x2020, 0x00300008u) || g5eStore(0x2024, 0) || g5eStore(AG5F_SQE_CNTL, 1)) return;
+    const NativeAdrenoCpInitConfig config = {GpuSqeIova, GpuPwrupIova, 1};   // 1: the SQE base is already programmed (read back and compared)
+    uint32_t fence = 0;
+    r.submit_status[0] = static_cast<unsigned>(gCpInit->run(&rio, gRing, &config, &fence));
+    if (!g5eWait(0, fence, "cp_me_init")) return;
+    const uint32_t nop[2] = {0x70100001u, 0u};
+    r.submit_status[1] = static_cast<unsigned>(gRing->submit(nop, 2, &fence));
+    if (!g5eWait(1, fence, "nop")) return;
+    const uint32_t write[4] = {0x703d8003u, static_cast<uint32_t>(GpuScratchIova), 0u, AG5F_SCRATCH_VALUE};
+    r.submit_status[2] = static_cast<unsigned>(gRing->submit(write, 4, &fence));
+    if (!g5eWait(2, fence, "mem_write")) return;
+    volatile uint32_t *scratch = static_cast<volatile uint32_t *>(gGpuContext->buffer(4).mapping());
+    if (!g5eAcquire(nullptr, scratch, AG5F_PAGE)) r.scratch = scratch[0];
+    const uint64_t begin = g4fNow(nullptr);
+    for (unsigned i = 0; i < 5000; ++i) {   // idle: <= 100 ms
+        if (!g5eState()) return;
+        if (ag5f_idle_now(r.rptr, r.rbbm, r.int0, r.cx_busy)) {r.idle = 1; break;}
+        if (g4fNow(nullptr) - begin > AG5F_IDLE_US) break;
+        IODelay(20);
+    }
+}
+// 0, or the AG4F_ failure for G4f's clean stop (only a GMU fault, lost GX or a failed access: a CP failure goes on to the release and power-down).
+unsigned g5eCpStart() {
+    ag5f_result &r = amethyst_gpu_g5e_result;
+    ag5f_guard &g = amethyst_gpu_g5e_guard;
+    if (ag5e_verdict(&amethyst_gpu_g5d_guard, &amethyst_gpu_g5d_result) != 1) {IOLog("AMETHYST GPU-CX: g5e skipped: hw_init is not clean\n"); return 0;}
+    r.ran = 1;
+    // memory first, nothing written to a register unless it is as expected
+    uint8_t *sqe = static_cast<uint8_t *>(gGpuContext->buffer(0).mapping());
+    uint32_t *ring = static_cast<uint32_t *>(gGpuContext->buffer(1).mapping()), *memptrs = static_cast<uint32_t *>(gGpuContext->buffer(2).mapping()),
+             *pwrup = static_cast<uint32_t *>(gGpuContext->buffer(3).mapping()), *scratch = static_cast<uint32_t *>(gGpuContext->buffer(4).mapping());
+    g = {};
+    g.ring = ring; g.pwrup = pwrup;
+    if (!sqe || !ring || !memptrs || !pwrup || !scratch || __builtin_memcmp(sqe, sheng_sqe_firmware + AG5D_SKIP, AG5D_BYTES) || !ag5f_ring_ok(&g, 0)) r.precondition = 1;
+    if (!r.precondition) {
+        scratch[0] = 0;
+        if (g5ePublish(nullptr, scratch, AG5F_PAGE) || g5ePublish(nullptr, pwrup, AG5F_PAGE) || g5ePublish(nullptr, ring, AG5F_RING_BYTES)) r.precondition = 1;
+        gRing = new NativeAdrenoRing;
+        gCpInit = new NativeAdrenoCpInit;
+        if (!gRing || !gCpInit) r.precondition = 1;
+    }
+    if (!r.precondition && g5eGate() && g5eRead(AG5F_WIN_SMMU, 0x00048, &r.gfsr_before)) r.stop = AG5E_IO;
+    if (r.precondition || r.stop) {
+        IOLog("AMETHYST GPU-CX: g5e not started: precondition=%u stop=%u, no register written\n", r.precondition, r.stop);
+    } else {
+        g.enabled = 1;
+        IOLog("AMETHYST GPU-CX: g5e cp start: SQE base, ring, SQE_CNTL, then CP_ME_INIT, a NOP and a memory write\n");
+        g5eSequence();
+        if (g.next >= 12 && !g.refused && !r.stop) {   // the CP was started: the BR pipe's fault words, through the aperture
+            g5eState();
+            if (!g5eStore(AG5F_APERTURE, AG5F_APERTURE_BR)) {
+                if (!g5eRead(AG5F_WIN_GPU, 0x22cc, &r.br_hw) && !g5eRead(AG5F_WIN_GPU, 0x22dc, &r.br_int)) r.fault_read = 1;
+                (void)g5eStore(AG5F_APERTURE, 0);
+            }
+        }
+        g.enabled = 0;
+    }
+    IOLog("AMETHYST GPU-CX: g5e state rptr=%u rbbm=%08x int=%08x cp_int=%08x br_fault=%08x br_int=%08x cx_busy=%08x\n", r.rptr, r.rbbm, r.int0, r.cp_global, r.br_hw,
+          r.br_int, r.cx_busy);
+    IOLog("AMETHYST GPU-CX: g5e smmu fsr=%08x far=%08x%08x fsynr0=%08x gfsr %08x>%08x scratch=%08x\n", r.fsr, r.far_hi, r.far_lo, r.fsynr0, r.gfsr_before, r.gfsr,
+          r.scratch);
+    IOLog("AMETHYST GPU-CX: g5e cp %s stores=%u/%u aperture=%u refused=%u retries=%u dropped=%u fences=%u idle=%u attach=%x fence_status=%08x flushed=%u flush_failed=%u\n",
+          ag5f_verdict(&g, &r) == 1 ? "ok" : "FAILED", g.next, AG5F_STORES, g.aperture, g.refused, g.retries, r.wptr_dropped, r.fences_ok, r.idle, r.attach_status,
+          r.fence_status, r.flushes, r.flush_failed);
+    if (g.refused) IOLog("AMETHYST GPU-CX: g5e REFUSED first: store %05x = %08x after %u\n", g.first_refused_offset, g.first_refused_value, g.next);
+    char line1[AG5S_COLS + 1], line2[AG5S_COLS + 1];
+    snprintf(line1, sizeof line1, "G5E %s FENCES %u/3", ag5f_verdict(&g, &r) == 1 ? "OK" : "FAIL", r.fences_ok);
+    snprintf(line2, sizeof line2, "SCRATCH %08X", r.scratch);
+    g5dShow(line1, line2);
+    static const unsigned as_g4f[] = {0, AG4F_IO, AG4F_FAULT, AG4F_GX_NOT_ON, AG4F_REFUSED};
+    return as_g4f[r.stop];
+}
+
+bool gWithContext;   // modes 15 to 18
+bool gWithSqe;       // modes 16 to 18
+bool gWithHwInit;    // modes 17, 18
+bool gWithCp;        // mode 18
 unsigned g5aHeld(void *) {
     static const ag4f_io gmu = {nullptr, g4fSeqRead, g4fSeqWrite, g4dBarrier, delayUs, g4fNow, nullptr};
     const ag5a_io io = {nullptr, g5aRead, g5aName, &gmu};
@@ -964,19 +1162,25 @@ unsigned g5aHeld(void *) {
     if (e || !gWithContext) return e;
     const unsigned c = g5bContext();
     if (!c && gWithSqe) g5cLoad();
-    if (!c && gWithHwInit) return g5dHwInit();
-    return c;
+    if (c || !gWithHwInit) return c;
+    const unsigned h = g5dHwInit();
+    return !h && gWithCp ? g5eCpStart() : h;
 }
 uint32_t gxGdscr() {uint32_t v = 0xdeadbeefu; if (rd(nullptr, 2, GPB_CC_GX_GDSCR, &v)) v = 0xdeadbeefu; return v;}
-int g4fStage(const agc_result &, bool powerDown, bool survey, bool context, bool sqe, bool hwinit) {   // powerDown: 12-17; survey: 13-17; context: 15-17; sqe: 16, 17; hwinit: 17 (G5d)
+int g4fStage(const agc_result &, bool powerDown, bool survey, bool context, bool sqe, bool hwinit, bool cp) {   // powerDown: 12-18; survey: 13-18; context: 15-18; sqe: 16-18; hwinit: 17, 18; cp: 18 (G5e)
     gWithContext = context;
     gWithSqe = sqe;
     gWithHwInit = hwinit;
+    gWithCp = cp;
+    gLightHwInit = cp;
+    __builtin_memset(&amethyst_gpu_g5e_result, 0, sizeof amethyst_gpu_g5e_result);
+    __builtin_memset(&amethyst_gpu_g5e_guard, 0, sizeof amethyst_gpu_g5e_guard);
     __builtin_memset(&amethyst_gpu_g5d_result, 0, sizeof amethyst_gpu_g5d_result);
     __builtin_memset(&amethyst_gpu_g5d_guard, 0, sizeof amethyst_gpu_g5d_guard);
     __builtin_memset(&amethyst_gpu_g5c_result, 0, sizeof amethyst_gpu_g5c_result);
     __builtin_memset(&amethyst_gpu_g5b_result, 0, sizeof amethyst_gpu_g5b_result);
-    if (hwinit) IOLog("AMETHYST GPU-CX: g5d hw_init stage: G5c's stage, then a8xx hw_init, with GX held; then the power-down\n");
+    if (cp) IOLog("AMETHYST GPU-CX: g5e cp stage: G5d's stage, then the command processor, with GX held; then the power-down\n");
+    else if (hwinit) IOLog("AMETHYST GPU-CX: g5d hw_init stage: G5c's stage, then a8xx hw_init, with GX held; then the power-down\n");
     else if (sqe) IOLog("AMETHYST GPU-CX: g5c microcode stage: survey, the GPU's SMMU context, the SQE copy, with GX held; then the power-down\n");
     else if (context) IOLog("AMETHYST GPU-CX: g5b context stage: survey, then the GPU's SMMU context, with GX held; then the power-down\n");
     else if (survey) IOLog("AMETHYST GPU-CX: g5a checks stage: read-only survey with GX held (%u reads), then the power-down\n", AG5A_READS);
@@ -1115,7 +1319,9 @@ int g4fStage(const agc_result &, bool powerDown, bool survey, bool context, bool
     if (sqe && verdict == 1) verdict = ag5d_verdict(&amethyst_gpu_g5c_result);
     // G5d stopped the sequence itself and the clean stop worked: its own code says why
     if (hwinit && (verdict == 1 || (amethyst_gpu_g5d_result.stop && x.reset_verified))) verdict = ag5e_verdict(&amethyst_gpu_g5d_guard, &amethyst_gpu_g5d_result);
-    IOLog("AMETHYST GPU-CX: %s verdict=%d\n", hwinit ? "g5d" : sqe ? "g5c" : context ? "g5b" : survey ? "g5a" : powerDown ? "g5" : "g4f", verdict);
+    // G5e: a CP failure leaves the sequence to finish; its code is reported once the power-down passed (or when G5e itself stopped it)
+    if (cp && (verdict == 1 || (amethyst_gpu_g5e_result.stop && x.reset_verified))) verdict = ag5f_verdict(&amethyst_gpu_g5e_guard, &amethyst_gpu_g5e_result);
+    IOLog("AMETHYST GPU-CX: %s verdict=%d\n", cp ? "g5e" : hwinit ? "g5d" : sqe ? "g5c" : context ? "g5b" : survey ? "g5a" : powerDown ? "g5" : "g4f", verdict);
     return verdict;
 }
 
@@ -1194,13 +1400,14 @@ void cxThread(void *, wait_result_t) {
     if (gMode >= AGC_MODE_G4C && r.verdict == 1) r.verdict = g4cState(r);
     if (gMode == AGC_MODE_G4D && r.verdict == 1) r.verdict = g4dLoad(r);   // mode 9 only: G4e contains this load and cannot follow it
     if (gMode == AGC_MODE_G4E && r.verdict == 1) r.verdict = g4eColdStart(r);   // mode 10 only: G4f contains this cold start and cannot follow it
-    if (gMode == AGC_MODE_G4F && r.verdict == 1) r.verdict = g4fStage(r, false, false, false, false, false);   // mode 11 only: mode 12 contains it
-    if (gMode == AGC_MODE_G5_0 && r.verdict == 1) r.verdict = g4fStage(r, true, false, false, false, false);   // mode 12 only: mode 13 contains it
-    if ((gMode == AGC_MODE_G5A || gMode == AGC_MODE_G5B0) && r.verdict == 1) r.verdict = g4fStage(r, true, true, false, false, false);   // modes 15-17 contain it
+    if (gMode == AGC_MODE_G4F && r.verdict == 1) r.verdict = g4fStage(r, false, false, false, false, false, false);   // mode 11 only: mode 12 contains it
+    if (gMode == AGC_MODE_G5_0 && r.verdict == 1) r.verdict = g4fStage(r, true, false, false, false, false, false);   // mode 12 only: mode 13 contains it
+    if ((gMode == AGC_MODE_G5A || gMode == AGC_MODE_G5B0) && r.verdict == 1) r.verdict = g4fStage(r, true, true, false, false, false, false);   // modes 15-17 contain it
     if (gMode == AGC_MODE_G5B0 && r.verdict == 1) r.verdict = g5bSurveyStage();   // mode 14 only
-    if (gMode == AGC_MODE_G5B && r.verdict == 1) r.verdict = g4fStage(r, true, true, true, false, false);   // mode 15 only: mode 16 contains it
-    if (gMode == AGC_MODE_G5C && r.verdict == 1) r.verdict = g4fStage(r, true, true, true, true, false);   // mode 16 only: mode 17 contains it
-    if (gMode >= AGC_MODE_G5D && r.verdict == 1) r.verdict = g4fStage(r, true, true, true, true, true);
+    if (gMode == AGC_MODE_G5B && r.verdict == 1) r.verdict = g4fStage(r, true, true, true, false, false, false);   // mode 15 only: mode 16 contains it
+    if (gMode == AGC_MODE_G5C && r.verdict == 1) r.verdict = g4fStage(r, true, true, true, true, false, false);   // mode 16 only: mode 17 contains it
+    if (gMode == AGC_MODE_G5D && r.verdict == 1) r.verdict = g4fStage(r, true, true, true, true, true, false);   // mode 17 only: mode 18 contains it
+    if (gMode >= AGC_MODE_G5E && r.verdict == 1) r.verdict = g4fStage(r, true, true, true, true, true, true);
     IOLog("AMETHYST GPU-CX: writes=%u smmu_stores=%u verdict=%d (gpu core not mapped; gpucc stores = the four of agc_stores[]; smmu stores only through the g3c guard)\n",
           r.writes, amethyst_gpu_g3c_guard.stores, r.verdict);
     for (unsigned w = 0; w <= AGC_WIN_SMMU; ++w) {gVa[w] = 0; if (gMap[w]) {gMap[w]->release(); gMap[w] = nullptr;}}

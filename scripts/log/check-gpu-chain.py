@@ -18,8 +18,10 @@ FAULTS = [('10', f) for f in ('stuck-reset', 'no-reply-1', 'no-reply-2', 'no-rep
          [('13', f) for f in ('sw-fuse', 'rbbm-differs', 'cp-not-reset', 'cx-busy', 'gx-stays-off')] + \
          [('15', f) for f in ('slot-taken', 's2cr-translating', 'cbar-set', 'translation-on', 'fsr-set', 'tcr-readback', 'global-fault', 'sw-fuse')] + \
          [('16', f) for f in ('sqe-corrupt', 'slot-taken')] + \
-         [('17', f) for f in ('sqe-corrupt', 'readback-one', 'readback-two', 'gx-drops', 'gmu-fault', 'flush-fails', 'flush-busy', 'no-log', 'no-screen')]
-MODES = ['absent', '0', '1', '2', '3', '4', '5', '6', '7', '8', '9', '10', '11', '12', '13', '14', '15', '16', '17', '18', '19']
+         [('17', f) for f in ('sqe-corrupt', 'readback-one', 'readback-two', 'gx-drops', 'gmu-fault', 'flush-fails', 'flush-busy', 'no-log', 'no-screen')] + \
+         [('18', f) for f in ('no-cp', 'nop-hang', 'memwrite-lost', 'memwrite-hang', 'cp-fault', 'smmu-fault', 'hang-bit', 'not-idle', 'dropped-once', 'dropped-always',
+                              'gmu-fault', 'hw-init-stops', 'flush-fails')]
+MODES = ['absent', '0', '1', '2', '3', '4', '5', '6', '7', '8', '9', '10', '11', '12', '13', '14', '15', '16', '17', '18', '19', '20']
 
 # (name, file, old, new): each must be found exactly once and must make some mode fail.
 MUTANTS = [
@@ -38,12 +40,12 @@ MUTANTS = [
     ('G5b0 skipped in mode 14', 'AmethystGpuCxProbe.cpp', 'gMode == AGC_MODE_G5B0 && r.verdict', 'gMode == AGC_MODE_G5B0 + 100 && r.verdict'),
     ('G5b skipped in mode 15', 'AmethystGpuCxProbe.cpp', 'gMode == AGC_MODE_G5B &&', 'gMode == AGC_MODE_G5B + 100 &&'),
     ('G5c skipped in mode 16', 'AmethystGpuCxProbe.cpp', 'gMode == AGC_MODE_G5C && r.verdict', 'gMode == AGC_MODE_G5C + 100 && r.verdict'),
-    ('G5d skipped in mode 17', 'AmethystGpuCxProbe.cpp', 'gMode >= AGC_MODE_G5D &&', 'gMode >= AGC_MODE_G5D + 1 &&'),
-    ('hw_init not run while GX is held', 'AmethystGpuCxProbe.cpp', 'if (!c && gWithHwInit) return g5dHwInit();', ''),
+    ('G5d skipped in mode 17', 'AmethystGpuCxProbe.cpp', 'gMode == AGC_MODE_G5D && r.verdict', 'gMode == AGC_MODE_G5D + 100 && r.verdict'),
+    ('hw_init not run while GX is held', 'AmethystGpuCxProbe.cpp', 'if (c || !gWithHwInit) return c;', 'if (c || gWithHwInit) return c;'),
     ('a hw_init value altered', 'GpuPowerBoard.h', '#define GPB_UBWC_TPL1 0x84u', '#define GPB_UBWC_TPL1 0x85u'),
     ('write not announced before the store', 'AmethystGpuCxProbe.cpp', '    g5dAnnounce(true, amethyst_gpu_g5d_guard.next, window, offset, value);\n    AG_MMIO_WRITE32(va, value);',
      '    AG_MMIO_WRITE32(va, value);\n    g5dAnnounce(true, amethyst_gpu_g5d_guard.next, window, offset, value);'),
-    ('log not flushed before the access', 'AmethystGpuCxProbe.cpp', '    g5dFlush();\n    g5dShow', '    g5dShow'),
+    ('log not flushed before the access', 'AmethystGpuCxProbe.cpp', '        g5dFlush();\n    }\n    g5dShow', '    }\n    g5dShow'),
     ('access not shown on screen', 'AmethystGpuCxProbe.cpp', '    g5dShow(line1, line2);   // last', '    // last'),
     ('GX not checked before each access', 'AmethystGpuCxProbe.cpp', '? AG5E_OK : AG5E_GX_OFF;', '? AG5E_OK : AG5E_OK;'),
     ('read-back mismatches not judged', 'AmethystGpuG5d.h', 'if (r->hw.mismatches > AG5E_MAX_MISMATCHES) return -84;', ''),
@@ -73,7 +75,21 @@ MUTANTS = [
     ('an expected performance-table word altered', 'AmethystGpuG4e.h', '0x00380201u, 0x00400302u, 0x00800403u, 0x00c00504u', '0x00380202u, 0x00400302u, 0x00800403u, 0x00c00504u'),
     ('table logged from inside the doorbell write', 'AmethystGpuCxProbe.cpp', 'if (gStores4e < AG4E_STORES + 4) gStoreLog4e',
      'if (off == AG4E_DOORBELL) for (int i = 0; i < 20; ++i) IOLog("x\\n");\n    if (gStores4e < AG4E_STORES + 4) gStoreLog4e'),
-    ('boot-arg limit stays at 16', 'AmethystGpuCxProbe.cpp', 'value, AGC_MODE_MAX, &mode)', 'value, 16u, &mode)'),
+    ('boot-arg limit stays at 17', 'AmethystGpuCxProbe.cpp', 'value, AGC_MODE_MAX, &mode)', 'value, 17u, &mode)'),
+    ('G5e skipped in mode 18', 'AmethystGpuCxProbe.cpp', 'gMode >= AGC_MODE_G5E &&', 'gMode >= AGC_MODE_G5E + 1 &&'),
+    ('CP not started after hw_init', 'AmethystGpuCxProbe.cpp', 'return !h && gWithCp ? g5eCpStart() : h;', 'return h;'),
+    ('hw_init step not flushed', 'AmethystGpuCxProbe.cpp', '            g5dFlush();\n        }\n    } else {', '        }\n    } else {'),
+    ('G5e store not flushed', 'AmethystGpuCxProbe.cpp', '        g5Flush(r.flushes, r.flush_failed);\n        g5dShow(line1, line2);', '        g5dShow(line1, line2);'),
+    ('ring not cleaned to memory', 'AmethystGpuCxProbe.cpp', 'if (NativeAdrenoMaintainOwnedPages(const_cast<uint32_t *>(words), bytes, NativeAdrenoClean)',
+     'if (bytes != AG5F_RING_BYTES && NativeAdrenoMaintainOwnedPages(const_cast<uint32_t *>(words), bytes, NativeAdrenoClean)'),
+    ('fence read without invalidating', 'AmethystGpuCxProbe.cpp', 'if (NativeAdrenoMaintainOwnedPages(const_cast<uint32_t *>(words), bytes, NativeAdrenoCleanInvalidate) != kIOReturnSuccess) return 1;', ''),
+    ('dropped write pointer not noticed', 'AmethystGpuCxProbe.cpp', 'amethyst_gpu_g5e_guard.dropped = *status & 1u;', ''),
+    ('a CP fault ignored', 'AmethystGpuG5e.h', 'return r->cp_global || ', 'return '),
+    ('scratch value not judged', 'AmethystGpuG5e.h', '|| r->scratch != AG5F_SCRATCH_VALUE) return -94;', ') return -94;'),
+    ('idle not judged', 'AmethystGpuG5e.h', 'if (!r->idle) return -97;', ''),
+    ('a CP failure skips the power-down', 'AmethystGpuCxProbe.cpp', 'return as_g4f[r.stop];\n}\n\nbool gWithContext', 'return ag5f_verdict(&g, &r) == 1 ? 0u : static_cast<unsigned>(AG4F_FAULT);\n}\n\nbool gWithContext'),
+    ('a CP failure not reported', 'AmethystGpuCxProbe.cpp', 'if (cp && (verdict == 1 ||', 'if (cp && (verdict == 100 ||'),
+
 ]
 
 
@@ -152,7 +168,7 @@ def main():
                     cg.HFI / 'AdrenoHfiStartup.c', cg.SOC / 'ShengGmu.c', cg.HFI / 'AdrenoFirmware.c'):
             obj('clang', src, '-std=c11')
         for n in ('NativeAdrenoMemory', 'NativeAdrenoSha256', 'NativeAdrenoSmmuMemory', 'NativeAdrenoVm', 'NativeAdrenoGmuMemory', 'NativeAdrenoSmmuContext',
-                  'NativeAdrenoGmuContext', 'NativeAdrenoGpuContext'):
+                  'NativeAdrenoGmuContext', 'NativeAdrenoGpuContext', 'NativeAdrenoRing', 'NativeAdrenoCpInit'):
             (work / f'{n}.cpp').write_text(fence((adreno / f'{n}.cpp').read_text()))
             obj('clang++', work / f'{n}.cpp', '-std=c++23', '-include', 'chain_host.h')
 

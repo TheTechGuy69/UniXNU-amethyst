@@ -4,7 +4,7 @@
 // this phone's logs read (G1/G2, G4a, G4b, G4c2). Built and run by check-gpu-chain.py (which writes the IOKit stub headers). One process per run:
 //   check-gpu-chain <sheng-gpu-power value | absent>
 // For every accepted mode it asserts that every earlier stage started, produced its PASS rows and finished before the next one started, that no later
-// stage started, that the verdict is 1, that the register stores are exactly the stages' counts (4 G2, 17 G3c, 29 G4b, 164 G4d, 168 G4e, 173 G4f, 185 G5-0 and G5a; G5b adds 18; G5d adds hw_init's 203) and that no register
+// stage started, that the verdict is 1, that the register stores are exactly the stages' counts (4 G2, 17 G3c, 29 G4b, 164 G4d, 168 G4e, 173 G4f, 185 G5-0 and G5a; G5b adds 18; G5d adds hw_init's 203; G5e's CP start is checked against a software CP) and that no register
 // changed behind the hooks.
 #include "chain_host.h"
 #include "check-gpu-db-fixture.h"
@@ -69,7 +69,17 @@ static size_t gFlushedBytes;                 // log length at the last successfu
 static unsigned gFlushCalls, gHwReads;
 static bool gFlushFails, gFlushBusy, gNoLog, gNoScreen, gGxDropsMid, gGmuFaultMid;
 static unsigned gIgnoreWrites;               // read-back fault runs: how many checked registers drop their write
-static bool in_hwinit() {return gMyMode >= AGC_MODE_G5D && gCleanedPtr && gOobSet == 1 && !gOobClear;}
+static bool in_hwinit() {return gMyMode >= AGC_MODE_G5D && gCleanedPtr && gOobSet == 1 && !gOobClear && amethyst_gpu_g5d_guard.enabled;}
+// G5e: a software command processor. It reads the ring and writes fences and scratch in "memory" (the arrays below), which the CPU's mappings reach
+// only through cache maintenance: an uncleaned ring is invisible to it, an unread-invalidated page keeps the CPU's old value.
+static std::vector<std::pair<uint64_t, uint32_t>> gCpStores;
+struct Cached {uint32_t dram[0x2000], seen[0x2000];};
+static Cached gRingMem, gMemptrsMem, gScratchMem;
+static bool gNoCp, gNopHang, gMemLost, gMemHang, gCpFault, gSmmuFault, gHangBit, gNotIdle18, gDropOnce, gDropAlways, gGmuFaultCp;
+static unsigned gDropStatus, gDrops, gCpPackets;
+static constexpr uint64_t GPU0 = 0x03d00000ull;
+static void cp_run(uint32_t wptr);
+static void check_screen(const char *l1, const char *l2);
 static void check_announced(bool write, unsigned number, const char *where, uint32_t offset, uint32_t value);
 static void hfi_answer() {
     CHECK(reg(GMU + ag4d_core_offset(REG_GMU_HFI_QTBL_ADDR)) == 0x60008000u && !(reg(GMU + ag4d_core_offset(REG_GMU_CM3_SYSRESET)) & 1));
@@ -92,6 +102,7 @@ static uint32_t hw_read(uint64_t at) {
     if (gReleased && at == GMU + ag4d_core_offset(REG_GMU_CM3_FW_INIT_RESULT))                  // ShengGmu.c's rule on the loaded version word
         return reg(GMU + dtcm_version_offset()) <= 0x20010004u ? 0xbabefaceu : 0x100u;
     if (gStuckReset && gDoorbells >= 4 && !gReleased && at == GMU + ag4d_core_offset(REG_GMU_CM3_SYSRESET)) return 0;
+    if (at == GMU + AG5F_FENCE_STATUS) return gDropStatus;
     if (in_hwinit() && ((at < 0x03d40000ull && at >= 0x03d00000ull && ag5e_read_listed(GPB_WIN_GPU, static_cast<uint32_t>(at - 0x03d00000ull))) || at == GMU + AG5E_XOCLK0 ||
                         at == GMU + gpb_hw_check[7][1])) {
         const bool gpu = at < 0x03d40000ull;
@@ -148,6 +159,35 @@ static void hw_write(uint64_t at, uint32_t v) {
 uint32_t chain_read32(uintptr_t address) {return hw_read(phys_of(reinterpret_cast<const void *>(address)));}
 void chain_write32(uintptr_t address, uint32_t value) {
     const uint64_t at = phys_of(reinterpret_cast<const void *>(address));
+    if (amethyst_gpu_g5e_guard.enabled && at >= GPU0 && at < GPU0 + 0x40000) {
+        const uint32_t offset = static_cast<uint32_t>(at - GPU0);
+        CHECK(gOobSet == 1 && !gOobClear && !(reg(GMU + AG4F_PWR_CLK_STATUS) & 3u));
+        const bool repeat = offset == AG5F_WPTR && value && !gCpStores.empty() && gCpStores.back().first == at && gCpStores.back().second == value;
+        gCpStores.push_back({at, value});
+        if (!repeat) {   // the log names the store, was flushed, and the screen shows it
+            const ag5f_guard &g = amethyst_gpu_g5e_guard;
+            const unsigned number = g.aperture ? g.aperture : g.next, total = g.aperture ? 2u : AG5F_STORES;
+            char line[96], l1[AG5S_COLS + 1], l2[AG5S_COLS + 1];
+            std::snprintf(line, sizeof line, "g5e %s %02u/%u gpu %05x = %08x\n", g.aperture ? "aperture" : "store", number, total, offset, value);
+            const size_t pos = gLog.rfind("AMETHYST GPU-CX: g5e ");
+            CHECK(pos != std::string::npos && gLog.compare(pos + 17, std::strlen(line), line) == 0);
+            if (!gFlushFails) CHECK(gFlushedBytes >= pos + 17 + std::strlen(line));
+            std::snprintf(l1, sizeof l1, "G5E %s %02u/%u", g.aperture ? "AP" : "W", number, total);
+            std::snprintf(l2, sizeof l2, "GPU %05X = %08X", offset, value);
+            check_screen(l1, l2);
+        }
+        if (offset == AG5F_WPTR && value) {
+            CHECK(reg(GPU0 + AG5F_SQE_CNTL) == 1 && reg(GPU0 + 0x2058) == 0x100000 && reg(GPU0 + 0x2000) == 0x200000 && reg(GPU0 + 0x2008) == 0x20c &&
+                  reg(GPU0 + 0x2010) == 0x300000);
+            if (gDropAlways || (gDropOnce && !gDrops)) {gDropStatus = 1; ++gDrops; return;}   // the fence drops the write
+            gDropStatus = 0;
+            hw_write(at, value);
+            cp_run(value);
+            return;
+        }
+        hw_write(at, value);
+        return;
+    }
     if (in_hwinit() && at != GMU + AG4E_DOORBELL && at != GMU + ag4d_core_offset(REG_GMU_CM3_SYSRESET)) {
         const bool gpu = at < 0x03d40000ull;
         const uint32_t offset = static_cast<uint32_t>(at - (gpu ? 0x03d00000ull : GMU));
@@ -199,6 +239,18 @@ extern "C" ArmSmmu4KStatus ArmSmmu4KBindMmio(ArmSmmu4KMmio *mmio, ArmSmmu4KIo *i
 }
 IOReturn NativeAdrenoQueryCpu4K(NativeAdrenoCpuState *state) {*state = {}; return kIOReturnSuccess;}
 IOReturn NativeAdrenoMaintainOwnedPages(void *mapping, size_t bytes, NativeAdrenoCacheOperation op) {
+    if (gGpuContext) {
+        const struct {unsigned buffer; Cached *c;} pages[] = {{1, &gRingMem}, {2, &gMemptrsMem}, {4, &gScratchMem}};
+        for (const auto &p : pages) {
+            if (mapping != gGpuContext->buffer(p.buffer).mapping()) continue;
+            uint32_t *cpu = static_cast<uint32_t *>(mapping);
+            const size_t n = bytes / 4;
+            CHECK(n <= 0x2000);
+            if (op == NativeAdrenoClean || std::memcmp(cpu, p.c->seen, bytes)) std::memcpy(p.c->dram, cpu, bytes);   // clean, or dirty lines written back
+            if (op == NativeAdrenoCleanInvalidate) std::memcpy(cpu, p.c->dram, bytes);
+            std::memcpy(p.c->seen, cpu, bytes);
+        }
+    }
     if (op == NativeAdrenoCleanInvalidate && bytes >= 0x20000) {
         gCleanedPtr = mapping; gCleanedBytes = bytes;
         if (gCorruptSqe) static_cast<uint8_t *>(mapping)[1000] ^= 0x40;
@@ -226,21 +278,55 @@ extern "C" int amethyst_boot_log_flush(const char *why) {
     gFlushedBytes = gLog.size();
     return 0;
 }
+static void check_screen(const char *l1, const char *l2) {
+    static std::vector<uint32_t> want(1220u * 2712u);
+    ag5s_draw(want.data(), 1220 * 4, 1220, l1, l2);
+    const uint32_t *fb = static_cast<const uint32_t *>(chain_phys(0xe3940000ull, 4));
+    CHECK(!std::memcmp(fb + AG5S_Y * 1220, want.data() + AG5S_Y * 1220, AG5S_HEIGHT * 1220 * 4));
+}
+static void cp_run(uint32_t wptr) {
+    if (gNoCp || (gNopHang && wptr == 26) || (gMemHang && wptr == 37)) return;
+    if (gGmuFaultCp) {poke(GMU + AG4F_AO_STATUS, 1); return;}
+    if (gSmmuFault && wptr == 37) {poke(SMMU + 0x20058, reg(SMMU + 0x20058) | 2u); return;}
+    uint32_t at = reg(GPU0 + 0x2018);
+    CHECK(wptr <= 0x2000 && at < wptr);
+    while (at < wptr) {
+        const uint32_t *w = gRingMem.dram + at, header = w[0];
+        if ((header >> 28) == 4u) {at += 1 + (header & 0x7f); continue;}
+        if ((header >> 28) != 7u) return;                                            // not a packet (the ring never reached memory): the CP hangs
+        const uint32_t op = (header >> 16) & 0x7f, count = header & 0x3fff;
+        ++gCpPackets;
+        if (op == 0x48) CHECK(count == 7 && w[1] == 0x14b && w[2] == 3 && w[3] == 0x20000000 && w[4] == 2 && w[5] == 0x301000 && !w[6] && w[7] == 0x80000000u);
+        if (op == 0x3d && !gMemLost) {CHECK(w[1] == 0x302000 && !w[2]); gScratchMem.dram[0] = w[3];}
+        if (op == 0x46) {CHECK(w[2] == 0x300004 && !w[3]); gMemptrsMem.dram[1] = w[4]; poke(GPU0 + 0x1a8, reg(GPU0 + 0x1a8) | (1u << 20));}
+        at += 1 + count;
+    }
+    poke(GPU0 + 0x2018, wptr);
+    gMemptrsMem.dram[0] = wptr;
+    if (gCpFault && wptr == 17) poke(GPU0 + 0x22d4, 1);
+    if (gHangBit && wptr == 17) poke(GPU0 + 0x1a8, reg(GPU0 + 0x1a8) | (1u << 23));
+    if (gNotIdle18 && wptr == 37) poke(GPU0 + 0x048, 3);
+}
 static void check_announced(bool write, unsigned number, const char *where, uint32_t offset, uint32_t value) {
     char line[96], l1[AG5S_COLS + 1], l2[AG5S_COLS + 1];
     const unsigned total = write ? AG5E_WRITES : AG5E_READS, step = amethyst_gpu_g5d_result.hw.step;
     if (write) std::snprintf(line, sizeof line, "g5d write %03u/%u %s %05x = %08x step %u\n", number, total, where, offset, value, step);
     else std::snprintf(line, sizeof line, "g5d read %03u/%u %s %05x step %u\n", number, total, where, offset, step);
-    const size_t at = gLog.rfind("AMETHYST GPU-CX: g5d ");
-    CHECK(at != std::string::npos && gLog.compare(at + 17, std::strlen(line), line) == 0);        // the last line names this access
-    if (!gNoLog && !gFlushFails) CHECK(gFlushedBytes >= at + 17 + std::strlen(line));              // and it was flushed
+    if (gMyMode >= AGC_MODE_G5E) {   // per step: the step was logged and flushed; the screen still shows the access
+        char begins[48];
+        std::snprintf(begins, sizeof begins, "g5d step %u begins\n", step);
+        const size_t at = gLog.rfind(begins);
+        CHECK(at != std::string::npos);
+        if (!gFlushFails) CHECK(gFlushedBytes >= at + std::strlen(begins));
+    } else {
+        const size_t at = gLog.rfind("AMETHYST GPU-CX: g5d ");
+        CHECK(at != std::string::npos && gLog.compare(at + 17, std::strlen(line), line) == 0);        // the last line names this access
+        if (!gNoLog && !gFlushFails) CHECK(gFlushedBytes >= at + 17 + std::strlen(line));              // and it was flushed
+    }
     std::snprintf(l1, sizeof l1, "G5D %s %03u/%u STEP %u", write ? "W" : "R", number, total, step);
     if (write) std::snprintf(l2, sizeof l2, "%s %05X = %08X", where, offset, value);
     else std::snprintf(l2, sizeof l2, "%s %05X", where, offset);
-    static std::vector<uint32_t> want(1220u * 2712u);
-    ag5s_draw(want.data(), 1220 * 4, 1220, l1, l2);
-    const uint32_t *fb = static_cast<const uint32_t *>(chain_phys(0xe3940000ull, 4));
-    CHECK(!std::memcmp(fb + AG5S_Y * 1220, want.data() + AG5S_Y * 1220, AG5S_HEIGHT * 1220 * 4));   // and the screen shows it
+    check_screen(l1, l2);   // and the screen shows it
 }
 void IOLog(const char *format, ...) {
     char line[1024];
@@ -328,9 +414,12 @@ static const Stage kStages[] = {
     {AGC_MODE_G5C, AGC_MODE_G5C, "G5c", "GPU-CX: g5c microcode stage", {"g5a read 22/22 refused=0", "gate=0 ok", "g5b context s7 ready st=0", "match=1",
         "g5b guard stores=18 prefix=16/16 refused=0", "g5c sqe: 85840 bytes into buffer 0", "g5c sqe hash=1 copied=85840 differ=0 tail=0 clean_failed=0",
         "g5 slumber done", "g5c verdict=1"}},
-    {AGC_MODE_G5D, AGC_MODE_MAX, "G5d", "GPU-CX: g5d hw_init stage", {"g5c sqe hash=1 copied=85840 differ=0", "g5d hw_init: 203 writes, 14 reads",
+    {AGC_MODE_G5D, AGC_MODE_G5D, "G5d", "GPU-CX: g5d hw_init stage", {"g5c sqe hash=1 copied=85840 differ=0", "g5d hw_init: 203 writes, 14 reads",
         "g5d write 001/203 gpu 02070 = 00000000 step 1", "g5d write 203/203", "g5d hw_init ok step=9 writes=203/203 reads=14/14", "g5d check 8 gmu_cx_busy_mask",
         "g5 slumber done", "g5d verdict=1"}},
+    {AGC_MODE_G5E, AGC_MODE_MAX, "G5e", "GPU-CX: g5e cp stage", {"g5d hw_init ok step=9 writes=203/203", "g5e cp start", "g5e fence 1 cp_me_init done seen=1",
+        "g5e fence 2 nop done seen=2", "g5e fence 3 mem_write done seen=3", "scratch=05e9a810", "g5e cp ok stores=15/15 aperture=2 refused=0 retries=0 dropped=0",
+        "g5 slumber done", "g5e verdict=1"}},
 };
 static_assert(sizeof kStages / sizeof *kStages == AGC_MODE_MAX - AGC_MODE_POWER + 1, "a mode was added: give its stage a row (start line and PASS rows) here");
 
@@ -339,6 +428,40 @@ int main(int argc, char **argv) {
     gArg = argv[1];
     gMyMode = static_cast<unsigned>(std::strtoul(gArg, nullptr, 0));
     seed();
+    if (argc == 3 && !std::strcmp(gArg, "18")) {   // a fault run of mode 18
+        const std::string n = argv[2];
+        int want = 1;
+        if (n == "no-cp") {gNoCp = true; want = -92;}
+        else if (n == "nop-hang") {gNopHang = true; want = -93;}
+        else if (n == "memwrite-lost") {gMemLost = true; want = -94;}
+        else if (n == "memwrite-hang") {gMemHang = true; want = -94;}
+        else if (n == "cp-fault") {gCpFault = true; want = -96;}
+        else if (n == "smmu-fault") {gSmmuFault = true; want = -96;}
+        else if (n == "hang-bit") {gHangBit = true; want = -96;}
+        else if (n == "not-idle") {gNotIdle18 = true; want = -97;}
+        else if (n == "dropped-once") gDropOnce = true;
+        else if (n == "dropped-always") {gDropAlways = true; want = -95;}
+        else if (n == "gmu-fault") {gGmuFaultCp = true; want = -99;}
+        else if (n == "hw-init-stops") {gGxDropsMid = true; want = -83;}
+        else if (n == "flush-fails") gFlushFails = true;
+        else CHECK(false);
+        amethyst_gpu_read_start();
+        char line[64];
+        std::snprintf(line, sizeof line, "verdict=%d ", want);
+        CHECK(amethyst_gpu_read_verdict == want && gLog.find(line) != std::string::npos);
+        const bool stopped = n == "gmu-fault" || n == "hw-init-stops";
+        CHECK(amethyst_gpu_g5_guard.next == (stopped ? 0u : 12u) && gOobClear == 1);   // a CP failure still ends in the power-down
+        CHECK(reg(GMU + ag4d_core_offset(REG_GMU_CM3_SYSRESET)) == 1);
+        const ag5f_guard &g = amethyst_gpu_g5e_guard;
+        const ag5f_result &r = amethyst_gpu_g5e_result;
+        CHECK(!g.refused);
+        if (n == "hw-init-stops") CHECK(!r.ran && gCpStores.empty());
+        if (n == "gmu-fault") CHECK(g.aperture == 0);
+        if (n == "dropped-once") CHECK(g.retries == 1 && g.next == 15 && gCpStores.size() == 18);
+        if (n == "dropped-always") CHECK(g.retries == 200 && g.next == 13 && gCpStores.size() == 15 + 200 && r.wptr_dropped);
+        std::printf("mode 18 fault %s: verdict %d, %u of 15 stores, %u fences, %s\n", argv[2], want, g.next, r.fences_ok, stopped ? "clean stop" : "powered down");
+        return 0;
+    }
     if (argc == 3 && !std::strcmp(gArg, "17")) {   // a fault run of mode 17
         const std::string n = argv[2];
         int want = 1;
@@ -539,10 +662,18 @@ int main(int argc, char **argv) {
         for (size_t k = 85840; k < 0x20000; ++k) CHECK(!static_cast<const uint8_t *>(s.cpu)[k]);
     } else CHECK(!amethyst_gpu_g5c_result.ran);
     if (mode >= AGC_MODE_G5D) {   // hw_init: the table's 203 stores in order, each announced (checked as they happened)
-        CHECK(gHwStores.size() == AG5E_WRITES && gHwReads == AG5E_READS && amethyst_gpu_g5d_result.flushes == 217 && !amethyst_gpu_g5d_result.hw.mismatches);
+        CHECK(gHwStores.size() == AG5E_WRITES && gHwReads == AG5E_READS && amethyst_gpu_g5d_result.flushes == (mode >= AGC_MODE_G5E ? 8u : 217u) &&
+              !amethyst_gpu_g5d_result.hw.mismatches);
         for (size_t k = 0; k < AG5E_WRITES; ++k)
             CHECK(gHwStores[k].first == (ag5e_table[k][0] == GPB_WIN_GPU ? 0x03d00000ull : GMU) + ag5e_table[k][1] && gHwStores[k].second == ag5e_table[k][2]);
     } else CHECK(gHwStores.empty() && !gHwReads && !gFlushCalls && !amethyst_gpu_g5d_result.ran);
+    if (mode >= AGC_MODE_G5E) {   // the CP: the 15 stores in order, then the aperture pair; it ran all three submissions
+        CHECK(gCpStores.size() == AG5F_STORES + 2 && amethyst_gpu_g5e_result.flushes == AG5F_STORES + 2 && gCpPackets == 7);
+        for (size_t k = 0; k < AG5F_STORES; ++k) CHECK(gCpStores[k].first == GPU0 + ag5f_store[k][0] && gCpStores[k].second == ag5f_store[k][1]);
+        CHECK(gCpStores[15].first == GPU0 + AG5F_APERTURE && gCpStores[15].second == AG5F_APERTURE_BR && gCpStores[16].first == GPU0 + AG5F_APERTURE &&
+              !gCpStores[16].second);
+        CHECK(!std::memcmp(gRingMem.dram, ag5f_ring, sizeof ag5f_ring) && gScratchMem.dram[0] == AG5F_SCRATCH_VALUE && gMemptrsMem.dram[1] == 3);
+    } else CHECK(gCpStores.empty() && !amethyst_gpu_g5e_result.ran);
     CHECK(gSurveyCxReads == (mode >= AGC_MODE_G5A ? 2u : 0u) && gSurveyGpuReads == (mode >= AGC_MODE_G5A ? 15u : 0u));
     CHECK(gBank0Stores == (mode >= AGC_MODE_G5B ? 18u : 0u) && !gBank0Outside);   // the GPU context: 18 stores, only while GX is held
     CHECK(native_adreno_pool_mib == (mode >= AGC_MODE_G5B ? 0u : 1536u) && !NativeAdrenoMemory::poolBytes());
