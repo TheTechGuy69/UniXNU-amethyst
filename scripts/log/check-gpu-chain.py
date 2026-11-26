@@ -1,0 +1,145 @@
+#!/usr/bin/env python3
+"""Build and run check-gpu-chain.cpp: the real GPU probe's whole stage chain on the host, for every sheng-gpu-power value.
+
+IOKit / kernel headers are host doubles: the NativeAdreno kit's own tests/XnuMemoryFixture.h, changed only so that IODeviceMemory ranges are views of
+one simulated physical address space, plus the few services the probe uses. Everything runs under AddressSanitizer and UBSan.
+Then each MUTANT (a known way of breaking the chain) is applied to a scratch copy and must make the test fail."""
+import importlib.util, re, shutil, subprocess, sys, tempfile
+from pathlib import Path
+
+KIT = Path(__file__).resolve().parent
+spec = importlib.util.spec_from_file_location('compile_gpu', KIT / 'compile-gpu.py')
+cg = importlib.util.module_from_spec(spec); spec.loader.exec_module(cg)
+POOL = ['-DSHENG_GMU_POOL_BASE=UINT64_C(0xE6440000)', '-DSHENG_GMU_POOL_BYTES=0x02000000u', '-DSHENG_GMU_HOST_TEST=1']
+SAN = ['-g', '-O1', '-fsanitize=address,undefined', '-fno-sanitize-recover=all']
+MODES = ['absent', '0', '1', '2', '3', '4', '5', '6', '7', '8', '9', '10', '19']
+
+# (name, file, old, new): each must be found exactly once and must make some mode fail.
+MUTANTS = [
+    ('the G4d-2 bug: pool test stops at mode 8', 'AmethystGpuCx.h', 'mode <= AGC_MODE_MAX && verdict == 1', 'mode <= 8 && verdict == 1'),
+    ('payloads from the kit board entry (never built here)', 'AmethystGpuCxProbe.cpp', 'if (g3cPayloads(payloads) != kIOReturnSuccess)',
+     'if (NativeAdrenoGmuContextPayloads(payloads) != kIOReturnSuccess)'),
+    ('G3c skipped in mode 5', 'AmethystGpuCxProbe.cpp', 'gMode >= AGC_MODE_G3C &&', 'gMode >= AGC_MODE_G3C + 1 &&'),
+    ('G4a skipped in mode 6', 'AmethystGpuCxProbe.cpp', 'gMode >= AGC_MODE_G4A &&', 'gMode >= AGC_MODE_G4A + 1 &&'),
+    ('G4b skipped in mode 7', 'AmethystGpuCxProbe.cpp', 'gMode >= AGC_MODE_G4B &&', 'gMode >= AGC_MODE_G4B + 1 &&'),
+    ('G4c2 skipped in mode 8', 'AmethystGpuCxProbe.cpp', 'gMode >= AGC_MODE_G4C &&', 'gMode >= AGC_MODE_G4C + 1 &&'),
+    ('G4d skipped in mode 9', 'AmethystGpuCxProbe.cpp', 'gMode >= AGC_MODE_G4D &&', 'gMode >= AGC_MODE_G4D + 1 &&'),
+    ('boot-arg limit stays at 8', 'AmethystGpuCxProbe.cpp', 'value, AGC_MODE_MAX, &mode)', 'value, 8u, &mode)'),
+]
+
+
+def run(cmd, **kw):
+    r = subprocess.run([str(c) for c in cmd], capture_output=True, text=True, **kw)
+    if r.returncode:
+        raise SystemExit(f'FAILED: {" ".join(map(str, cmd))}\n{r.stdout[-4000:]}{r.stderr[-6000:]}')
+    return r.stdout
+
+
+def must_replace(text, old, new, what):
+    if text.count(old) != 1:
+        raise SystemExit(f'{what}: expected one "{old}", found {text.count(old)}')
+    return text.replace(old, new)
+
+
+def headers(inc):
+    (inc / 'IOKit').mkdir(parents=True); (inc / 'kern').mkdir(); (inc / 'pexpert').mkdir()
+    f = (cg.ADRENO / 'tests/XnuMemoryFixture.h').read_text()
+    f = must_replace(f, 'static IOMemoryDescriptor *withRange(uint64_t physical,uint64_t bytes) {', 'static class IODeviceMemory *withRange(uint64_t physical,uint64_t bytes) {', 'fixture')
+    f = must_replace(f, 'if(posix_memalign(&d->device_raw,4096,bytes))std::abort();\n        std::memset(d->device_raw,0xa5,bytes);', 'd->device_raw=chain_phys(physical,bytes);', 'fixture')
+    f = must_replace(f, 'std::free(device_raw);} else', '} else', 'fixture')
+    f = must_replace(f, 'void *va=nullptr;unsigned options=0;', 'void *va=nullptr;unsigned options=0;uint64_t bytes=0;\n    uint64_t getLength() {return bytes;}', 'fixture')
+    f = must_replace(f, 'm->va=device_raw;m->options=map_options;', 'm->va=device_raw;m->options=map_options;m->bytes=bytes;', 'fixture')
+    f = must_replace(f, 'using IOReturn=int;', 'void *chain_phys(uint64_t physical,uint64_t bytes);\nusing IOReturn=int;', 'fixture')
+    (inc / 'XnuMemoryFixture.h').write_text(f)
+    (inc / 'chain_host.h').write_text('''#ifndef CHAIN_HOST_H
+#define CHAIN_HOST_H
+#include <cstdarg>
+#include <cstdio>
+#include <string>
+#include "XnuMemoryFixture.h"
+constexpr unsigned kIOMapInhibitCache = 0x100, kIOMapReadOnly = 0x1000;
+using thread_t = void *;
+using wait_result_t = int;
+constexpr int KERN_SUCCESS = 0;
+void IOLog(const char *format, ...) __attribute__((format(printf, 1, 2)));
+int PE_parse_boot_argn(const char *name, void *out, int bytes);
+int kernel_thread_start(void (*body)(void *, wait_result_t), void *argument, thread_t *thread);
+inline void thread_deallocate(thread_t) {}
+inline void IOSleep(unsigned) {}
+inline void absolutetime_to_nanoseconds(uint64_t t, uint64_t *ns) {*ns = t * 1000;}
+uint32_t chain_read32(uintptr_t address);
+void chain_write32(uintptr_t address, uint32_t value);
+#define AG_MMIO_READ32(address) chain_read32((uintptr_t)(address))
+#define AG_MMIO_WRITE32(address, value) chain_write32((uintptr_t)(address), (value))
+#endif
+''')
+    for n in ('IOKit/IOTypes.h', 'IOKit/IOReturn.h', 'IOKit/IOBufferMemoryDescriptor.h', 'IOKit/IODeviceMemory.h', 'IOKit/IOMemoryDescriptor.h',
+              'IOKit/IOLib.h', 'kern/task.h', 'kern/thread.h', 'kern/clock.h', 'pexpert/pexpert.h'):
+        (inc / n).write_text('#include "chain_host.h"\n')
+
+
+def main():
+    with tempfile.TemporaryDirectory() as t:
+        work = Path(t); inc = work / 'inc'; headers(inc)
+        smmu, adreno = cg.SMMU4K, cg.ADRENO
+        incs = ['-I', inc, '-I', adreno, '-I', smmu, '-I', cg.SOC, '-I', cg.GEN, '-I', cg.HFI, '-I', KIT]
+        fence = lambda s: re.sub(r'__asm__ volatile\("d[ms]b [a-z]*" ?::: ?"memory"\)', '__atomic_thread_fence(__ATOMIC_SEQ_CST)', s)
+        # objects that no mutant changes
+        objs = []
+
+        def obj(compiler, src, *extra):
+            o = work / (Path(src).stem + '.o')
+            run([compiler, *extra, *SAN, *POOL, *incs, '-c', src, '-o', o]); objs.append(o)
+        for n in ('ArmSmmu4K', 'ArmSmmu4KContext', 'ArmSmmu4KProgram', 'ArmSmmu4KLive', 'ArmSmmu4KStreams', 'ArmSmmu4KAudit'):
+            obj('clang', smmu / f'{n}.c', '-std=c11')
+        hfi = (cg.HFI / 'AdrenoHfi.c').read_text().replace('#if !defined(__aarch64__) || __BYTE_ORDER__ != __ORDER_LITTLE_ENDIAN__', '#if 0')
+        (work / 'AdrenoHfiHost.c').write_text(fence(hfi))
+        for src in (work / 'AdrenoHfiHost.c', KIT / 'ShengGmuVotes.c', cg.SOC / 'ShengGmuCommandDb.c', cg.HFI / 'AdrenoHfiVotes.c',
+                    cg.HFI / 'AdrenoHfiStartup.c', cg.SOC / 'ShengGmu.c', cg.HFI / 'AdrenoFirmware.c'):
+            obj('clang', src, '-std=c11')
+        for n in ('NativeAdrenoMemory', 'NativeAdrenoSha256', 'NativeAdrenoSmmuMemory', 'NativeAdrenoVm', 'NativeAdrenoGmuMemory', 'NativeAdrenoSmmuContext',
+                  'NativeAdrenoGmuContext'):
+            (work / f'{n}.cpp').write_text(fence((adreno / f'{n}.cpp').read_text()))
+            obj('clang++', work / f'{n}.cpp', '-std=c++23', '-include', 'chain_host.h')
+
+        def build(tag, mutant=None):
+            d = work / tag; d.mkdir()
+            for p in [*KIT.glob('Amethyst*.h'), KIT / 'GpuPowerBoard.h', KIT / 'GpuPowerMode.h', KIT / 'check-gpu-chain.cpp', KIT / 'AmethystGpuCxProbe.cpp']:
+                text = p.read_text()
+                if p.name == 'AmethystGpuCxProbe.cpp':
+                    text = fence(text)
+                if mutant and mutant[1] == p.name:
+                    text = must_replace(text, mutant[2], mutant[3], mutant[0])
+                (d / p.name).write_text(text)
+            exe = d / 'chain'
+            run(['clang++', '-std=c++23', '-Wno-format', *SAN, *POOL, '-I', d, *incs, d / 'check-gpu-chain.cpp', *objs, '-o', exe])
+            return exe
+
+        def modes(exe):
+            out, failed = [], []
+            for m in MODES:
+                r = subprocess.run([str(exe), m], capture_output=True, text=True, env={'ASAN_OPTIONS': 'detect_leaks=0', 'PATH': '/usr/bin'})
+                if r.returncode:
+                    failed.append((m, r.stderr))
+                else:
+                    out.append(r.stdout.strip())
+            return out, failed
+
+        exe = build('real')
+        if len(sys.argv) > 1:   # check-gpu-chain.py <mode>: print that mode's probe log
+            print(run([exe, sys.argv[1]], env={'ASAN_OPTIONS': 'detect_leaks=0', 'CHAIN_LOG': '1'}))
+            return
+        out, failed = modes(exe)
+        print('\n'.join(out))
+        if failed:
+            raise SystemExit(f'FAIL check-gpu-chain: mode {failed[0][0]}\n{failed[0][1][:6000]}')
+        for i, mutant in enumerate(MUTANTS):
+            _, failed = modes(build(f'mutant{i}', mutant))
+            if not failed:
+                raise SystemExit(f'FAIL check-gpu-chain: mutant not caught: {mutant[0]}')
+            why = next((l for l in failed[0][1].splitlines() if l.startswith('mode ') or 'check-gpu-chain.cpp:' in l), failed[0][1][:200])
+            print(f'mutant caught ({mutant[0]}): modes {",".join(m for m, _ in failed)} fail; {why}')
+    print(f'PASS check-gpu-chain: {len(MODES)} boot-arg values, {len(MUTANTS)} mutants caught')
+
+
+main()

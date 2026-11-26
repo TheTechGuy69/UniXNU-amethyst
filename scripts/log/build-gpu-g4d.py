@@ -4,6 +4,9 @@
 The archive = AmethystGpuCxProbe.cpp (modes 3 to 9; replaces libAmethystGpuCx.a and libAmethystGpuG4d.a: same exported symbols, never link two) + the objects
 NativeAdrenoGmuContext needs, + ShengGmuVotes/ShengGmuCommandDb/AdrenoHfiVotes/AdrenoHfiStartup (the command DB parser and HFI startup table builder, pure functions) (NativeAdreno at asteroids' pin 5e2b23e, ArmSmmu4K at UniXNU's pin 83969cd; the recipe and flags of compile-gpu.py).
 Checks, all fatal:
+  * check-gpu-chain.py: the real probe's whole stage chain on the host, for every sheng-gpu-power value, and its mutants (added 2026-11-26 after
+    G4d-2 skipped the pool test and every later stage);
+  * check-gpu-cx.c (G2, the pool test's mode range) and check-gpu-mode.c;
   * the host tests check-gpu-g3c.c (the real kit against a software GPU SMMU: pinned encoder values, 17-store flow, failure paths, guard) and
     check-gpu-g4a.c (mode 6 = 29 reads, 0 writes, V39 mask, verdicts) and
     check-gpu-g4b.c (mode 7: the 29/34 guarded GPUCC+vote stores, leave-on-timeout, bounded waits, guard refusals, verdicts) and
@@ -68,6 +71,12 @@ def symbols(obj):
 
 def main():
     OUT.mkdir(exist_ok=True); OBJ.mkdir(exist_ok=True)
+    # 0. the chain test (real probe, every mode, mutants) and the G2 / boot-arg tests
+    print(run(['python3', KIT / 'check-gpu-chain.py']).strip())
+    for name in ('check-gpu-cx', 'check-gpu-mode'):
+        exe = OUT / name
+        run(['cc', '-Wall', '-Wextra', '-Wno-unused-function', '-Wno-unused-parameter', '-I', KIT, '-I', cg.ADRENO, '-I', cg.GEN, KIT / f'{name}.c', '-o', exe])
+        print(run([exe]).strip()); exe.unlink()
     # 1. host test: the real kit against the software SMMU
     host = OUT / 'check-gpu-g3c'
     smmu = cg.SMMU4K
@@ -133,7 +142,7 @@ def main():
     exported = sorted(l.split()[-1] for l in run(['llvm-nm', '-g', '--defined-only', ARCHIVE]).splitlines() if len(l.split()) == 3)
     (OUT / 'build-report.json').write_text(json.dumps(dict(
         source_sha256={p.name: sha(p) for p in (PROBE, KIT / 'AmethystGpuCx.h', KIT / 'AmethystGpuG3c.h', KIT / 'AmethystGpuG4a.h', KIT / 'AmethystGpuG4b.h', KIT / 'AmethystGpuG4c.h', KIT / 'AmethystGpuG4d.h', KIT / 'AmethystGpuRead.h', KIT / 'GpuPowerMode.h',
-                                                KIT / 'check-gpu-g3c.c', KIT / 'check-gpu-g4a.c', KIT / 'check-gpu-g4b.c', KIT / 'check-gpu-g4c.c', KIT / 'check-gpu-g4d.c', KIT / 'check-gpu-g4d-sha.cpp', cg.SOC / 'ShengGmu.c', cg.GEN / 'ShengGmuSource.h', cg.GEN / 'ShengGmuFirmware.h', Path(__file__))},
+                                                KIT / 'check-gpu-g3c.c', KIT / 'check-gpu-g4a.c', KIT / 'check-gpu-g4b.c', KIT / 'check-gpu-g4c.c', KIT / 'check-gpu-g4d.c', KIT / 'check-gpu-g4d-sha.cpp', KIT / 'check-gpu-cx.c', KIT / 'check-gpu-mode.c', KIT / 'check-gpu-chain.cpp', KIT / 'check-gpu-chain.py', cg.SOC / 'ShengGmu.c', cg.GEN / 'ShengGmuSource.h', cg.GEN / 'ShengGmuFirmware.h', Path(__file__))},
         object_sha256={o.name: sha(o) for o in objs}, archive_sha256=sha(ARCHIVE), imports=sorted(external), globals=exported), indent=2) + '\n')
     print(f'PASS build-gpu-g4d: {ARCHIVE} {sha(ARCHIVE)[:16]}, {len(objs)} objects, {len(external)} imports')
 

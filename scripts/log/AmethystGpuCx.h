@@ -14,6 +14,17 @@
 #include "AmethystGpuRead.h"
 
 enum {AGC_WIN_SMMU = AGR_WINDOWS};   // 3: the GPU SMMU global space 0, mapped by the probe only after a successful power-up
+// The sheng-gpu-power modes of the amethyst GPU probe. EVERY per-mode gate (the boot-arg limit, the pool test, each stage of the chain) names these;
+// a new stage adds its mode here, moves AGC_MODE_MAX, and check-gpu-chain.cpp refuses to compile until it has the new stage's expectations.
+// (2026-11-26: the pool test's own "<= 8" stayed behind when mode 9 was added, so G4d-2 ran no stage past the SMMU survey.)
+#define AGC_MODE_POWER 3u   // G2: the four GPUCC stores + the read-only SMMU survey (the lowest mode accepted)
+#define AGC_MODE_POOL  4u   // G3b: + the GMU_Pool round trip
+#define AGC_MODE_G3C   5u
+#define AGC_MODE_G4A   6u
+#define AGC_MODE_G4B   7u
+#define AGC_MODE_G4C   8u
+#define AGC_MODE_G4D   9u
+#define AGC_MODE_MAX   AGC_MODE_G4D   // the highest mode accepted; every mode from AGC_MODE_POOL up to here runs the pool test
 #define AGC_SMMU_PHYS 0x03da0000ull
 #define AGC_SMMU_BYTES 0x1000u
 
@@ -172,7 +183,7 @@ static inline void agc_smmu(const struct agc_io *io, struct agc_result *r) {
 #define AGC_POOL_BYTES 0x02000000u
 #define AGC_POOL_WORDS ((uint64_t)AGC_POOL_BYTES / 8u)
 struct agc_pool {uint64_t words, pattern_bad, zero_bad, first_bad;};
-static inline int agc_pool_allowed(int verdict, unsigned mode) {return mode >= 4 && mode <= 8 && verdict == 1;}   // modes 5 (G3c), 6 (G4a), 7 (G4b) and 8 (G4c) repeat it first
+static inline int agc_pool_allowed(int verdict, unsigned mode) {return mode >= AGC_MODE_POOL && mode <= AGC_MODE_MAX && verdict == 1;}   // every later stage repeats it first
 static inline uint64_t agc_pool_pattern(uint64_t index) {return (index * 0x9e3779b97f4a7c15ULL) ^ 0xa5a5a5a55a5a5a5aULL;}
 static inline void agc_pool_fill(volatile uint64_t *pool, uint64_t words) {for (uint64_t i = 0; i < words; ++i) pool[i] = agc_pool_pattern(i);}
 static inline void agc_pool_verify(volatile const uint64_t *pool, uint64_t words, struct agc_pool *r) {

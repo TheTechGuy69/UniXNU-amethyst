@@ -168,7 +168,9 @@ int main(void) {
         agc_pool_zero(a, g.words); a[5] = 3; agc_pool_verify_zero(a, g.words, &g); CHECK(g.zero_bad == 1 && g.first_bad == 5);
     }
     // The pool test runs only for mode 4 and only after the G2 sequence passed (verdict 1).
-    CHECK(agc_pool_allowed(1, 4) && !agc_pool_allowed(1, 3) && !agc_pool_allowed(0, 4) && !agc_pool_allowed(-10, 4) && !agc_pool_allowed(-6, 4) && agc_pool_allowed(1, 5) && agc_pool_allowed(1, 8) && !agc_pool_allowed(1, 9) && !agc_pool_allowed(-10, 5));
+    CHECK(agc_pool_allowed(1, 4) && !agc_pool_allowed(1, 3) && !agc_pool_allowed(0, 4) && !agc_pool_allowed(-10, 4) && !agc_pool_allowed(-6, 4) && agc_pool_allowed(1, 5) && agc_pool_allowed(1, 8) && agc_pool_allowed(1, 9) && !agc_pool_allowed(1, 10) && !agc_pool_allowed(-10, 5));
+    CHECK(AGC_MODE_MAX == 9u);
+    for (unsigned m = 0; m < 32; ++m) CHECK(agc_pool_allowed(1, m) == (m >= AGC_MODE_POOL && m <= AGC_MODE_MAX));
     if (!failures) printf("PASS: gpu cx (4 GPUCC stores in order with exact values = gpb_run mode 3; bounded polls; SMMU read only after power-up; refusals write nothing; pool test = gpb_pool_test, faults detected, runs only after a passed power-up)\n");
     return failures != 0;
 }
