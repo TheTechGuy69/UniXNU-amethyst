@@ -12,11 +12,13 @@ spec = importlib.util.spec_from_file_location('compile_gpu', KIT / 'compile-gpu.
 cg = importlib.util.module_from_spec(spec); spec.loader.exec_module(cg)
 POOL = ['-DSHENG_GMU_POOL_BASE=UINT64_C(0xE6440000)', '-DSHENG_GMU_POOL_BYTES=0x02000000u', '-DSHENG_GMU_HOST_TEST=1']
 SAN = ['-g', '-O1', '-fsanitize=address,undefined', '-fno-sanitize-recover=all']
-MODES = ['absent', '0', '1', '2', '3', '4', '5', '6', '7', '8', '9', '10', '11', '19']
+FAULTS = [('10', f) for f in ('stuck-reset', 'no-reply-1', 'no-reply-2', 'no-reply-3', 'no-reply-4')] + \
+         [('11', f) for f in ('no-vote-reply', 'vote-error', 'no-oob-ack', 'gx-stays-off', 'gx-drops', 'fault-after-oob', 'stuck-reset', 'no-reply-2')]
+MODES = ['absent', '0', '1', '2', '3', '4', '5', '6', '7', '8', '9', '10', '11', '12', '19']
 
 # (name, file, old, new): each must be found exactly once and must make some mode fail.
 MUTANTS = [
-    ('the G4d-2 bug again: pool test stops one mode short', 'AmethystGpuCx.h', 'mode <= AGC_MODE_MAX && verdict == 1', 'mode <= 9 && verdict == 1'),
+    ('the G4d-2 bug again: pool test stops one mode short', 'AmethystGpuCx.h', 'mode <= AGC_MODE_MAX && verdict == 1', 'mode <= 10 && verdict == 1'),
     ('payloads from the kit board entry (never built here)', 'AmethystGpuCxProbe.cpp', 'if (g3cPayloads(payloads) != kIOReturnSuccess)',
      'if (NativeAdrenoGmuContextPayloads(payloads) != kIOReturnSuccess)'),
     ('G3c skipped in mode 5', 'AmethystGpuCxProbe.cpp', 'gMode >= AGC_MODE_G3C &&', 'gMode >= AGC_MODE_G3C + 1 &&'),
@@ -24,12 +26,19 @@ MUTANTS = [
     ('G4b skipped in mode 7', 'AmethystGpuCxProbe.cpp', 'gMode >= AGC_MODE_G4B &&', 'gMode >= AGC_MODE_G4B + 1 &&'),
     ('G4c2 skipped in mode 8', 'AmethystGpuCxProbe.cpp', 'gMode >= AGC_MODE_G4C &&', 'gMode >= AGC_MODE_G4C + 1 &&'),
     ('G4d skipped in mode 9', 'AmethystGpuCxProbe.cpp', 'gMode == AGC_MODE_G4D &&', 'gMode == AGC_MODE_G4D + 100 &&'),
-    ('G4e skipped in mode 10', 'AmethystGpuCxProbe.cpp', 'gMode >= AGC_MODE_G4E &&', 'gMode >= AGC_MODE_G4E + 1 &&'),
+    ('G4e skipped in mode 10', 'AmethystGpuCxProbe.cpp', 'gMode == AGC_MODE_G4E &&', 'gMode == AGC_MODE_G4E + 100 &&'),
+    ('G4f skipped in mode 11', 'AmethystGpuCxProbe.cpp', 'gMode >= AGC_MODE_G4F &&', 'gMode >= AGC_MODE_G4F + 1 &&'),
+    ('mode 11 runs G4e first, then starts again', 'AmethystGpuCxProbe.cpp', 'gMode == AGC_MODE_G4E &&', 'gMode >= AGC_MODE_G4E &&'),
+    ('reset after a pass', 'AmethystGpuG4f.h', '    r->step = 8;\n    return;\n', '    r->step = 8;\n    (void)ag4f_write(io, AG4D_SYSRESET, 1);\n    return;\n'),
+    ('no release on the failure path', 'AmethystGpuG4f.h', 'if (g->oob_requested && !g->released && ag4f_store', 'if (0 && ag4f_store'),
+    ('a bandwidth word altered', 'AmethystGpuG4fBwTable.h', '0x60fe43f9u', '0x60fe43f8u'),
+    ('logging inside the vote wait', 'AmethystGpuCxProbe.cpp', 'if (gStores4f < AG4F_STORES + 4) gStoreLog4f',
+     'if (off == AG4E_DOORBELL && gStores4f > 167) for (int i = 0; i < 20; ++i) IOLog("x\\n");\n    if (gStores4f < AG4F_STORES + 4) gStoreLog4f'),
     ('mode 10 runs G4d first, then starts again', 'AmethystGpuCxProbe.cpp', 'gMode == AGC_MODE_G4D &&', 'gMode >= AGC_MODE_G4D &&'),
     ('an expected performance-table word altered', 'AmethystGpuG4e.h', '0x00380201u, 0x00400302u, 0x00800403u, 0x00c00504u', '0x00380202u, 0x00400302u, 0x00800403u, 0x00c00504u'),
     ('table logged from inside the doorbell write', 'AmethystGpuCxProbe.cpp', 'if (gStores4e < AG4E_STORES + 4) gStoreLog4e',
      'if (off == AG4E_DOORBELL) for (int i = 0; i < 20; ++i) IOLog("x\\n");\n    if (gStores4e < AG4E_STORES + 4) gStoreLog4e'),
-    ('boot-arg limit stays at 9', 'AmethystGpuCxProbe.cpp', 'value, AGC_MODE_MAX, &mode)', 'value, 9u, &mode)'),
+    ('boot-arg limit stays at 10', 'AmethystGpuCxProbe.cpp', 'value, AGC_MODE_MAX, &mode)', 'value, 10u, &mode)'),
 ]
 
 
@@ -124,10 +133,10 @@ def main():
 
         def modes(exe):
             out, failed = [], []
-            for m in MODES:
-                r = subprocess.run([str(exe), m], capture_output=True, text=True, env={'ASAN_OPTIONS': 'detect_leaks=0', 'PATH': '/usr/bin'})
+            for m, *fault in [(m,) for m in MODES] + FAULTS:
+                r = subprocess.run([str(exe), m, *fault], capture_output=True, text=True, env={'ASAN_OPTIONS': 'detect_leaks=0', 'PATH': '/usr/bin'})
                 if r.returncode:
-                    failed.append((m, r.stderr))
+                    failed.append((' '.join([m, *fault]), r.stderr))
                 else:
                     out.append(r.stdout.strip())
             return out, failed
@@ -140,15 +149,13 @@ def main():
         print('\n'.join(out))
         if failed:
             raise SystemExit(f'FAIL check-gpu-chain: mode {failed[0][0]}\n{failed[0][1][:6000]}')
-        for fault in ('stuck-reset', 'no-reply-1', 'no-reply-2', 'no-reply-3', 'no-reply-4'):
-            print(run([exe, '10', fault], env={'ASAN_OPTIONS': 'detect_leaks=0'}).strip())
         for i, mutant in enumerate(MUTANTS):
             _, failed = modes(build(f'mutant{i}', mutant))
             if not failed:
                 raise SystemExit(f'FAIL check-gpu-chain: mutant not caught: {mutant[0]}')
             why = next((l for l in failed[0][1].splitlines() if l.startswith('mode ') or 'check-gpu-chain.cpp:' in l), failed[0][1][:200])
             print(f'mutant caught ({mutant[0]}): modes {",".join(m for m, _ in failed)} fail; {why}')
-    print(f'PASS check-gpu-chain: {len(MODES)} boot-arg values, {len(MUTANTS)} mutants caught')
+    print(f'PASS check-gpu-chain: {len(MODES)} boot-arg values, {len(FAULTS)} fault runs, {len(MUTANTS)} mutants caught')
 
 
 main()
