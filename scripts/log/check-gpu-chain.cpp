@@ -56,6 +56,9 @@ static bool gNotIdle, gNoHaltAck, gSlumberError, gCxBusy, gNoRscSleep, gGxStaysO
 // G5a: the survey's GPU-block reads (allowed only with GX on and the request held)
 static unsigned gSurveyGpuReads, gSurveyCxReads;
 // G5b fault runs
+static bool gCorruptSqe;                 // G5c fault run: a byte of the SQE buffer changes when it is cleaned to memory
+static const void *gCleanedPtr;
+static size_t gCleanedBytes;
 static bool gGlobalFault, gBadTcr, gSlotTaken, gS2crTaken;   // the slot faults appear only after the earlier stages (which would refuse them)
 static unsigned gBank0Stores, gBank0Outside;
 static unsigned gMyMode;
@@ -166,7 +169,13 @@ extern "C" ArmSmmu4KStatus ArmSmmu4KBindMmio(ArmSmmu4KMmio *mmio, ArmSmmu4KIo *i
     return ArmSmmu4KSuccess;
 }
 IOReturn NativeAdrenoQueryCpu4K(NativeAdrenoCpuState *state) {*state = {}; return kIOReturnSuccess;}
-IOReturn NativeAdrenoMaintainOwnedPages(void *, size_t, NativeAdrenoCacheOperation) {return kIOReturnSuccess;}
+IOReturn NativeAdrenoMaintainOwnedPages(void *mapping, size_t bytes, NativeAdrenoCacheOperation op) {
+    if (op == NativeAdrenoCleanInvalidate && bytes >= 0x20000) {
+        gCleanedPtr = mapping; gCleanedBytes = bytes;
+        if (gCorruptSqe) static_cast<uint8_t *>(mapping)[1000] ^= 0x40;
+    }
+    return kIOReturnSuccess;
+}
 // the rest of NativeAdrenoCpu.cpp (cache maintenance and page attributes): nothing to do on the host, as in the kit's test_gmuctx.cpp
 IOReturn NativeAdrenoSetPagesCacheMode(const NativeAdrenoPhysicalSpan *spans, size_t count, bool) {return spans && count ? kIOReturnSuccess : kIOReturnBadArgument;}
 IOReturn NativeAdrenoReassertWriteCombined(const NativeAdrenoPhysicalSpan *, size_t, uint32_t *reset) {if (reset) *reset = 0; return kIOReturnSuccess;}
@@ -256,8 +265,11 @@ static const Stage kStages[] = {
     {AGC_MODE_G5B0, AGC_MODE_G5B0, "G5b0", "GPU-CX: g5b0 bank survey", {"g5b0 reading bank 0", "g5b0 reading bank 21", "g5b0 reading bank 1\n",
         "g5b0 bank 0 cbar=00000000 cba2r=00000000 sctlr=1ff9e506 actlr=00000003", "g5b0 bank 1 cbar=0001f300 cba2r=00000001 sctlr=00000167", "g5b0 read 22/22 banks, gfsr 00000000 -> 00000000",
         "g5b0 verdict=1"}},
-    {AGC_MODE_G5B, AGC_MODE_MAX, "G5b", "GPU-CX: g5b context stage", {"g5a read 22/22 refused=0", "gate=0 ok", "g5b context s7 ready st=0 spans=5 routes=1 oas=36",
+    {AGC_MODE_G5B, AGC_MODE_G5B, "G5b", "GPU-CX: g5b context stage", {"g5a read 22/22 refused=0", "gate=0 ok", "g5b context s7 ready st=0 spans=5 routes=1 oas=36",
         "enabled=1 pool=0 MiB", "sctlr=00000167 cbar=0001f300 smr=80000000 s2cr=00000000", "match=1", "g5b guard stores=18 prefix=16/16 refused=0 recovering=0 tlbi=2 sync=2", "g5 slumber done", "stores=12/12", "g5b verdict=1"}},
+    {AGC_MODE_G5C, AGC_MODE_MAX, "G5c", "GPU-CX: g5c microcode stage", {"g5a read 22/22 refused=0", "gate=0 ok", "g5b context s7 ready st=0", "match=1",
+        "g5b guard stores=18 prefix=16/16 refused=0", "g5c sqe: 85840 bytes into buffer 0", "g5c sqe hash=1 copied=85840 differ=0 tail=0 clean_failed=0",
+        "g5 slumber done", "g5c verdict=1"}},
 };
 static_assert(sizeof kStages / sizeof *kStages == AGC_MODE_MAX - AGC_MODE_POWER + 1, "a mode was added: give its stage a row (start line and PASS rows) here");
 
@@ -266,6 +278,21 @@ int main(int argc, char **argv) {
     gArg = argv[1];
     gMyMode = static_cast<unsigned>(std::strtoul(gArg, nullptr, 0));
     seed();
+    if (argc == 3 && !std::strcmp(gArg, "16")) {   // a fault run of mode 16
+        const std::string n = argv[2];
+        int want = -78;
+        if (n == "sqe-corrupt") gCorruptSqe = true;
+        else if (n == "slot-taken") {gSlotTaken = true; want = -70;}
+        else CHECK(false);
+        amethyst_gpu_read_start();
+        char line[64];
+        std::snprintf(line, sizeof line, "verdict=%d ", want);
+        CHECK(amethyst_gpu_read_verdict == want && gLog.find(line) != std::string::npos);
+        CHECK(amethyst_gpu_g5_guard.next == 12 && reg(GMU + ag4d_core_offset(REG_GMU_CM3_SYSRESET)) == 1);
+        CHECK(amethyst_gpu_g5c_result.ran == (n == "sqe-corrupt" ? 1u : 0u));
+        std::printf("mode 16 fault %s: verdict %d, GX powered down\n", argv[2], want);
+        return 0;
+    }
     if (argc == 3 && !std::strcmp(gArg, "15")) {   // a fault run of mode 15
         const std::string n = argv[2];
         int want = -70;
@@ -413,6 +440,12 @@ int main(int argc, char **argv) {
     // stores that reached the simulated bus, in stage order
     const size_t want_g2 = 4, want_g3c = mode >= AGC_MODE_G3C ? 17 : 0, want_g4b = mode >= AGC_MODE_G4B ? 29 : 0,
                  want_g4d = mode == AGC_MODE_G4D ? 164 : mode == AGC_MODE_G4E ? 168 : mode == AGC_MODE_G4F ? 173 : mode >= AGC_MODE_G5_0 ? 185 : 0;
+    if (mode >= AGC_MODE_G5C) {   // the buffer holds the firmware without its first dword, zero after it, and was cleaned and invalidated to memory
+        const ag5d_result &s = amethyst_gpu_g5c_result;
+        CHECK(s.cpu && gCleanedPtr == s.cpu && gCleanedBytes == 0x20000);
+        CHECK(!std::memcmp(s.cpu, sheng_sqe_firmware + 4, 85840));
+        for (size_t k = 85840; k < 0x20000; ++k) CHECK(!static_cast<const uint8_t *>(s.cpu)[k]);
+    } else CHECK(!amethyst_gpu_g5c_result.ran);
     CHECK(gSurveyCxReads == (mode >= AGC_MODE_G5A ? 2u : 0u) && gSurveyGpuReads == (mode >= AGC_MODE_G5A ? 15u : 0u));
     CHECK(gBank0Stores == (mode >= AGC_MODE_G5B ? 18u : 0u) && !gBank0Outside);   // the GPU context: 18 stores, only while GX is held
     CHECK(native_adreno_pool_mib == (mode >= AGC_MODE_G5B ? 0u : 1536u) && !NativeAdrenoMemory::poolBytes());

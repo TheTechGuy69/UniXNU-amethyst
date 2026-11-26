@@ -25,6 +25,8 @@
 // For mode 14 (G5b0) it then reads every context bank of the GPU SMMU (AmethystGpuG5b0.h; reads only).
 // For mode 15 (G5b) it runs mode 13's stage and, still with GX held, builds the GPU's SMMU context (bank 0 / ASID 2 / slot 0 / SID 0) through
 // g5bwWrite32/64 behind ag5c_allow (AmethystGpuG5b.h; 18 stores), then powers GX down. Mode 14's bank survey does not run.
+// For mode 16 (G5c) it runs mode 15's stage and then, still with GX held, copies the SQE microcode into the context's SQE buffer and reads it back
+// (AmethystGpuG5c.h; RAM only).
 // It publishes a verdict for amethyst-home-touch-gate=3.
 // This archive REPLACES libAmethystGpuRead.a in the image (same exported symbols; never link both).
 // Absent or 0: nothing. Any value other than AGC_MODE_POWER (3) to AGC_MODE_MAX (AmethystGpuCx.h) is refused (1 is G1's, 2 is skipped by the plan).
@@ -50,6 +52,7 @@ extern "C" {
 #include "AmethystGpuG5a.h"
 #include "AmethystGpuG5b0.h"
 #include "AmethystGpuG5b.h"
+#include "AmethystGpuG5c.h"
 #include "ArmSmmu4KMmio.h"
 #include "ShengGmuCommandDb.h"
 #include "ShengGmuCommandDbSource.h"
@@ -59,6 +62,7 @@ extern "C" {
 }
 #include "ShengGmuSource.h"     // generated registers, windows, the pinned firmware sha256
 #include "ShengGmuFirmware.h"   // the pinned gen80300_gmu.bin as an array
+#include "ShengSqeFirmware.h"   // the pinned gen80300_sqe.fw as an array
 #include "NativeAdrenoGmuContext.h"
 #include "NativeAdrenoGpuContext.h"
 #include "NativeAdrenoMemory.h"
@@ -86,6 +90,7 @@ struct ag5a_survey amethyst_gpu_g5a_survey;
 struct ag5b_survey amethyst_gpu_g5b0_survey;
 struct ag5c_guard amethyst_gpu_g5b_guard;
 struct ag5c_result amethyst_gpu_g5b_result;
+struct ag5d_result amethyst_gpu_g5c_result;
 extern volatile uint32_t native_adreno_pool_mib;   // NativeAdrenoMemory.cpp: default 1536 MiB, forced to 0 here before the GPU context
 // NativeAdrenoGpuContext.cpp refers to these; their owners (UserClient, Ring) are not in this image. The paths that read them are not taken without a pool.
 __attribute__((weak)) volatile uint32_t native_adreno_wc_enabled, native_adreno_owned_coherent, native_adreno_table_switches[8];
@@ -742,6 +747,7 @@ int g5bwWrite64(void *, size_t at, uint64_t v) {
     gStoreLog5b[n] = {8, static_cast<uint32_t>(at), v};
     return gBaseIo5b.write64(gBaseIo5b.cookie, at, v);
 }
+NativeAdrenoGpuContext *gGpuContext;   // G5b's; lives for the rest of the boot
 void g5bProgress(uint32_t step) {IOLog("AMETHYST GPU-CX: g5b context step %u %s\n", step, step < 8 ? kStep[step] : "?");}
 // 0, or AG4F_FAULT when a global or bank fault appeared (G4f's sequence then takes its clean stop).
 unsigned g5bContext() {
@@ -773,6 +779,7 @@ unsigned g5bContext() {
     if (g5bwWrite32(nullptr, AG5C_CB + 0x004, AG5C_ACTLR) || g5bwBarrier(nullptr)) r.status = kIOReturnIOError;
     else {
         context = new NativeAdrenoGpuContext;   // lives for the rest of the boot: the bank points at its tables
+        gGpuContext = context;
         const unsigned slots[2] = {AG5C_SLOT, 0};
         const uint16_t sids[2] = {AG5C_SID, GpuNoStream};
         if (!context) r.status = kIOReturnNoMemory;
@@ -809,18 +816,44 @@ unsigned g5bContext() {
     return r.gfsr_after || (r.fsr_after & AG5C_FSR_FAULTS) ? AG4F_FAULT : 0;
 }
 
-bool gWithContext;   // mode 15
+// ---- G5c: the SQE microcode into the context's SQE buffer and back (AmethystGpuG5c.h). RAM only. ----
+void g5cSha(void *, const uint8_t *bytes, size_t length, uint8_t digest[32]) {NativeAdrenoSha256::hash(bytes, length, digest);}
+int g5cClean(void *, void *mapping, size_t bytes) {return NativeAdrenoMaintainOwnedPages(mapping, bytes, NativeAdrenoCleanInvalidate) == kIOReturnSuccess ? 0 : 1;}
+void g5cLoad() {
+    ag5d_result &r = amethyst_gpu_g5c_result;
+    if (ag5c_verdict(&amethyst_gpu_g5b_guard, &amethyst_gpu_g5b_result) != 1 || !gGpuContext || !gGpuContext->ready()) {
+        IOLog("AMETHYST GPU-CX: g5c skipped: the context is not clean\n");
+        return;
+    }
+    const NativeAdrenoMemory &m = gGpuContext->buffer(0);
+    IOLog("AMETHYST GPU-CX: g5c sqe: %u bytes into buffer 0 (iova %llx, phys %llx, %llx bytes), RAM only\n", AG5D_BYTES, static_cast<unsigned long long>(GpuSqeIova),
+          m.spanCount() ? static_cast<unsigned long long>(m.spans()[0].physical) : 0ULL, static_cast<unsigned long long>(m.bytes()));
+    const ag5d_io io = {nullptr, g5cSha, g5cClean};
+    ag5d_load(&io, static_cast<volatile uint8_t *>(m.mapping()), m.bytes(), sheng_sqe_firmware, sizeof sheng_sqe_firmware, &r);
+    __asm__ volatile("dsb sy" ::: "memory");
+    IOLog("AMETHYST GPU-CX: g5c sqe hash=%u copied=%u differ=%u tail=%u clean_failed=%u file_word0=%08x words %08x %08x %08x\n", r.hash_ok, r.copied, r.differ, r.tail_nonzero,
+          r.clean_failed, r.file_word0, r.word[0], r.word[1], r.word[2]);
+}
+
+bool gWithContext;   // mode 15, 16
+bool gWithSqe;       // mode 16
 unsigned g5aHeld(void *) {
     static const ag4f_io gmu = {nullptr, g4fSeqRead, g4fSeqWrite, g4dBarrier, delayUs, g4fNow, nullptr};
     const ag5a_io io = {nullptr, g5aRead, g5aName, &gmu};
     const unsigned e = ag5a_run(&io, &amethyst_gpu_g5a_survey);
-    return e || !gWithContext ? e : g5bContext();
+    if (e || !gWithContext) return e;
+    const unsigned c = g5bContext();
+    if (!c && gWithSqe) g5cLoad();
+    return c;
 }
 uint32_t gxGdscr() {uint32_t v = 0xdeadbeefu; if (rd(nullptr, 2, GPB_CC_GX_GDSCR, &v)) v = 0xdeadbeefu; return v;}
-int g4fStage(const agc_result &, bool powerDown, bool survey, bool context) {   // powerDown: 12-15; survey: 13-15; context: 15 (G5b)
+int g4fStage(const agc_result &, bool powerDown, bool survey, bool context, bool sqe) {   // powerDown: 12-16; survey: 13-16; context: 15, 16; sqe: 16 (G5c)
     gWithContext = context;
+    gWithSqe = sqe;
+    __builtin_memset(&amethyst_gpu_g5c_result, 0, sizeof amethyst_gpu_g5c_result);
     __builtin_memset(&amethyst_gpu_g5b_result, 0, sizeof amethyst_gpu_g5b_result);
-    if (context) IOLog("AMETHYST GPU-CX: g5b context stage: survey, then the GPU's SMMU context, with GX held; then the power-down\n");
+    if (sqe) IOLog("AMETHYST GPU-CX: g5c microcode stage: survey, the GPU's SMMU context, the SQE copy, with GX held; then the power-down\n");
+    else if (context) IOLog("AMETHYST GPU-CX: g5b context stage: survey, then the GPU's SMMU context, with GX held; then the power-down\n");
     else if (survey) IOLog("AMETHYST GPU-CX: g5a checks stage: read-only survey with GX held (%u reads), then the power-down\n", AG5A_READS);
     else if (powerDown) IOLog("AMETHYST GPU-CX: g5 power-down stage: G4f's sequence, then the GX slumber (%u stores in all)\n", AG5_STORES);
     else IOLog("AMETHYST GPU-CX: g4f first power vote: G4e's cold start (no reset), vote perf %u bw %u (264 MHz, level 1 only), OOB GPU_SET, release; %u stores behind the guard\n",
@@ -953,7 +986,8 @@ int g4fStage(const agc_result &, bool powerDown, bool survey, bool context) {   
     else verdict = ag4e_verdict(&e, &rv, 0);
     if (survey && verdict == 1) verdict = ag5a_verdict(&z);
     if (context && verdict == 1) verdict = ag5c_verdict(&amethyst_gpu_g5b_guard, &amethyst_gpu_g5b_result);
-    IOLog("AMETHYST GPU-CX: %s verdict=%d\n", context ? "g5b" : survey ? "g5a" : powerDown ? "g5" : "g4f", verdict);
+    if (sqe && verdict == 1) verdict = ag5d_verdict(&amethyst_gpu_g5c_result);
+    IOLog("AMETHYST GPU-CX: %s verdict=%d\n", sqe ? "g5c" : context ? "g5b" : survey ? "g5a" : powerDown ? "g5" : "g4f", verdict);
     return verdict;
 }
 
@@ -1032,11 +1066,12 @@ void cxThread(void *, wait_result_t) {
     if (gMode >= AGC_MODE_G4C && r.verdict == 1) r.verdict = g4cState(r);
     if (gMode == AGC_MODE_G4D && r.verdict == 1) r.verdict = g4dLoad(r);   // mode 9 only: G4e contains this load and cannot follow it
     if (gMode == AGC_MODE_G4E && r.verdict == 1) r.verdict = g4eColdStart(r);   // mode 10 only: G4f contains this cold start and cannot follow it
-    if (gMode == AGC_MODE_G4F && r.verdict == 1) r.verdict = g4fStage(r, false, false, false);   // mode 11 only: mode 12 contains it
-    if (gMode == AGC_MODE_G5_0 && r.verdict == 1) r.verdict = g4fStage(r, true, false, false);   // mode 12 only: mode 13 contains it
-    if ((gMode == AGC_MODE_G5A || gMode == AGC_MODE_G5B0) && r.verdict == 1) r.verdict = g4fStage(r, true, true, false);   // mode 15 contains it
+    if (gMode == AGC_MODE_G4F && r.verdict == 1) r.verdict = g4fStage(r, false, false, false, false);   // mode 11 only: mode 12 contains it
+    if (gMode == AGC_MODE_G5_0 && r.verdict == 1) r.verdict = g4fStage(r, true, false, false, false);   // mode 12 only: mode 13 contains it
+    if ((gMode == AGC_MODE_G5A || gMode == AGC_MODE_G5B0) && r.verdict == 1) r.verdict = g4fStage(r, true, true, false, false);   // modes 15, 16 contain it
     if (gMode == AGC_MODE_G5B0 && r.verdict == 1) r.verdict = g5bSurveyStage();   // mode 14 only
-    if (gMode >= AGC_MODE_G5B && r.verdict == 1) r.verdict = g4fStage(r, true, true, true);
+    if (gMode == AGC_MODE_G5B && r.verdict == 1) r.verdict = g4fStage(r, true, true, true, false);   // mode 15 only: mode 16 contains it
+    if (gMode >= AGC_MODE_G5C && r.verdict == 1) r.verdict = g4fStage(r, true, true, true, true);
     IOLog("AMETHYST GPU-CX: writes=%u smmu_stores=%u verdict=%d (gpu core not mapped; gpucc stores = the four of agc_stores[]; smmu stores only through the g3c guard)\n",
           r.writes, amethyst_gpu_g3c_guard.stores, r.verdict);
     for (unsigned w = 0; w <= AGC_WIN_SMMU; ++w) {gVa[w] = 0; if (gMap[w]) {gMap[w]->release(); gMap[w] = nullptr;}}

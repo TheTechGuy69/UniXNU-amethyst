@@ -30,7 +30,8 @@ enum {AGC_WIN_SMMU = AGR_WINDOWS};   // 3: the GPU SMMU global space 0, mapped b
 #define AGC_MODE_G5A   13u  // read-only survey with GX held, then the power-down: G5-0's own stage runs only for mode AGC_MODE_G5_0
 #define AGC_MODE_G5B0  14u  // after G5a's stage: read-only survey of every GPU SMMU context bank
 #define AGC_MODE_G5B   15u  // the GPU's own SMMU context, created while GX is held (G5a's stage with the context added): G5b0's survey runs only for mode 14
-#define AGC_MODE_MAX   AGC_MODE_G5B   // the highest mode accepted; every mode from AGC_MODE_POOL up to here runs the pool test
+#define AGC_MODE_G5C   16u  // G5b's context plus the SQE microcode copy and read-back (RAM only): G5b's own stage runs only for mode AGC_MODE_G5B
+#define AGC_MODE_MAX   AGC_MODE_G5C   // the highest mode accepted; every mode from AGC_MODE_POOL up to here runs the pool test
 #define AGC_SMMU_PHYS 0x03da0000ull
 #define AGC_SMMU_BYTES 0x1000u
 
