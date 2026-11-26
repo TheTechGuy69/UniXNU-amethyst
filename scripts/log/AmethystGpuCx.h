@@ -33,7 +33,8 @@ enum {AGC_WIN_SMMU = AGR_WINDOWS};   // 3: the GPU SMMU global space 0, mapped b
 #define AGC_MODE_G5C   16u  // G5b's context plus the SQE microcode copy and read-back (RAM only): G5b's own stage runs only for mode AGC_MODE_G5B
 #define AGC_MODE_G5D   17u  // G5c's stage plus a8xx hw_init (203 writes): G5c's own stage runs only for mode AGC_MODE_G5C
 #define AGC_MODE_G5E   18u  // G5d's stage (lighter logging) plus the CP start, a NOP and a memory write: G5d's own stage runs only for mode AGC_MODE_G5D
-#define AGC_MODE_MAX   AGC_MODE_G5E   // the highest mode accepted; every mode from AGC_MODE_POOL up to here runs the pool test
+#define AGC_MODE_G5F   19u  // G5e's stage plus the power-up list, the zap through TrustZone and the secure-mode exit: G5e's own stage runs only for mode AGC_MODE_G5E
+#define AGC_MODE_MAX   AGC_MODE_G5F   // the highest mode accepted; every mode from AGC_MODE_POOL up to here runs the pool test
 #define AGC_SMMU_PHYS 0x03da0000ull
 #define AGC_SMMU_BYTES 0x1000u
 

@@ -3,8 +3,11 @@
 
 IOKit / kernel headers are host doubles: the NativeAdreno kit's own tests/XnuMemoryFixture.h, changed only so that IODeviceMemory ranges are views of
 one simulated physical address space, plus the few services the probe uses. Everything runs under AddressSanitizer and UBSan.
-Then each MUTANT (a known way of breaking the chain) is applied to a scratch copy and must make the test fail."""
-import importlib.util, re, shutil, subprocess, sys, tempfile
+Then each MUTANT (a known way of breaking the chain) is applied to a scratch copy and must make the test fail. The cases of the real probe and
+the mutants (each compiled and run in its own directory) run in parallel, -j N (default: all cores); the output is in list order whatever finishes first.
+Usage: check-gpu-chain.py [-j N]  |  check-gpu-chain.py <mode> [fault]   (prints that run's whole probe log)"""
+import importlib.util, os, re, shutil, subprocess, sys, tempfile, time
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 KIT = Path(__file__).resolve().parent
@@ -20,8 +23,11 @@ FAULTS = [('10', f) for f in ('stuck-reset', 'no-reply-1', 'no-reply-2', 'no-rep
          [('16', f) for f in ('sqe-corrupt', 'slot-taken')] + \
          [('17', f) for f in ('sqe-corrupt', 'readback-one', 'readback-two', 'gx-drops', 'gmu-fault', 'flush-fails', 'flush-busy', 'no-log', 'no-screen')] + \
          [('18', f) for f in ('no-cp', 'nop-hang', 'memwrite-lost', 'memwrite-hang', 'cp-fault', 'smmu-fault', 'hang-bit', 'not-idle', 'dropped-once', 'dropped-always',
-                              'gmu-fault', 'hw-init-stops', 'flush-fails')]
-MODES = ['absent', '0', '1', '2', '3', '4', '5', '6', '7', '8', '9', '10', '11', '12', '13', '14', '15', '16', '17', '18', '19', '20']
+                              'gmu-fault', 'hw-init-stops', 'flush-fails')] + \
+         [('19', f) for f in ('status-1', 'status-2', 'status-3', 'status-4', 'status-5', 'result-3', 'result-4', 'result-5', 'unavailable', 'unsupported',
+                              'interrupted-once', 'interrupted-forever', 'region-managed', 'meta-dirty', 'no-fence4', 'trust-nonzero', 'fault-after-exit',
+                              'gx-drops-list', 'cp-fails', 'flush-fails')]
+MODES = ['absent', '0', '1', '2', '3', '4', '5', '6', '7', '8', '9', '10', '11', '12', '13', '14', '15', '16', '17', '18', '19', '20', '21']
 
 # (name, file, old, new): each must be found exactly once and must make some mode fail.
 MUTANTS = [
@@ -75,9 +81,22 @@ MUTANTS = [
     ('an expected performance-table word altered', 'AmethystGpuG4e.h', '0x00380201u, 0x00400302u, 0x00800403u, 0x00c00504u', '0x00380202u, 0x00400302u, 0x00800403u, 0x00c00504u'),
     ('table logged from inside the doorbell write', 'AmethystGpuCxProbe.cpp', 'if (gStores4e < AG4E_STORES + 4) gStoreLog4e',
      'if (off == AG4E_DOORBELL) for (int i = 0; i < 20; ++i) IOLog("x\\n");\n    if (gStores4e < AG4E_STORES + 4) gStoreLog4e'),
-    ('boot-arg limit stays at 17', 'AmethystGpuCxProbe.cpp', 'value, AGC_MODE_MAX, &mode)', 'value, 17u, &mode)'),
-    ('G5e skipped in mode 18', 'AmethystGpuCxProbe.cpp', 'gMode >= AGC_MODE_G5E &&', 'gMode >= AGC_MODE_G5E + 1 &&'),
-    ('CP not started after hw_init', 'AmethystGpuCxProbe.cpp', 'return !h && gWithCp ? g5eCpStart() : h;', 'return h;'),
+    ('boot-arg limit stays at 18', 'AmethystGpuCxProbe.cpp', 'value, AGC_MODE_MAX, &mode)', 'value, 18u, &mode)'),
+    ('G5f skipped in mode 19', 'AmethystGpuCxProbe.cpp', 'gMode >= AGC_MODE_G5F &&', 'gMode >= AGC_MODE_G5F + 1 &&'),
+    ('zap not run after the CP start', 'AmethystGpuCxProbe.cpp', 'return !p && gWithZap ? g5fZap() : p;', 'return p;'),
+    ('a refused call is retried', 'AmethystGpuCxProbe.cpp', '                if (ok) ok = g5fCall(n);', '                if (ok) ok = g5fCall(n) || g5fCall(n);'),
+    ('secure exit despite a refusal', 'AmethystGpuCxProbe.cpp', '            if (ok) g5fExit();', '            if (ok || 1) g5fExit();'),
+    ('the TrustZone result not checked', 'AmethystGpuG5f.h', 'return !x0 && (call < AG5G_INIT_IMAGE ? x1 != 0 : x1 == 0);', 'return !x0 || x0 == x1;'),
+    ('the status word not checked', 'AmethystGpuG5f.h', 'return !x0 && (call < AG5G_INIT_IMAGE ? x1 != 0 : x1 == 0);', 'return (call < AG5G_INIT_IMAGE ? x1 != 0 : x1 == 0) || x0;'),
+    ('region written before mem_setup', 'AmethystGpuCxProbe.cpp', '                if (n == AG5G_AUTH) ok = g5fRegion();', '                if (n == AG5G_MEM_SETUP) ok = g5fRegion();'),
+    ('metadata not cleaned to memory', 'AmethystGpuCxProbe.cpp', 'if (NativeAdrenoMaintainOwnedPages(gZapMetaVa, AG5F_PAGE, NativeAdrenoCleanInvalidate) != kIOReturnSuccess) return 4;', ''),
+    ('region not checked against kernel memory', 'AmethystGpuCxProbe.cpp', '        return 3;\n    gZapMeta', '        ;\n    gZapMeta'),
+    ('power-up list not cleaned', 'AmethystGpuCxProbe.cpp', 'if (!r.list_status && g5ePublish(nullptr, pwrup, AG5F_PAGE)) r.list_status = 1;', ''),
+    ('the zap call not announced', 'AmethystGpuCxProbe.cpp', 'static_cast<unsigned long long>(r[4]));\n    g5fLogged();\n    g5fShow(line1, line2);', 'static_cast<unsigned long long>(r[4]));\n    g5fShow(line1, line2);'),
+    ('GMEM_PROTECT left out', 'AmethystGpuCxProbe.cpp', 'if (!g5fStore(AG5F_APERTURE, AG5F_APERTURE_BR) && !g5fStore(AG5G_GMEM_OFFSET, AG5G_GMEM_VALUE)) (void)g5fStore(AG5F_APERTURE, 0);', ''),
+
+    ('G5e skipped in mode 18', 'AmethystGpuCxProbe.cpp', 'gMode == AGC_MODE_G5E && r.verdict', 'gMode == AGC_MODE_G5E + 100 && r.verdict'),
+    ('CP not started after hw_init', 'AmethystGpuCxProbe.cpp', 'if (h || !gWithCp) return h;', 'if (h || gWithCp) return h;'),
     ('hw_init step not flushed', 'AmethystGpuCxProbe.cpp', '            g5dFlush();\n        }\n    } else {', '        }\n    } else {'),
     ('G5e store not flushed', 'AmethystGpuCxProbe.cpp', '        g5Flush(r.flushes, r.flush_failed);\n        g5dShow(line1, line2);', '        g5dShow(line1, line2);'),
     ('ring not cleaned to memory', 'AmethystGpuCxProbe.cpp', 'if (NativeAdrenoMaintainOwnedPages(const_cast<uint32_t *>(words), bytes, NativeAdrenoClean)',
@@ -87,7 +106,8 @@ MUTANTS = [
     ('a CP fault ignored', 'AmethystGpuG5e.h', 'return r->cp_global || ', 'return '),
     ('scratch value not judged', 'AmethystGpuG5e.h', '|| r->scratch != AG5F_SCRATCH_VALUE) return -94;', ') return -94;'),
     ('idle not judged', 'AmethystGpuG5e.h', 'if (!r->idle) return -97;', ''),
-    ('a CP failure skips the power-down', 'AmethystGpuCxProbe.cpp', 'return as_g4f[r.stop];\n}\n\nbool gWithContext', 'return ag5f_verdict(&g, &r) == 1 ? 0u : static_cast<unsigned>(AG4F_FAULT);\n}\n\nbool gWithContext'),
+    ('a CP failure skips the power-down', 'AmethystGpuCxProbe.cpp', 'return as_g4f[r.stop];\n}\n\n// ---- G5f', 'return ag5f_verdict(&g, &r) == 1 ? 0u : static_cast<unsigned>(AG4F_FAULT);\n}\n\n// ---- G5f'),
+    ('a TrustZone refusal skips the power-down', 'AmethystGpuCxProbe.cpp', 'return as_g4f[r.stop];\n}\n\nbool gWithContext', 'return v == 1 ? 0u : static_cast<unsigned>(AG4F_FAULT);\n}\n\nbool gWithContext'),
     ('a CP failure not reported', 'AmethystGpuCxProbe.cpp', 'if (cp && (verdict == 1 ||', 'if (cp && (verdict == 100 ||'),
 
 ]
@@ -140,6 +160,8 @@ uint32_t chain_read32(uintptr_t address);
 void chain_write32(uintptr_t address, uint32_t value);
 #define AG_MMIO_READ32(address) chain_read32((uintptr_t)(address))
 #define AG_MMIO_WRITE32(address, value) chain_write32((uintptr_t)(address), (value))
+void chain_smc(uint64_t *r);
+#define AG_SMC(r) chain_smc(r)
 #endif
 ''')
     for n in ('IOKit/IOTypes.h', 'IOKit/IOReturn.h', 'IOKit/IOBufferMemoryDescriptor.h', 'IOKit/IODeviceMemory.h', 'IOKit/IOMemoryDescriptor.h',
@@ -148,6 +170,15 @@ void chain_write32(uintptr_t address, uint32_t value);
 
 
 def main():
+    args = sys.argv[1:]
+    jobs = os.cpu_count() or 1
+    if args[:1] == ['-j'] or (args and args[0].startswith('-j')):
+        value = args[0][2:] or args.pop(1)
+        args.pop(0)
+        jobs = int(value)
+        if jobs < 1:
+            raise SystemExit('check-gpu-chain: -j needs a positive number')
+    began = time.monotonic()
     with tempfile.TemporaryDirectory() as t:
         work = Path(t); inc = work / 'inc'; headers(inc)
         smmu, adreno = cg.SMMU4K, cg.ADRENO
@@ -168,7 +199,7 @@ def main():
                     cg.HFI / 'AdrenoHfiStartup.c', cg.SOC / 'ShengGmu.c', cg.HFI / 'AdrenoFirmware.c'):
             obj('clang', src, '-std=c11')
         for n in ('NativeAdrenoMemory', 'NativeAdrenoSha256', 'NativeAdrenoSmmuMemory', 'NativeAdrenoVm', 'NativeAdrenoGmuMemory', 'NativeAdrenoSmmuContext',
-                  'NativeAdrenoGmuContext', 'NativeAdrenoGpuContext', 'NativeAdrenoRing', 'NativeAdrenoCpInit'):
+                  'NativeAdrenoGmuContext', 'NativeAdrenoGpuContext', 'NativeAdrenoRing', 'NativeAdrenoCpInit', 'NativeAdrenoPwrup'):
             (work / f'{n}.cpp').write_text(fence((adreno / f'{n}.cpp').read_text()))
             obj('clang++', work / f'{n}.cpp', '-std=c++23', '-include', 'chain_host.h')
 
@@ -185,10 +216,13 @@ def main():
             run(['clang++', '-std=c++23', '-Wno-format', *SAN, *POOL, '-I', d, *incs, d / 'check-gpu-chain.cpp', *objs, '-o', exe])
             return exe
 
-        def modes(exe):
+        def modes(exe, pool=None):   # every case of one build; with a pool they run in parallel, the results stay in list order
             out, failed = [], []
-            for m, *fault in [(m,) for m in MODES] + FAULTS:
-                r = subprocess.run([str(exe), m, *fault], capture_output=True, text=True, env={'ASAN_OPTIONS': 'detect_leaks=0', 'PATH': '/usr/bin'})
+            cases = [(m,) for m in MODES] + FAULTS
+
+            def one(case):
+                return subprocess.run([str(exe), *case], capture_output=True, text=True, env={'ASAN_OPTIONS': 'detect_leaks=0', 'PATH': '/usr/bin'})
+            for (m, *fault), r in zip(cases, pool.map(one, cases) if pool else map(one, cases)):
                 if r.returncode:
                     failed.append((' '.join([m, *fault]), r.stderr))
                 else:
@@ -196,21 +230,33 @@ def main():
             return out, failed
 
         exe = build('real')
-        if len(sys.argv) > 1:   # check-gpu-chain.py <mode>: print that mode's probe log
-            r = subprocess.run([str(exe), *sys.argv[1:]], capture_output=True, text=True, env={'ASAN_OPTIONS': 'detect_leaks=0', 'CHAIN_LOG': '1'})
+        if args:   # check-gpu-chain.py <mode> [fault]: print that run's probe log
+            r = subprocess.run([str(exe), *args], capture_output=True, text=True, env={'ASAN_OPTIONS': 'detect_leaks=0', 'CHAIN_LOG': '1'})
             print(r.stdout + r.stderr)   # the whole log, also when a check failed
             return
-        out, failed = modes(exe)
-        print('\n'.join(out))
-        if failed:
-            raise SystemExit(f'FAIL check-gpu-chain: mode {failed[0][0]}\n{failed[0][1][:6000]}')
-        for i, mutant in enumerate(MUTANTS):
-            _, failed = modes(build(f'mutant{i}', mutant))
-            if not failed:
-                raise SystemExit(f'FAIL check-gpu-chain: mutant not caught: {mutant[0]}')
-            why = next((l for l in failed[0][1].splitlines() if l.startswith('mode ') or 'check-gpu-chain.cpp:' in l), failed[0][1][:200])
-            print(f'mutant caught ({mutant[0]}): modes {",".join(m for m, _ in failed)} fail; {why}')
-    print(f'PASS check-gpu-chain: {len(MODES)} boot-arg values, {len(FAULTS)} fault runs, {len(MUTANTS)} mutants caught')
+
+        def mutate(item):   # one mutant: its own directory, built, every case run, then removed
+            i, mutant = item
+            failed = modes(build(f'mutant{i}', mutant))[1]
+            shutil.rmtree(work / f'mutant{i}')
+            return failed
+        with ThreadPoolExecutor(max_workers=jobs) as pool:
+            out, failed = modes(exe, pool)
+            print('\n'.join(out))
+            if failed:
+                raise SystemExit(f'FAIL check-gpu-chain: mode {failed[0][0]}\n{failed[0][1][:6000]}')
+            sys.stdout.flush()
+            uncaught = []
+            for mutant, failed in zip(MUTANTS, pool.map(mutate, enumerate(MUTANTS))):   # map yields in list order
+                if not failed:
+                    uncaught.append(mutant[0])
+                    print(f'mutant NOT caught ({mutant[0]})', flush=True)
+                    continue
+                why = next((l for l in failed[0][1].splitlines() if l.startswith('mode ') or 'check-gpu-chain.cpp:' in l), failed[0][1][:200])
+                print(f'mutant caught ({mutant[0]}): modes {",".join(m for m, _ in failed)} fail; {why}', flush=True)
+            if uncaught:
+                raise SystemExit(f'FAIL check-gpu-chain: mutant not caught: {uncaught[0]}' + (f' (and {len(uncaught) - 1} more)' if len(uncaught) > 1 else ''))
+    print(f'PASS check-gpu-chain: {len(MODES)} boot-arg values, {len(FAULTS)} fault runs, {len(MUTANTS)} mutants caught (-j {jobs}, {time.monotonic() - began:.0f} s)')
 
 
 main()
