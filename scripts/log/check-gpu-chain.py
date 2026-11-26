@@ -13,12 +13,13 @@ cg = importlib.util.module_from_spec(spec); spec.loader.exec_module(cg)
 POOL = ['-DSHENG_GMU_POOL_BASE=UINT64_C(0xE6440000)', '-DSHENG_GMU_POOL_BYTES=0x02000000u', '-DSHENG_GMU_HOST_TEST=1']
 SAN = ['-g', '-O1', '-fsanitize=address,undefined', '-fno-sanitize-recover=all']
 FAULTS = [('10', f) for f in ('stuck-reset', 'no-reply-1', 'no-reply-2', 'no-reply-3', 'no-reply-4')] + \
-         [('11', f) for f in ('no-vote-reply', 'vote-error', 'no-oob-ack', 'gx-stays-off', 'gx-drops', 'fault-after-oob', 'stuck-reset', 'no-reply-2')]
-MODES = ['absent', '0', '1', '2', '3', '4', '5', '6', '7', '8', '9', '10', '11', '12', '19']
+         [('11', f) for f in ('no-vote-reply', 'vote-error', 'no-oob-ack', 'gx-stays-off', 'gx-drops', 'fault-after-oob', 'stuck-reset', 'no-reply-2')] + \
+         [('12', f) for f in ('not-idle', 'no-halt-ack', 'slumber-error', 'no-slumber-reply', 'cx-busy', 'no-rsc-sleep', 'gx-stays-on', 'stuck-reset', 'no-oob-ack')]
+MODES = ['absent', '0', '1', '2', '3', '4', '5', '6', '7', '8', '9', '10', '11', '12', '13', '19']
 
 # (name, file, old, new): each must be found exactly once and must make some mode fail.
 MUTANTS = [
-    ('the G4d-2 bug again: pool test stops one mode short', 'AmethystGpuCx.h', 'mode <= AGC_MODE_MAX && verdict == 1', 'mode <= 10 && verdict == 1'),
+    ('the G4d-2 bug again: pool test stops one mode short', 'AmethystGpuCx.h', 'mode <= AGC_MODE_MAX && verdict == 1', 'mode <= 11 && verdict == 1'),
     ('payloads from the kit board entry (never built here)', 'AmethystGpuCxProbe.cpp', 'if (g3cPayloads(payloads) != kIOReturnSuccess)',
      'if (NativeAdrenoGmuContextPayloads(payloads) != kIOReturnSuccess)'),
     ('G3c skipped in mode 5', 'AmethystGpuCxProbe.cpp', 'gMode >= AGC_MODE_G3C &&', 'gMode >= AGC_MODE_G3C + 1 &&'),
@@ -27,18 +28,24 @@ MUTANTS = [
     ('G4c2 skipped in mode 8', 'AmethystGpuCxProbe.cpp', 'gMode >= AGC_MODE_G4C &&', 'gMode >= AGC_MODE_G4C + 1 &&'),
     ('G4d skipped in mode 9', 'AmethystGpuCxProbe.cpp', 'gMode == AGC_MODE_G4D &&', 'gMode == AGC_MODE_G4D + 100 &&'),
     ('G4e skipped in mode 10', 'AmethystGpuCxProbe.cpp', 'gMode == AGC_MODE_G4E &&', 'gMode == AGC_MODE_G4E + 100 &&'),
-    ('G4f skipped in mode 11', 'AmethystGpuCxProbe.cpp', 'gMode >= AGC_MODE_G4F &&', 'gMode >= AGC_MODE_G4F + 1 &&'),
+    ('G4f skipped in mode 11', 'AmethystGpuCxProbe.cpp', 'gMode == AGC_MODE_G4F &&', 'gMode == AGC_MODE_G4F + 100 &&'),
+    ('G5-0 skipped in mode 12', 'AmethystGpuCxProbe.cpp', 'gMode >= AGC_MODE_G5_0 &&', 'gMode >= AGC_MODE_G5_0 + 1 &&'),
+    ('mode 12 runs G4f first, then starts again', 'AmethystGpuCxProbe.cpp', 'gMode == AGC_MODE_G4F &&', 'gMode >= AGC_MODE_G4F &&'),
+    ('slumber without the AHB fence write', 'AmethystGpuG5.h', '    AG5_TRY(ag5_store(io, g, AG4D_WIN_GMU, AG5_AHB_FENCE_CTRL, 0u));\n', ''),
+    ('slumber without the bus halt', 'AmethystGpuG5.h', '    AG5_TRY(ag5_store(io, g, AG4D_WIN_GPU, AG5_GBIF_HALT, 1u));\n', ''),
+    ('RSC sleep request left set', 'AmethystGpuG5.h', 'const unsigned off = ag5_store(io, g, AG4D_WIN_GMU, AG5_RSCC_CONTROL_REQ, 0u);', 'const unsigned off = 0;'),
+    ('GX state after the slumber not judged', 'AmethystGpuG5.h', '{r->failed = AG5_GX_ON; return;}', '{}'),
     ('mode 11 runs G4e first, then starts again', 'AmethystGpuCxProbe.cpp', 'gMode == AGC_MODE_G4E &&', 'gMode >= AGC_MODE_G4E &&'),
     ('reset after a pass', 'AmethystGpuG4f.h', '    r->step = 8;\n    return;\n', '    r->step = 8;\n    (void)ag4f_write(io, AG4D_SYSRESET, 1);\n    return;\n'),
     ('no release on the failure path', 'AmethystGpuG4f.h', 'if (g->oob_requested && !g->released && ag4f_store', 'if (0 && ag4f_store'),
     ('a bandwidth word altered', 'AmethystGpuG4fBwTable.h', '0x60fe43f9u', '0x60fe43f8u'),
-    ('logging inside the vote wait', 'AmethystGpuCxProbe.cpp', 'if (gStores4f < AG4F_STORES + 4) gStoreLog4f',
-     'if (off == AG4E_DOORBELL && gStores4f > 167) for (int i = 0; i < 20; ++i) IOLog("x\\n");\n    if (gStores4f < AG4F_STORES + 4) gStoreLog4f'),
+    ('logging inside the vote wait', 'AmethystGpuCxProbe.cpp', 'if (gStores4f < AG5_STORES + 4) gStoreLog4f',
+     'if (off == AG4E_DOORBELL && gStores4f > 167) for (int i = 0; i < 20; ++i) IOLog("x\\n");\n    if (gStores4f < AG5_STORES + 4) gStoreLog4f'),
     ('mode 10 runs G4d first, then starts again', 'AmethystGpuCxProbe.cpp', 'gMode == AGC_MODE_G4D &&', 'gMode >= AGC_MODE_G4D &&'),
     ('an expected performance-table word altered', 'AmethystGpuG4e.h', '0x00380201u, 0x00400302u, 0x00800403u, 0x00c00504u', '0x00380202u, 0x00400302u, 0x00800403u, 0x00c00504u'),
     ('table logged from inside the doorbell write', 'AmethystGpuCxProbe.cpp', 'if (gStores4e < AG4E_STORES + 4) gStoreLog4e',
      'if (off == AG4E_DOORBELL) for (int i = 0; i < 20; ++i) IOLog("x\\n");\n    if (gStores4e < AG4E_STORES + 4) gStoreLog4e'),
-    ('boot-arg limit stays at 10', 'AmethystGpuCxProbe.cpp', 'value, AGC_MODE_MAX, &mode)', 'value, 10u, &mode)'),
+    ('boot-arg limit stays at 11', 'AmethystGpuCxProbe.cpp', 'value, AGC_MODE_MAX, &mode)', 'value, 11u, &mode)'),
 ]
 
 
