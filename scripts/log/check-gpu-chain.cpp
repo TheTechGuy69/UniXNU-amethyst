@@ -4,9 +4,10 @@
 // this phone's logs read (G1/G2, G4a, G4b, G4c2). Built and run by check-gpu-chain.py (which writes the IOKit stub headers). One process per run:
 //   check-gpu-chain <sheng-gpu-power value | absent>
 // For every accepted mode it asserts that every earlier stage started, produced its PASS rows and finished before the next one started, that no later
-// stage started, that the verdict is 1, that the register stores are exactly the stages' counts (4 G2, 17 G3c, 29 G4b, 164 G4d) and that no register
+// stage started, that the verdict is 1, that the register stores are exactly the stages' counts (4 G2, 17 G3c, 29 G4b, 164 G4d or 168 G4e) and that no register
 // changed behind the hooks.
 #include "chain_host.h"
+#include "check-gpu-db-fixture.h"
 #include "AmethystGpuCxProbe.cpp"   // the probe itself (the runner's copy, with the two "dsb sy" barriers as host fences)
 
 #define CHECK(x) do {if (!(x)) {std::fprintf(stderr, "check-gpu-chain.cpp:%d: %s\n--- probe log ---\n%s", __LINE__, #x, gLog.c_str()); std::exit(1);}} while (0)
@@ -42,12 +43,31 @@ static bool gCxOn, gReleased;
 static unsigned gPllReads;
 static uint32_t dtcm_version_offset() {return ag4d_core_offset(REG_GMU_CM3_DTCM_START + 0xff8);}
 
+// The GMU's side of the HFI queues (payload 4 at its pool address): on a doorbell, answer every new host command on the response queue.
+static constexpr uint64_t HFI_PHYS = 0xe744b000ull;
+static unsigned gDoorbells;
+static unsigned gNoReply;      // fault runs: the command number (1..4) the GMU never answers
+static bool gStuckReset;       // fault runs: CM3_SYSRESET reads 0 after the post-success reassert
+static void hfi_answer() {
+    CHECK(reg(GMU + ag4d_core_offset(REG_GMU_HFI_QTBL_ADDR)) == 0x60008000u && !(reg(GMU + ag4d_core_offset(REG_GMU_CM3_SYSRESET)) & 1));
+    uint32_t *m = static_cast<uint32_t *>(chain_phys(HFI_PHYS, 0x4000));
+    uint32_t *h2f = m + 6, *f2h = m + 18;
+    while (h2f[10] != h2f[11]) {
+        const uint32_t header = m[1024 + h2f[10]], count = (header >> 8) & 255;
+        h2f[10] = (h2f[10] + ((count + 3) & ~3u)) % 1024;
+        if (gDoorbells == gNoReply) continue;
+        uint32_t *out = m + 2048 + f2h[11];
+        out[0] = (3u << 8) | 0x7e; out[1] = header; out[2] = 0; out[3] = 0xfafafafa;
+        f2h[11] = (f2h[11] + 4) % 1024;
+    }
+}
 static uint32_t hw_read(uint64_t at) {
     if (at == CC + 0x90bc || at == CC + 0x9008 || at == CC + 0x9010) return 0;                 // never retain the enable bit (G4b/G4c logs)
     if (at == CC + 0x0 && (reg(CC + 0x4) & 1) && ++gPllReads >= 2) return reg(at) | 0x80000000u; // PLL0 lock
     if ((at == CC + 0x93ec || at == CC + 0x9318) && (reg(at) & 1)) poke(at, reg(at) & ~1u);      // RCG UPDATE self-clears
     if (gReleased && at == GMU + ag4d_core_offset(REG_GMU_CM3_FW_INIT_RESULT))                  // ShengGmu.c's rule on the loaded version word
         return reg(GMU + dtcm_version_offset()) <= 0x20010004u ? 0xbabefaceu : 0x100u;
+    if (gStuckReset && gDoorbells == 4 && at == GMU + ag4d_core_offset(REG_GMU_CM3_SYSRESET)) return 0;
     if (at == GMU + GPB_GMU_AO_COUNTER_L) poke(at, reg(at) + 420);
     return reg(at);
 }
@@ -63,7 +83,8 @@ static void hw_write(uint64_t at, uint32_t v) {
     if (at == CC + 0x90bc || at == CC + 0x9008 || at == CC + 0x9010) return;
     poke(at, v);
     if (at == GMU + ag4d_core_offset(REG_GMU_CM3_SYSRESET)) gReleased = v == 0;
-    if (at == GMU + ag4d_core_offset(REG_GMU_HFI_CTRL_INIT) && v == 1) poke(GMU + ag4d_core_offset(REG_GMU_HFI_CTRL_STATUS), 1);
+    if (at == GMU + ag4d_core_offset(REG_GMU_HFI_CTRL_INIT) && v == 1) poke(GMU + ag4d_core_offset(REG_GMU_HFI_CTRL_STATUS), 1);   // stays set after a reset (G4d log)
+    if (at == GMU + AG4E_DOORBELL) {CHECK(v == 1); ++gDoorbells; hfi_answer();}
 }
 uint32_t chain_read32(uintptr_t address) {return hw_read(phys_of(reinterpret_cast<const void *>(address)));}
 void chain_write32(uintptr_t address, uint32_t value) {
@@ -101,6 +122,7 @@ void IOLog(const char *format, ...) {
     char line[1024];
     va_list ap; va_start(ap, format); std::vsnprintf(line, sizeof line, format, ap); va_end(ap);
     gLog += line;
+    chain_clock_us += 8000;   // the G4d log: one line every 6 to 10 ms (text console + serial spam)
 }
 static const char *gArg;
 int PE_parse_boot_argn(const char *name, void *out, int bytes) {
@@ -117,30 +139,6 @@ int kernel_thread_start(void (*body)(void *, wait_result_t), void *argument, thr
 }
 
 // ---- seeds ----
-// The AOP command DB, in the format of upstream's ShengGmuGen8HostTests.c fixture, with 16-entry rails, so that the parser and the startup builder
-// give the facts V39 / the G4a log recorded (checked through the probe's own V39 mask: 1fff).
-static void seed_command_db() {
-    uint8_t *db = static_cast<uint8_t *>(chain_phys(0x81c60000ull, 0x20000));
-    std::memset(db, 0, 0x20000);
-    auto put16 = [&](unsigned at, uint32_t v) {db[at] = (uint8_t)v; db[at + 1] = (uint8_t)(v >> 8);};
-    auto put32 = [&](unsigned at, uint32_t v) {put16(at, v & 0xffff); put16(at + 2, v >> 16);};
-    put32(0, 1); put32(4, 0x0c0330db);
-    put16(8, 3); put16(10, 0); put16(12, 0x100); put16(14, 3);        // ARC: entries at 144, aux at 400
-    put16(24, 5); put16(26, 72); put16(28, 0x200); put16(30, 4);      // BCM: entries at 216, aux at 656
-    static const char *const names[7] = {"gfx.lvl", "mx.lvl", "cx.lvl", "SH0", "MC0", "ACV", "CN0"};
-    static const uint32_t addresses[7] = {0x30000, 0x30010, 0x30020, 0x50000, 0x50004, 0x50008, 0x50030};
-    static const uint16_t rails[3][16] = {{0, 56, 64, 128, 192, 224, 256, 320, 384, 416, 432},
-                                          {0, 48, 56, 64, 128, 192, 224, 256, 288, 320, 352, 384, 400, 416, 432},
-                                          {0, 48, 64, 128, 192}};
-    for (unsigned i = 0; i < 7; ++i) {
-        const unsigned entry = i < 3 ? 144 + 24 * i : 216 + 24 * (i - 3);
-        std::memcpy(db + entry, names[i], std::strlen(names[i])); put32(entry + 16, addresses[i]);
-        if (i < 3) {put16(entry + 20, 32); put16(entry + 22, 32 * i); for (unsigned j = 0; j < 16; ++j) put16(400 + 32 * i + 2 * j, rails[i][j]);}
-        else if (i < 6) {put16(entry + 20, 8); put16(entry + 22, 8 * (i - 3));
-                         put32(656 + 8 * (i - 3), 1000); put16(656 + 8 * (i - 3) + 4, 1); db[656 + 8 * (i - 3) + 6] = (uint8_t)(i - 3);}
-        else {put16(entry + 20, 0); put16(entry + 22, 24);}
-    }
-}
 static void seed() {
     for (Region &r : gRegions) {
         r.mem = static_cast<uint8_t *>(std::aligned_alloc(4096, r.bytes));
@@ -158,28 +156,48 @@ static void seed() {
     poke(GMU + ag4d_core_offset(REG_GMU_CM3_CFG), 0x4052);
     poke(GMU + dtcm_version_offset(), 0x1a628811);   // leftover TCM bits, as G4c2 read; the load overwrites it
     poke(RSCC + GPB_RSCC_SEQ_BUSY_DRV0, 0);
-    seed_command_db();
+    seed_command_db(static_cast<uint8_t *>(chain_phys(0x81c60000ull, 0x20000)));
 }
 
 // ---- what each stage must show ----
-struct Stage {unsigned mode; const char *name, *start; const char *pass[4];};
+struct Stage {unsigned mode, last; const char *name, *start; const char *pass[7];};   // runs for mode <= sheng-gpu-power <= last
 static const Stage kStages[] = {
-    {AGC_MODE_POWER, "G2", "GPU-CX: pre gcc", {"writes=4 powered=1 verdict=0", "gfsr=00000000 smr n=24 valid=0 reads=53"}},
-    {AGC_MODE_POOL, "pool", "GPU-CX: stage 6 (pool", {"pool words=4194304 pattern_bad=0 zero_bad=0"}},
-    {AGC_MODE_G3C, "G3c", "GPU-CX: g3c bank", {"g3c s7 ready st=0", "g3c guard stores=17 prefix=15/15 refused=0 recovering=0 tlbi=2 sync=2"}},
-    {AGC_MODE_G4A, "G4a", "GPU-CX: g4a read-only", {"g4a v39 match=1fff of 1fff"}},
-    {AGC_MODE_G4B, "G4b", "GPU-CX: g4b gmu clocks on", {"g4b clk on step=8 ok writes=29", "g4b guard stores=29 next=34/34 refused=0"}},
-    {AGC_MODE_G4C, "G4c2", "GPU-CX: g4c read-only", {"offmask=0", "g4c gmu gate=ok reset=00000001 hfi=00000000"}},
-    {AGC_MODE_G4D, "G4d", "GPU-CX: g4d firmware load", {"g4d load ok phase=7 hash=1 reset_ok=0 fw_ready=1 hfi_ready=1 init=00000100 hfi=00000001",
+    {AGC_MODE_POWER, AGC_MODE_MAX, "G2", "GPU-CX: pre gcc", {"writes=4 powered=1 verdict=0", "gfsr=00000000 smr n=24 valid=0 reads=53"}},
+    {AGC_MODE_POOL, AGC_MODE_MAX, "pool", "GPU-CX: stage 6 (pool", {"pool words=4194304 pattern_bad=0 zero_bad=0"}},
+    {AGC_MODE_G3C, AGC_MODE_MAX, "G3c", "GPU-CX: g3c bank", {"g3c s7 ready st=0", "g3c guard stores=17 prefix=15/15 refused=0 recovering=0 tlbi=2 sync=2"}},
+    {AGC_MODE_G4A, AGC_MODE_MAX, "G4a", "GPU-CX: g4a read-only", {"g4a v39 match=1fff of 1fff"}},
+    {AGC_MODE_G4B, AGC_MODE_MAX, "G4b", "GPU-CX: g4b gmu clocks on", {"g4b clk on step=8 ok writes=29", "g4b guard stores=29 next=34/34 refused=0"}},
+    {AGC_MODE_G4C, AGC_MODE_MAX, "G4c2", "GPU-CX: g4c read-only", {"offmask=0", "g4c gmu gate=ok reset=00000001 hfi=00000000"}},
+    {AGC_MODE_G4D, AGC_MODE_G4D, "G4d", "GPU-CX: g4d firmware load", {"g4d load ok phase=7 hash=1 reset_ok=0 fw_ready=1 hfi_ready=1 init=00000100 hfi=00000001",
         "g4d reassert CM3 reset: readback=00000001 verified=1",
         "g4d guard stores=164 next=163/163 refused=0 extra_reset=0 released=1 post_pass=1 reads_refused=0"}},
+    {AGC_MODE_G4E, AGC_MODE_MAX, "G4e", "GPU-CX: g4e cold start", {"g4e load ok phase=7 hash=1 reset_ok=0 fw_ready=1 hfi_ready=1 init=00000100 hfi=00000001",
+        "g4e hfi startup=0 stage=8 acked=000000c6 sent=4", "g4e queues h2f read=212 write=212",
+        "g4e reassert CM3 reset: readback=00000001 verified=1", "g4e queued messages matching the logged tables: 4 of 4",
+        "g4e guard stores=168 next=163/163 rings=4 refused=0 queue_refused=0 extra_reset=0 released=1 post_pass=1 reads_refused=0", "g4e verdict=1"}},
 };
 static_assert(sizeof kStages / sizeof *kStages == AGC_MODE_MAX - AGC_MODE_POWER + 1, "a mode was added: give its stage a row (start line and PASS rows) here");
 
 int main(int argc, char **argv) {
-    CHECK(argc == 2);
+    CHECK(argc == 2 || argc == 3);
     gArg = argv[1];
     seed();
+    if (argc == 3) {   // a fault run of mode 10: the stage must end with a clear verdict, no further ring, and the thread must finish (no panic)
+        const std::string fault = argv[2];
+        gStuckReset = fault == "stuck-reset";
+        gNoReply = fault.rfind("no-reply-", 0) == 0 ? fault.back() - '0' : 0;
+        CHECK(gStuckReset || gNoReply);
+        amethyst_gpu_read_start();
+        const int want = gStuckReset ? -43 : -36;
+        char line[64];
+        std::snprintf(line, sizeof line, "writes=4 smmu_stores=17 verdict=%d ", want);
+        CHECK(amethyst_gpu_read_verdict == want && gLog.find(line) != std::string::npos);
+        CHECK(gDoorbells == (gStuckReset ? 4u : gNoReply));
+        CHECK((gLog.find("g4e STOP: RESET NOT VERIFIED") != std::string::npos) == gStuckReset);
+        CHECK(gStoresSeen.back().at == GMU + ag4d_core_offset(REG_GMU_CM3_SYSRESET) && gStoresSeen.back().value == 1);
+        std::printf("mode %s fault %s: verdict %d, %u rings, last store = reset assert%s\n", gArg, argv[2], want, gDoorbells, gStuckReset ? ", STOP line logged" : "");
+        return 0;
+    }
     amethyst_gpu_read_start();
     const bool absent = !std::strcmp(gArg, "absent");
     const unsigned mode = absent ? 0 : static_cast<unsigned>(std::strtoul(gArg, nullptr, 0));
@@ -194,7 +212,7 @@ int main(int argc, char **argv) {
     for (const Stage &s : kStages) {
         CHECK(s.mode == AGC_MODE_POWER + static_cast<unsigned>(&s - kStages));
         const size_t start = gLog.find(s.start);
-        if (s.mode > mode) {
+        if (s.mode > mode || mode > s.last) {
             if (start != std::string::npos) {std::fprintf(stderr, "mode %u ran the later stage %s\n", mode, s.name); CHECK(false);}
             continue;
         }
@@ -213,7 +231,9 @@ int main(int argc, char **argv) {
     CHECK(gLog.find(last, done) != std::string::npos);
     CHECK(gLog.find("REFUSED") == std::string::npos);
     // stores that reached the simulated bus, in stage order
-    const size_t want_g2 = 4, want_g3c = mode >= AGC_MODE_G3C ? 17 : 0, want_g4b = mode >= AGC_MODE_G4B ? 29 : 0, want_g4d = mode >= AGC_MODE_G4D ? 164 : 0;
+    const size_t want_g2 = 4, want_g3c = mode >= AGC_MODE_G3C ? 17 : 0, want_g4b = mode >= AGC_MODE_G4B ? 29 : 0,
+                 want_g4d = mode == AGC_MODE_G4D ? 164 : mode >= AGC_MODE_G4E ? 168 : 0;
+    CHECK(gDoorbells == (mode >= AGC_MODE_G4E ? 4u : 0u));
     CHECK(gStoresSeen.size() == want_g2 + want_g3c + want_g4b + want_g4d);
     size_t i = 0;
     for (size_t n = 0; n < want_g2; ++n, ++i) CHECK(gStoresSeen[i].at == CC + agc_stores[n].offset && gStoresSeen[i].value == agc_stores[n].value);
@@ -224,7 +244,7 @@ int main(int argc, char **argv) {
     for (Region &r : gRegions) if (r.registers) CHECK(!std::memcmp(r.mem, r.shadow, r.bytes));   // nothing was stored behind the hooks
     if (std::getenv("CHAIN_LOG")) std::fputs(gLog.c_str(), stdout);
     std::printf("mode %u: stages", mode);
-    for (const Stage &s : kStages) if (s.mode <= mode) std::printf(" %s", s.name);
-    std::printf(" ran in order and passed; stores G2=%zu G3c=%zu G4b=%zu G4d=%zu; verdict 1\n", want_g2, want_g3c, want_g4b, want_g4d);
+    for (const Stage &s : kStages) if (s.mode <= mode && mode <= s.last) std::printf(" %s", s.name);
+    std::printf(" ran in order and passed; stores G2=%zu G3c=%zu G4b=%zu GMU load/HFI=%zu; verdict 1\n", want_g2, want_g3c, want_g4b, want_g4d);
     return 0;
 }

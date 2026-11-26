@@ -12,19 +12,24 @@ spec = importlib.util.spec_from_file_location('compile_gpu', KIT / 'compile-gpu.
 cg = importlib.util.module_from_spec(spec); spec.loader.exec_module(cg)
 POOL = ['-DSHENG_GMU_POOL_BASE=UINT64_C(0xE6440000)', '-DSHENG_GMU_POOL_BYTES=0x02000000u', '-DSHENG_GMU_HOST_TEST=1']
 SAN = ['-g', '-O1', '-fsanitize=address,undefined', '-fno-sanitize-recover=all']
-MODES = ['absent', '0', '1', '2', '3', '4', '5', '6', '7', '8', '9', '10', '19']
+MODES = ['absent', '0', '1', '2', '3', '4', '5', '6', '7', '8', '9', '10', '11', '19']
 
 # (name, file, old, new): each must be found exactly once and must make some mode fail.
 MUTANTS = [
-    ('the G4d-2 bug: pool test stops at mode 8', 'AmethystGpuCx.h', 'mode <= AGC_MODE_MAX && verdict == 1', 'mode <= 8 && verdict == 1'),
+    ('the G4d-2 bug again: pool test stops one mode short', 'AmethystGpuCx.h', 'mode <= AGC_MODE_MAX && verdict == 1', 'mode <= 9 && verdict == 1'),
     ('payloads from the kit board entry (never built here)', 'AmethystGpuCxProbe.cpp', 'if (g3cPayloads(payloads) != kIOReturnSuccess)',
      'if (NativeAdrenoGmuContextPayloads(payloads) != kIOReturnSuccess)'),
     ('G3c skipped in mode 5', 'AmethystGpuCxProbe.cpp', 'gMode >= AGC_MODE_G3C &&', 'gMode >= AGC_MODE_G3C + 1 &&'),
     ('G4a skipped in mode 6', 'AmethystGpuCxProbe.cpp', 'gMode >= AGC_MODE_G4A &&', 'gMode >= AGC_MODE_G4A + 1 &&'),
     ('G4b skipped in mode 7', 'AmethystGpuCxProbe.cpp', 'gMode >= AGC_MODE_G4B &&', 'gMode >= AGC_MODE_G4B + 1 &&'),
     ('G4c2 skipped in mode 8', 'AmethystGpuCxProbe.cpp', 'gMode >= AGC_MODE_G4C &&', 'gMode >= AGC_MODE_G4C + 1 &&'),
-    ('G4d skipped in mode 9', 'AmethystGpuCxProbe.cpp', 'gMode >= AGC_MODE_G4D &&', 'gMode >= AGC_MODE_G4D + 1 &&'),
-    ('boot-arg limit stays at 8', 'AmethystGpuCxProbe.cpp', 'value, AGC_MODE_MAX, &mode)', 'value, 8u, &mode)'),
+    ('G4d skipped in mode 9', 'AmethystGpuCxProbe.cpp', 'gMode == AGC_MODE_G4D &&', 'gMode == AGC_MODE_G4D + 100 &&'),
+    ('G4e skipped in mode 10', 'AmethystGpuCxProbe.cpp', 'gMode >= AGC_MODE_G4E &&', 'gMode >= AGC_MODE_G4E + 1 &&'),
+    ('mode 10 runs G4d first, then starts again', 'AmethystGpuCxProbe.cpp', 'gMode == AGC_MODE_G4D &&', 'gMode >= AGC_MODE_G4D &&'),
+    ('an expected performance-table word altered', 'AmethystGpuG4e.h', '0x00380201u, 0x00400302u, 0x00800403u, 0x00c00504u', '0x00380202u, 0x00400302u, 0x00800403u, 0x00c00504u'),
+    ('table logged from inside the doorbell write', 'AmethystGpuCxProbe.cpp', 'if (gStores4e < AG4E_STORES + 4) gStoreLog4e',
+     'if (off == AG4E_DOORBELL) for (int i = 0; i < 20; ++i) IOLog("x\\n");\n    if (gStores4e < AG4E_STORES + 4) gStoreLog4e'),
+    ('boot-arg limit stays at 9', 'AmethystGpuCxProbe.cpp', 'value, AGC_MODE_MAX, &mode)', 'value, 9u, &mode)'),
 ]
 
 
@@ -50,6 +55,8 @@ def headers(inc):
     f = must_replace(f, 'void *va=nullptr;unsigned options=0;', 'void *va=nullptr;unsigned options=0;uint64_t bytes=0;\n    uint64_t getLength() {return bytes;}', 'fixture')
     f = must_replace(f, 'm->va=device_raw;m->options=map_options;', 'm->va=device_raw;m->options=map_options;m->bytes=bytes;', 'fixture')
     f = must_replace(f, 'using IOReturn=int;', 'void *chain_phys(uint64_t physical,uint64_t bytes);\nusing IOReturn=int;', 'fixture')
+    f = must_replace(f, 'inline uint64_t mach_absolute_time() {static uint64_t now;return ++now;}', 'inline uint64_t chain_clock_us;\ninline uint64_t mach_absolute_time() {return ++chain_clock_us;}', 'fixture')
+    f = must_replace(f, 'inline void IODelay(unsigned) {}', 'inline void IODelay(unsigned us) {chain_clock_us+=us;}', 'fixture')
     (inc / 'XnuMemoryFixture.h').write_text(f)
     (inc / 'chain_host.h').write_text('''#ifndef CHAIN_HOST_H
 #define CHAIN_HOST_H
@@ -66,7 +73,7 @@ int PE_parse_boot_argn(const char *name, void *out, int bytes);
 int kernel_thread_start(void (*body)(void *, wait_result_t), void *argument, thread_t *thread);
 inline void thread_deallocate(thread_t) {}
 inline void IOSleep(unsigned) {}
-inline void absolutetime_to_nanoseconds(uint64_t t, uint64_t *ns) {*ns = t * 1000;}
+inline void absolutetime_to_nanoseconds(uint64_t t, uint64_t *ns) {*ns = t * 1000;}   // the host clock counts microseconds
 uint32_t chain_read32(uintptr_t address);
 void chain_write32(uintptr_t address, uint32_t value);
 #define AG_MMIO_READ32(address) chain_read32((uintptr_t)(address))
@@ -104,7 +111,7 @@ def main():
 
         def build(tag, mutant=None):
             d = work / tag; d.mkdir()
-            for p in [*KIT.glob('Amethyst*.h'), KIT / 'GpuPowerBoard.h', KIT / 'GpuPowerMode.h', KIT / 'check-gpu-chain.cpp', KIT / 'AmethystGpuCxProbe.cpp']:
+            for p in [*KIT.glob('Amethyst*.h'), KIT / 'GpuPowerBoard.h', KIT / 'GpuPowerMode.h', KIT / 'check-gpu-db-fixture.h', KIT / 'check-gpu-chain.cpp', KIT / 'AmethystGpuCxProbe.cpp']:
                 text = p.read_text()
                 if p.name == 'AmethystGpuCxProbe.cpp':
                     text = fence(text)
@@ -133,6 +140,8 @@ def main():
         print('\n'.join(out))
         if failed:
             raise SystemExit(f'FAIL check-gpu-chain: mode {failed[0][0]}\n{failed[0][1][:6000]}')
+        for fault in ('stuck-reset', 'no-reply-1', 'no-reply-2', 'no-reply-3', 'no-reply-4'):
+            print(run([exe, '10', fault], env={'ASAN_OPTIONS': 'detect_leaks=0'}).strip())
         for i, mutant in enumerate(MUTANTS):
             _, failed = modes(build(f'mutant{i}', mutant))
             if not failed:

@@ -14,6 +14,8 @@
 // For mode 9 (G4d) it then runs ShengGmuLoadAndStartHfi (the pinned firmware, sha256-checked first) over the GMU, RSCC (read only) and GPU windows with EVERY
 // device access behind the G4d guard (AmethystGpuG4d.h: the exact 163 stores of the plan, one release of the CM3, no doorbell, no HFI message), then re-asserts
 // the CM3 reset itself and reads it back (owner decision 2026-11-25). The only device store of this stage is in g4dWrite().
+// For mode 10 (G4e) it runs, instead of mode 9's stage, ShengGmuColdStart: the same load, then four HFI commands, each doorbell allowed only over the
+// expected message in RAM (AmethystGpuG4e.h), then the reset reassert. The only device store of that stage is in g4eWrite().
 // It publishes a verdict for amethyst-home-touch-gate=3.
 // This archive REPLACES libAmethystGpuRead.a in the image (same exported symbols; never link both).
 // Absent or 0: nothing. Any value other than AGC_MODE_POWER (3) to AGC_MODE_MAX (AmethystGpuCx.h) is refused (1 is G1's, 2 is skipped by the plan).
@@ -33,6 +35,7 @@ extern "C" {
 #include "AmethystGpuG4b.h"
 #include "AmethystGpuG4c.h"
 #include "AmethystGpuG4d.h"
+#include "AmethystGpuG4e.h"
 #include "ArmSmmu4KMmio.h"
 #include "ShengGmuCommandDb.h"
 #include "ShengGmuCommandDbSource.h"
@@ -57,6 +60,8 @@ struct ag4b_guard amethyst_gpu_g4b_guard;
 struct gpb_gmu_clock_on amethyst_gpu_g4b_on;
 struct ag4d_guard amethyst_gpu_g4d_guard;
 ShengGmuResult amethyst_gpu_g4d_result;
+struct ag4e_guard amethyst_gpu_g4e_guard;
+ShengGmuStartupResult amethyst_gpu_g4e_result;
 void amethyst_gpu_read_start(void);
 // NativeAdrenoMemory.cpp reads this weakly; GpuPowerProbe.cpp (not in this image) defines the same zero stand-in.
 __attribute__((weak)) unsigned int native_pmap_user_mappings(ppnum_t, void **, uint64_t *, char *) {return 0;}
@@ -452,26 +457,26 @@ ShengGmuDevice gG4dDevice;
 ShengGmuConfig gG4dConfig;
 AdrenoFirmwareBlock gG4dBlocks[32];
 
-int g4dLoad(const agc_result &) {
-    IOLog("AMETHYST GPU-CX: g4d firmware load to HFI ready: ShengGmuLoadAndStartHfi behind the guard (%u plan stores, one CM3 release, no doorbell)\n", AG4D_PLAN_TOTAL);
+// Payloads, the G4d guard, the windows, the payload maps and the ShengGmu config and device, for modes 9 and 10. 0, or the verdict (nothing written).
+int g4Prepare(const char *tag, int (*write32)(void *, unsigned, size_t, uint32_t)) {
     NativeAdrenoGmuPayload payloads[5];
-    if (g3cPayloads(payloads) != kIOReturnSuccess) {IOLog("AMETHYST GPU-CX: g4d payloads not ready (GMU context), nothing written\n"); return -30;}
+    if (g3cPayloads(payloads) != kIOReturnSuccess) {IOLog("AMETHYST GPU-CX: %s payloads not ready (GMU context), nothing written\n", tag); return -30;}
     const AdrenoFirmwareRegion regions[] = {{0, 0x4000, 1}, {0x4000, 0xffc000, 2}, {0x10004000, 0x4000, 3}};
     size_t count = 0;
     if (AdrenoFirmwarePlanGmu(sheng_gmu_firmware, sizeof sheng_gmu_firmware, regions, 3, gG4dBlocks, 32, &count) != AdrenoFirmwareSuccess || count != SHENG_GMU_FIRMWARE_BLOCKS) {
-        IOLog("AMETHYST GPU-CX: g4d firmware block plan refused, nothing written\n");
+        IOLog("AMETHYST GPU-CX: %s firmware block plan refused, nothing written\n", tag);
         return -30;
     }
     ag4d_guard &g = amethyst_gpu_g4d_guard;
     const int ok = ag4d_init(&g, sheng_gmu_firmware, sizeof sheng_gmu_firmware, gG4dBlocks, count, static_cast<uint32_t>(payloads[4].iova), static_cast<uint32_t>(payloads[3].iova));
-    IOLog("AMETHYST GPU-CX: g4d guard init=%d tcm=%u hfi iova=%x log iova=%x plan=%u\n", ok, g.tcm_count, g.hfi_iova, g.log_iova, AG4D_PLAN_TOTAL);
+    IOLog("AMETHYST GPU-CX: %s guard init=%d tcm=%u hfi iova=%x log iova=%x plan=%u\n", tag, ok, g.tcm_count, g.hfi_iova, g.log_iova, AG4D_PLAN_TOTAL);
     if (!ok) return -30;
     // Windows: GMU, RSCC (read only) and the GPU block, uncached device maps (mapping is not an access); CX_MISC and PDC are never mapped.
     for (unsigned w = 0; w < 4; ++w) {
         if (w == 2) continue;
         IODeviceMemory *memory = IODeviceMemory::withRange(kG4dPhys[w], kG4dBytes[w]);
         if (memory) {gG4dMap[w] = memory->map(kIOMapAnywhere | kIOMapInhibitCache); memory->release();}
-        if (!gG4dMap[w] || !gG4dMap[w]->getVirtualAddress() || gG4dMap[w]->getLength() < kG4dBytes[w]) {IOLog("AMETHYST GPU-CX: g4d map of window %u failed, nothing written\n", w); return -31;}
+        if (!gG4dMap[w] || !gG4dMap[w]->getVirtualAddress() || gG4dMap[w]->getLength() < kG4dBytes[w]) {IOLog("AMETHYST GPU-CX: %s map of window %u failed, nothing written\n", tag, w); return -31;}
         gG4dVa[w] = static_cast<uintptr_t>(gG4dMap[w]->getVirtualAddress());
     }
     // The payloads, Normal non-cacheable (write-combined like the pool test's map).
@@ -479,7 +484,7 @@ int g4dLoad(const agc_result &) {
     for (unsigned i = 0; i < 5; ++i) {
         IODeviceMemory *range = IODeviceMemory::withRange(payloads[i].physical, payloads[i].bytes);
         if (range) {gG4dPayload[i] = range->map(kIOMapAnywhere | kIOMapWriteCombineCache); range->release();}
-        if (!gG4dPayload[i] || !gG4dPayload[i]->getVirtualAddress() || gG4dPayload[i]->getLength() < payloads[i].bytes) {IOLog("AMETHYST GPU-CX: g4d payload %u map failed, nothing written\n", i); return -31;}
+        if (!gG4dPayload[i] || !gG4dPayload[i]->getVirtualAddress() || gG4dPayload[i]->getLength() < payloads[i].bytes) {IOLog("AMETHYST GPU-CX: %s payload %u map failed, nothing written\n", tag, i); return -31;}
         *memory[i] = {reinterpret_cast<volatile uint32_t *>(gG4dPayload[i]->getVirtualAddress()), static_cast<size_t>(payloads[i].bytes), payloads[i].iova};
     }
     gG4dConfig.chip_id = SHENG_GMU_CHIP_ID;
@@ -488,9 +493,17 @@ int g4dLoad(const agc_result &) {
     gG4dConfig.poll_budget = 100;   // ShengGmu's poll: 100 us apart and at most 10 ms in all
     ShengGmuDevice &d = gG4dDevice;
     d = {};
-    d.io.cookie = nullptr; d.io.read32 = g4dRead; d.io.write32 = g4dWrite; d.io.barrier = g4dBarrier;
+    d.io.cookie = nullptr; d.io.read32 = g4dRead; d.io.write32 = write32; d.io.barrier = g4dBarrier;
     for (unsigned w = 0; w < ShengGmuWindows; ++w) d.io.bytes[w] = sheng_gmu_window_bytes[w];
     d.services = {nullptr, g4dSha, g4dNow, g4dWait};
+    return 0;
+}
+int g4dLoad(const agc_result &) {
+    IOLog("AMETHYST GPU-CX: g4d firmware load to HFI ready: ShengGmuLoadAndStartHfi behind the guard (%u plan stores, one CM3 release, no doorbell)\n", AG4D_PLAN_TOTAL);
+    const int prepared = g4Prepare("g4d", g4dWrite);
+    if (prepared) return prepared;
+    ag4d_guard &g = amethyst_gpu_g4d_guard;
+    ShengGmuDevice &d = gG4dDevice;
     IOLog("AMETHYST GPU-CX: g4d loading %u bytes of firmware, hfi@%llx log@%llx\n", static_cast<unsigned>(sizeof sheng_gmu_firmware), static_cast<unsigned long long>(gG4dConfig.hfi.iova),
           static_cast<unsigned long long>(gG4dConfig.log.iova));
     ShengGmuResult &l = amethyst_gpu_g4d_result;
@@ -532,6 +545,107 @@ int g4dLoad(const agc_result &) {
     const ag4d_result_view rv = {static_cast<unsigned>(status), l.phase, l.complete_hash_verified, l.reset_verified, l.firmware_ready_observed, l.hfi_ready_observed,
                                  l.firmware_init_result, l.hfi_status};
     return ag4d_verdict(&g, &rv, reassert);
+}
+
+// ---- G4e: ShengGmuColdStart (G4d's load + the four HFI commands) behind ag4e_allow. g4eWrite is its only device store. ----
+struct {unsigned window; uint32_t offset, value;} gStoreLog4e[AG4E_STORES + 4];
+unsigned gStores4e;
+__attribute__((noinline)) int g4eWrite(void *, unsigned w, size_t off, uint32_t value) {
+    ag4e_guard &g = amethyst_gpu_g4e_guard;
+    if (w > 3 || w == 2 || !gG4dVa[w] || (off & 3) || off > kG4dBytes[w] - 4u || !ag4e_allow(&g, w, static_cast<uint32_t>(off), value)) return 1;   // never reaches the bus
+    if (gStores4e < AG4E_STORES + 4) gStoreLog4e[gStores4e] = {w, static_cast<uint32_t>(off), value};
+    // No log line once the release is out: a line costs milliseconds and every HFI command has 100 ms.
+    if (gStores4e == 0) IOLog("AMETHYST GPU-CX: g4e first store (FALNEXT_INTF)\n");
+    if (w == 0 && off == AG4D_SYSRESET && value == 0) IOLog("AMETHYST GPU-CX: g4e RELEASING the GMU core (CM3_SYSRESET = 0) now, then 4 HFI commands\n");
+    ++gStores4e;
+    AG_MMIO_WRITE32(gG4dVa[w] + off, value);
+    __asm__ volatile("dsb sy" ::: "memory");
+    return 0;
+}
+void g4eLogWords(const char *tag, unsigned message, const uint32_t *p, unsigned n) {
+    for (unsigned i = 0; i < n; i += 8)
+        IOLog("AMETHYST GPU-CX: %s %u %s w%03u: %08x %08x %08x %08x %08x %08x %08x %08x\n", tag, message + 1, ag4e_name[message], i, p[i], i + 1 < n ? p[i + 1] : 0,
+              i + 2 < n ? p[i + 2] : 0, i + 3 < n ? p[i + 3] : 0, i + 4 < n ? p[i + 4] : 0, i + 5 < n ? p[i + 5] : 0, i + 6 < n ? p[i + 6] : 0, i + 7 < n ? p[i + 7] : 0);
+}
+uint32_t gEncoded[AG4E_RINGS][AG4E_MAX_WORDS];
+int g4eColdStart(const agc_result &) {
+    IOLog("AMETHYST GPU-CX: g4e cold start: ShengGmuColdStart behind the guard (%u plan stores, one CM3 release, %u doorbells, then the reset reassert)\n",
+          AG4D_PLAN_TOTAL, AG4E_RINGS);
+    // The four messages, encoded and checked BEFORE anything is written; their words are logged here, ahead of any hang.
+    static const AdrenoHfiStartupStage kStage[AG4E_RINGS] = {AdrenoHfiStagePerformance, AdrenoHfiStageBandwidth, AdrenoHfiStageCoreStart, AdrenoHfiStageStart};
+    for (unsigned n = 0; n < AG4E_RINGS; ++n) {
+        uint32_t id = 0;
+        size_t words = 0;
+        const AdrenoHfiStartupStatus st = AdrenoHfiStartupEncode(&gStartup, kStage[n], &id, gEncoded[n], AG4E_MAX_WORDS, &words);
+        const unsigned rule = st == AdrenoHfiStartupSuccess && id == ag4e_id[n] && words == ag4e_words[n] ? ag4e_check_message(n, gEncoded[n]) : 9999u;
+        IOLog("AMETHYST GPU-CX: g4e message %u %s id=%u words=%u header=%08x check=%u\n", n + 1, ag4e_name[n], id, static_cast<unsigned>(words), ag4e_header(n), rule);
+        if (st == AdrenoHfiStartupSuccess) g4eLogWords("g4e table", n, gEncoded[n], static_cast<unsigned>(words));
+        if (rule) {IOLog("AMETHYST GPU-CX: g4e message %u refused by the structure check, nothing written\n", n + 1); return -30;}
+    }
+    const int prepared = g4Prepare("g4e", g4eWrite);
+    if (prepared) return prepared;
+    ag4d_guard &load = amethyst_gpu_g4d_guard;
+    ag4e_guard &g = amethyst_gpu_g4e_guard;
+    ShengGmuDevice &d = gG4dDevice;
+    ag4e_init(&g, &load, gG4dConfig.hfi.cpu, static_cast<uint32_t>(gG4dConfig.hfi.iova));
+    const ShengGmuStartupLimits limits = {1000, 100, 100000, 1000000};   // 1000 polls 100 us apart and 100 ms per command, 1 s in all
+    ShengGmuStartupResult &s = amethyst_gpu_g4e_result;
+    const ShengGmuStatus status = ShengGmuColdStart(&d, &gG4dConfig, &gStartup, &limits, &s);
+    const ShengGmuResult &l = s.load;
+    const AdrenoHfiStartupResult &p = s.protocol;
+    // First the reset (only after success: on failure ShengGmu has already asserted it), then every log line.
+    unsigned reassert = 0;
+    uint32_t rb = 0;
+    if (status == ShengGmuSuccess) {
+        if (!g4eWrite(nullptr, 0, AG4D_SYSRESET, 1) && !g4dBarrier(nullptr) && !g4dRead(nullptr, 0, AG4D_SYSRESET, &rb) && rb == 1) reassert = 1;
+    } else if (l.write_attempts) {
+        if (g4dRead(nullptr, 0, AG4D_SYSRESET, &rb)) rb = 0xdeadbeefu;   // for the log: what reset reads after ShengGmu's own assert
+    }
+    IOLog("AMETHYST GPU-CX: g4e load %s phase=%u hash=%u reset_ok=%u fw_ready=%u hfi_ready=%u init=%08x hfi=%08x\n", status < 11 ? kShengStatus[status] : "?", l.phase,
+          l.complete_hash_verified, l.reset_verified, l.firmware_ready_observed, l.hfi_ready_observed, l.firmware_init_result, l.hfi_status);
+    IOLog("AMETHYST GPU-CX: g4e load writes=%u reads=%u polls=%u ao=%08x cm3=%08x\n", l.write_attempts, l.read_attempts, l.poll_reads, l.ao_fault_status, l.cm3_fault_status);
+    IOLog("AMETHYST GPU-CX: g4e hfi startup=%u stage=%u acked=%08x sent=%u polls=%u fw_err=%08x hdr=%08x t=%lluus health=%u\n", s.protocol_status, p.stage,
+          p.acknowledged_stages, p.published_commands, p.poll_reads, p.firmware_error, p.wire_header, static_cast<unsigned long long>(p.elapsed_us), s.health_status);
+    IOLog("AMETHYST GPU-CX: g4e hfi transport=%u skipped=%u first=%08x ret=%08x code=%08x\n", p.transport_status, d.hfi.skipped, d.hfi.skipped_header, d.hfi.skipped_ret,
+          d.hfi.skipped_code);
+    const volatile uint32_t *q = gG4dConfig.hfi.cpu;
+    if (l.phase >= 3) IOLog("AMETHYST GPU-CX: g4e queues h2f read=%u write=%u f2h read=%u write=%u\n", q[6 + 10], q[6 + 11], q[18 + 10], q[18 + 11]);
+    if (status == ShengGmuSuccess) IOLog("AMETHYST GPU-CX: g4e reassert CM3 reset: readback=%08x verified=%u\n", rb, reassert);
+    if (status == ShengGmuSuccess ? !reassert : l.write_attempts && !l.reset_verified)
+        IOLog("AMETHYST GPU-CX: g4e STOP: RESET NOT VERIFIED (readback=%08x): the GMU core may still be running; reboot the phone\n", rb);
+    // What each ring announced, against what was encoded and logged before the start.
+    unsigned same = 0;
+    for (unsigned n = 0; n < g.rings; ++n) {
+        const int eq = !__builtin_memcmp(g.packet[n] + 1, gEncoded[n], 4 * ag4e_words[n]);
+        same += eq;
+        IOLog("AMETHYST GPU-CX: g4e ring %u: header=%08x payload as logged=%d\n", n + 1, g.packet[n][0], eq);
+        if (!eq) g4eLogWords("g4e queued", n, g.packet[n] + 1, ag4e_words[n]);
+    }
+    IOLog("AMETHYST GPU-CX: g4e queued messages matching the logged tables: %u of %u\n", same, g.rings);
+    uint32_t after[5] = {};
+    static const uint32_t regs[5] = {GPB_GMU_CM3_SYSRESET, GPB_GMU_CM3_FW_INIT_RESULT, GPB_GMU_HFI_CTRL_STATUS, GPB_GMU_AO_HOST_INTERRUPT_STATUS, GPB_GMU_AO_COUNTER_L};
+    for (unsigned i = 0; i < 5; ++i) if (g4dRead(nullptr, 0, regs[i], &after[i])) after[i] = 0xdeadbeefu;
+    IOLog("AMETHYST GPU-CX: g4e after reset=%08x init=%08x hfi=%08x ao=%08x cnt=%08x log %08x %08x %08x %08x\n", after[0], after[1], after[2], after[3], after[4],
+          gG4dConfig.log.cpu ? gG4dConfig.log.cpu[0] : 0u, gG4dConfig.log.cpu ? gG4dConfig.log.cpu[1] : 0u, gG4dConfig.log.cpu ? gG4dConfig.log.cpu[2] : 0u,
+          gG4dConfig.log.cpu ? gG4dConfig.log.cpu[3] : 0u);
+    IOLog("AMETHYST GPU-CX: g4e guard stores=%u next=%u/%u rings=%u refused=%u queue_refused=%u extra_reset=%u released=%u post_pass=%u reads_refused=%u\n",
+          ag4e_stores(&g), load.next, AG4D_PLAN_TOTAL, g.rings, load.refused, g.queue_refused, load.extra_reset, load.released, load.post_pass, load.reads_refused);
+    if (load.refused)
+        IOLog("AMETHYST GPU-CX: g4e REFUSED first: window %u offset %05x value %08x ring %u rule %u\n", load.first_refused_window, load.first_refused_offset,
+              load.first_refused_value, g.bad_ring, g.bad_word);
+    unsigned tcm_words = 0, sum = 0;
+    for (unsigned i = 0; i < gStores4e && i < AG4E_STORES + 4; ++i) {
+        if (gStoreLog4e[i].window == 0 && gStoreLog4e[i].offset >= 0x36000u && gStoreLog4e[i].offset < 0x3e000u) {++tcm_words; sum += gStoreLog4e[i].value;}
+        else IOLog("AMETHYST GPU-CX: g4e store %u: %s %05x = %08x\n", i + 1, gStoreLog4e[i].window == 3 ? "gpu" : "gmu", gStoreLog4e[i].offset, gStoreLog4e[i].value);
+    }
+    IOLog("AMETHYST GPU-CX: g4e tcm stores %u sum=%08x\n", tcm_words, sum);
+    const ag4e_result_view rv = {{static_cast<unsigned>(status), l.phase, l.complete_hash_verified, l.reset_verified, l.firmware_ready_observed, l.hfi_ready_observed,
+                                  l.firmware_init_result, l.hfi_status},
+                                 static_cast<unsigned>(s.protocol_status), s.protocol_status != AdrenoHfiStartupInvalid, static_cast<unsigned>(p.transport_status),
+                                 static_cast<unsigned>(p.stage), p.acknowledged_stages, p.published_commands, static_cast<unsigned>(s.health_status)};
+    const int verdict = ag4e_verdict(&g, &rv, reassert);
+    IOLog("AMETHYST GPU-CX: g4e verdict=%d\n", verdict);
+    return verdict;
 }
 
 void cxThread(void *, wait_result_t) {
@@ -579,7 +693,8 @@ void cxThread(void *, wait_result_t) {
     if (gMode >= AGC_MODE_G4A && r.verdict == 1) r.verdict = g4aSurvey(r);
     if (gMode >= AGC_MODE_G4B && r.verdict == 1) r.verdict = g4bClocks(r);
     if (gMode >= AGC_MODE_G4C && r.verdict == 1) r.verdict = g4cState(r);
-    if (gMode >= AGC_MODE_G4D && r.verdict == 1) r.verdict = g4dLoad(r);
+    if (gMode == AGC_MODE_G4D && r.verdict == 1) r.verdict = g4dLoad(r);   // mode 9 only: G4e contains this load and cannot follow it
+    if (gMode >= AGC_MODE_G4E && r.verdict == 1) r.verdict = g4eColdStart(r);
     IOLog("AMETHYST GPU-CX: writes=%u smmu_stores=%u verdict=%d (gpu core not mapped; gpucc stores = the four of agc_stores[]; smmu stores only through the g3c guard)\n",
           r.writes, amethyst_gpu_g3c_guard.stores, r.verdict);
     for (unsigned w = 0; w <= AGC_WIN_SMMU; ++w) {gVa[w] = 0; if (gMap[w]) {gMap[w]->release(); gMap[w] = nullptr;}}
