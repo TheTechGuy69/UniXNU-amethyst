@@ -152,3 +152,7 @@ log is pulled rather than keeping that boot in use. I run no phone commands.
    Because S1 clears every bit, the stage reads `GMU2HOST_INTR_INFO` and the AO fault status immediately before S1 and stops on a fault bit.
 3. The four RBBM reads happen only after `PWR_CLK_STATUS` reads GX on; otherwise they are skipped and the stage ends with verdict -50.
 4. Build approved.
+
+## 13. Correction, 2026-11-26
+Sections 7 and 11 say a clean GX power-off needs the host's RSCC sequence (writes outside our rules). That is wrong: Linux's `a6xx_rpmh_stop` writes a
+GMU register and only reads RSCC. The power-down is planned in PLAN-gpu-G5.md section 2 (G5-0).
