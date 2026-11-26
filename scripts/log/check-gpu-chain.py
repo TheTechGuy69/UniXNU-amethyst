@@ -17,8 +17,9 @@ FAULTS = [('10', f) for f in ('stuck-reset', 'no-reply-1', 'no-reply-2', 'no-rep
          [('12', f) for f in ('not-idle', 'no-halt-ack', 'slumber-error', 'no-slumber-reply', 'cx-busy', 'no-rsc-sleep', 'gx-stays-on', 'stuck-reset', 'no-oob-ack')] + \
          [('13', f) for f in ('sw-fuse', 'rbbm-differs', 'cp-not-reset', 'cx-busy', 'gx-stays-off')] + \
          [('15', f) for f in ('slot-taken', 's2cr-translating', 'cbar-set', 'translation-on', 'fsr-set', 'tcr-readback', 'global-fault', 'sw-fuse')] + \
-         [('16', f) for f in ('sqe-corrupt', 'slot-taken')]
-MODES = ['absent', '0', '1', '2', '3', '4', '5', '6', '7', '8', '9', '10', '11', '12', '13', '14', '15', '16', '17', '19']
+         [('16', f) for f in ('sqe-corrupt', 'slot-taken')] + \
+         [('17', f) for f in ('sqe-corrupt', 'readback-one', 'readback-two', 'gx-drops', 'gmu-fault', 'flush-fails', 'flush-busy', 'no-log', 'no-screen')]
+MODES = ['absent', '0', '1', '2', '3', '4', '5', '6', '7', '8', '9', '10', '11', '12', '13', '14', '15', '16', '17', '18', '19']
 
 # (name, file, old, new): each must be found exactly once and must make some mode fail.
 MUTANTS = [
@@ -36,7 +37,17 @@ MUTANTS = [
     ('G5a skipped in mode 13', 'AmethystGpuCxProbe.cpp', '(gMode == AGC_MODE_G5A ||', '(gMode == AGC_MODE_G5A + 100 ||'),
     ('G5b0 skipped in mode 14', 'AmethystGpuCxProbe.cpp', 'gMode == AGC_MODE_G5B0 && r.verdict', 'gMode == AGC_MODE_G5B0 + 100 && r.verdict'),
     ('G5b skipped in mode 15', 'AmethystGpuCxProbe.cpp', 'gMode == AGC_MODE_G5B &&', 'gMode == AGC_MODE_G5B + 100 &&'),
-    ('G5c skipped in mode 16', 'AmethystGpuCxProbe.cpp', 'gMode >= AGC_MODE_G5C &&', 'gMode >= AGC_MODE_G5C + 1 &&'),
+    ('G5c skipped in mode 16', 'AmethystGpuCxProbe.cpp', 'gMode == AGC_MODE_G5C && r.verdict', 'gMode == AGC_MODE_G5C + 100 && r.verdict'),
+    ('G5d skipped in mode 17', 'AmethystGpuCxProbe.cpp', 'gMode >= AGC_MODE_G5D &&', 'gMode >= AGC_MODE_G5D + 1 &&'),
+    ('hw_init not run while GX is held', 'AmethystGpuCxProbe.cpp', 'if (!c && gWithHwInit) return g5dHwInit();', ''),
+    ('a hw_init value altered', 'GpuPowerBoard.h', '#define GPB_UBWC_TPL1 0x84u', '#define GPB_UBWC_TPL1 0x85u'),
+    ('write not announced before the store', 'AmethystGpuCxProbe.cpp', '    g5dAnnounce(true, amethyst_gpu_g5d_guard.next, window, offset, value);\n    AG_MMIO_WRITE32(va, value);',
+     '    AG_MMIO_WRITE32(va, value);\n    g5dAnnounce(true, amethyst_gpu_g5d_guard.next, window, offset, value);'),
+    ('log not flushed before the access', 'AmethystGpuCxProbe.cpp', '    g5dFlush();\n    g5dShow', '    g5dShow'),
+    ('access not shown on screen', 'AmethystGpuCxProbe.cpp', '    g5dShow(line1, line2);   // last', '    // last'),
+    ('GX not checked before each access', 'AmethystGpuCxProbe.cpp', '? AG5E_OK : AG5E_GX_OFF;', '? AG5E_OK : AG5E_OK;'),
+    ('read-back mismatches not judged', 'AmethystGpuG5d.h', 'if (r->hw.mismatches > AG5E_MAX_MISMATCHES) return -84;', ''),
+    ('hw_init without a screen', 'AmethystGpuCxProbe.cpp', '    if (!g5dMapScreen()) {', '    if (!g5dMapScreen() && 0) {'),
     ('SQE copied with its first dword', 'AmethystGpuG5c.h', 'buffer[i] = fw[AG5D_SKIP + i];\n    r->copied', 'buffer[i] = fw[i];\n    r->copied'),
     ('SQE not cleaned to memory', 'AmethystGpuG5c.h', 'if (io->clean_invalidate(io->cookie, (void *)buffer, (capacity + 4095u) & ~(size_t)4095u)) {r->clean_failed = 1; return;}', ''),
     ('SQE read-back not compared', 'AmethystGpuG5c.h', 'r->differ += buffer[i] != fw[AG5D_SKIP + i];', ';'),
@@ -62,7 +73,7 @@ MUTANTS = [
     ('an expected performance-table word altered', 'AmethystGpuG4e.h', '0x00380201u, 0x00400302u, 0x00800403u, 0x00c00504u', '0x00380202u, 0x00400302u, 0x00800403u, 0x00c00504u'),
     ('table logged from inside the doorbell write', 'AmethystGpuCxProbe.cpp', 'if (gStores4e < AG4E_STORES + 4) gStoreLog4e',
      'if (off == AG4E_DOORBELL) for (int i = 0; i < 20; ++i) IOLog("x\\n");\n    if (gStores4e < AG4E_STORES + 4) gStoreLog4e'),
-    ('boot-arg limit stays at 15', 'AmethystGpuCxProbe.cpp', 'value, AGC_MODE_MAX, &mode)', 'value, 15u, &mode)'),
+    ('boot-arg limit stays at 16', 'AmethystGpuCxProbe.cpp', 'value, AGC_MODE_MAX, &mode)', 'value, 16u, &mode)'),
 ]
 
 
@@ -98,6 +109,8 @@ def headers(inc):
 #include <string>
 #include "XnuMemoryFixture.h"
 constexpr unsigned kIOMapInhibitCache = 0x100, kIOMapReadOnly = 0x1000;
+struct PE_Video {unsigned long v_baseAddr, v_display, v_rowBytes, v_width, v_height, v_depth;};
+int PE_current_console(PE_Video *video);
 using thread_t = void *;
 using wait_result_t = int;
 constexpr int KERN_SUCCESS = 0;

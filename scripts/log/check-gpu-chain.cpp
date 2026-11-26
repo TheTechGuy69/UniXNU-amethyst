@@ -4,7 +4,7 @@
 // this phone's logs read (G1/G2, G4a, G4b, G4c2). Built and run by check-gpu-chain.py (which writes the IOKit stub headers). One process per run:
 //   check-gpu-chain <sheng-gpu-power value | absent>
 // For every accepted mode it asserts that every earlier stage started, produced its PASS rows and finished before the next one started, that no later
-// stage started, that the verdict is 1, that the register stores are exactly the stages' counts (4 G2, 17 G3c, 29 G4b, 164 G4d, 168 G4e, 173 G4f, 185 G5-0 and G5a; G5b adds 18) and that no register
+// stage started, that the verdict is 1, that the register stores are exactly the stages' counts (4 G2, 17 G3c, 29 G4b, 164 G4d, 168 G4e, 173 G4f, 185 G5-0 and G5a; G5b adds 18; G5d adds hw_init's 203) and that no register
 // changed behind the hooks.
 #include "chain_host.h"
 #include "check-gpu-db-fixture.h"
@@ -18,6 +18,7 @@ static Region gRegions[] = {
     {0x00152000ull, 0x1000, true, nullptr, nullptr}, {0x00171000ull, 0x1000, true, nullptr, nullptr},
     {0x03d00000ull, 0xe0000, true, nullptr, nullptr},                      // GPU block, GMU, RSCC, GPUCC, GPU SMMU (the windows overlap, as in hardware)
     {0x81c60000ull, 0x20000, false, nullptr, nullptr}, {0xe6440000ull, 0x2000000, false, nullptr, nullptr},
+    {0xe3940000ull, 0xca0000, false, nullptr, nullptr},                    // the firmware framebuffer, 1220 x 2712
 };
 static std::string gLog;
 void *chain_phys(uint64_t physical, uint64_t bytes) {
@@ -62,6 +63,14 @@ static size_t gCleanedBytes;
 static bool gGlobalFault, gBadTcr, gSlotTaken, gS2crTaken;   // the slot faults appear only after the earlier stages (which would refuse them)
 static unsigned gBank0Stores, gBank0Outside;
 static unsigned gMyMode;
+// G5d: hw_init's stores, kept apart; before each one the log must name it, be flushed, and the screen must show it
+static std::vector<std::pair<uint64_t, uint32_t>> gHwStores;
+static size_t gFlushedBytes;                 // log length at the last successful flush
+static unsigned gFlushCalls, gHwReads;
+static bool gFlushFails, gFlushBusy, gNoLog, gNoScreen, gGxDropsMid, gGmuFaultMid;
+static unsigned gIgnoreWrites;               // read-back fault runs: how many checked registers drop their write
+static bool in_hwinit() {return gMyMode >= AGC_MODE_G5D && gCleanedPtr && gOobSet == 1 && !gOobClear;}
+static void check_announced(bool write, unsigned number, const char *where, uint32_t offset, uint32_t value);
 static void hfi_answer() {
     CHECK(reg(GMU + ag4d_core_offset(REG_GMU_HFI_QTBL_ADDR)) == 0x60008000u && !(reg(GMU + ag4d_core_offset(REG_GMU_CM3_SYSRESET)) & 1));
     uint32_t *m = static_cast<uint32_t *>(chain_phys(HFI_PHYS, 0x4000));
@@ -83,9 +92,16 @@ static uint32_t hw_read(uint64_t at) {
     if (gReleased && at == GMU + ag4d_core_offset(REG_GMU_CM3_FW_INIT_RESULT))                  // ShengGmu.c's rule on the loaded version word
         return reg(GMU + dtcm_version_offset()) <= 0x20010004u ? 0xbabefaceu : 0x100u;
     if (gStuckReset && gDoorbells >= 4 && !gReleased && at == GMU + ag4d_core_offset(REG_GMU_CM3_SYSRESET)) return 0;
+    if (in_hwinit() && ((at < 0x03d40000ull && at >= 0x03d00000ull && ag5e_read_listed(GPB_WIN_GPU, static_cast<uint32_t>(at - 0x03d00000ull))) || at == GMU + AG5E_XOCLK0 ||
+                        at == GMU + gpb_hw_check[7][1])) {
+        const bool gpu = at < 0x03d40000ull;
+        CHECK(!(reg(GMU + AG4F_PWR_CLK_STATUS) & 3u) || gGxDropsMid);
+        check_announced(false, ++gHwReads, gpu ? "gpu" : "gmu", static_cast<uint32_t>(at - (gpu ? 0x03d00000ull : GMU)), 0);
+        return reg(at);
+    }
     if (gMyMode >= AGC_MODE_G5A) {
         for (unsigned i = 0; i < AG5A_READS; ++i)
-            if (ag5a_regs[i].space == AG5A_GPU && at == 0x03d00000ull + ag5a_regs[i].offset && gOobSet == 1 && !gOobClear && gRbbmReads >= 4) {
+            if (ag5a_regs[i].space == AG5A_GPU && at == 0x03d00000ull + ag5a_regs[i].offset && gOobSet == 1 && !gOobClear && gRbbmReads >= 4 && !gCleanedPtr) {
                 CHECK(!(reg(GMU + AG4F_PWR_CLK_STATUS) & 3u));
                 ++gSurveyGpuReads;
                 return reg(at);
@@ -132,6 +148,19 @@ static void hw_write(uint64_t at, uint32_t v) {
 uint32_t chain_read32(uintptr_t address) {return hw_read(phys_of(reinterpret_cast<const void *>(address)));}
 void chain_write32(uintptr_t address, uint32_t value) {
     const uint64_t at = phys_of(reinterpret_cast<const void *>(address));
+    if (in_hwinit() && at != GMU + AG4E_DOORBELL && at != GMU + ag4d_core_offset(REG_GMU_CM3_SYSRESET)) {
+        const bool gpu = at < 0x03d40000ull;
+        const uint32_t offset = static_cast<uint32_t>(at - (gpu ? 0x03d00000ull : GMU));
+        CHECK(!(reg(GMU + AG4F_PWR_CLK_STATUS) & 3u));
+        gHwStores.push_back({at, value});
+        check_announced(true, static_cast<unsigned>(gHwStores.size()), gpu ? "gpu" : "gmu", offset, value);
+        unsigned drop = 0;
+        for (unsigned i = 0; i < gIgnoreWrites; ++i) {const unsigned c = i ? 6 : 3; drop |= gpu && offset == gpb_hw_check[c][1];}
+        if (!drop) hw_write(at, value);
+        if (gHwStores.size() == 100 && gGxDropsMid) poke(GMU + AG4F_PWR_CLK_STATUS, 3);
+        if (gHwStores.size() == 50 && gGmuFaultMid) poke(GMU + AG4F_AO_STATUS, 1);
+        return;
+    }
     gStoresSeen.push_back({at, value, 4});
     hw_write(at, value);
 }
@@ -184,6 +213,35 @@ bool NativeAdrenoPagesUncached(const NativeAdrenoPhysicalSpan *, size_t) {return
 void NativeAdrenoNotePhase(unsigned, size_t) {}
 
 // ---- kernel services ----
+int PE_current_console(PE_Video *v) {
+    *v = PE_Video{0xe3940000ul, 0, 1220 * 4, 1220, 2712, gNoScreen ? 16ul : 32ul};
+    return 0;
+}
+extern "C" int amethyst_boot_log_flush(const char *why) {
+    CHECK(!std::strcmp(why, "g5d"));
+    ++gFlushCalls;
+    if (gNoLog) return -1;
+    if (gFlushFails) return -3;
+    if (gFlushBusy && gFlushCalls % 3) return -2;
+    gFlushedBytes = gLog.size();
+    return 0;
+}
+static void check_announced(bool write, unsigned number, const char *where, uint32_t offset, uint32_t value) {
+    char line[96], l1[AG5S_COLS + 1], l2[AG5S_COLS + 1];
+    const unsigned total = write ? AG5E_WRITES : AG5E_READS, step = amethyst_gpu_g5d_result.hw.step;
+    if (write) std::snprintf(line, sizeof line, "g5d write %03u/%u %s %05x = %08x step %u\n", number, total, where, offset, value, step);
+    else std::snprintf(line, sizeof line, "g5d read %03u/%u %s %05x step %u\n", number, total, where, offset, step);
+    const size_t at = gLog.rfind("AMETHYST GPU-CX: g5d ");
+    CHECK(at != std::string::npos && gLog.compare(at + 17, std::strlen(line), line) == 0);        // the last line names this access
+    if (!gNoLog && !gFlushFails) CHECK(gFlushedBytes >= at + 17 + std::strlen(line));              // and it was flushed
+    std::snprintf(l1, sizeof l1, "G5D %s %03u/%u STEP %u", write ? "W" : "R", number, total, step);
+    if (write) std::snprintf(l2, sizeof l2, "%s %05X = %08X", where, offset, value);
+    else std::snprintf(l2, sizeof l2, "%s %05X", where, offset);
+    static std::vector<uint32_t> want(1220u * 2712u);
+    ag5s_draw(want.data(), 1220 * 4, 1220, l1, l2);
+    const uint32_t *fb = static_cast<const uint32_t *>(chain_phys(0xe3940000ull, 4));
+    CHECK(!std::memcmp(fb + AG5S_Y * 1220, want.data() + AG5S_Y * 1220, AG5S_HEIGHT * 1220 * 4));   // and the screen shows it
+}
 void IOLog(const char *format, ...) {
     char line[1024];
     va_list ap; va_start(ap, format); std::vsnprintf(line, sizeof line, format, ap); va_end(ap);
@@ -267,9 +325,12 @@ static const Stage kStages[] = {
         "g5b0 verdict=1"}},
     {AGC_MODE_G5B, AGC_MODE_G5B, "G5b", "GPU-CX: g5b context stage", {"g5a read 22/22 refused=0", "gate=0 ok", "g5b context s7 ready st=0 spans=5 routes=1 oas=36",
         "enabled=1 pool=0 MiB", "sctlr=00000167 cbar=0001f300 smr=80000000 s2cr=00000000", "match=1", "g5b guard stores=18 prefix=16/16 refused=0 recovering=0 tlbi=2 sync=2", "g5 slumber done", "stores=12/12", "g5b verdict=1"}},
-    {AGC_MODE_G5C, AGC_MODE_MAX, "G5c", "GPU-CX: g5c microcode stage", {"g5a read 22/22 refused=0", "gate=0 ok", "g5b context s7 ready st=0", "match=1",
+    {AGC_MODE_G5C, AGC_MODE_G5C, "G5c", "GPU-CX: g5c microcode stage", {"g5a read 22/22 refused=0", "gate=0 ok", "g5b context s7 ready st=0", "match=1",
         "g5b guard stores=18 prefix=16/16 refused=0", "g5c sqe: 85840 bytes into buffer 0", "g5c sqe hash=1 copied=85840 differ=0 tail=0 clean_failed=0",
         "g5 slumber done", "g5c verdict=1"}},
+    {AGC_MODE_G5D, AGC_MODE_MAX, "G5d", "GPU-CX: g5d hw_init stage", {"g5c sqe hash=1 copied=85840 differ=0", "g5d hw_init: 203 writes, 14 reads",
+        "g5d write 001/203 gpu 02070 = 00000000 step 1", "g5d write 203/203", "g5d hw_init ok step=9 writes=203/203 reads=14/14", "g5d check 8 gmu_cx_busy_mask",
+        "g5 slumber done", "g5d verdict=1"}},
 };
 static_assert(sizeof kStages / sizeof *kStages == AGC_MODE_MAX - AGC_MODE_POWER + 1, "a mode was added: give its stage a row (start line and PASS rows) here");
 
@@ -278,6 +339,37 @@ int main(int argc, char **argv) {
     gArg = argv[1];
     gMyMode = static_cast<unsigned>(std::strtoul(gArg, nullptr, 0));
     seed();
+    if (argc == 3 && !std::strcmp(gArg, "17")) {   // a fault run of mode 17
+        const std::string n = argv[2];
+        int want = 1;
+        size_t stores = 203;
+        if (n == "sqe-corrupt") {gCorruptSqe = true; want = -78; stores = 0;}
+        else if (n == "readback-one") gIgnoreWrites = 1;
+        else if (n == "readback-two") {gIgnoreWrites = 2; want = -84;}
+        else if (n == "gx-drops") {gGxDropsMid = true; want = -83; stores = 100;}
+        else if (n == "gmu-fault") {gGmuFaultMid = true; want = -82; stores = 50;}
+        else if (n == "flush-fails") gFlushFails = true;
+        else if (n == "flush-busy") gFlushBusy = true;
+        else if (n == "no-log") gNoLog = true;
+        else if (n == "no-screen") {gNoScreen = true; want = -86; stores = 0;}
+        else CHECK(false);
+        amethyst_gpu_read_start();
+        char line[64];
+        std::snprintf(line, sizeof line, "verdict=%d ", want);
+        CHECK(amethyst_gpu_read_verdict == want && gLog.find(line) != std::string::npos);
+        const bool stopped = n == "gx-drops" || n == "gmu-fault";
+        CHECK(gHwStores.size() == stores && amethyst_gpu_g5d_guard.next == stores);
+        CHECK(amethyst_gpu_g5_guard.next == (stopped ? 0u : 12u) && gOobClear == 1);   // a stopped hw_init takes G4f's clean stop: release, CM3 in reset
+        CHECK(reg(GMU + ag4d_core_offset(REG_GMU_CM3_SYSRESET)) == 1);
+        const ag5e_result &h = amethyst_gpu_g5d_result;
+        if (n == "flush-fails") CHECK(h.flushes == 0 && h.flush_failed == 217);
+        if (n == "flush-busy" || n == "readback-one") CHECK(h.flushes == 217 && !h.flush_failed);
+        if (n == "no-log") CHECK(!h.flushes && !h.flush_failed);
+        if (n == "readback-two") CHECK(h.hw.mismatches == 2 && gLog.find("DIFF") != std::string::npos);
+        std::printf("mode 17 fault %s: verdict %d, %zu of 203 writes, mismatches %u, GMU %s\n", argv[2], want, gHwStores.size(), h.hw.mismatches,
+                    stopped ? "held in reset by the clean stop" : "powered down");
+        return 0;
+    }
     if (argc == 3 && !std::strcmp(gArg, "16")) {   // a fault run of mode 16
         const std::string n = argv[2];
         int want = -78;
@@ -446,6 +538,11 @@ int main(int argc, char **argv) {
         CHECK(!std::memcmp(s.cpu, sheng_sqe_firmware + 4, 85840));
         for (size_t k = 85840; k < 0x20000; ++k) CHECK(!static_cast<const uint8_t *>(s.cpu)[k]);
     } else CHECK(!amethyst_gpu_g5c_result.ran);
+    if (mode >= AGC_MODE_G5D) {   // hw_init: the table's 203 stores in order, each announced (checked as they happened)
+        CHECK(gHwStores.size() == AG5E_WRITES && gHwReads == AG5E_READS && amethyst_gpu_g5d_result.flushes == 217 && !amethyst_gpu_g5d_result.hw.mismatches);
+        for (size_t k = 0; k < AG5E_WRITES; ++k)
+            CHECK(gHwStores[k].first == (ag5e_table[k][0] == GPB_WIN_GPU ? 0x03d00000ull : GMU) + ag5e_table[k][1] && gHwStores[k].second == ag5e_table[k][2]);
+    } else CHECK(gHwStores.empty() && !gHwReads && !gFlushCalls && !amethyst_gpu_g5d_result.ran);
     CHECK(gSurveyCxReads == (mode >= AGC_MODE_G5A ? 2u : 0u) && gSurveyGpuReads == (mode >= AGC_MODE_G5A ? 15u : 0u));
     CHECK(gBank0Stores == (mode >= AGC_MODE_G5B ? 18u : 0u) && !gBank0Outside);   // the GPU context: 18 stores, only while GX is held
     CHECK(native_adreno_pool_mib == (mode >= AGC_MODE_G5B ? 0u : 1536u) && !NativeAdrenoMemory::poolBytes());
