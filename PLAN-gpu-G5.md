@@ -155,3 +155,9 @@ Section 8's precondition and decision 4 are met.
 All four approved: the stage order (section 0); G5-0 built alone first; G5a reads the two CX_MISC fuse registers; every stage from mode 12 ends with
 GX powered down. Added for G5d: before building it, diff the 203 hw_init writes against what upstream V42+ actually ran on amethyst, flag unknowns,
 and split into batches if needed.
+
+## 14. As built (2026-11-26): corrections to section 2, found by reading Linux again before building
+- Linux's `a6xx_gmu_notify_slumber` makes two more writes after the slumber reply: `GMU_AO_AHB_FENCE_CTRL` (`0x57c40`) = 0 and
+  `CX_FALNEXT_INTF` (`0x46fb4`) = 1 (the A8xx GEMNoC workaround). The power-down is therefore **12 stores**, 185 in all.
+- Linux only logs a "GMU busy" timeout and carries on; this build stops there, as section 9 says.
+- Guard: no table store after a recovery reset (found by check-gpu-g5).
