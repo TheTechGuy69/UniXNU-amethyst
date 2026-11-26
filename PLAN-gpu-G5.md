@@ -161,3 +161,8 @@ and split into batches if needed.
   `CX_FALNEXT_INTF` (`0x46fb4`) = 1 (the A8xx GEMNoC workaround). The power-down is therefore **12 stores**, 185 in all.
 - Linux only logs a "GMU busy" timeout and carries on; this build stops there, as section 9 says.
 - Guard: no table store after a recovery reset (found by check-gpu-g5).
+
+## 15. G5a result (2026-11-26) and a correction to section 4
+G5a-2 passed: fuse 0, freq limit 0, RBBM 1, CP at reset, smr0 0, s2cr0 fault, bank 0 FSR 0. **Bank 0 SCTLR reads `0x1ff9e506`, not 0.** Only its
+translation-enable bit (0) is clear. The G5b gate is therefore "SCTLR bit 0 clear" (with S2CR[0] = fault and SMR[0] = 0); the kit writes SCTLR = 0
+as its first store anyway. The host simulator for G5b must start bank 0's SCTLR at `0x1ff9e506`.

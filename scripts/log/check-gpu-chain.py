@@ -14,12 +14,13 @@ POOL = ['-DSHENG_GMU_POOL_BASE=UINT64_C(0xE6440000)', '-DSHENG_GMU_POOL_BYTES=0x
 SAN = ['-g', '-O1', '-fsanitize=address,undefined', '-fno-sanitize-recover=all']
 FAULTS = [('10', f) for f in ('stuck-reset', 'no-reply-1', 'no-reply-2', 'no-reply-3', 'no-reply-4')] + \
          [('11', f) for f in ('no-vote-reply', 'vote-error', 'no-oob-ack', 'gx-stays-off', 'gx-drops', 'fault-after-oob', 'stuck-reset', 'no-reply-2')] + \
-         [('12', f) for f in ('not-idle', 'no-halt-ack', 'slumber-error', 'no-slumber-reply', 'cx-busy', 'no-rsc-sleep', 'gx-stays-on', 'stuck-reset', 'no-oob-ack')]
-MODES = ['absent', '0', '1', '2', '3', '4', '5', '6', '7', '8', '9', '10', '11', '12', '13', '19']
+         [('12', f) for f in ('not-idle', 'no-halt-ack', 'slumber-error', 'no-slumber-reply', 'cx-busy', 'no-rsc-sleep', 'gx-stays-on', 'stuck-reset', 'no-oob-ack')] + \
+         [('13', f) for f in ('sw-fuse', 'rbbm-differs', 'cp-not-reset', 'cx-busy', 'gx-stays-off')]
+MODES = ['absent', '0', '1', '2', '3', '4', '5', '6', '7', '8', '9', '10', '11', '12', '13', '14', '19']
 
 # (name, file, old, new): each must be found exactly once and must make some mode fail.
 MUTANTS = [
-    ('the G4d-2 bug again: pool test stops one mode short', 'AmethystGpuCx.h', 'mode <= AGC_MODE_MAX && verdict == 1', 'mode <= 11 && verdict == 1'),
+    ('the G4d-2 bug again: pool test stops one mode short', 'AmethystGpuCx.h', 'mode <= AGC_MODE_MAX && verdict == 1', 'mode <= 12 && verdict == 1'),
     ('payloads from the kit board entry (never built here)', 'AmethystGpuCxProbe.cpp', 'if (g3cPayloads(payloads) != kIOReturnSuccess)',
      'if (NativeAdrenoGmuContextPayloads(payloads) != kIOReturnSuccess)'),
     ('G3c skipped in mode 5', 'AmethystGpuCxProbe.cpp', 'gMode >= AGC_MODE_G3C &&', 'gMode >= AGC_MODE_G3C + 1 &&'),
@@ -29,7 +30,11 @@ MUTANTS = [
     ('G4d skipped in mode 9', 'AmethystGpuCxProbe.cpp', 'gMode == AGC_MODE_G4D &&', 'gMode == AGC_MODE_G4D + 100 &&'),
     ('G4e skipped in mode 10', 'AmethystGpuCxProbe.cpp', 'gMode == AGC_MODE_G4E &&', 'gMode == AGC_MODE_G4E + 100 &&'),
     ('G4f skipped in mode 11', 'AmethystGpuCxProbe.cpp', 'gMode == AGC_MODE_G4F &&', 'gMode == AGC_MODE_G4F + 100 &&'),
-    ('G5-0 skipped in mode 12', 'AmethystGpuCxProbe.cpp', 'gMode >= AGC_MODE_G5_0 &&', 'gMode >= AGC_MODE_G5_0 + 1 &&'),
+    ('G5-0 skipped in mode 12', 'AmethystGpuCxProbe.cpp', 'gMode == AGC_MODE_G5_0 &&', 'gMode == AGC_MODE_G5_0 + 100 &&'),
+    ('G5a skipped in mode 13', 'AmethystGpuCxProbe.cpp', 'gMode >= AGC_MODE_G5A &&', 'gMode >= AGC_MODE_G5A + 1 &&'),
+    ('mode 13 runs G5-0 first, then starts again', 'AmethystGpuCxProbe.cpp', 'gMode == AGC_MODE_G5_0 &&', 'gMode >= AGC_MODE_G5_0 &&'),
+    ('survey not run while GX is held', 'AmethystGpuG4f.h', '    if (io->held) AG4F_TRY(io->held(io->cookie));\n    // 7:', '    // 7:'),
+    ('survey values not judged', 'AmethystGpuCxProbe.cpp', 'if (survey && verdict == 1) verdict = ag5a_verdict(&z);', ''),
     ('mode 12 runs G4f first, then starts again', 'AmethystGpuCxProbe.cpp', 'gMode == AGC_MODE_G4F &&', 'gMode >= AGC_MODE_G4F &&'),
     ('slumber without the AHB fence write', 'AmethystGpuG5.h', '    AG5_TRY(ag5_store(io, g, AG4D_WIN_GMU, AG5_AHB_FENCE_CTRL, 0u));\n', ''),
     ('slumber without the bus halt', 'AmethystGpuG5.h', '    AG5_TRY(ag5_store(io, g, AG4D_WIN_GPU, AG5_GBIF_HALT, 1u));\n', ''),
@@ -45,7 +50,7 @@ MUTANTS = [
     ('an expected performance-table word altered', 'AmethystGpuG4e.h', '0x00380201u, 0x00400302u, 0x00800403u, 0x00c00504u', '0x00380202u, 0x00400302u, 0x00800403u, 0x00c00504u'),
     ('table logged from inside the doorbell write', 'AmethystGpuCxProbe.cpp', 'if (gStores4e < AG4E_STORES + 4) gStoreLog4e',
      'if (off == AG4E_DOORBELL) for (int i = 0; i < 20; ++i) IOLog("x\\n");\n    if (gStores4e < AG4E_STORES + 4) gStoreLog4e'),
-    ('boot-arg limit stays at 11', 'AmethystGpuCxProbe.cpp', 'value, AGC_MODE_MAX, &mode)', 'value, 11u, &mode)'),
+    ('boot-arg limit stays at 12', 'AmethystGpuCxProbe.cpp', 'value, AGC_MODE_MAX, &mode)', 'value, 12u, &mode)'),
 ]
 
 

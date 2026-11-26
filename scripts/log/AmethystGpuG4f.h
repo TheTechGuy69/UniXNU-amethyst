@@ -143,6 +143,7 @@ struct ag4f_io {
     int (*barrier)(void *);
     void (*delay_us)(void *, unsigned us);
     uint64_t (*now_us)(void *);
+    unsigned (*held)(void *);   // optional: run while the request is held and GX reads on, before the release; 0, or an AG4F_* failure (mode 13: G5a)
 };
 enum {AG4F_OK, AG4F_IO, AG4F_FAULT, AG4F_VOTE_TIMEOUT, AG4F_VOTE_ERROR, AG4F_VOTE_TRANSPORT, AG4F_NO_ACK, AG4F_GX_NOT_ON, AG4F_REFUSED};
 static const char *const ag4f_fail_text[] = {"ok", "io", "fault", "vote-timeout", "vote-fw-error", "vote-transport", "no-oob-ack", "gx-not-on", "refused"};
@@ -236,6 +237,7 @@ static inline void ag4f_run(const struct ag4f_io *io, struct ag4f_guard *g, Adre
     AG4F_TRY(ag4f_health(io, 0, 0));
     AG4F_TRY(ag4f_read(io, AG4F_PWR_CLK_STATUS, &r->gx_later) ? AG4F_IO : 0);
     if (r->gx_later & AG4F_GX_OFF_BITS) {r->failed = AG4F_GX_NOT_ON; goto stop;}
+    if (io->held) AG4F_TRY(io->held(io->cookie));
     // 7: release the request; the GMU stays running. What GX does next is reported, not judged.
     r->step = 7;
     AG4F_TRY(ag4f_store(io, g, AG4E_DOORBELL, AG4F_OOB_CLEAR));

@@ -120,7 +120,7 @@ static int io_read(void *c, unsigned w, uint32_t off, uint32_t *v) {(void)c; ret
 static int io_write(void *c, unsigned w, uint32_t off, uint32_t v) {(void)c; return s_write(0, w, off, v);}
 static void io_delay(void *c, unsigned us) {(void)c; s.clock += us;}
 static uint64_t io_now(void *c) {(void)c; return ++s.clock;}
-static const struct ag4f_io kIo = {0, io_read, io_write, s_barrier, io_delay, io_now};
+static const struct ag4f_io kIo = {0, io_read, io_write, s_barrier, io_delay, io_now, 0};
 // the probe's order: guards, cold start, then the sequence if the start is clean
 static int run(struct run_out *o) {
     memset(mem_hfi, 0xa5, sizeof mem_hfi);

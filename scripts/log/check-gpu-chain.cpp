@@ -4,7 +4,7 @@
 // this phone's logs read (G1/G2, G4a, G4b, G4c2). Built and run by check-gpu-chain.py (which writes the IOKit stub headers). One process per run:
 //   check-gpu-chain <sheng-gpu-power value | absent>
 // For every accepted mode it asserts that every earlier stage started, produced its PASS rows and finished before the next one started, that no later
-// stage started, that the verdict is 1, that the register stores are exactly the stages' counts (4 G2, 17 G3c, 29 G4b, 164 G4d, 168 G4e, 173 G4f or 185 G5-0) and that no register
+// stage started, that the verdict is 1, that the register stores are exactly the stages' counts (4 G2, 17 G3c, 29 G4b, 164 G4d, 168 G4e, 173 G4f, 185 G5-0 and G5a) and that no register
 // changed behind the hooks.
 #include "chain_host.h"
 #include "check-gpu-db-fixture.h"
@@ -53,6 +53,9 @@ static bool gVoteError, gNoAck, gGxStuckOff, gGxDrops, gFaultAfterOob;
 static unsigned gOobSet, gOobClear, gRbbmReads;
 // G5-0 fault runs
 static bool gNotIdle, gNoHaltAck, gSlumberError, gCxBusy, gNoRscSleep, gGxStaysOn;
+// G5a: the survey's GPU-block reads (allowed only with GX on and the request held)
+static unsigned gSurveyGpuReads, gSurveyCxReads;
+static unsigned gMyMode;
 static void hfi_answer() {
     CHECK(reg(GMU + ag4d_core_offset(REG_GMU_HFI_QTBL_ADDR)) == 0x60008000u && !(reg(GMU + ag4d_core_offset(REG_GMU_CM3_SYSRESET)) & 1));
     uint32_t *m = static_cast<uint32_t *>(chain_phys(HFI_PHYS, 0x4000));
@@ -74,6 +77,15 @@ static uint32_t hw_read(uint64_t at) {
     if (gReleased && at == GMU + ag4d_core_offset(REG_GMU_CM3_FW_INIT_RESULT))                  // ShengGmu.c's rule on the loaded version word
         return reg(GMU + dtcm_version_offset()) <= 0x20010004u ? 0xbabefaceu : 0x100u;
     if (gStuckReset && gDoorbells >= 4 && !gReleased && at == GMU + ag4d_core_offset(REG_GMU_CM3_SYSRESET)) return 0;
+    if (gMyMode >= AGC_MODE_G5A) {
+        for (unsigned i = 0; i < AG5A_READS; ++i)
+            if (ag5a_regs[i].space == AG5A_GPU && at == 0x03d00000ull + ag5a_regs[i].offset && gOobSet == 1 && !gOobClear && gRbbmReads >= 4) {
+                CHECK(!(reg(GMU + AG4F_PWR_CLK_STATUS) & 3u));
+                ++gSurveyGpuReads;
+                return reg(at);
+            }
+        if (at == AG5A_CX_PHYS + 0x1000 || at == AG5A_CX_PHYS + 0x1014) {CHECK(gOobSet == 1 && !gOobClear && !(reg(GMU + AG4F_PWR_CLK_STATUS) & 3u)); ++gSurveyCxReads;}
+    }
     for (unsigned i = 0; i < 4; ++i)
         if (at == 0x03d00000ull + ag4f_rbbm[i]) {
             CHECK(!(reg(GMU + AG4F_PWR_CLK_STATUS) & 3u));   // reading the GPU block with GX off can hang the bus
@@ -95,7 +107,7 @@ static void hw_write(uint64_t at, uint32_t v) {
     poke(at, v);
     if (at == GMU + ag4d_core_offset(REG_GMU_CM3_SYSRESET)) gReleased = v == 0;
     if (at == GMU + ag4d_core_offset(REG_GMU_HFI_CTRL_INIT) && v == 1) poke(GMU + ag4d_core_offset(REG_GMU_HFI_CTRL_STATUS), 1);   // stays set after a reset (G4d log)
-    if (at == 0x03d00000ull + AG5_GBIF_HALT) poke(0x03d00000ull + AG5_GBIF_HALT_ACK, gNoHaltAck ? 0 : v);
+    if (at == 0x03d00000ull + AG5_GBIF_HALT) poke(0x03d00000ull + AG5_GBIF_HALT_ACK, gNoHaltAck ? 0 : v ? 3 : 0);
     if (at == GMU + AG5_RSCC_CONTROL_REQ && v == 1) {
         if (!gNoRscSleep) poke(RSCC + AG5_RSC_STATUS0, AG5_RSC_SLEEP_BIT);
         if (!gGxStaysOn) poke(GMU + AG4F_PWR_CLK_STATUS, 3);
@@ -207,15 +219,38 @@ static const Stage kStages[] = {
     {AGC_MODE_G4F, AGC_MODE_G4F, "G4f", "GPU-CX: g4f first power vote", {"g4f hfi startup=0 stage=8 acked=000000c6 sent=4",
         "g4f gx ok step=8", "gx 00000003>00000000 later=00000000", "g4f vote perf=1 bw=1 header=0050041e status=0 fw=00000000", "g4f rbbm status=00000001",
         "g4f guard stores=173 rings=4 vote_rung=1 oob=1 released=1 refused=0 queue_refused=0 extra_reset=0 reads_refused=0", "g4f verdict=1"}},
-    {AGC_MODE_G5_0, AGC_MODE_MAX, "G5-0", "GPU-CX: g5 power-down stage", {"g4f gx ok step=8", "g5 slumber ok step=9 state=00000000 halt ack=00000001/00000002 header=00600321 fw=00000000",
+    {AGC_MODE_G5_0, AGC_MODE_G5_0, "G5-0", "GPU-CX: g5 power-down stage", {"g4f gx ok step=8", "g5 slumber ok step=9 state=00000000 halt ack=00000003/00000003 header=00600321 fw=00000000",
         "g5 slumber reset=00000001 verified=1 rsc=00010000 gx after=00000003", "stores=12/12", "g5 slumber done", "g5 verdict=1"}},
+    {AGC_MODE_G5A, AGC_MODE_MAX, "G5a", "GPU-CX: g5a checks stage", {"g5a reading 0 cx_misc sw_fuse_value", "g5a reading 21 smmu_cb0_fsr", "g5 slumber ok step=9",
+        "g5a read 22/22 refused=0", "g5a checks ok (mask 0", "stores=12/12", "g5a verdict=1"}},
 };
 static_assert(sizeof kStages / sizeof *kStages == AGC_MODE_MAX - AGC_MODE_POWER + 1, "a mode was added: give its stage a row (start line and PASS rows) here");
 
 int main(int argc, char **argv) {
     CHECK(argc == 2 || argc == 3);
     gArg = argv[1];
+    gMyMode = static_cast<unsigned>(std::strtoul(gArg, nullptr, 0));
     seed();
+    if (argc == 3 && !std::strcmp(gArg, "13")) {   // a fault run of mode 13: a value that differs still ends in the power-down
+        const std::string n = argv[2];
+        int want = -58;
+        if (n == "sw-fuse") poke(AG5A_CX_PHYS + 0x1000, 1);
+        else if (n == "rbbm-differs") poke(0x03d00000ull + 0x048, 3);
+        else if (n == "cp-not-reset") poke(0x03d00000ull + 0x2054, 1);
+        else if (n == "cx-busy") {gCxBusy = true; poke(GMU + AG5_CX_BUSY, AG5_CX_BUSY_BIT); want = -55;}
+        else if (n == "gx-stays-off") {gGxStuckOff = true; want = -50;}
+        else CHECK(false);
+        amethyst_gpu_read_start();
+        char line[64];
+        std::snprintf(line, sizeof line, "writes=4 smmu_stores=17 verdict=%d ", want);
+        CHECK(amethyst_gpu_read_verdict == want && gLog.find(line) != std::string::npos);
+        const bool surveyed = n != "gx-stays-off";
+        CHECK(gSurveyGpuReads == (surveyed ? 15u : 0u) && gSurveyCxReads == (surveyed ? 2u : 0u));
+        CHECK(amethyst_gpu_g5_guard.next == (want == -58 ? 12u : want == -55 ? 7u : 0u));
+        CHECK(reg(GMU + ag4d_core_offset(REG_GMU_CM3_SYSRESET)) == 1 && gOobSet == 1 && gOobClear == 1);
+        std::printf("mode 13 fault %s: verdict %d, survey %s, %u of 12 slumber stores\n", argv[2], want, surveyed ? "taken" : "not taken", amethyst_gpu_g5_guard.next);
+        return 0;
+    }
     if (argc == 3 && !std::strcmp(gArg, "12")) {   // a fault run of mode 12: the slumber stops, the CM3 is held in reset
         struct Fault {const char *name; int verdict; unsigned stores;};
         static const Fault faults[] = {{"not-idle", -51, 0}, {"no-halt-ack", -52, 1}, {"slumber-error", -54, 5}, {"no-slumber-reply", -53, 5}, {"cx-busy", -55, 7},
@@ -314,6 +349,7 @@ int main(int argc, char **argv) {
     // stores that reached the simulated bus, in stage order
     const size_t want_g2 = 4, want_g3c = mode >= AGC_MODE_G3C ? 17 : 0, want_g4b = mode >= AGC_MODE_G4B ? 29 : 0,
                  want_g4d = mode == AGC_MODE_G4D ? 164 : mode == AGC_MODE_G4E ? 168 : mode == AGC_MODE_G4F ? 173 : mode >= AGC_MODE_G5_0 ? 185 : 0;
+    CHECK(gSurveyCxReads == (mode >= AGC_MODE_G5A ? 2u : 0u) && gSurveyGpuReads == (mode >= AGC_MODE_G5A ? 15u : 0u));
     CHECK(gDoorbells == (mode >= AGC_MODE_G5_0 ? 6u : mode == AGC_MODE_G4F ? 5u : mode == AGC_MODE_G4E ? 4u : 0u));
     CHECK(gOobSet == (mode >= AGC_MODE_G4F ? 1u : 0u) && gOobClear == gOobSet);
     CHECK(gStoresSeen.size() == want_g2 + want_g3c + want_g4b + want_g4d);

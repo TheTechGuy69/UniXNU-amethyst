@@ -27,7 +27,8 @@ enum {AGC_WIN_SMMU = AGR_WINDOWS};   // 3: the GPU SMMU global space 0, mapped b
 #define AGC_MODE_G4E   10u  // one cold start that contains G4d's load: G4d's own stage runs only for mode AGC_MODE_G4D, never before G4e
 #define AGC_MODE_G4F   11u  // G4e's cold start without the reset, then the first power vote and GX: G4e's own stage runs only for mode AGC_MODE_G4E
 #define AGC_MODE_G5_0  12u  // G4f's sequence, then the clean GX power-down (slumber): G4f's own stage runs only for mode AGC_MODE_G4F
-#define AGC_MODE_MAX   AGC_MODE_G5_0  // the highest mode accepted; every mode from AGC_MODE_POOL up to here runs the pool test
+#define AGC_MODE_G5A   13u  // read-only survey with GX held, then the power-down: G5-0's own stage runs only for mode AGC_MODE_G5_0
+#define AGC_MODE_MAX   AGC_MODE_G5A   // the highest mode accepted; every mode from AGC_MODE_POOL up to here runs the pool test
 #define AGC_SMMU_PHYS 0x03da0000ull
 #define AGC_SMMU_BYTES 0x1000u
 
