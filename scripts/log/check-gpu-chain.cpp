@@ -4,7 +4,7 @@
 // this phone's logs read (G1/G2, G4a, G4b, G4c2). Built and run by check-gpu-chain.py (which writes the IOKit stub headers). One process per run:
 //   check-gpu-chain <sheng-gpu-power value | absent>
 // For every accepted mode it asserts that every earlier stage started, produced its PASS rows and finished before the next one started, that no later
-// stage started, that the verdict is 1, that the register stores are exactly the stages' counts (4 G2, 17 G3c, 29 G4b, 164 G4d, 168 G4e, 173 G4f, 185 G5-0 and G5a) and that no register
+// stage started, that the verdict is 1, that the register stores are exactly the stages' counts (4 G2, 17 G3c, 29 G4b, 164 G4d, 168 G4e, 173 G4f, 185 G5-0 and G5a; G5b adds 18) and that no register
 // changed behind the hooks.
 #include "chain_host.h"
 #include "check-gpu-db-fixture.h"
@@ -55,6 +55,9 @@ static unsigned gOobSet, gOobClear, gRbbmReads;
 static bool gNotIdle, gNoHaltAck, gSlumberError, gCxBusy, gNoRscSleep, gGxStaysOn;
 // G5a: the survey's GPU-block reads (allowed only with GX on and the request held)
 static unsigned gSurveyGpuReads, gSurveyCxReads;
+// G5b fault runs
+static bool gGlobalFault, gBadTcr, gSlotTaken, gS2crTaken;   // the slot faults appear only after the earlier stages (which would refuse them)
+static unsigned gBank0Stores, gBank0Outside;
 static unsigned gMyMode;
 static void hfi_answer() {
     CHECK(reg(GMU + ag4d_core_offset(REG_GMU_HFI_QTBL_ADDR)) == 0x60008000u && !(reg(GMU + ag4d_core_offset(REG_GMU_CM3_SYSRESET)) & 1));
@@ -130,11 +133,28 @@ void chain_write32(uintptr_t address, uint32_t value) {
     hw_write(at, value);
 }
 // The kit's direct SMMU adapter (the probe wraps it with the G3c guard).
-static int smmu_read32(void *, size_t at, uint32_t *v) {CHECK(at <= 0x40000 - 4 && !(at & 3)); *v = hw_read(SMMU + at); return 0;}
+static int smmu_read32(void *, size_t at, uint32_t *v) {CHECK(at <= 0x40000 - 4 && !(at & 3)); *v = hw_read(SMMU + at); if (gBadTcr && at == 0x20030) *v ^= 0x100;
+    if (gOobSet == 1 && !gOobClear && gSlotTaken && at == 0x800) *v = 0x80000007u;
+    if (gOobSet == 1 && !gOobClear && gS2crTaken && at == 0xc00) *v = 0x00000003u;
+    return 0;}
 static int smmu_read64(void *, size_t at, uint64_t *v) {CHECK(at <= 0x40000 - 8 && !(at & 7)); *v = hw_read(SMMU + at) | (uint64_t)hw_read(SMMU + at + 4) << 32; return 0;}
-static int smmu_write32(void *, size_t at, uint32_t v) {CHECK(at <= 0x40000 - 4 && !(at & 3)); gStoresSeen.push_back({SMMU + at, v, 4}); hw_write(SMMU + at, v); return 0;}
+static void note_bank0(size_t at) {
+    if (at == 0xc00 || at == 0x800 || at == 0x1000 || at == 0x1800 || (at >= 0x20000 && at < 0x21000)) {
+        ++gBank0Stores;
+        if (!(gOobSet == 1 && !gOobClear)) ++gBank0Outside;
+    }
+}
+static int smmu_write32(void *, size_t at, uint32_t v) {
+    CHECK(at <= 0x40000 - 4 && !(at & 3));
+    note_bank0(at);
+    gStoresSeen.push_back({SMMU + at, v, 4});
+    hw_write(SMMU + at, v);
+    if (gGlobalFault && at == 0x800) poke(SMMU + 0x48, 2);
+    return 0;
+}
 static int smmu_write64(void *, size_t at, uint64_t v) {
     CHECK(at <= 0x40000 - 8 && !(at & 7));
+    note_bank0(at);
     gStoresSeen.push_back({SMMU + at, v, 8});
     poke(SMMU + at, (uint32_t)v); poke(SMMU + at + 4, (uint32_t)(v >> 32));
     return 0;
@@ -187,6 +207,15 @@ static void seed() {
         {0x931c, 0x100000}, {0x93f0, 0x100000}, {0x942c, 1}, {0x9478, 0x100505}, {0x90e4, 1}, {0x90e8, 1}, {0x93a4, 1}, {0x9064, 0x80000001},
         {0x93a8, 1}, {0x9004, 1}, {0x90cc, 1}, {0x900c, 0x80000000}, {0x9060, 0x80000000}, {0x9068, 0x80000000}, {0x90c0, 0x80000000}};
     for (const auto &e : cc) poke(CC + e[0], e[1]);
+    // unused banks: arbitrary reset content, translation off (G5b0 survey); different on every simulated boot is not needed, arbitrary is
+    for (unsigned b = 0; b < 22; ++b) {
+        if (b == 1) continue;
+        const uint32_t junk = 0x9e3779b9u * (b + 7);
+        static const uint32_t regs[] = {0x00, 0x10, 0x20, 0x24, 0x28, 0x2c, 0x30, 0x38, 0x3c, 0x68};
+        for (uint32_t r : regs) poke(SMMU + 0x20000 + 0x1000 * b + r, junk ^ (r * 0x01010101u));
+        poke(SMMU + 0x20000 + 0x1000 * b, (junk & ~1u));
+        poke(SMMU + 0x20000 + 0x1000 * b + 0x4, 3);
+    }
     poke(SMMU + 0x20000, 0x1ff9e506);   // bank 0 SCTLR as G5a read it (PLAN-gpu-G5 section 15)
     poke(SMMU + 0x00, 0x002a0406); poke(SMMU + 0x20, 0x4c017e18); poke(SMMU + 0x24, 0x40000016); poke(SMMU + 0x28, 0x00005511);
     for (unsigned i = 0; i < 24; ++i) poke(SMMU + 0xc00 + 4 * i, 0x00020000);
@@ -202,7 +231,7 @@ static void seed() {
 }
 
 // ---- what each stage must show ----
-struct Stage {unsigned mode, last; const char *name, *start; const char *pass[8];};   // runs for mode <= sheng-gpu-power <= last
+struct Stage {unsigned mode, last; const char *name, *start; const char *pass[11];};   // runs for mode <= sheng-gpu-power <= last
 static const Stage kStages[] = {
     {AGC_MODE_POWER, AGC_MODE_MAX, "G2", "GPU-CX: pre gcc", {"writes=4 powered=1 verdict=0", "gfsr=00000000 smr n=24 valid=0 reads=53"}},
     {AGC_MODE_POOL, AGC_MODE_MAX, "pool", "GPU-CX: stage 6 (pool", {"pool words=4194304 pattern_bad=0 zero_bad=0"}},
@@ -222,11 +251,13 @@ static const Stage kStages[] = {
         "g4f guard stores=173 rings=4 vote_rung=1 oob=1 released=1 refused=0 queue_refused=0 extra_reset=0 reads_refused=0", "g4f verdict=1"}},
     {AGC_MODE_G5_0, AGC_MODE_G5_0, "G5-0", "GPU-CX: g5 power-down stage", {"g4f gx ok step=8", "g5 slumber ok step=9 state=00000000 halt ack=00000003/00000003 header=00600321 fw=00000000",
         "g5 slumber reset=00000001 verified=1 rsc=00010000 gx after=00000003", "stores=12/12", "g5 slumber done", "g5 verdict=1"}},
-    {AGC_MODE_G5A, AGC_MODE_MAX, "G5a", "GPU-CX: g5a checks stage", {"g5a reading 0 cx_misc sw_fuse_value", "g5a reading 21 smmu_cb0_fsr", "g5 slumber ok step=9",
+    {AGC_MODE_G5A, AGC_MODE_G5B0, "G5a", "GPU-CX: g5a checks stage", {"g5a reading 0 cx_misc sw_fuse_value", "g5a reading 21 smmu_cb0_fsr", "g5 slumber ok step=9",
         "g5a read 22/22 refused=0", "g5a checks ok (mask 0", "stores=12/12", "g5a verdict=1"}},
-    {AGC_MODE_G5B0, AGC_MODE_MAX, "G5b0", "GPU-CX: g5b0 bank survey", {"g5b0 reading bank 0", "g5b0 reading bank 21", "g5b0 reading bank 1\n",
-        "g5b0 bank 0 cbar=00000000 cba2r=00000000 sctlr=1ff9e506", "g5b0 bank 1 cbar=0001f300 cba2r=00000001 sctlr=00000167", "g5b0 read 22/22 banks, gfsr 00000000 -> 00000000",
+    {AGC_MODE_G5B0, AGC_MODE_G5B0, "G5b0", "GPU-CX: g5b0 bank survey", {"g5b0 reading bank 0", "g5b0 reading bank 21", "g5b0 reading bank 1\n",
+        "g5b0 bank 0 cbar=00000000 cba2r=00000000 sctlr=1ff9e506 actlr=00000003", "g5b0 bank 1 cbar=0001f300 cba2r=00000001 sctlr=00000167", "g5b0 read 22/22 banks, gfsr 00000000 -> 00000000",
         "g5b0 verdict=1"}},
+    {AGC_MODE_G5B, AGC_MODE_MAX, "G5b", "GPU-CX: g5b context stage", {"g5a read 22/22 refused=0", "gate=0 ok", "g5b context s7 ready st=0 spans=5 routes=1 oas=36",
+        "enabled=1 pool=0 MiB", "sctlr=00000167 cbar=0001f300 smr=80000000 s2cr=00000000", "match=1", "g5b guard stores=18 prefix=16/16 refused=0 recovering=0 tlbi=2 sync=2", "g5 slumber done", "stores=12/12", "g5b verdict=1"}},
 };
 static_assert(sizeof kStages / sizeof *kStages == AGC_MODE_MAX - AGC_MODE_POWER + 1, "a mode was added: give its stage a row (start line and PASS rows) here");
 
@@ -235,6 +266,29 @@ int main(int argc, char **argv) {
     gArg = argv[1];
     gMyMode = static_cast<unsigned>(std::strtoul(gArg, nullptr, 0));
     seed();
+    if (argc == 3 && !std::strcmp(gArg, "15")) {   // a fault run of mode 15
+        const std::string n = argv[2];
+        int want = -70;
+        unsigned slumber = 12;
+        if (n == "slot-taken") gSlotTaken = true;
+        else if (n == "s2cr-translating") gS2crTaken = true;
+        else if (n == "cbar-set") poke(SMMU + 0x1000, 0x0001f300u);
+        else if (n == "translation-on") poke(SMMU + 0x20000, 0x1ff9e507u);
+        else if (n == "fsr-set") poke(SMMU + 0x20058, 0x2u);
+        else if (n == "tcr-readback") {gBadTcr = true; want = -71;}
+        else if (n == "global-fault") {gGlobalFault = true; want = -47; slumber = 0;}
+        else if (n == "sw-fuse") {poke(AG5A_CX_PHYS + 0x1000, 1); want = -58;}
+        else CHECK(false);
+        amethyst_gpu_read_start();
+        char line[64];
+        std::snprintf(line, sizeof line, "verdict=%d ", want);
+        CHECK(amethyst_gpu_read_verdict == want && gLog.find(line) != std::string::npos);
+        if (want == -70 || want == -58) CHECK(!gBank0Stores);                       // a refused gate writes nothing
+        CHECK(!gBank0Outside && amethyst_gpu_g5_guard.next == slumber && gOobClear == 1);
+        CHECK(reg(GMU + ag4d_core_offset(REG_GMU_CM3_SYSRESET)) == 1);
+        std::printf("mode 15 fault %s: verdict %d, %u bank-0 stores, %u of 12 slumber stores\n", argv[2], want, gBank0Stores, slumber);
+        return 0;
+    }
     if (argc == 3 && !std::strcmp(gArg, "13")) {   // a fault run of mode 13: a value that differs still ends in the power-down
         const std::string n = argv[2];
         int want = -58;
@@ -350,10 +404,18 @@ int main(int argc, char **argv) {
     std::snprintf(last, sizeof last, "writes=4 smmu_stores=%u verdict=1 ", mode >= AGC_MODE_G3C ? 17u : 0u);
     CHECK(gLog.find(last, done) != std::string::npos);
     CHECK(gLog.find("REFUSED") == std::string::npos);
+    // the GPU context's stores are interleaved with the held part of the sequence: counted above, set aside here
+    for (size_t k = gStoresSeen.size(); k-- > 0;) {
+        const uint64_t o = gStoresSeen[k].at - SMMU;
+        if (gStoresSeen[k].at >= SMMU && mode >= AGC_MODE_G5B && (o == 0xc00 || o == 0x800 || o == 0x1000 || o == 0x1800 || (o >= 0x20000 && o < 0x21000)))
+            gStoresSeen.erase(gStoresSeen.begin() + k);
+    }
     // stores that reached the simulated bus, in stage order
     const size_t want_g2 = 4, want_g3c = mode >= AGC_MODE_G3C ? 17 : 0, want_g4b = mode >= AGC_MODE_G4B ? 29 : 0,
                  want_g4d = mode == AGC_MODE_G4D ? 164 : mode == AGC_MODE_G4E ? 168 : mode == AGC_MODE_G4F ? 173 : mode >= AGC_MODE_G5_0 ? 185 : 0;
     CHECK(gSurveyCxReads == (mode >= AGC_MODE_G5A ? 2u : 0u) && gSurveyGpuReads == (mode >= AGC_MODE_G5A ? 15u : 0u));
+    CHECK(gBank0Stores == (mode >= AGC_MODE_G5B ? 18u : 0u) && !gBank0Outside);   // the GPU context: 18 stores, only while GX is held
+    CHECK(native_adreno_pool_mib == (mode >= AGC_MODE_G5B ? 0u : 1536u) && !NativeAdrenoMemory::poolBytes());
     CHECK(gDoorbells == (mode >= AGC_MODE_G5_0 ? 6u : mode == AGC_MODE_G4F ? 5u : mode == AGC_MODE_G4E ? 4u : 0u));
     CHECK(gOobSet == (mode >= AGC_MODE_G4F ? 1u : 0u) && gOobClear == gOobSet);
     CHECK(gStoresSeen.size() == want_g2 + want_g3c + want_g4b + want_g4d);

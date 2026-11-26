@@ -169,7 +169,7 @@ int main(void) {
     }
     // The pool test runs only for mode 4 and only after the G2 sequence passed (verdict 1).
     CHECK(agc_pool_allowed(1, 4) && !agc_pool_allowed(1, 3) && !agc_pool_allowed(0, 4) && !agc_pool_allowed(-10, 4) && !agc_pool_allowed(-6, 4) && agc_pool_allowed(1, 5) && agc_pool_allowed(1, 8) && agc_pool_allowed(1, AGC_MODE_MAX) && !agc_pool_allowed(1, AGC_MODE_MAX + 1) && !agc_pool_allowed(-10, 5));
-    CHECK(AGC_MODE_G4D == 9u && AGC_MODE_G4E == 10u && AGC_MODE_G4F == 11u && AGC_MODE_G5_0 == 12u && AGC_MODE_G5A == 13u && AGC_MODE_G5B0 == 14u && AGC_MODE_MAX == AGC_MODE_G5B0);
+    CHECK(AGC_MODE_G4D == 9u && AGC_MODE_G4E == 10u && AGC_MODE_G4F == 11u && AGC_MODE_G5_0 == 12u && AGC_MODE_G5A == 13u && AGC_MODE_G5B0 == 14u && AGC_MODE_G5B == 15u && AGC_MODE_MAX == AGC_MODE_G5B);
     for (unsigned m = 0; m < 32; ++m) CHECK(agc_pool_allowed(1, m) == (m >= AGC_MODE_POOL && m <= AGC_MODE_MAX));
     if (!failures) printf("PASS: gpu cx (4 GPUCC stores in order with exact values = gpb_run mode 3; bounded polls; SMMU read only after power-up; refusals write nothing; pool test = gpb_pool_test, faults detected, runs only after a passed power-up)\n");
     return failures != 0;
