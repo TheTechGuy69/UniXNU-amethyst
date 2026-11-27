@@ -145,3 +145,12 @@ adb shell su -c 'd=$(find /sys/firmware/devicetree/base -type d -name "rtc@6100"
   difference of the two readings must match the real time between them within a few seconds). It should also equal `ats_2` / 1000. If since_epoch already includes
   an offset (since_epoch is near today's Unix time), use instead real UTC at boot 1 minus our raw counter.
 - Boot 2 carries the number. It changes only if Android sets the clock differently or the battery drains; the 2026-2036 range check rejects nonsense.
+
+## 11. Changes, 2026-11-27 (owner follow-up and G6a as built)
+- **RTC placement (replaces "independent of G6" in section 9):** step 1 (raw counter, no clock change) is in the **G6a** images, step 2 (offset, set the
+  clock) goes in the **G6b** images, behind `amethyst-rtc=1`. It has its own thread, result and verdict; neither gates the other. This build contains no
+  clock-setting code. Its screen text is drawn once, 200 rows under the GPU's band, at about 49 s.
+- **SMMU stores of the new mapping: none.** The real kit, run on the host through the real probe, stored nothing (page tables are RAM). The G5b guard is
+  closed during the map, so a store would be refused, counted and fail the stage (-122).
+- G6a does not read the BR pipe's fault words (that needs aperture writes); the only device store is the write pointer 69.
+- Chain test: -j12 at nice 10, -j10 above 14e9 bytes of used RAM (owner).
