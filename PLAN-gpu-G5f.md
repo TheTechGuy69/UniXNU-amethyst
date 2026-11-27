@@ -99,3 +99,10 @@ diffs; the only `smc` instruction in the archive is in the SMC helper (AmethystS
 
 ## 12. Zap file confirmed on the phone (2026-11-26, owner, Android with su)
 `/odm/firmware/gen80300_zap.mbn` = `eb60fa4b8c4ccf75cd62e33b3815a0d3712b23dffa8ded180f8cbd126656c51f`: the file in section 2.
+
+## 13. Result on hardware (g5f-2, logs/m5-gpu-g5f, 2026-11-27): PASS
+- Power-up list: status 0, 1480 bytes, counts 72/45/44, 161 reads, 46 aperture writes, check 0.
+- SMC 5/5 ok. init_image was "interrupted" twice (again=2, 18.4 ms) and then returned 0; the others needed no continuation. Metadata at physical 0x987771000.
+- Region read-back: 0 bytes differ. Secure exit: fence 4, scratch 05ec0ff1, rptr 50, no CP fault, FSR 0x400 (format field), GFSR 0, trust_cntl 0 > 0.
+- g5f ok calls=5/5 region=888 refused=0 exit=1 retries=0 gmem=3; slumber done (GX off, GMU in reset); verdict 1; no panic; boot went on (touch gate press at 135 s).
+- Still open: that the GPU really left secure mode is only proved by drawing work (G6b).
