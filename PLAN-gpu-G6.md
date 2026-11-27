@@ -154,3 +154,22 @@ adb shell su -c 'd=$(find /sys/firmware/devicetree/base -type d -name "rtc@6100"
   closed during the map, so a store would be refused, counted and fail the stage (-122).
 - G6a does not read the BR pipe's fault words (that needs aperture writes); the only device store is the write pointer 69.
 - Chain test: -j12 at nice 10, -j10 above 14e9 bytes of used RAM (owner).
+
+## 12. Android readings from this phone (owner, 2026-11-27)
+- rtc0 = rtc-pm8xxx at pmk8550@0 rtc@6100 (the peripheral our code reads). since_epoch **80578**, date -u **1795785567** (2026-11-27 13:19:27 UTC).
+- since_epoch carries no offset. Candidate offset = **1795704989** (2026-11-26 14:56:29 UTC), to be checked against ats_2 (expected 1795704989000 ms,
+  within a second or two) and our own raw counter in the g6a-2 log.
+- ats_* files exist in /mnt/vendor/persist/time and /data/vendor/time (8 bytes each).
+- **Correction to section 7:** the 2026-2036 range check does NOT catch a restarted counter (offset + a small counter is still in range). The counter was
+  only 22 h old at this reading, so restarts happen. Step 2 needs a stronger rule; open until the cause of the last restart is known.
+- Section 10's loop and find commands were wrongly quoted for `adb shell su -c`; use `adb shell "su -c '...'"`.
+
+## 13. RTC step 2 revised, and G6b as built (owner, 2026-11-27)
+- Owner: the G6a screen showed 44 s, so the counter restarts at power-on; the fixed offset (sections 10, 12) is dropped.
+  **Not yet confirmed from a log.** Section 12's Android readings (80578..80732, surviving a normal reboot) disagree, and the G6a screen also showed
+  "UP 44 S" (kernel uptime) next to "RTC RAW". The g6a-2 log decides.
+- New: `amethyst-epoch=<UTC>` stamped into the image just before `fastboot boot` by `scripts/log/boot-stamped.py`; wall time = epoch + counter.
+  `fastboot boot --cmdline` does not reach XNU (UniXNU takes arguments only from unixnu.toml). The image carries `amethyst-epoch=0000000000`.
+- **Guard on the premise:** the clock is set only if the counter is <= 600 s (-158 otherwise) and the epoch and result fall in 2026-2035 (-157).
+- Known error: about the transfer time (3 s) plus whatever the counter ran in the bootloader before the stamp.
+- G6b as built: as section 5; derive-g6-ring.py reproduces the 41 words from the pinned files; the 17 register writes are outside all 47 protect ranges.
