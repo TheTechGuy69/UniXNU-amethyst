@@ -85,6 +85,24 @@ static std::vector<std::pair<uint32_t, uint32_t>> gZapStores;
 static std::vector<uint64_t> gSmcSeen;
 static unsigned gSecureExit, gSetup, gAuth, gZapReads;
 static std::string gZapFault;
+// G6a: the render target as the CP and DRAM see it, its fault run, the write-pointer stores, and the RTC start (its own test is check-rtc.py)
+static uint32_t gRtDram[AG6A_WORDS], gRtSeen[AG6A_WORDS];
+static std::string gG6Fault;
+static std::vector<uint32_t> gG6Stores;
+// G6b: the 2D engine's registers as the ring set them, what it drew but has not cleaned out of its cache, its fault run and the write-pointer stores
+static std::string gG7Fault;
+static std::vector<uint32_t> gG7Stores;
+static std::vector<std::pair<uint32_t, uint32_t>> g2dRegs, g2dCcu;
+static unsigned gBlits;
+// G6c: its fault run, its write-pointer stores, and what the hold saw
+static std::string gG8Fault;
+static std::vector<uint32_t> gG8Stores;
+static unsigned gHoldSleeps;
+static size_t gLogAtDraw;
+static constexpr uint64_t FB = 0xe3940000ull;
+static uint32_t reg2d(uint32_t r) {for (auto it = g2dRegs.rbegin(); it != g2dRegs.rend(); ++it) if (it->first == r) return it->second; return 0xdeadbeefu;}
+static unsigned gRtcStarts;
+extern "C" void amethyst_rtc_start(void) {++gRtcStarts;}
 static void cp_run(uint32_t wptr);
 static void check_screen(const char *l1, const char *l2);
 static void check_announced(bool write, unsigned number, const char *where, uint32_t offset, uint32_t value);
@@ -200,6 +218,57 @@ void chain_write32(uintptr_t address, uint32_t value) {
         if (offset == AG5F_WPTR) cp_run(value);
         return;
     }
+    if (amethyst_gpu_g6c_guard.enabled && at >= GPU0 && at < GPU0 + 0x40000) {
+        const uint32_t offset = static_cast<uint32_t>(at - GPU0);
+        CHECK(gOobSet == 1 && !gOobClear && !(reg(GMU + AG4F_PWR_CLK_STATUS) & 3u) && offset == AG5F_WPTR && value == AG6C_RING_USED && gG7Stores.size() == 1);
+        if (gG8Stores.empty()) {
+            const size_t pos = gLog.rfind("g6c store gpu 0201c = 0000014a\n");
+            CHECK(pos != std::string::npos);
+            if (!gFlushFails) CHECK(gFlushedBytes >= pos);
+            // the band was adopted before the store: black
+            const uint32_t *fb = static_cast<const uint32_t *>(chain_phys(FB, 4));
+            for (unsigned y = AG6C_FIRST_ROW; y <= AG6C_LAST_ROW; y += 37) for (unsigned x = 0; x < 1220; x += 53) CHECK(!fb[y * 1220 + x]);
+        }
+        gG8Stores.push_back(value);
+        if (gG8Fault == "dropped-always" || (gG8Fault == "dropped-once" && gG8Stores.size() == 1)) {gDropStatus = 1; return;}
+        gDropStatus = 0;
+        gLogAtDraw = gLog.size();
+        hw_write(at, value);
+        cp_run(value);
+        return;
+    }
+    if (amethyst_gpu_g6b_guard.enabled && at >= GPU0 && at < GPU0 + 0x40000) {
+        const uint32_t offset = static_cast<uint32_t>(at - GPU0);
+        CHECK(gOobSet == 1 && !gOobClear && !(reg(GMU + AG4F_PWR_CLK_STATUS) & 3u) && offset == AG5F_WPTR && value == AG6B_RING_USED && gG6Stores.size() == 1);
+        if (gG7Stores.empty()) {
+            const size_t pos = gLog.rfind("g6b store gpu 0201c = 00000075\n");
+            CHECK(pos != std::string::npos);
+            if (!gFlushFails) CHECK(gFlushedBytes >= pos);
+            check_screen("G6B 2D FILL", "WPTR 117 COLOR FFC08040");
+        }
+        gG7Stores.push_back(value);
+        if (gG7Fault == "dropped-always" || (gG7Fault == "dropped-once" && gG7Stores.size() == 1)) {gDropStatus = 1; return;}
+        gDropStatus = 0;
+        hw_write(at, value);
+        cp_run(value);
+        return;
+    }
+    if (amethyst_gpu_g6a_guard.enabled && at >= GPU0 && at < GPU0 + 0x40000) {
+        const uint32_t offset = static_cast<uint32_t>(at - GPU0);
+        CHECK(gOobSet == 1 && !gOobClear && !(reg(GMU + AG4F_PWR_CLK_STATUS) & 3u) && offset == AG5F_WPTR && value == AG6A_RING_USED && gSecureExit == 1);
+        if (gG6Stores.empty()) {   // announced, flushed and on the screen before the store
+            const size_t pos = gLog.rfind("g6a store gpu 0201c = 00000045\n");
+            CHECK(pos != std::string::npos);
+            if (!gFlushFails) CHECK(gFlushedBytes >= pos);
+            check_screen("G6A THREE CP WRITES", "IOVA 00400000 WPTR 69");
+        }
+        gG6Stores.push_back(value);
+        if (gG6Fault == "dropped-always" || (gG6Fault == "dropped-once" && gG6Stores.size() == 1)) {gDropStatus = 1; return;}
+        gDropStatus = 0;
+        hw_write(at, value);
+        cp_run(value);
+        return;
+    }
     if (amethyst_gpu_g5e_guard.enabled && at >= GPU0 && at < GPU0 + 0x40000) {
         const uint32_t offset = static_cast<uint32_t>(at - GPU0);
         CHECK(gOobSet == 1 && !gOobClear && !(reg(GMU + AG4F_PWR_CLK_STATUS) & 3u));
@@ -294,6 +363,19 @@ IOReturn NativeAdrenoMaintainOwnedPages(void *mapping, size_t bytes, NativeAdren
             std::memcpy(p.c->seen, cpu, bytes);
         }
     }
+    if (gRt.mapping() && mapping >= gRt.mapping() && static_cast<uint8_t *>(mapping) < static_cast<uint8_t *>(gRt.mapping()) + AG6A_BYTES) {
+        uint32_t *cpu = static_cast<uint32_t *>(mapping);
+        const size_t first = static_cast<size_t>(cpu - static_cast<uint32_t *>(gRt.mapping())), n = bytes / 4;
+        CHECK(first + n <= AG6A_WORDS);
+        if (op == NativeAdrenoClean || std::memcmp(cpu, gRtSeen + first, bytes)) std::memcpy(gRtDram + first, cpu, bytes);
+        if (op == NativeAdrenoCleanInvalidate) {
+            std::memcpy(cpu, gRtDram + first, bytes);
+            if (gG6Fault == "poison-bad" && gG6Stores.empty()) cpu[5] = 0;
+            if (gG7Fault == "poison-bad" && amethyst_gpu_g6b_result.ran && gG7Stores.empty()) cpu[5] = 0;
+        }
+        std::memcpy(gRtSeen + first, cpu, bytes);
+        return kIOReturnSuccess;
+    }
     if (op == NativeAdrenoCleanInvalidate && bytes >= 0x20000) {
         gCleanedPtr = mapping; gCleanedBytes = bytes;
         if (gCorruptSqe) static_cast<uint8_t *>(mapping)[1000] ^= 0x40;
@@ -355,8 +437,17 @@ void chain_smc(uint64_t *r) {
     if (gZapFault == "meta-dirty" && n == 3) x0 = ~2ull;
     r[0] = x0; r[1] = x1; r[2] = 0x22; r[3] = 0x33;
 }
+void chain_sleep(unsigned ms) {
+    if (amethyst_gpu_g6c_result.drawn && ms == 100) {
+        // after the GPU is powered down, and nothing of ours is logged or drawn between the draw and the end of the hold
+        CHECK(gOobClear == 1 && (reg(GMU + AG4F_PWR_CLK_STATUS) & 3u) == 3u);
+        CHECK(gLog.find("g6c pixels") == std::string::npos && gLog.find("g4f load ", gLogAtDraw) == std::string::npos);
+        if (++gHoldSleeps == 50 && gG8Fault == "overdrawn") *static_cast<uint32_t *>(chain_phys(FB + 1000 * 4880 + 610 * 4, 4)) = 0x11111111u;
+    }
+}
 int PE_current_console(PE_Video *v) {
     *v = PE_Video{0xe3940000ul, 0, 1220 * 4, 1220, 2712, gNoScreen ? 16ul : 32ul};
+    if (gG8Fault == "other-console" && amethyst_gpu_g6b_result.ran) v->v_rowBytes = 4896;
     return 0;
 }
 extern "C" int amethyst_boot_log_flush(const char *why) {
@@ -378,16 +469,99 @@ static void cp_run(uint32_t wptr) {
     if (gNoCp || (gNopHang && wptr == 26) || (gMemHang && wptr == 37) || (gZapFault == "no-fence4" && wptr == 50)) return;
     if (gGmuFaultCp) {poke(GMU + AG4F_AO_STATUS, 1); return;}
     if (gSmmuFault && wptr == 37) {poke(SMMU + 0x20058, reg(SMMU + 0x20058) | 2u); return;}
+    if (wptr == AG6A_RING_USED) {
+        if (gG6Fault == "no-fence5") return;
+        if (gG6Fault == "gmu-fault") {poke(GMU + AG4F_AO_STATUS, 1); return;}
+        if (gG6Fault == "smmu-fault") {poke(SMMU + 0x20058, reg(SMMU + 0x20058) | 2u); return;}
+    }
+    if (wptr == AG6B_RING_USED) {
+        if (gG7Fault == "no-fence6") return;
+        if (gG7Fault == "gmu-fault") {poke(GMU + AG4F_AO_STATUS, 1); return;}
+        if (gG7Fault == "smmu-fault") {poke(SMMU + 0x20058, reg(SMMU + 0x20058) | 2u); return;}
+    }
+    if (wptr == AG6C_RING_USED) {
+        if (gG8Fault == "no-fence7") return;
+        if (gG8Fault == "gmu-fault") {poke(GMU + AG4F_AO_STATUS, 1); return;}
+        if (gG8Fault == "smmu-fault") {poke(SMMU + 0x20058, reg(SMMU + 0x20058) | 2u); return;}
+    }
     uint32_t at = reg(GPU0 + 0x2018);
     CHECK(wptr <= 0x2000 && at < wptr);
     while (at < wptr) {
         const uint32_t *w = gRingMem.dram + at, header = w[0];
-        if ((header >> 28) == 4u) {at += 1 + (header & 0x7f); continue;}
+        if ((header >> 28) == 4u) {
+            for (uint32_t k = 0; k < (header & 0x7f); ++k) g2dRegs.push_back({((header >> 8) & 0x3ffff) + k, w[1 + k]});
+            at += 1 + (header & 0x7f);
+            continue;
+        }
         if ((header >> 28) != 7u) return;                                            // not a packet (the ring never reached memory): the CP hangs
         const uint32_t op = (header >> 16) & 0x7f, count = header & 0x3fff;
         ++gCpPackets;
         if (op == 0x48) CHECK(count == 7 && w[1] == 0x14b && w[2] == 3 && w[3] == 0x20000000 && w[4] == 2 && w[5] == 0x301000 && !w[6] && w[7] == 0x80000000u);
         if (op == 0x66) {CHECK(count == 1 && !w[1]); if (!gAuth) return; ++gSecureExit;}   // secure mode is left only with the zap loaded
+        if (op == 0x46 && count == 1) {   // an event without a write: only the colour clean matters to memory
+            CHECK(w[1] == 0x19 || w[1] == 0x33 || w[1] == 0x21);
+            if (w[1] == 0x21) {
+                for (const auto &p : g2dCcu) {
+                    if (p.first & 0x80000000u) *static_cast<uint32_t *>(chain_phys(FB + AG6C_MAP_OFFSET + (p.first & 0x7fffffffu) * 4ull, 4)) = p.second;
+                    else gRtDram[p.first] = p.second;
+                }
+                g2dCcu.clear();
+            }
+            at += 2;
+            continue;
+        }
+        if (op == 0x2c) {   // the 2D engine: draws only as these registers say, only out of secure mode, only inside the mapping; into its cache
+            CHECK(count == 1 && w[1] == 3 && gSecureExit == 1 && gAuth);
+            ++gBlits;
+            const uint32_t cntl = reg2d(0x8c00), base = reg2d(0x8c18), pitch = reg2d(0x8c1a) << 6, tl = reg2d(0x8505), br = reg2d(0x8506);
+            const bool set = reg2d(0x88e5) == 0x00200060 && cntl == 0x00f03080 && reg2d(0x8500) == cntl && reg2d(0xb2d2) == 0x20000000 &&
+                             reg2d(0xa9bf) == 0xf180 && reg2d(0x8c17) == 0x30 && !reg2d(0x8c01) && !reg2d(0x8c19) && !reg2d(0x8c34);
+            if (set && base >= AG6C_IOVA && base < AG6C_IOVA + AG6C_MAP_BYTES) {   // into the console's rows
+                CHECK(gG8Stores.size() >= 1);
+                uint32_t pixel = 0;
+                for (unsigned c = 0; c < 4; ++c) pixel |= (reg2d(0x8c2c + c) & 0xff) << (8 * c);
+                if (gG8Fault != "no-draw")
+                    for (uint32_t y = tl >> 16; y <= br >> 16; ++y)
+                        for (uint32_t x = tl & 0x3fff; x <= (br & 0x3fff); ++x) {
+                            const uint64_t a = base + static_cast<uint64_t>(y) * pitch + x * 4ull;
+                            CHECK(a >= AG6C_IOVA && a < AG6C_IOVA + AG6C_MAP_BYTES);   // outside would be an SMMU fault
+                            g2dCcu.push_back({0x80000000u | static_cast<uint32_t>((a - AG6C_IOVA) / 4), pixel});
+                        }
+                if (gG8Fault == "wrong-pixel") g2dCcu.push_back({0x80000000u | ((1000 * AG6C_ROW_BYTES - AG6C_MAP_OFFSET) / 4 + 610), 0x12345678u});
+                CHECK(gGpuContext->vm()->handleAt(base) && gGpuContext->vm()->handleAt(AG6C_IOVA + AG6C_MAP_BYTES - 4));
+            } else if (set && gG7Fault != "no-draw") {
+                uint32_t pixel = 0;
+                for (unsigned c = 0; c < 4; ++c) pixel |= (reg2d(0x8c2c + c) & 0xff) << (8 * c);
+                for (uint32_t y = tl >> 16; y <= br >> 16; ++y)
+                    for (uint32_t x = tl & 0x3fff; x <= (br & 0x3fff); ++x) {
+                        const uint64_t a = base + static_cast<uint64_t>(y) * pitch + x * 4ull;
+                        CHECK(a >= AG6A_IOVA && a < AG6A_IOVA + AG6A_BYTES && gGpuContext->vm()->handleAt(a));   // outside would be an SMMU fault
+                        g2dCcu.push_back({static_cast<uint32_t>((a - AG6A_IOVA) / 4), pixel});
+                    }
+                if (gG7Fault == "wrong-pixel") g2dCcu.push_back({0, pixel});
+            }
+            at += 2;
+            continue;
+        }
+        if (op == 0x17 || op == 0x26 || op == 0x65) {at += 1 + count; continue;}
+        if (op == 0x3d && w[1] >= AG6A_IOVA && w[1] < AG6A_IOVA + AG6A_BYTES) {   // into the render target, through the kit's own mapping
+            CHECK(gSecureExit == 1 && !w[2] && count == 3);
+            const uint32_t offset = w[1] - AG6A_IOVA;
+            NativeAdrenoVm *vm = gGpuContext->vm();
+            uint64_t iova = 0, leaf = 0, physical = 0;
+            size_t bytes = 0;
+            unsigned permissions = 0;
+            CHECK(vm && vm->handleAt(w[1]) && vm->describe(vm->handleAt(w[1]), &iova, &bytes, &permissions) == kIOReturnSuccess && iova == AG6A_IOVA &&
+                  bytes == AG6A_BYTES && (permissions & 2u));
+            for (size_t s = 0; s < gRt.spanCount(); ++s)
+                if (offset >= gRt.spans()[s].offset && offset < gRt.spans()[s].offset + gRt.spans()[s].bytes)
+                    physical = (gRt.spans()[s].physical + offset - gRt.spans()[s].offset) & ~0xfffull;
+            CHECK(physical && vm->leafPhysical(physical, &leaf));                       // a table walk finds a leaf for that page
+            if (!(gG6Fault == "mark-lost" && w[3] == 0x06a00002u)) gRtDram[offset / 4] = w[3];
+            if (gG6Fault == "stray-write") gRtDram[7] = 1;
+            at += 1 + count;
+            continue;
+        }
         if (op == 0x3d && !gMemLost) {CHECK((w[1] == 0x302000 || w[1] == 0x302004) && !w[2]); gScratchMem.dram[(w[1] - 0x302000) / 4] = w[3];}
         if (op == 0x46) {CHECK(w[2] == 0x300004 && !w[3]); gMemptrsMem.dram[1] = w[4]; poke(GPU0 + 0x1a8, reg(GPU0 + 0x1a8) | (1u << 20));}
         at += 1 + count;
@@ -397,6 +571,12 @@ static void cp_run(uint32_t wptr) {
     if (gCpFault && wptr == 17) poke(GPU0 + 0x22d4, 1);
     if (gHangBit && wptr == 17) poke(GPU0 + 0x1a8, reg(GPU0 + 0x1a8) | (1u << 23));
     if (gNotIdle18 && wptr == 37) poke(GPU0 + 0x048, 3);
+    if (wptr == AG6C_RING_USED && gG8Fault == "cp-fault") poke(GPU0 + 0x22d4, 1);
+    if (wptr == AG6C_RING_USED && gG8Fault == "not-idle") poke(GPU0 + 0x048, 3);
+    if (wptr == AG6B_RING_USED && gG7Fault == "cp-fault") poke(GPU0 + 0x22d4, 1);
+    if (wptr == AG6B_RING_USED && gG7Fault == "not-idle") poke(GPU0 + 0x048, 3);
+    if (wptr == AG6A_RING_USED && gG6Fault == "cp-fault") poke(GPU0 + 0x22d4, 1);
+    if (wptr == AG6A_RING_USED && gG6Fault == "not-idle") poke(GPU0 + 0x048, 3);
     if (wptr == 50 && gZapFault == "trust-nonzero") poke(GPU0 + AG5G_TRUST, 1);
     if (wptr == 50 && gZapFault == "fault-after-exit") poke(SMMU + 0x20058, reg(SMMU + 0x20058) | 2u);
 }
@@ -425,6 +605,8 @@ void IOLog(const char *format, ...) {
     char line[1024];
     va_list ap; va_start(ap, format); std::vsnprintf(line, sizeof line, format, ap); va_end(ap);
     gLog += line;
+    // from here on buffers are scattered pages, as on the phone; the fault run gives the render target no usable address
+    if (std::strstr(line, "g5f ok calls=5/5")) fixture.mode = gG6Fault == "alloc-fail" ? ZeroPhysical : ScatterUnlessContiguous;
     chain_clock_us += 8000;   // the G4d log: one line every 6 to 10 ms (text console + serial spam)
 }
 static const char *gArg;
@@ -477,7 +659,7 @@ static void seed() {
 }
 
 // ---- what each stage must show ----
-struct Stage {unsigned mode, last; const char *name, *start; const char *pass[11];};   // runs for mode <= sheng-gpu-power <= last
+struct Stage {unsigned mode, last; const char *name, *start; const char *pass[12];};   // runs for mode <= sheng-gpu-power <= last
 static const Stage kStages[] = {
     {AGC_MODE_POWER, AGC_MODE_MAX, "G2", "GPU-CX: pre gcc", {"writes=4 powered=1 verdict=0", "gfsr=00000000 smr n=24 valid=0 reads=53"}},
     {AGC_MODE_POOL, AGC_MODE_MAX, "pool", "GPU-CX: stage 6 (pool", {"pool words=4194304 pattern_bad=0 zero_bad=0"}},
@@ -515,7 +697,14 @@ static const Stage kStages[] = {
         "g5 slumber done", "g5e verdict=1"}},
     {AGC_MODE_G5F, AGC_MODE_MAX, "G5f", "GPU-CX: g5f zap stage", {"g5e cp ok stores=15/15", "g5f list status=0 bytes=1480 counts=002c2d48 reads=161 apertures=46 check=0",
         "g5f smc 1/5 is_call_avail -> ok", "g5f smc 3/5 init_image -> ok", "g5f region read-back: 0 bytes differ", "g5f smc 5/5 auth_and_reset -> ok",
-        "g5f exit fence done seen=4", "g5f ok calls=5/5 region=888 refused=0 exit=1 retries=0 gmem=3", "g5 slumber done", "g5f verdict=1"}},
+        "g5f exit fence done seen=4", "g5f ok calls=5/5 region=888 refused=0 exit=1 retries=0 gmem=3"}},
+    {AGC_MODE_G6A, AGC_MODE_MAX, "G6a", "GPU-CX: g6a buffer 40000 bytes", {"g6a map st=0 smmu_stores_tried=0 check=0", "g6a store gpu 0201c = 00000045",
+        "g6a words 06a00001 06a00002 06a00003 bad=0", "g6a state fence done seen=5", "g6a ok map=0 smmu_tried=0 stores=1 refused=0 retries=0"}},
+    {AGC_MODE_G6B, AGC_MODE_MAX, "G6b", "GPU-CX: g6b 2d fill", {"g6b store gpu 0201c = 00000075", "g6b pixels inside=16384 outside=49152 bad=0 center=ffc08040 corner=a5a5a5a5",
+        "g6b state fence done seen=6", "g6b ok stores=1 refused=0 retries=0" }},
+    {AGC_MODE_G6C, AGC_MODE_MAX, "G6c", "GPU-CX: g6c adopting console rows 856-1879", {"g6c map adopt=0 st=0 smmu_stores_tried=0 check=0", "g6c store gpu 0201c = 0000014a",
+        "g6c pixels bad=0", "samples ffffffff ffff0000 ff00ff00 ff0000ff", "g6c state fence done seen=7", "g6c held=10000 ms, pixels differing afterwards=0",
+        "g6c ok map=0 smmu_tried=0 stores=1 refused=0 retries=0", "g5 slumber done", "g5f verdict=1", "g6a verdict=1", "g6b verdict=1", "g6c verdict=1"}},
 };
 static_assert(sizeof kStages / sizeof *kStages == AGC_MODE_MAX - AGC_MODE_POWER + 1, "a mode was added: give its stage a row (start line and PASS rows) here");
 
@@ -524,6 +713,95 @@ int main(int argc, char **argv) {
     gArg = argv[1];
     gMyMode = static_cast<unsigned>(std::strtoul(gArg, nullptr, 0));
     seed();
+    if (argc == 3 && !std::strcmp(gArg, "22")) {   // a fault run of mode 22
+        const std::string n = argv[2];
+        gG8Fault = n;
+        int want = 1;
+        size_t stores = 1;
+        if (n == "no-fence7") want = -143;
+        else if (n == "no-draw" || n == "wrong-pixel") want = -144;
+        else if (n == "cp-fault" || n == "smmu-fault" || n == "not-idle") want = -145;
+        else if (n == "gmu-fault") want = -99;
+        else if (n == "dropped-once") stores = 2;
+        else if (n == "dropped-always") {want = -143; stores = 1 + AG5F_MAX_RETRIES;}
+        else if (n == "other-console") {want = -142; stores = 0;}
+        else if (n == "fill-failed") {gG7Fault = "wrong-pixel"; want = -134; stores = 0;}
+        else if (n == "flush-fails") gFlushFails = true;
+        else if (n == "overdrawn") {}
+        else CHECK(false);
+        amethyst_gpu_read_start();
+        char line[64];
+        std::snprintf(line, sizeof line, "verdict=%d ", want);
+        CHECK(amethyst_gpu_read_verdict == want && gLog.find(line) != std::string::npos);
+        const bool stopped = n == "cp-fault" || n == "smmu-fault" || n == "gmu-fault";
+        CHECK(gG8Stores.size() == stores && gG7Stores.size() == 1);
+        CHECK(amethyst_gpu_g5_guard.next == (stopped ? 0u : 12u) && gOobClear == 1 && reg(GMU + ag4d_core_offset(REG_GMU_CM3_SYSRESET)) == 1);
+        CHECK(gBank0Stores == 18u && !amethyst_gpu_g6c_guard.refused && amethyst_gpu_g6c_result.ran == (n == "fill-failed" ? 0u : 1u));
+        // held only when something was drawn and read back; the GPU never touched the screen otherwise
+        const bool held = amethyst_gpu_g6c_result.drawn;
+        CHECK(gHoldSleeps == (held ? AG6C_HOLD_STEPS : 0u));
+        const uint32_t *fb = static_cast<const uint32_t *>(chain_phys(FB, 4));
+        if (n == "other-console" || n == "fill-failed") CHECK(!amethyst_gpu_g6c_result.fb_base);
+        if (n == "overdrawn") CHECK(amethyst_gpu_g6c_result.changed_after_hold == 1);
+        (void)fb;
+        std::printf("mode 22 fault %s: verdict %d, %zu write-pointer stores, %s, hold %u x 100 ms\n", argv[2], want, gG8Stores.size(), stopped ? "clean stop" : "powered down",
+                    gHoldSleeps);
+        return 0;
+    }
+    if (argc == 3 && !std::strcmp(gArg, "21")) {   // a fault run of mode 21
+        const std::string n = argv[2];
+        gG7Fault = n;
+        int want = 1;
+        size_t stores = 1;
+        if (n == "poison-bad") {want = -132; stores = 0;}
+        else if (n == "no-fence6") want = -133;
+        else if (n == "no-draw" || n == "wrong-pixel") want = -134;
+        else if (n == "cp-fault" || n == "smmu-fault" || n == "not-idle") want = -135;
+        else if (n == "gmu-fault") want = -99;
+        else if (n == "dropped-once") stores = 2;
+        else if (n == "dropped-always") {want = -133; stores = 1 + AG5F_MAX_RETRIES;}
+        else if (n == "target-failed") {gG6Fault = "mark-lost"; want = -124; stores = 0;}
+        else if (n == "flush-fails") gFlushFails = true;
+        else CHECK(false);
+        amethyst_gpu_read_start();
+        char line[64];
+        std::snprintf(line, sizeof line, "verdict=%d ", want);
+        CHECK(amethyst_gpu_read_verdict == want && gLog.find(line) != std::string::npos);
+        const bool stopped = n == "cp-fault" || n == "smmu-fault" || n == "gmu-fault";
+        CHECK(gG7Stores.size() == stores && gG6Stores.size() == 1);
+        CHECK(amethyst_gpu_g5_guard.next == (stopped ? 0u : 12u) && gOobClear == 1 && reg(GMU + ag4d_core_offset(REG_GMU_CM3_SYSRESET)) == 1);
+        CHECK(gBank0Stores == 18u && !amethyst_gpu_g6b_guard.refused && amethyst_gpu_g6b_result.ran == (n == "target-failed" ? 0u : 1u));
+        std::printf("mode 21 fault %s: verdict %d, %zu write-pointer stores, %s\n", argv[2], want, gG7Stores.size(), stopped ? "clean stop" : "powered down");
+        return 0;
+    }
+    if (argc == 3 && !std::strcmp(gArg, "20")) {   // a fault run of mode 20
+        const std::string n = argv[2];
+        gG6Fault = n;
+        int want = 1;
+        size_t stores = 1;
+        if (n == "alloc-fail" || n == "poison-bad") {want = -122; stores = 0;}
+        else if (n == "no-fence5") want = -123;
+        else if (n == "mark-lost" || n == "stray-write") want = -124;
+        else if (n == "cp-fault" || n == "smmu-fault" || n == "not-idle") want = -125;
+        else if (n == "gmu-fault") want = -99;
+        else if (n == "dropped-once") stores = 2;
+        else if (n == "dropped-always") {want = -123; stores = 1 + AG5F_MAX_RETRIES;}
+        else if (n == "zap-refused") {gZapFault = "status-3"; want = -105; stores = 0;}
+        else if (n == "flush-fails") gFlushFails = true;
+        else CHECK(false);
+        amethyst_gpu_read_start();
+        char line[64];
+        std::snprintf(line, sizeof line, "verdict=%d ", want);
+        CHECK(amethyst_gpu_read_verdict == want && gLog.find(line) != std::string::npos);
+        const bool stopped = n == "cp-fault" || n == "smmu-fault" || n == "gmu-fault";
+        CHECK(gG6Stores.size() == stores);
+        CHECK(amethyst_gpu_g5_guard.next == (stopped ? 0u : 12u) && gOobClear == 1);   // a fault takes the clean stop, everything else powers down
+        CHECK(reg(GMU + ag4d_core_offset(REG_GMU_CM3_SYSRESET)) == 1);
+        CHECK(gBank0Stores == 18u && !amethyst_gpu_g5b_guard.refused && !amethyst_gpu_g6a_guard.refused);   // the mapping stored nothing in the SMMU
+        CHECK(amethyst_gpu_g6a_result.ran == (n == "zap-refused" ? 0u : 1u) && gRtcStarts == 1);
+        std::printf("mode 20 fault %s: verdict %d, %zu write-pointer stores, %s\n", argv[2], want, gG6Stores.size(), stopped ? "clean stop" : "powered down");
+        return 0;
+    }
     if (argc == 3 && !std::strcmp(gArg, "19")) {   // a fault run of mode 19
         const std::string n = argv[2];
         gZapFault = n;
@@ -753,6 +1031,7 @@ int main(int argc, char **argv) {
     amethyst_gpu_read_start();
     const bool absent = !std::strcmp(gArg, "absent");
     const unsigned mode = absent ? 0 : static_cast<unsigned>(std::strtoul(gArg, nullptr, 0));
+    CHECK(gRtcStarts == 1);   // started whatever sheng-gpu-power says
     if (mode < AGC_MODE_POWER || mode > AGC_MODE_MAX) {   // absent/0: nothing; anything else: refused. No thread, no store.
         CHECK(!gThreads && gStoresSeen.empty());
         if (mode == 0) CHECK(amethyst_gpu_read_verdict == 0 && gLog.empty());
@@ -804,11 +1083,11 @@ int main(int argc, char **argv) {
             CHECK(gHwStores[k].first == (ag5e_table[k][0] == GPB_WIN_GPU ? 0x03d00000ull : GMU) + ag5e_table[k][1] && gHwStores[k].second == ag5e_table[k][2]);
     } else CHECK(gHwStores.empty() && !gHwReads && !gFlushCalls && !amethyst_gpu_g5d_result.ran);
     if (mode >= AGC_MODE_G5E) {   // the CP: the 15 stores in order, then the aperture pair; it ran all three submissions
-        CHECK(gCpStores.size() == AG5F_STORES + 2 && amethyst_gpu_g5e_result.flushes == AG5F_STORES + 2 && gCpPackets == (mode >= AGC_MODE_G5F ? 10u : 7u));
+        CHECK(gCpStores.size() == AG5F_STORES + 2 && amethyst_gpu_g5e_result.flushes == AG5F_STORES + 2 && gCpPackets == (mode >= AGC_MODE_G6C ? 47u : mode >= AGC_MODE_G6B ? 23u : mode >= AGC_MODE_G6A ? 14u : mode >= AGC_MODE_G5F ? 10u : 7u));
         for (size_t k = 0; k < AG5F_STORES; ++k) CHECK(gCpStores[k].first == GPU0 + ag5f_store[k][0] && gCpStores[k].second == ag5f_store[k][1]);
         CHECK(gCpStores[15].first == GPU0 + AG5F_APERTURE && gCpStores[15].second == AG5F_APERTURE_BR && gCpStores[16].first == GPU0 + AG5F_APERTURE &&
               !gCpStores[16].second);
-        CHECK(!std::memcmp(gRingMem.dram, ag5f_ring, sizeof ag5f_ring) && gScratchMem.dram[0] == AG5F_SCRATCH_VALUE && gMemptrsMem.dram[1] == (mode >= AGC_MODE_G5F ? 4u : 3u));
+        CHECK(!std::memcmp(gRingMem.dram, ag5f_ring, sizeof ag5f_ring) && gScratchMem.dram[0] == AG5F_SCRATCH_VALUE && gMemptrsMem.dram[1] == (mode >= AGC_MODE_G6C ? 7u : mode >= AGC_MODE_G6B ? 6u : mode >= AGC_MODE_G6A ? 5u : mode >= AGC_MODE_G5F ? 4u : 3u));
     } else CHECK(gCpStores.empty() && !amethyst_gpu_g5e_result.ran);
     if (mode >= AGC_MODE_G5F) {   // the list in memory, five calls, the secure exit, GMEM_PROTECT; 46 + 1 + 3 stores
         CHECK(!ag5g_list_check(gPwrupMem.dram) && gZapReads == AG5G_LIST_READS && gSmcSeen.size() == 5 && gAuth && gSecureExit == 1);
@@ -818,6 +1097,26 @@ int main(int argc, char **argv) {
         const std::pair<uint32_t, uint32_t> tail[4] = {{AG5F_WPTR, 50}, {AG5F_APERTURE, 0x1000}, {0x23824, 0x00900000}, {AG5F_APERTURE, 0}};
         for (unsigned k = 0; k < 4; ++k) CHECK(gZapStores[AG5G_APERTURES + k] == tail[k]);
     } else CHECK(gSmcSeen.empty() && gZapStores.empty() && !amethyst_gpu_g5f_result.ran);
+    if (mode >= AGC_MODE_G5F) CHECK(gLog.find("g5 slumber done") != std::string::npos && gLog.find("g5f verdict=1") != std::string::npos);
+    if (mode >= AGC_MODE_G6A) CHECK(gLog.find("g6a verdict=1") != std::string::npos);
+    if (mode >= AGC_MODE_G6B) CHECK(gLog.find("g6b verdict=1") != std::string::npos);
+    if (mode >= AGC_MODE_G6B) {   // one blit; the square and only the square in memory
+        ag6b_result check = {};
+        ag6b_check(gRtDram, &check);
+        CHECK(!check.bad_words && gG6Stores.size() == 1 && gG7Stores.size() == 1 && g2dCcu.empty());
+        CHECK(gBlits == (mode >= AGC_MODE_G6C ? 17u : 1u) && gG8Stores.size() == (mode >= AGC_MODE_G6C ? 1u : 0u));
+        for (unsigned i = 0; i < AG5F_RING_BYTES / 4u; ++i) CHECK(gRingMem.dram[i] == (mode >= AGC_MODE_G6C ? ag6c_ring_word(i) : ag6b_ring_word(i)));
+        if (mode >= AGC_MODE_G6C) {   // the picture on the screen, held 10 s, and the screen outside the band untouched by the GPU
+            const uint32_t *fb = static_cast<const uint32_t *>(chain_phys(FB, 4));
+            for (uint32_t y = AG6C_FIRST_ROW; y <= AG6C_LAST_ROW; ++y) for (uint32_t x = 0; x < 1220; ++x) CHECK(fb[y * 1220 + x] == ag6c_expected(x, y));
+            CHECK(gHoldSleeps == AG6C_HOLD_STEPS && amethyst_gpu_g6c_result.drawn);
+        } else CHECK(!amethyst_gpu_g6c_result.ran && !gHoldSleeps);
+    } else if (mode >= AGC_MODE_G6A) {   // three words through the mapping, every other word untouched, one store
+        ag6a_result check = {};
+        ag6a_check(gRtDram, &check);
+        CHECK(!check.bad_words && gG6Stores.size() == 1 && gRt.spanCount() > 1 && gG7Stores.empty() && !gBlits && !amethyst_gpu_g6b_result.ran);
+        for (unsigned i = 0; i < AG5F_RING_BYTES / 4u; ++i) CHECK(gRingMem.dram[i] == ag6a_ring_word(i));
+    } else CHECK(gG6Stores.empty() && !amethyst_gpu_g6a_result.ran && !gRt.mapping());
     CHECK(gSurveyCxReads == (mode >= AGC_MODE_G5A ? 2u : 0u) && gSurveyGpuReads == (mode >= AGC_MODE_G5A ? 15u : 0u));
     CHECK(gBank0Stores == (mode >= AGC_MODE_G5B ? 18u : 0u) && !gBank0Outside);   // the GPU context: 18 stores, only while GX is held
     CHECK(native_adreno_pool_mib == (mode >= AGC_MODE_G5B ? 0u : 1536u) && !NativeAdrenoMemory::poolBytes());

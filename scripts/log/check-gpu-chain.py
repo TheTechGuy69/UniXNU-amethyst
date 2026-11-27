@@ -30,8 +30,14 @@ FAULTS = [('10', f) for f in ('stuck-reset', 'no-reply-1', 'no-reply-2', 'no-rep
                               'gmu-fault', 'hw-init-stops', 'flush-fails')] + \
          [('19', f) for f in ('status-1', 'status-2', 'status-3', 'status-4', 'status-5', 'result-3', 'result-4', 'result-5', 'unavailable', 'unsupported',
                               'interrupted-once', 'interrupted-forever', 'region-managed', 'meta-dirty', 'no-fence4', 'trust-nonzero', 'fault-after-exit',
-                              'gx-drops-list', 'cp-fails', 'flush-fails')]
-MODES = ['absent', '0', '1', '2', '3', '4', '5', '6', '7', '8', '9', '10', '11', '12', '13', '14', '15', '16', '17', '18', '19', '20', '21']
+                              'gx-drops-list', 'cp-fails', 'flush-fails')] + \
+         [('20', f) for f in ('alloc-fail', 'poison-bad', 'no-fence5', 'mark-lost', 'stray-write', 'cp-fault', 'smmu-fault', 'not-idle', 'gmu-fault',
+                              'dropped-once', 'dropped-always', 'zap-refused', 'flush-fails')] + \
+         [('21', f) for f in ('poison-bad', 'no-fence6', 'no-draw', 'wrong-pixel', 'cp-fault', 'smmu-fault', 'not-idle', 'gmu-fault', 'dropped-once',
+                              'dropped-always', 'target-failed', 'flush-fails')] + \
+         [('22', f) for f in ('no-fence7', 'no-draw', 'wrong-pixel', 'cp-fault', 'smmu-fault', 'not-idle', 'gmu-fault', 'dropped-once', 'dropped-always',
+                              'other-console', 'fill-failed', 'flush-fails', 'overdrawn')]
+MODES = ['absent', '0', '1', '2', '3', '4', '5', '6', '7', '8', '9', '10', '11', '12', '13', '14', '15', '16', '17', '18', '19', '20', '21', '22', '23']
 
 # (name, file, old, new): each must be found exactly once and must make some mode fail.
 MUTANTS = [
@@ -87,7 +93,36 @@ MUTANTS = [
      'if (off == AG4E_DOORBELL) for (int i = 0; i < 20; ++i) IOLog("x\\n");\n    if (gStores4e < AG4E_STORES + 4) gStoreLog4e'),
     ('boot-arg limit stays at 18', 'AmethystGpuCxProbe.cpp', 'value, AGC_MODE_MAX, &mode)', 'value, 18u, &mode)'),
     ('G5f skipped in mode 19', 'AmethystGpuCxProbe.cpp', 'gMode >= AGC_MODE_G5F &&', 'gMode >= AGC_MODE_G5F + 1 &&'),
-    ('zap not run after the CP start', 'AmethystGpuCxProbe.cpp', 'return !p && gWithZap ? g5fZap() : p;', 'return p;'),
+    ('zap not run after the CP start', 'AmethystGpuCxProbe.cpp', 'const unsigned z = !p && gWithZap ? g5fZap() : p;', 'const unsigned z = p;'),
+    ('G6a not run after the zap', 'AmethystGpuCxProbe.cpp', 'const unsigned a = !z && gWithRt ? g6aRenderTarget() : z;', 'const unsigned a = z;'),
+    ('G6b not run after the render target', 'AmethystGpuCxProbe.cpp', 'const unsigned b = !a && gWithFill ? g6bFill() : a;', 'const unsigned b = a;'),
+    ('G6c not run after the fill', 'AmethystGpuCxProbe.cpp', 'return !b && gWithFrame ? g6cFrame() : b;', 'return b;'),
+    ('G6c after a failed fill', 'AmethystGpuCxProbe.cpp', 'if (ag6b_verdict(&amethyst_gpu_g6b_guard, &amethyst_gpu_g6b_result) != 1) {', 'if (0) {'),
+    ('the console not checked', 'AmethystGpuCxProbe.cpp', '    if (r.console_bad) {', '    if (0) {'),
+    ('no hold', 'AmethystGpuG6c.h', '#define AG6C_HOLD_STEPS 100u', '#define AG6C_HOLD_STEPS 0u'),
+    ('a result logged before the hold', 'AmethystGpuCxProbe.cpp', '    r.drawn = !ag6c_faulted(&r);', '    r.drawn = !ag6c_faulted(&r);\n    IOLog("AMETHYST GPU-CX: g6c pixels early\\n");'),
+    ('the frame not judged', 'AmethystGpuG6c.h', 'if (r->bad_pixels) return -144;', ''),
+    ('the frame not flushed before the store', 'AmethystGpuCxProbe.cpp', '        g5Flush(r.flushes, r.flush_failed);\n        g5dShow("G6C DRAWING', '        g5dShow("G6C DRAWING'),
+    ('a faulted run held', 'AmethystGpuCxProbe.cpp', 'r.drawn = !ag6c_faulted(&r);', 'r.drawn = 1;'),
+    ('a G6c fault ignored', 'AmethystGpuCxProbe.cpp', 'return r.state_read && ag6c_faulted(&r) ? static_cast<unsigned>(AG4F_FAULT) : 0u;', 'return 0u;'),
+    ('dropped G6c write pointer not noticed', 'AmethystGpuCxProbe.cpp', 'amethyst_gpu_g6c_guard.dropped = *status & 1u;', ''),
+    ('G6b after a failed render target', 'AmethystGpuCxProbe.cpp', 'if (ag6a_verdict(&amethyst_gpu_g6a_guard, &amethyst_gpu_g6a_result) != 1) {', 'if (0) {'),
+    ('target not poisoned again', 'AmethystGpuCxProbe.cpp', '    for (uint32_t i = 0; i < AG6A_WORDS; ++i) buffer[i] = AG6A_POISON;\n    if (g5ePublish(nullptr, buffer, AG6A_BYTES) || g5eAcquire', '    if (g5ePublish(nullptr, buffer, AG6A_BYTES) || g5eAcquire'),
+    ('drawn pixels read without invalidating', 'AmethystGpuCxProbe.cpp', '    if (r.stop || g5eAcquire(nullptr, buffer, AG6A_BYTES)) return;\n    ag6b_check', '    if (r.stop) return;\n    ag6b_check'),
+    ('drawn pixels not judged', 'AmethystGpuG6b.h', 'if (r->bad_words) return -134;', ''),
+    ('the colour cache not cleaned', 'AmethystGpuG6b.h', '0x70460001u, 0x00000021u, 0x70268000u,', '0x70460001u, 0x00000019u, 0x70268000u,'),
+    ('a wrong pitch', 'AmethystGpuG6b.h', '0x00000000u, 0x00000010u,', '0x00000000u, 0x00000011u,'),
+    ('the G6b store not flushed', 'AmethystGpuCxProbe.cpp', '        g5Flush(r.flushes, r.flush_failed);\n        g6bShow("G6B 2D FILL");', '        g6bShow("G6B 2D FILL");'),
+    ('a G6b fault ignored', 'AmethystGpuCxProbe.cpp', 'return r.state_read && ag6b_faulted(&r) ? static_cast<unsigned>(AG4F_FAULT) : 0u;', 'return 0u;'),
+    ('dropped G6b write pointer not noticed', 'AmethystGpuCxProbe.cpp', 'amethyst_gpu_g6b_guard.dropped = *status & 1u;', ''),
+    ('G6a after a failed zap stage', 'AmethystGpuCxProbe.cpp', 'if (ag5g_verdict(&amethyst_gpu_g5f_guard, &amethyst_gpu_g5f_result) != 1) {', 'if (0) {'),
+    ('render target poison not checked', 'AmethystGpuCxProbe.cpp', '    if (g5eAcquire(nullptr, buffer, AG6A_BYTES)) {r.precondition = 1; return;}\n    for (uint32_t i = 0; i < AG6A_WORDS; ++i) r.poison_bad += buffer[i] != AG6A_POISON;', '    if (g5eAcquire(nullptr, buffer, AG6A_BYTES)) {r.precondition = 1; return;}'),
+    ('render target read without invalidating', 'AmethystGpuCxProbe.cpp', 'if (r.stop || g5eAcquire(nullptr, buffer, AG6A_BYTES)) return;\n    ag6a_check', 'if (r.stop) return;\n    ag6a_check'),
+    ('render target contents not judged', 'AmethystGpuG6a.h', 'if (r->bad_words) return -124;', ''),
+    ('the G6a store not flushed', 'AmethystGpuCxProbe.cpp', '        g6aLogged();\n        g6aShow("G6A THREE CP WRITES");', '        g6aShow("G6A THREE CP WRITES");'),
+    ('a G6a fault ignored', 'AmethystGpuCxProbe.cpp', 'return r.state_read && ag6a_faulted(&r) ? static_cast<unsigned>(AG4F_FAULT) : 0u;', 'return 0u;'),
+    ('dropped G6a write pointer not noticed', 'AmethystGpuCxProbe.cpp', 'amethyst_gpu_g6a_guard.dropped = *status & 1u;', ''),
+    ('the RTC read not started', 'AmethystGpuCxProbe.cpp', '    amethyst_rtc_start();   // before', '    // before'),
     ('a refused call is retried', 'AmethystGpuCxProbe.cpp', '                if (ok) ok = g5fCall(n);', '                if (ok) ok = g5fCall(n) || g5fCall(n);'),
     ('secure exit despite a refusal', 'AmethystGpuCxProbe.cpp', '            if (ok) g5fExit();', '            if (ok || 1) g5fExit();'),
     ('the TrustZone result not checked', 'AmethystGpuG5f.h', 'return !x0 && (call < AG5G_INIT_IMAGE ? x1 != 0 : x1 == 0);', 'return !x0 || x0 == x1;'),
@@ -111,7 +146,7 @@ MUTANTS = [
     ('scratch value not judged', 'AmethystGpuG5e.h', '|| r->scratch != AG5F_SCRATCH_VALUE) return -94;', ') return -94;'),
     ('idle not judged', 'AmethystGpuG5e.h', 'if (!r->idle) return -97;', ''),
     ('a CP failure skips the power-down', 'AmethystGpuCxProbe.cpp', 'return as_g4f[r.stop];\n}\n\n// ---- G5f', 'return ag5f_verdict(&g, &r) == 1 ? 0u : static_cast<unsigned>(AG4F_FAULT);\n}\n\n// ---- G5f'),
-    ('a TrustZone refusal skips the power-down', 'AmethystGpuCxProbe.cpp', 'return as_g4f[r.stop];\n}\n\nbool gWithContext', 'return v == 1 ? 0u : static_cast<unsigned>(AG4F_FAULT);\n}\n\nbool gWithContext'),
+    ('a TrustZone refusal skips the power-down', 'AmethystGpuCxProbe.cpp', 'return as_g4f[r.stop];\n}\n\n// ---- G6a', 'return v == 1 ? 0u : static_cast<unsigned>(AG4F_FAULT);\n}\n\n// ---- G6a'),
     ('a CP failure not reported', 'AmethystGpuCxProbe.cpp', 'if (cp && (verdict == 1 ||', 'if (cp && (verdict == 100 ||'),
 
 ]
@@ -199,7 +234,8 @@ void IOLog(const char *format, ...) __attribute__((format(printf, 1, 2)));
 int PE_parse_boot_argn(const char *name, void *out, int bytes);
 int kernel_thread_start(void (*body)(void *, wait_result_t), void *argument, thread_t *thread);
 inline void thread_deallocate(thread_t) {}
-inline void IOSleep(unsigned) {}
+void chain_sleep(unsigned ms);
+inline void IOSleep(unsigned ms) {chain_sleep(ms);}
 inline void absolutetime_to_nanoseconds(uint64_t t, uint64_t *ns) {*ns = t * 1000;}   // the host clock counts microseconds
 uint32_t chain_read32(uintptr_t address);
 void chain_write32(uintptr_t address, uint32_t value);
