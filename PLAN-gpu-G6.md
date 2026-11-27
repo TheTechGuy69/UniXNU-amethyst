@@ -173,3 +173,14 @@ adb shell su -c 'd=$(find /sys/firmware/devicetree/base -type d -name "rtc@6100"
 - **Guard on the premise:** the clock is set only if the counter is <= 600 s (-158 otherwise) and the epoch and result fall in 2026-2035 (-157).
 - Known error: about the transfer time (3 s) plus whatever the counter ran in the bootloader before the stamp.
 - G6b as built: as section 5; derive-g6-ring.py reproduces the 41 words from the pinned files; the 17 register writes are outside all 47 protect ranges.
+
+## 14. G6b result, the clock, and G6c as built (2026-11-27)
+**G6b PASS on hardware** (g6b-2, logs/m5-gpu-g6b): g6a words ok; 2D fill 16384 inside / 49152 outside, 0 bad, fence 6; power-down; verdicts 1.
+**RTC: the counter has never been read.** The log says verdict -152: two entries of the arbiter table match peripheral 0x061, and the code refused
+(0 stores, raw 0). So section 13's -158 did not happen, and neither the "restarts at power-on" nor the "keeps running" claim has been tested by us.
+Now: read through the first match, the second only after an SPMI error.
+**Kernel uptime cannot serve as "time since boot":** it counts from power-on (first kernel line 31-106 s across logs). XNU start to our thread is
+steady (3.5 s). So the stamp already includes the delay: boot-stamped.py writes start + --boot-delay (default 15 s, an estimate) and the kernel sets
+exactly that. Calibrate from the screen's "UTC HH-MM-SS SET" against the PC, or from the logged counter and Android's offset.
+**G6c as built:** section 6 with hold 10 s; the hold follows the power-down directly, and this file logs and draws nothing from the write pointer to the
+end of the hold. Console not 1220x2712/4880/page aligned -> nothing mapped. After the hold the band is read once more (informative).
