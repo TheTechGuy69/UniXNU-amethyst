@@ -1,7 +1,7 @@
 
 [submodule "drivers/ShengUfs"]
 	path = drivers/ShengUfs
-	url = https://github.com/IOS4Amethyst/NativeUfs.git
+	url = https://github.com/TheTechGuy69/NativeUfs.git
 	branch = amethyst
 [submodule "kits/AdrenoFirmware"]
 	path = kits/AdrenoFirmware
