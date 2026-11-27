@@ -3,16 +3,20 @@
 
 IOKit / kernel headers are host doubles: the NativeAdreno kit's own tests/XnuMemoryFixture.h, changed only so that IODeviceMemory ranges are views of
 one simulated physical address space, plus the few services the probe uses. Everything runs under AddressSanitizer and UBSan.
-Then each MUTANT (a known way of breaking the chain) is applied to a scratch copy and must make the test fail. The cases of the real probe and
-the mutants (each compiled and run in its own directory) run in parallel, -j N (default: all cores); the output is in list order whatever finishes first.
-Usage: check-gpu-chain.py [-j N]  |  check-gpu-chain.py <mode> [fault]   (prints that run's whole probe log)"""
-import importlib.util, os, re, shutil, subprocess, sys, tempfile, time
+Then each MUTANT (a known way of breaking the chain) is applied to a scratch copy and must make the test fail.
+Compiled objects, binaries and case results are reused by content (chaincache.py; ~/.cache/unixnu-chain, 3 GB). The run that counts for a stage's PASS
+uses --no-cache. Cases and mutants run in parallel at nice 19 and idle I/O priority, -j N (default 8; JOBS), at most RAM_JOBS once used RAM passes
+RAM_LIMIT. The output is in list order whatever finishes first; only the lines starting TIMING differ between a cold, a warm and a --no-cache run.
+Usage: check-gpu-chain.py [-j N] [--no-cache] [--clear-cache]  |  check-gpu-chain.py <mode> [fault]   (prints that run's whole probe log)"""
+import argparse, importlib.util, os, re, shutil, subprocess, sys, tempfile, threading, time
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 KIT = Path(__file__).resolve().parent
 spec = importlib.util.spec_from_file_location('compile_gpu', KIT / 'compile-gpu.py')
 cg = importlib.util.module_from_spec(spec); spec.loader.exec_module(cg)
+sys.path.insert(0, str(KIT))
+import chaincache
 POOL = ['-DSHENG_GMU_POOL_BASE=UINT64_C(0xE6440000)', '-DSHENG_GMU_POOL_BYTES=0x02000000u', '-DSHENG_GMU_HOST_TEST=1']
 SAN = ['-g', '-O1', '-fsanitize=address,undefined', '-fno-sanitize-recover=all']
 FAULTS = [('10', f) for f in ('stuck-reset', 'no-reply-1', 'no-reply-2', 'no-reply-3', 'no-reply-4')] + \
@@ -113,6 +117,47 @@ MUTANTS = [
 ]
 
 
+JOBS, RAM_JOBS, NICE = 8, 6, 19
+RAM_LIMIT = 14 * 10**9      # bytes of used RAM (MemTotal - MemAvailable)
+
+
+def ram_used():
+    info = dict(line.split(':', 1) for line in Path('/proc/meminfo').read_text().splitlines())
+    return (int(info['MemTotal'].split()[0]) - int(info['MemAvailable'].split()[0])) * 1024
+
+
+class Gate:
+    """At most `limit` tasks at once; the limit drops to RAM_JOBS, once and for the rest of the run, when used RAM passes RAM_LIMIT (sampled each second)."""
+    def __init__(self, limit):
+        self.limit, self.active, self.peak = limit, 0, 0
+        self.free = threading.Condition()
+        threading.Thread(target=self.watch, daemon=True).start()
+
+    def watch(self):
+        while True:
+            self.sample()
+            time.sleep(1)
+
+    def sample(self):
+        used = ram_used()
+        self.peak = max(self.peak, used)
+        if used > RAM_LIMIT and self.limit > RAM_JOBS:
+            self.limit = RAM_JOBS
+            print(f'check-gpu-chain: {used / 1e9:.1f} GB of RAM used, continuing with -j {RAM_JOBS}', file=sys.stderr, flush=True)
+
+    def __enter__(self):
+        with self.free:
+            self.sample()
+            while self.active >= self.limit:
+                self.free.wait()
+            self.active += 1
+
+    def __exit__(self, *exc):
+        with self.free:
+            self.active -= 1
+            self.free.notify_all()
+
+
 def run(cmd, **kw):
     r = subprocess.run([str(c) for c in cmd], capture_output=True, text=True, **kw)
     if r.returncode:
@@ -170,40 +215,53 @@ void chain_smc(uint64_t *r);
 
 
 def main():
-    args = sys.argv[1:]
-    jobs = os.cpu_count() or 1
-    if args[:1] == ['-j'] or (args and args[0].startswith('-j')):
-        value = args[0][2:] or args.pop(1)
-        args.pop(0)
-        jobs = int(value)
-        if jobs < 1:
-            raise SystemExit('check-gpu-chain: -j needs a positive number')
+    ap = argparse.ArgumentParser(add_help=True)
+    ap.add_argument('-j', type=int, default=JOBS)
+    ap.add_argument('--no-cache', action='store_true', help='read and write nothing in the cache; every compile and case really runs')
+    ap.add_argument('--clear-cache', action='store_true', help='remove ~/.cache/unixnu-chain first')
+    ap.add_argument('case', nargs='*', help='<mode> [fault]: print that run\'s whole probe log')
+    opt = ap.parse_args()
+    jobs, args = opt.j, opt.case
+    if jobs < 1:
+        raise SystemExit('check-gpu-chain: -j needs a positive number')
+    os.nice(max(0, NICE - os.nice(0)))                                   # inherited by every compiler and test process
+    subprocess.run(['ionice', '-c3', '-p', str(os.getpid())], check=False)   # idle I/O class, inherited too
+    cache = chaincache.Cache(not opt.no_cache)
+    if opt.clear_cache:
+        cache.clear()
     began = time.monotonic()
     with tempfile.TemporaryDirectory() as t:
-        work = Path(t); inc = work / 'inc'; headers(inc)
+        work = Path(t); inc = work / 'inc'; headers(inc); gen = work / 'gen'; gen.mkdir()
         smmu, adreno = cg.SMMU4K, cg.ADRENO
-        incs = ['-I', inc, '-I', adreno, '-I', smmu, '-I', cg.SOC, '-I', cg.GEN, '-I', cg.HFI, '-I', cg.PM4, '-I', KIT]
+        # Paths inside the scratch directory are given relative, and the debug info records no directory: the bytes do not depend on where it is.
+        flags = [*SAN, *POOL, '-ffile-compilation-dir=.']
+        # The repository's own files are copied in and named relatively, so identical sources in any checkout or folder share their entries.
+        kit = work / 'kit'; kit.mkdir()
+        for p in [*KIT.glob('*.h'), *KIT.glob('*.c')]:
+            shutil.copyfile(p, kit / p.name)
+        incs = [str(x) for x in ('-I', adreno, '-I', smmu, '-I', cg.SOC, '-I', cg.GEN, '-I', cg.HFI, '-I', cg.PM4)]
         fence = lambda s: re.sub(r'__asm__ volatile\("d[ms]b [a-z]*" ?::: ?"memory"\)', '__atomic_thread_fence(__ATOMIC_SEQ_CST)', s)
         # objects that no mutant changes
         objs = []
 
         def obj(compiler, src, *extra):
-            o = work / (Path(src).stem + '.o')
-            run([compiler, *extra, *SAN, *POOL, *incs, '-c', src, '-o', o]); objs.append(o)
+            o = f'{Path(src).stem}.o'
+            _, key = cache.object(compiler, str(src), [*extra, *flags, '-I', 'inc', *incs, '-I', 'kit'], work, work / o)
+            objs.append((f'../{o}', key))
         for n in ('ArmSmmu4K', 'ArmSmmu4KContext', 'ArmSmmu4KProgram', 'ArmSmmu4KLive', 'ArmSmmu4KStreams', 'ArmSmmu4KAudit'):
             obj('clang', smmu / f'{n}.c', '-std=c11')
         obj('clang', cg.PM4 / 'AdrenoPM4.c', '-std=c11')
         hfi = (cg.HFI / 'AdrenoHfi.c').read_text().replace('#if !defined(__aarch64__) || __BYTE_ORDER__ != __ORDER_LITTLE_ENDIAN__', '#if 0')
-        (work / 'AdrenoHfiHost.c').write_text(fence(hfi))
-        for src in (work / 'AdrenoHfiHost.c', KIT / 'ShengGmuVotes.c', cg.SOC / 'ShengGmuCommandDb.c', cg.HFI / 'AdrenoHfiVotes.c',
+        (gen / 'AdrenoHfiHost.c').write_text(fence(hfi))
+        for src in ('gen/AdrenoHfiHost.c', 'kit/ShengGmuVotes.c', cg.SOC / 'ShengGmuCommandDb.c', cg.HFI / 'AdrenoHfiVotes.c',
                     cg.HFI / 'AdrenoHfiStartup.c', cg.SOC / 'ShengGmu.c', cg.HFI / 'AdrenoFirmware.c'):
             obj('clang', src, '-std=c11')
         for n in ('NativeAdrenoMemory', 'NativeAdrenoSha256', 'NativeAdrenoSmmuMemory', 'NativeAdrenoVm', 'NativeAdrenoGmuMemory', 'NativeAdrenoSmmuContext',
                   'NativeAdrenoGmuContext', 'NativeAdrenoGpuContext', 'NativeAdrenoRing', 'NativeAdrenoCpInit', 'NativeAdrenoPwrup'):
-            (work / f'{n}.cpp').write_text(fence((adreno / f'{n}.cpp').read_text()))
-            obj('clang++', work / f'{n}.cpp', '-std=c++23', '-include', 'chain_host.h')
+            (gen / f'{n}.cpp').write_text(fence((adreno / f'{n}.cpp').read_text()))
+            obj('clang++', f'gen/{n}.cpp', '-std=c++23', '-include', 'chain_host.h')
 
-        def build(tag, mutant=None):
+        def build(tag, mutant=None):   # (binary, the sha256 of its bytes)
             d = work / tag; d.mkdir()
             for p in [*KIT.glob('Amethyst*.h'), KIT / 'GpuPowerBoard.h', KIT / 'GpuPowerMode.h', KIT / 'check-gpu-db-fixture.h', KIT / 'check-gpu-chain.cpp', KIT / 'AmethystGpuCxProbe.cpp']:
                 text = p.read_text()
@@ -212,36 +270,41 @@ def main():
                 if mutant and mutant[1] == p.name:
                     text = must_replace(text, mutant[2], mutant[3], mutant[0])
                 (d / p.name).write_text(text)
-            exe = d / 'chain'
-            run(['clang++', '-std=c++23', '-Wno-format', *SAN, *POOL, '-I', d, *incs, d / 'check-gpu-chain.cpp', *objs, '-o', exe])
-            return exe
+            compiled = cache.object('clang++', 'check-gpu-chain.cpp', ['-std=c++23', '-Wno-format', *flags, '-I', '.', '-I', '../inc', *incs, '-I', '../kit'], d, d / 'chain.o')
+            return cache.binary('clang++', [('chain.o', compiled[1]), *objs], SAN, d, d / 'chain')
 
-        def modes(exe, pool=None):   # every case of one build; with a pool they run in parallel, the results stay in list order
+        env = {'ASAN_OPTIONS': 'detect_leaks=0', 'PATH': '/usr/bin'}
+
+        def modes(built, pool=None):   # every case of one build; with a pool they run in parallel, the results stay in list order
+            exe, sha = built
             out, failed = [], []
             cases = [(m,) for m in MODES] + FAULTS
 
             def one(case):
-                return subprocess.run([str(exe), *case], capture_output=True, text=True, env={'ASAN_OPTIONS': 'detect_leaks=0', 'PATH': '/usr/bin'})
-            for (m, *fault), r in zip(cases, pool.map(one, cases) if pool else map(one, cases)):
-                if r.returncode:
-                    failed.append((' '.join([m, *fault]), r.stderr))
+                status, stdout, stderr = cache.result(exe, sha, case, env)
+                return status, stdout, stderr[:8000]      # a failing case prints its whole log; the verdict lines come first
+            for (m, *fault), (status, stdout, stderr) in zip(cases, pool.map(one, cases) if pool else map(one, cases)):
+                if status:
+                    failed.append((' '.join([m, *fault]), stderr))
                 else:
-                    out.append(r.stdout.strip())
+                    out.append(stdout.strip())
             return out, failed
 
-        exe = build('real')
+        gate = Gate(jobs)
+        built = build('real')
         if args:   # check-gpu-chain.py <mode> [fault]: print that run's probe log
-            r = subprocess.run([str(exe), *args], capture_output=True, text=True, env={'ASAN_OPTIONS': 'detect_leaks=0', 'CHAIN_LOG': '1'})
+            r = subprocess.run([str(built[0]), *args], capture_output=True, text=True, env={'ASAN_OPTIONS': 'detect_leaks=0', 'CHAIN_LOG': '1'})
             print(r.stdout + r.stderr)   # the whole log, also when a check failed
             return
 
         def mutate(item):   # one mutant: its own directory, built, every case run, then removed
             i, mutant = item
-            failed = modes(build(f'mutant{i}', mutant))[1]
-            shutil.rmtree(work / f'mutant{i}')
+            with gate:
+                failed = modes(build(f'mutant{i}', mutant))[1]
+                shutil.rmtree(work / f'mutant{i}')
             return failed
         with ThreadPoolExecutor(max_workers=jobs) as pool:
-            out, failed = modes(exe, pool)
+            out, failed = modes(built, pool)
             print('\n'.join(out))
             if failed:
                 raise SystemExit(f'FAIL check-gpu-chain: mode {failed[0][0]}\n{failed[0][1][:6000]}')
@@ -252,11 +315,17 @@ def main():
                     uncaught.append(mutant[0])
                     print(f'mutant NOT caught ({mutant[0]})', flush=True)
                     continue
-                why = next((l for l in failed[0][1].splitlines() if l.startswith('mode ') or 'check-gpu-chain.cpp:' in l), failed[0][1][:200])
+                why = next((l for l in failed[0][1].splitlines() if l.startswith('mode ') or 'check-gpu-chain.cpp:' in l), None)
+                if why is None:   # a sanitizer or a crash: without the process number and addresses, which differ from run to run
+                    why = re.sub(r'==\d+==|0x[0-9a-f]+|/tmp/[^ )]+', '#', failed[0][1][:200])
                 print(f'mutant caught ({mutant[0]}): modes {",".join(m for m, _ in failed)} fail; {why}', flush=True)
             if uncaught:
                 raise SystemExit(f'FAIL check-gpu-chain: mutant not caught: {uncaught[0]}' + (f' (and {len(uncaught) - 1} more)' if len(uncaught) > 1 else ''))
-    print(f'PASS check-gpu-chain: {len(MODES)} boot-arg values, {len(FAULTS)} fault runs, {len(MUTANTS)} mutants caught (-j {jobs}, {time.monotonic() - began:.0f} s)')
+    cache.evict()
+    print(f'PASS check-gpu-chain: {len(MODES)} boot-arg values, {len(FAULTS)} fault runs, {len(MUTANTS)} mutants caught')
+    print(f'TIMING check-gpu-chain: -j {jobs}{f" then {gate.limit}" if gate.limit < jobs else ""}, {time.monotonic() - began:.0f} s, peak RAM {gate.peak / 1e9:.1f} GB, '
+          f'directory {cache.size() / 1e6:.0f} MB')
+    print(f'TIMING check-gpu-chain: {cache.summary()}')
 
 
 main()

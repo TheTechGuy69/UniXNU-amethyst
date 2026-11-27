@@ -73,7 +73,8 @@ def symbols(obj):
 def main():
     OUT.mkdir(exist_ok=True); OBJ.mkdir(exist_ok=True)
     # 0. the chain test (real probe, every mode, mutants) and the G2 / boot-arg tests
-    print(run(['python3', KIT / 'check-gpu-chain.py']).strip())
+    chain = run(['python3', KIT / 'check-gpu-chain.py', '--no-cache']).strip()   # the PASS that counts: a full run, nothing reused
+    print(chain)
     for name in ('check-gpu-cx', 'check-gpu-mode'):
         exe = OUT / name
         run(['cc', '-Wall', '-Wextra', '-Wno-unused-function', '-Wno-unused-parameter', '-I', KIT, '-I', cg.ADRENO, '-I', cg.GEN, KIT / f'{name}.c', '-o', exe])
@@ -154,6 +155,7 @@ def main():
     (OUT / 'build-report.json').write_text(json.dumps(dict(
         source_sha256={p.name: sha(p) for p in (PROBE, KIT / 'AmethystGpuCx.h', KIT / 'AmethystGpuG3c.h', KIT / 'AmethystGpuG4a.h', KIT / 'AmethystGpuG4b.h', KIT / 'AmethystGpuG4c.h', KIT / 'AmethystGpuG4d.h', KIT / 'AmethystGpuG4e.h', KIT / 'AmethystGpuG4f.h', KIT / 'AmethystGpuG4fBwTable.h', KIT / 'check-gpu-g4f.c', KIT / 'check-gpu-g4e.c', KIT / 'check-gpu-db-fixture.h', KIT / 'AmethystGpuRead.h', KIT / 'GpuPowerMode.h',
                                                 KIT / 'check-gpu-g3c.c', KIT / 'check-gpu-g4a.c', KIT / 'check-gpu-g4b.c', KIT / 'check-gpu-g4c.c', KIT / 'check-gpu-g4d.c', KIT / 'check-gpu-g4d-sha.cpp', KIT / 'check-gpu-cx.c', KIT / 'check-gpu-mode.c', KIT / 'check-gpu-chain.cpp', KIT / 'check-gpu-chain.py', cg.SOC / 'ShengGmu.c', cg.GEN / 'ShengGmuSource.h', cg.GEN / 'ShengGmuFirmware.h', Path(__file__))},
+        chain=[l for l in chain.splitlines() if l.startswith(('PASS', 'TIMING'))],
         object_sha256={o.name: sha(o) for o in objs}, archive_sha256=sha(ARCHIVE), imports=sorted(external), globals=exported), indent=2) + '\n')
     print(f'PASS build-gpu-g4f: {ARCHIVE} {sha(ARCHIVE)[:16]}, {len(objs)} objects, {len(external)} imports')
 
