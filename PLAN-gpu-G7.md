@@ -1,0 +1,83 @@
+# Plan: GPU stage G7 (Metal add-on) and optimizations. 2026-11-28. APPROVED by the owner 2026-11-28 (section 6); only G7a is being built
+
+Starting point: G6d PASS, the first clean visible GPU frame (PLAN-gpu-G6.md section 17). G6c read back -144 (console overlap).
+The numbering here replaces PLAN-gpu.md's table for G6-G8.
+
+## 0. Order (one change per boot; the next is built only after the log is read)
+| Stage | Content | Boot args | New risk |
+|---|---|---|---|
+| **G7a** | logging levels (section 2) and the offset-clock fallback (section 5); GPU work as G6d | `amethyst-gpu-log`, `amethyst-rtc-offset` | less detail if a boot dies; wrong clock |
+| **G7b** | GPU clock 264 -> 510 MHz (section 3) | `amethyst-gpu-level=3` | heat, no throttling |
+| **G7c** | GPU clock 510 -> 763 MHz; stop there | `amethyst-gpu-level=6` | heat |
+| **G7d** | GX stays on, NativeAdreno user client; the SMMU replaces the per-write guards (section 1) | `amethyst-gpu-guards=1` restores the old guards | GPU powered the whole boot |
+| G7e | accelerator for Metal discovery, no add-on | | userspace may open the GPU |
+| G7f | the Metal add-on and its hashes in the trust cache | | **trust-cache change** |
+| later | clock gating (section 4), its own boot, off by default | `amethyst-gpu-cgc=1` | new register writes |
+PLAN-gpu.md's old G6-G8 table is replaced by this one. Upstream's `sheng-gpu-power=19` means "accelerator"; here 19 is the G5f zap stage.
+G7a-G7c keep `sheng-gpu-power=22` and every per-write guard.
+
+## 1. The Metal add-on
+**Have (PLAN-gpu.md section 1):** asteroids-metal.addon 2d9c3790.., owner-trust.bundle 9f3e6ef7.., built from unixnu bd4766ae with
+adreno740 26c1da7. drivers/Adreno740 is at 26c1da7 today, so no rebuild is needed while that holds. Never commit or upload either file.
+
+**Gap (the large item):** upstream publishes the GPU through its own probe (GpuPowerProbe.cpp, modes 17-19). Our stages are a separate
+chain with a closed list for every store, and they end with a power-down. A user client submits arbitrary work, so per-store lists cannot
+continue: **the limit becomes the SMMU (the GPU reaches only mapped pages)** plus the driver's own checks.
+- G7a work: run our proven chain to the end of G5f, then hand the live GMU, ring, context and SMMU state to NativeAdreno, or rewrite
+  the hand-over so NativeAdreno adopts them. Which of the two is possible is **not yet known**: needs a host-only code study first.
+- **Guards (owner decision 1): in G7d only** the SMMU replaces the per-write guards. The old guard code stays, behind `amethyst-gpu-guards=1`.
+  How a guarded run and a user client coexist is part of the G7d host study; every stage before G7d is unchanged.
+- `sheng-gpu-irq=0` (polling), as upstream.
+- Keep from upstream: the sandbox grant must name backboardd; the seed keeps the three CAEnable*Compression keys false.
+- No hang recovery exists on a8xx: a hang means reboot.
+- `amethyst-rt-normal` stays 1; =2 must not be used once the GPU reads IOSurfaces.
+
+**G7f packaging and trust cache (owner decision 2): add only the Metal add-on's hashes, and log them.** Before packing, a host check compares
+owner-trust.bundle (9f3e6ef7) with the original static bundle (7416ca4f): the difference must be exactly the add-on's CDHashes, nothing removed or
+changed, or no image is built. The added hashes are listed in the build log and report and logged at boot.
+Add-on mount patch and ADT node: scripts/log/adt-add-gpuaddon.py, pack-log.py `--gpu-addon`, `--owner-trust`. Images stay local.
+Display stays the CPU copy. The GPU presenter and 120 Hz (`sheng-fb-gpu`, `sheng-vsync=120`) are G8.
+
+**PASS:** user client opens; backboardd composites on the GPU; no SMMU fault; picture correct (owner); crash list compared with G6c's
+three poster crashes (AegirPoster failed in Metal; whether Kaleidoscope's crash is GPU-related is unproved).
+**Known upstream limits:** some clients report Vulkan -3; occasional stalls recovered by a kick.
+
+## 2. Lighter logging
+Today the -2 images log and flush around GPU accesses and draw screen text, with GX held. G5d took 13.75 s that way.
+- New `amethyst-gpu-log`: 0 = verdict lines only; 1 (default) = one line per step, flush at step ends, and always before each SMC and
+  the first GX access; 2 = today's per-access behaviour, for debugging a hang.
+- No screen text while the GPU owns console rows.
+- Review for removal once stable: amethyst-exc-mem, amethyst-exc-log, amethyst-corpses=30, msgbuf size, `-v` verbose console.
+- Measure first: time from the first GPU-CX line to the verdict, before and after.
+
+## 3. Higher GPU clock
+Levels read from this ROM (G4a), kHz: 264000, 362000, 510000, 644000, 688000, 763000, 895000, 960000, 1050000 (levels 1-9).
+Today: fixed level 1 (264 MHz), bandwidth index 1, hard-coded in the guard.
+- One step per boot (owner decision 3): G7b level 3 (510 MHz), G7c level 6 (763 MHz, bandwidth index 5; upstream ran it on this phone, V41, old ROM). **Stop at 763.**
+- `amethyst-gpu-level` selects from a closed table of {perf, bandwidth, vote word}; each entry checked against the command DB at boot.
+  Level 3's bandwidth index must be derived from upstream's ShengGmuPerfVote before building.
+- Nothing above level 6.
+- Later: upstream's frequency governor (idle 264, floor 510, ceiling 763, touch boost) once NativeAdreno owns the GPU.
+
+## 4. Clock gating
+Not applied today (hw_init writes only CGC_P2S_CNTL = 0x40). Gen8 has no table to swap (drivers/Adreno740/GEN8.md): RBBM_CLOCK_CNTL_GLOBAL,
+CGC_GLOBAL_LOAD_CMD, CGC_P2S_TRIG_CMD, poll CGC_P2S_STATUS TXDONE (bounded), plus the GMU's CGC mode/delay/hysteresis (0x23b09-0x23b0b).
+- Host first: derive the exact A810 values from the pinned Linux source (734bef5) and diff against upstream, as for the 203 hw_init writes.
+  The values are **not collected yet**.
+- `amethyst-gpu-cgc=1`, off by default; its own boot; poll timeout = stop and clean power-down.
+
+## 5. Offset-clock fallback
+Today the clock is set only from the stamp (boot-stamped.py); a plain `fastboot boot` leaves it unset.
+- The RTC counter persists: Android read 80578 at 1795785567; our G6c boot read 87092 about 6515 s later. Offset about **1795704989**.
+- `amethyst-rtc-offset=<n>`: used only when the stamp is the 0000000000 placeholder. wall = offset + counter.
+- Refuse if the counter is below the value at calibration (a restarted counter would still give a plausible date), or the result is
+  outside 2026-2035. Log which source set the clock.
+- The offset is stale after a battery drain or if Android resets its time base; the stamp stays the primary source.
+- Also: boot-stamped.py `--boot-delay` default 15 -> 25 (the stamped clock ran about 10 s slow; one sample).
+
+## 6. Owner decisions (2026-11-28)
+0. G6d first: done, PASS.
+1. The SMMU replaces the per-write guards in G7d only; the old guards stay behind `amethyst-gpu-guards=1`.
+2. Trust cache: add only the Metal add-on's hashes, and log them.
+3. GPU clock 264 -> 510 (G7b) -> 763 (G7c), stop at 763, one step per boot.
+4. Order: G7a = logging levels and the offset-clock fallback first.
