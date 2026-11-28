@@ -132,3 +132,10 @@ diagnostics 129; home press 44. G7e/G7f will need about 35 more (`sheng-gpu-addo
    home-touch-gate=3, the same way. Later, if needed.
 3. Not recommended: dropping `-enable_kprintf_spam` (21 bytes): it puts kprintf lines (initialize_screen, etc.) into the log we read.
 Decision for the owner: approve 1 (as its own image and boot before G7d-3), and whether 2 should follow.
+
+## 12. G7d-2 on hardware (2026-11-28, logs/m5-gpu-g7d2): PASS
+Stamped boot; unixnu_build.py check g7d2: PASS. Client test: rounds 4/4 + 4/4 (fences 7, 8), burst 32/32 (fence 40); driver writes wptr 34,
+TLBIVAL 6, TLBSYNC 6, refused 0 (as the host model); hold 600 s, GPU 48.5 C first, max 59.9/60.3 C during iOS start (owner: phone warm from
+gaming before boot), then ~45 C; Home at 137 s; log 672 s, 0 write errors. RTC learned: amethyst-rtc-offset=1795839970-0000016965.
+Owner: "Booted stamped; reached home at 137 s; G7D HOLD with temps showed over the UI, then G7D DONE CODE 1, MAX 59.9/60.3 C (phone warm from
+gaming before boot). Missed the G7D2 OK line on screen. First GPU jobs from NativeAdreno: rounds 4/4 + 4/4, burst 32/32."
