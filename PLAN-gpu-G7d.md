@@ -101,3 +101,9 @@ No IOService, no hangcheck thread, nothing in user space can reach it.
 3. **After the test:** recommend keeping G7d-1's hold (temperature stop, 600 s). Alternative: power down right after the test.
 4. **Size:** recommend upstream's two rounds + the burst of 32. Alternative: round 1 only first.
 5. **RTC:** recommend this image carries the zero placeholder, so `boot-stamped.py` learns and `--offset` then works (no other arg change).
+
+## 9. G7d-1 on hardware (2026-11-28, logs/m5-gpu-g7d1): PASS
+GX held 600 s at 264 MHz after a clean frame; reads only. TSENS first 43.0/42.6 C, max 54.8/54.8 C (iOS start), then 42.6-44.9 C; the two
+sensors within 0.8 C at every row (numbering confirmed); gx 0, rbbm 1, fsr 0x400 (format field), gfsr 0 throughout; "stop: time after 600 s";
+power-down; g5f..g7d verdict 1; Home pressed at 124 s (gate opened at the hold); log 853 s, 0 write errors. Owner: phone not hot.
+RTC: counter 7366 after the forced reboot, clock=-158 (the old compiled floor; fixed in 2145995 for the next image).
