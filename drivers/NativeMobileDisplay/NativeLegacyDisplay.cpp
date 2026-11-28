@@ -12,6 +12,18 @@
 #include <IOKit/pwr_mgt/IOPMpowerState.h>
 #include <libkern/c++/OSData.h>
 #include <pexpert/pexpert.h>
+
+// offline-legacy=1 (2026-11-28, PLAN-gpu-G7d.md section 11): one boot argument for the seven offline-legacy-* values every display image
+// since display6 carries (phase 4, gop 1, pm 1, unit-scale 2, validate 1, transfer 1, cpu-present 1). An explicit offline-legacy-<name>
+// still wins; without either, the site's own default stays. (The kernel's offline-mobile-graphics-load and offline-legacy-register stay
+// explicit: XNU's bsd_init.c patch reads them.) The same table is in NativeLegacyDisplay.cpp and AmethystDisplayOnlyProbe.cpp;
+// scripts/log/check-display-preset.py checks both against the images' arguments.
+static unsigned legacyArg(const char *name, unsigned preset, unsigned fallback) {
+    unsigned value = fallback;
+    if (PE_parse_boot_argn(name, &value, sizeof(value))) return value;
+    unsigned on = 0;
+    return PE_parse_boot_argn("offline-legacy", &on, sizeof(on)) && on == 1 ? preset : fallback;
+}
 extern "C" __attribute__((noreturn)) void native_legacy_backend_guard(unsigned,void *,void *);
 extern "C" IOService *native_legacy_display_allocate(void);
 extern "C" bool native_legacy_gop_mapping_observed(IOService *,IOMemoryMap *,uint32_t,uint32_t);
@@ -159,9 +171,9 @@ public:
     bool startDisplay(IOService *provider) {
         if(!IOMobileFramebufferLegacy::start(provider))return false;
         if(primary && bootMapping)announcePoweredByFirmware();
-        unsigned enabled=0;PE_parse_boot_argn("offline-legacy-pm",&enabled,sizeof(enabled));
+        unsigned enabled=0;enabled=legacyArg("offline-legacy-pm",1,enabled);
         if(!enabled)return true;
-        unsigned phase=0;PE_parse_boot_argn("offline-legacy-phase",&phase,sizeof(phase));
+        unsigned phase=0;phase=legacyArg("offline-legacy-phase",4,phase);
         if(enabled!=1 || phase!=4 || !provider || !bootMapping || !primary) {
             native_legacy_pm_observed(1,kIOReturnNotReady,0);IOMobileFramebufferLegacy::stop(provider);return false;
         }
@@ -228,7 +240,7 @@ public:
         kicking=false;
     }
     void kickOnce() {
-        unsigned enabled=0;PE_parse_boot_argn("offline-legacy-transfer",&enabled,sizeof(enabled));
+        unsigned enabled=0;enabled=legacyArg("offline-legacy-transfer",1,enabled);
         if(enabled!=1 || transferred || !logicalPM || !bootMapping || !primary)return;
         const OriginalLegacySwapRequest *request=pendingSwapRequest();
         if(!request || !isValidated(request))return;
@@ -360,7 +372,7 @@ public:
     void finishTransfer(const OriginalLegacySwapRequest *request,bool force=false) {
         unsigned retire=0,cpuPresent=0;
         PE_parse_boot_argn("offline-legacy-retire",&retire,sizeof(retire));
-        PE_parse_boot_argn("offline-legacy-cpu-present",&cpuPresent,sizeof(cpuPresent));
+        cpuPresent=legacyArg("offline-legacy-cpu-present",1,cpuPresent);
         if(retire==1 || cpuPresent==1 || force) {
             // Only after the real copy and store barrier: select the actual
             // pending head and let the unchanged family release it and wake
@@ -393,10 +405,10 @@ public:
         auto bytes=reinterpret_cast<const unsigned char *>(request);
         auto word=[&](unsigned offset){uint32_t value=0;memcpy(&value,bytes+offset,4);return value;};
         OSObject *surface=nullptr;unsigned reason=1;bool accepted=false;
-        unsigned enabled=0;PE_parse_boot_argn("offline-legacy-validate",&enabled,sizeof(enabled));
+        unsigned enabled=0;enabled=legacyArg("offline-legacy-validate",1,enabled);
         unsigned transfer=0,cpuPresent=0,retire=0;
-        PE_parse_boot_argn("offline-legacy-transfer",&transfer,sizeof(transfer));
-        PE_parse_boot_argn("offline-legacy-cpu-present",&cpuPresent,sizeof(cpuPresent));
+        transfer=legacyArg("offline-legacy-transfer",1,transfer);
+        cpuPresent=legacyArg("offline-legacy-cpu-present",1,cpuPresent);
         PE_parse_boot_argn("offline-legacy-retire",&retire,sizeof(retire));
         // Fail closed before accepting a swap that would remain pending forever.
         if(!native_legacy_pipeline_enabled(enabled,transfer,cpuPresent,retire))enabled=0;
@@ -470,7 +482,7 @@ public:
     }
     bool startHardware() override {
         unsigned enabled=0;
-        PE_parse_boot_argn("offline-legacy-gop",&enabled,sizeof(enabled));
+        enabled=legacyArg("offline-legacy-gop",1,enabled);
         if(enabled!=1)return false;
         PE_Video video={};IOService *provider=getProvider();
         if(!provider || PE_current_console(&video) || !video.v_baseAddr ||

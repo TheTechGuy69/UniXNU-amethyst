@@ -139,3 +139,6 @@ TLBIVAL 6, TLBSYNC 6, refused 0 (as the host model); hold 600 s, GPU 48.5 C firs
 gaming before boot), then ~45 C; Home at 137 s; log 672 s, 0 write errors. RTC learned: amethyst-rtc-offset=1795839970-0000016965.
 Owner: "Booted stamped; reached home at 137 s; G7D HOLD with temps showed over the UI, then G7D DONE CODE 1, MAX 59.9/60.3 C (phone warm from
 gaming before boot). Missed the G7D2 OK line on screen. First GPU jobs from NativeAdreno: rounds 4/4 + 4/4, burst 32/32."
+
+## 13. Display preset (owner approved, 2026-11-28): built, NOT booted (REPORT-boot-m5-g7d2p-2026-11-28.md)
+offline-legacy=1 replaces seven args; 842 bytes. Image boot-m5-g7d2p-2.img = G7d-2 + the preset only. Touch preset: not yet (owner).

@@ -18,6 +18,18 @@
 #include <pexpert/pexpert.h>
 #include <mach/kmod.h>
 #include <machine/machine_routines.h>
+
+// offline-legacy=1 (2026-11-28, PLAN-gpu-G7d.md section 11): one boot argument for the seven offline-legacy-* values every display image
+// since display6 carries (phase 4, gop 1, pm 1, unit-scale 2, validate 1, transfer 1, cpu-present 1). An explicit offline-legacy-<name>
+// still wins; without either, the site's own default stays. (The kernel's offline-mobile-graphics-load and offline-legacy-register stay
+// explicit: XNU's bsd_init.c patch reads them.) The same table is in NativeLegacyDisplay.cpp and AmethystDisplayOnlyProbe.cpp;
+// scripts/log/check-display-preset.py checks both against the images' arguments.
+static unsigned legacyArg(const char *name, unsigned preset, unsigned fallback) {
+    unsigned value = fallback;
+    if (PE_parse_boot_argn(name, &value, sizeof(value))) return value;
+    unsigned on = 0;
+    return PE_parse_boot_argn("offline-legacy", &on, sizeof(on)) && on == 1 ? preset : fallback;
+}
 extern "C" kmod_info_t g_kernel_kmod_info;
 extern "C" void native_legacy_display_static_init(void) __asm__("__GLOBAL__sub_I_NativeLegacyDisplay.cpp");
 extern "C" IOService *native_legacy_display_allocate(void);
@@ -488,10 +500,10 @@ __attribute__((noinline)) bool native_legacy_gop_mapping_observed(IOService *obj
         }
     }
     native_legacy_gop_mapping_checkpoint();
-    unsigned enabled=0;PE_parse_boot_argn("offline-legacy-unit-scale",&enabled,sizeof(enabled));
+    unsigned enabled=0;enabled=legacyArg("offline-legacy-unit-scale",2,enabled);
     if(!enabled)return true;
     native_legacy_unit_scale_calls=native_legacy_unit_scale_calls+1;native_legacy_unit_scale_status=1;
-    unsigned phase=0;PE_parse_boot_argn("offline-legacy-phase",&phase,sizeof(phase));
+    unsigned phase=0;phase=legacyArg("offline-legacy-phase",4,phase);
     PE_Video video={};
     // The value is the UI scale: logical points = actual scanout pixels / scale (1..3). It changes
     // only the published display-scale; the scanout copy still moves one actual pixel per pixel.
@@ -549,7 +561,7 @@ void native_legacy_display_probe(void) {
     __atomic_store_n(&native_legacy_object,(uintptr_t)display,__ATOMIC_RELEASE);
     native_legacy_parent_match=(display->metaCast("IOMobileFramebufferLegacy") && display->metaCast("IOMobileFramebuffer") && display->metaCast("IOService"));
     native_legacy_stage=3;native_legacy_init_result=display->init();
-    unsigned phase=1;PE_parse_boot_argn("offline-legacy-phase",&phase,sizeof(phase));
+    unsigned phase=1;phase=legacyArg("offline-legacy-phase",4,phase);
     if(native_legacy_init_result && (phase==2 || phase==3 || phase==4)) {
         // IOSurface matches the real IOBSD resource, published by bsd_autoconf.
         // Retain this actual object until that normal lifecycle boundary.
@@ -592,7 +604,7 @@ void native_legacy_display_late_probe(void) {
             ranges->setObject(memory);nub->setDeviceMemory(ranges);nub->setName("NativeGOPFramebuffer");
             nubAttached=nub->attach(parent);if(nubAttached)nubStarted=nub->start(parent);
             if(nubStarted) {
-                unsigned phase=0;PE_parse_boot_argn("offline-legacy-phase",&phase,sizeof(phase));
+                unsigned phase=0;phase=legacyArg("offline-legacy-phase",4,phase);
                 if(phase==4) {
                     // This is the actually implemented GOP display subsystem,
                     // attached to its real IOPlatformDevice memory resource.

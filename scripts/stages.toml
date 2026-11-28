@@ -8,7 +8,7 @@
 #   expect / forbid (g7d1 has no "(clock set)": it booted unstamped and the RTC was refused -158) exact substrings of the log's msgbuf.txt (from the stage's REPORT "Expected log" and the PLAN files)
 # Never weaken an expect line to make a log pass.
 
-current = "g7d2"
+current = "g7d2p"
 folder_prefix = "gpu-"        # milestones folder = <NN>-<folder_prefix><milestone_name>, e.g. 36-gpu-g7d1-gpu-hold
 
 [cmdline]
@@ -176,3 +176,25 @@ expect = [
   "g7d verdict=1",
 ]
 forbid = ["panic(", " STOP", "REFUSED first", "g6c FAILED"]
+
+[g7d2p]
+# G7d-2 + the display preset offline-legacy=1 (PLAN-gpu-G7d.md section 11): same overlay and GPU archive (libAmethystGpuG7d2.a), only the
+# display sources (legacyArg) and the arguments differ (seven offline-legacy-* replaced by offline-legacy=1). Booted with --offset.
+builder = ""
+script = "~/unixnu/verify-g7d2p/build-g7d2p.sh"
+archive_log = ""
+image = "~/unixnu/boot-m5-g7d2p-2.img"
+logdir = "~/unixnu/logs/m5-gpu-g7d2p"
+report = "~/unixnu/REPORT-boot-m5-g7d2p-2026-11-28.md"
+milestone_name = "g7d2p-display-preset"
+boot = "offset"
+expect = [
+  "(offset 1795839970 + counter ",
+  "(clock set)",
+  "g7d2 ok steps=",
+  "matched 32 of 32",
+  "refused=0 info=1 code=1",
+  "g7d verdict=1",
+  "amethyst-home: Home press 1 of 5 requested",
+]
+forbid = ["panic(", " STOP", "REFUSED first", "g6c FAILED", "learn amethyst-rtc-offset="]

@@ -155,16 +155,18 @@ def gate(name, st):
 def cmd_build(a):
     need("python3")
     _, st = stage_of(a.stage)
-    builder = os.path.join(repo(), st["builder"])
     script = xp(st["script"])
-    archive_log = xp(st["archive_log"])
     image = xp(st["image"])
     blog = build_log_of(a.stage, st)
-    c1 = f"python3 {q(builder)} > {q(archive_log)} 2>&1"
+    # builder = "" : the stage reuses another stage's GPU archive (its overlay names it); only the image script runs
+    builder = os.path.join(repo(), st["builder"]) if st.get("builder") else None
+    archive_log = xp(st["archive_log"]) if builder else blog
+    c1 = f"python3 {q(builder)} > {q(archive_log)} 2>&1" if builder else None
     c2 = q(script) if os.access(script, os.X_OK) else f"bash {q(script)}"
     if not a.apply:
         print(f"Dry run (use --apply to build). Would run, in order, stopping at the first failure:")
-        print("+", tilde(c1))
+        if c1: print("+", tilde(c1))
+        else: print("  (no archive builder: this stage reuses an existing GPU archive)")
         print("+", tilde(c2))
         print(f"The image would be {tilde(image)}; the script writes {tilde(blog)}.")
         if os.path.exists(image):
@@ -172,7 +174,7 @@ def cmd_build(a):
         return 0
     if os.path.exists(image):
         sys.exit(f"REFUSED: the image already exists: {tilde(image)}. Move or rename it yourself first.")
-    for c in (c1, c2):
+    for c in [c for c in (c1, c2) if c]:
         rc = run(c, check=False).returncode
         if rc != 0:
             print(f"STOPPED: exit code {rc}.")
