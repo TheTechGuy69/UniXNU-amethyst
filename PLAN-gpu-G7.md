@@ -95,3 +95,9 @@ Refused: counter below 80578 (-158), result outside 2026-2035 (-157), failed rea
 Offset in the image: 1795704989 (within 1 s of the stamped clock in G6d). boot-stamped.py's --boot-delay default is now 25.
 **Boot arguments:** the command line is limited to 1000 bytes. The image omits amethyst-gpu-log (1 is the default) and drops amethyst-exc-mem=1
 (print-only fault detail, section 2 "review for removal"): 986 bytes. G7b's argument needs 21 more, so another may have to go then.
+
+## 8. G7a on hardware (2026-11-28, logs/m5-gpu-g7a): PASS
+Unstamped boot: log level 1; RTC counter 131049, "calendar 28 -> 1795836038 (offset 1795704989 + counter 131049)", clock=2; the owner saw
+"UTC 03-20-38 BY OFFSET", matching real UTC, and the frame; booted to home.
+171 GPU-CX lines (G6d 365), 36 log flushes (49), no per-store lines; GPU stage cx init -> verdict 18.6 s (G6d 20.5 s, both with the 13 s hold and screen).
+g6c pixels bad=0, 0 differing after the hold, g5f/g6a/g6b/g6c verdict 1, no panic, uptime 129 s, 0 write errors.
