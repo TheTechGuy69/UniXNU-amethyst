@@ -139,3 +139,14 @@ console is on unless amethyst-gpu-quiet=0. Screen after the frame: "G6D OK CODE 
 Owner: "G6D OK CODE 1", "GPU 510 MHZ QUIET", "UTC 03-44-35 BY OFFSET", counter 132486, reached home, phone not warm.
 Log: g4f level 3 510000 kHz (row 2), vote perf=3 bw=2 status=0; g6c pixels bad=0, 0 differing after the hold; g5f/g6a/g6b/g6c verdict 1;
 power-down; no panic; uptime 127 s, 0 write errors. G6c fence wait 7 polls (16 at 264 MHz, G6d and G7a): indirect evidence, bandwidth rose too.
+
+## 12. G7c plan: GPU 763 MHz (level 6), the last clock step (owner: "go", 2026-11-28)
+G7b's mechanism with one more table row; the vote message is the only difference.
+| `amethyst-gpu-level` | MHz | ARC level | perf-table vote | MX dependency | bandwidth index / kB/s | bandwidth row words |
+|---|---|---|---|---|---|---|
+| 6 | 763 | 256 | 01000706 | 0fffc7ff | 5 / 6671875 | 631a4c69 6824e093 60000004 |
+Accepted values become 1, 3, 6. Everything else is still refused (7, 8, 9 are never built: owner, stop at 763). Screen "GPU 763 MHZ QUIET".
+Boot args: amethyst-gpu-level=3 -> 6 (986 bytes). One logged image, boot-m5-g7c-2.img.
+**Risk:** the highest voltage and clock this boot has asked for on this ROM; upstream and V41 ran it on this phone (old ROM). No temperature
+throttling; GX on about 3 s. G7b: phone not warm. A level that is not the boot's choice stays 264 MHz by default.
+**PASS:** vote perf=6 bw=5 status 0; frame clean; verdicts 1; G6c fence wait expected below G7b's 7 polls (indirect).
