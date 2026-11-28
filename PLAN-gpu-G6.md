@@ -194,3 +194,14 @@ end of the hold. Console not 1220x2712/4880/page aligned -> nothing mapped. Afte
   and the read-back, and 00ffffff is not a colour the stage writes.
 - Clock: set to the stamp 1795792072 (15:07:52 UTC), counter 87092.
 - 3 crash reports: AegirPoster (assert building a Metal pipeline), KaleidoscopePoster twice (SIGSEGV at 0).
+
+**G6c milestone record note (owner, 2026-11-28):** "shapes visible, read-back -144 (console overlap)". It goes into MILESTONE.md of milestone/g6-first-frame.
+
+## 16. G6d (owner decision 1, 2026-11-28): G6c with the boot console quiet
+- `amethyst-gpu-quiet=1` with the same `sheng-gpu-power=22` (not a new mode 23 as PLAN-gpu-G7.md first had it): no new device store; absent = G6c.
+- From just before the band is zeroed until after the 10 s hold's second look, XNU's `disableConsoleOutput` is 1, then put back to what it was.
+  All video console writers test it, userspace's included (serial_console.c, bsd/dev/arm/km.c). The message log is unaffected.
+- After the hold: "G6D OK CODE 1" (or "G6D FAIL CODE n") and "CONSOLE WAS QUIET" at row 320 for 3 s, then the console returns. Log lines keep the g6c names.
+- A panic inside that window (about 11 s) might not appear on the screen.
+- PASS: as section 14, with `g6c pixels bad=0`, 0 pixels differing after the hold, `g6c verdict=1`. Then tag milestone/g6-first-frame and push progress.
+- One logged image only (owner): boot-m5-g6d-2.img.

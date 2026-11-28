@@ -100,6 +100,7 @@ static std::vector<uint32_t> gG8Stores;
 static unsigned gHoldSleeps;
 static size_t gLogAtDraw;
 static constexpr uint64_t FB = 0xe3940000ull;
+static bool gConsole, gQuietArg;              // a console that writes into the band; amethyst-gpu-quiet=1
 static uint32_t reg2d(uint32_t r) {for (auto it = g2dRegs.rbegin(); it != g2dRegs.rend(); ++it) if (it->first == r) return it->second; return 0xdeadbeefu;}
 static unsigned gRtcStarts;
 extern "C" void amethyst_rtc_start(void) {++gRtcStarts;}
@@ -227,7 +228,8 @@ void chain_write32(uintptr_t address, uint32_t value) {
             if (!gFlushFails) CHECK(gFlushedBytes >= pos);
             // the band was adopted before the store: black
             const uint32_t *fb = static_cast<const uint32_t *>(chain_phys(FB, 4));
-            for (unsigned y = AG6C_FIRST_ROW; y <= AG6C_LAST_ROW; y += 37) for (unsigned x = 0; x < 1220; x += 53) CHECK(!fb[y * 1220 + x]);
+            if (!(gConsole && !gQuietArg))   // a console left on writes here, as on the phone
+                for (unsigned y = AG6C_FIRST_ROW; y <= AG6C_LAST_ROW; y += 37) for (unsigned x = 0; x < 1220; x += 53) CHECK(!fb[y * 1220 + x]);
         }
         gG8Stores.push_back(value);
         if (gG8Fault == "dropped-always" || (gG8Fault == "dropped-once" && gG8Stores.size() == 1)) {gDropStatus = 1; return;}
@@ -437,7 +439,14 @@ void chain_smc(uint64_t *r) {
     if (gZapFault == "meta-dirty" && n == 3) x0 = ~2ull;
     r[0] = x0; r[1] = x1; r[2] = 0x22; r[3] = 0x33;
 }
+extern "C" {int disableConsoleOutput;}       // the kernel's flag, as the probe declares it
+static void console_scribble() {              // what XNU's video console did on the phone: white text at the band's first pixel
+    if (gConsole && !disableConsoleOutput && amethyst_gpu_g6c_result.fb_base)
+        *static_cast<uint32_t *>(chain_phys(FB + AG6C_FIRST_ROW * 4880, 4)) = 0x00ffffffu;
+}
 void chain_sleep(unsigned ms) {
+    if (ms == 100) console_scribble();
+    if (gQuietArg && amethyst_gpu_g6c_result.drawn && (ms == 100 || ms == 3000)) CHECK(disableConsoleOutput == 1);
     if (amethyst_gpu_g6c_result.drawn && ms == 100) {
         // after the GPU is powered down, and nothing of ours is logged or drawn between the draw and the end of the hold
         CHECK(gOobClear == 1 && (reg(GMU + AG4F_PWR_CLK_STATUS) & 3u) == 3u);
@@ -602,6 +611,7 @@ static void check_announced(bool write, unsigned number, const char *where, uint
     check_screen(l1, l2);   // and the screen shows it
 }
 void IOLog(const char *format, ...) {
+    console_scribble();
     char line[1024];
     va_list ap; va_start(ap, format); std::vsnprintf(line, sizeof line, format, ap); va_end(ap);
     gLog += line;
@@ -611,6 +621,7 @@ void IOLog(const char *format, ...) {
 }
 static const char *gArg;
 int PE_parse_boot_argn(const char *name, void *out, int bytes) {
+    if (!std::strcmp(name, "amethyst-gpu-quiet") && gQuietArg && bytes == 4) {const uint32_t one = 1; std::memcpy(out, &one, 4); return 1;}
     if (std::strcmp(name, "sheng-gpu-power") || !std::strcmp(gArg, "absent") || bytes != 4) return 0;
     const uint32_t v = static_cast<uint32_t>(std::strtoul(gArg, nullptr, 0));
     std::memcpy(out, &v, 4);
@@ -714,7 +725,11 @@ int main(int argc, char **argv) {
     gMyMode = static_cast<unsigned>(std::strtoul(gArg, nullptr, 0));
     seed();
     if (argc == 3 && !std::strcmp(gArg, "22")) {   // a fault run of mode 22
-        const std::string n = argv[2];
+        std::string n = argv[2];
+        if (n.rfind("quiet-", 0) == 0) {gQuietArg = true; n = n.substr(6);}
+        gConsole = n == "console" || n == "already-off";
+        if (n == "already-off") disableConsoleOutput = 1;
+        const int flag = disableConsoleOutput;
         gG8Fault = n;
         int want = 1;
         size_t stores = 1;
@@ -727,7 +742,8 @@ int main(int argc, char **argv) {
         else if (n == "other-console") {want = -142; stores = 0;}
         else if (n == "fill-failed") {gG7Fault = "wrong-pixel"; want = -134; stores = 0;}
         else if (n == "flush-fails") gFlushFails = true;
-        else if (n == "overdrawn") {}
+        else if (n == "overdrawn" || n == "already-off") {}
+        else if (n == "console") {if (!gQuietArg) want = -144;}
         else CHECK(false);
         amethyst_gpu_read_start();
         char line[64];
@@ -744,6 +760,17 @@ int main(int argc, char **argv) {
         if (n == "other-console" || n == "fill-failed") CHECK(!amethyst_gpu_g6c_result.fb_base);
         if (n == "overdrawn") CHECK(amethyst_gpu_g6c_result.changed_after_hold == 1);
         (void)fb;
+        // G6d: the flag is back as it was; quiet only with the arg and only once the console passed its check
+        CHECK(disableConsoleOutput == flag);
+        const bool quieted = gQuietArg && amethyst_gpu_g6c_result.fb_base;
+        CHECK((gLog.find("g6d console off") != std::string::npos) == quieted && (gLog.find("g6d console restored") != std::string::npos) == quieted);
+        if (n == "console" && !gQuietArg) CHECK(amethyst_gpu_g6c_result.bad_pixels == 1 && amethyst_gpu_g6c_result.first_bad_value == 0x00ffffffu);
+        if ((n == "console" && gQuietArg) || n == "already-off") CHECK(!amethyst_gpu_g6c_result.bad_pixels && !amethyst_gpu_g6c_result.changed_after_hold);
+        if (quieted && amethyst_gpu_g6c_result.drawn) {
+            char l1[AG5S_COLS + 1];
+            std::snprintf(l1, sizeof l1, "G6D %s CODE %d", want == 1 ? "OK" : "FAIL", want);
+            check_screen(l1, "CONSOLE WAS QUIET");
+        }
         std::printf("mode 22 fault %s: verdict %d, %zu write-pointer stores, %s, hold %u x 100 ms\n", argv[2], want, gG8Stores.size(), stopped ? "clean stop" : "powered down",
                     gHoldSleeps);
         return 0;

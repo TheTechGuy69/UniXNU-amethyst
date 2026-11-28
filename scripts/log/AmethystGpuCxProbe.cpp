@@ -84,6 +84,7 @@ extern "C" {
 #include <IOKit/IOBufferMemoryDescriptor.h>
 #include "NativeAdrenoMemory.h"
 #include "NativeAdrenoSha256.h"
+extern "C" int disableConsoleOutput;   // XNU, serial_console.c (G6d)
 
 extern "C" {
 volatile int amethyst_gpu_read_verdict;   // AmethystHomeOnce.cpp (gate 3): 0 pending, 1 PASS, <0 see AmethystGpuCx.h, -20 refused, -21 no thread
@@ -1691,6 +1692,26 @@ unsigned g6bFill() {
 // ---- G6c: the first visible GPU frame. The console's pages are adopted (black), mapped, and the 2D engine fills them (AmethystGpuG6c.h). ----
 // From the write-pointer store to the end of the hold nothing is logged or drawn by this file: the results are reported after the hold.
 NativeAdrenoMemory gBand;   // never released
+// G6d (amethyst-gpu-quiet=1): XNU's video console writes into the band too (G6c: 21858 bad pixels, the first 00ffffff). Its writers all test
+// disableConsoleOutput (serial_console.c); the message log does not. Set before the band is zeroed, put back to what it was after the hold. The screen
+// text of this file is drawn directly and is not affected; a panic in between might not show on the screen.
+bool gQuiet;
+int gQuietSaved;
+void g6dQuiet() {
+    unsigned value = 0;
+    if (!PE_parse_boot_argn("amethyst-gpu-quiet", &value, sizeof value) || value != 1) return;
+    IOLog("AMETHYST GPU-CX: g6d console off the screen until the end of the hold\n");
+    gQuietSaved = __atomic_load_n(&disableConsoleOutput, __ATOMIC_SEQ_CST);
+    __atomic_store_n(&disableConsoleOutput, 1, __ATOMIC_SEQ_CST);
+    gQuiet = true;
+    IOSleep(200);   // a writer already inside the console finishes before the band is zeroed
+}
+void g6dRestore() {
+    if (!gQuiet) return;
+    __atomic_store_n(&disableConsoleOutput, gQuietSaved, __ATOMIC_SEQ_CST);
+    gQuiet = false;
+    IOLog("AMETHYST GPU-CX: g6d console restored (%d)\n", gQuietSaved);
+}
 bool g6cGate() {
     const unsigned e = g5dGate(nullptr);
     if (e && !amethyst_gpu_g6c_result.stop) amethyst_gpu_g6c_result.stop = e;
@@ -1746,6 +1767,7 @@ bool g6cMap(NativeAdrenoVm *vm) {
           static_cast<unsigned long long>(r.fb_base + AG6C_MAP_OFFSET), AG6C_MAP_BYTES, AG6C_IOVA);
     g5Flush(r.flushes, r.flush_failed);
     g5dShow("G6C MAP THE SCREEN", "ROWS 856-1879");
+    g6dQuiet();
     r.adopt_status = static_cast<unsigned>(gBand.adopt(r.fb_base + AG6C_MAP_OFFSET, AG6C_MAP_BYTES, amethyst_gpu_g5b_result.oas, AG6C_MAP_BYTES));
     if (r.adopt_status || !gBand.mapping()) {if (!r.adopt_status) r.adopt_status = 1; return false;}
     const ag5c_guard closed = amethyst_gpu_g5b_guard;
@@ -1818,6 +1840,13 @@ void g6cHoldAndReport() {
         r.changed_after_hold = ag6c_check(static_cast<const volatile uint32_t *>(gBand.mapping()), &r, 0);
     }
     const int v = ag6c_verdict(&g, &r);
+    if (gQuiet) {   // the verdict on the screen for 3 s, above the band, while nothing scrolls it
+        char line1[AG5S_COLS + 1];
+        snprintf(line1, sizeof line1, "G6D %s CODE %d", v == 1 ? "OK" : "FAIL", v);
+        g5dShow(line1, "CONSOLE WAS QUIET");
+        IOSleep(3000);
+        g6dRestore();
+    }
     IOLog("AMETHYST GPU-CX: g6c pixels bad=%u first=%u,%u value=%08x samples %08x %08x %08x %08x\n", r.bad_pixels, r.first_bad_x, r.first_bad_y, r.first_bad_value,
           r.sample[0], r.sample[1], r.sample[2], r.sample[3]);
     IOLog("AMETHYST GPU-CX: g6c state fence %s seen=%u polls=%u rptr=%u rbbm=%08x int=%08x cp_int=%08x fsr=%08x far=%08x%08x gfsr %08x>%08x cx_busy=%08x\n",

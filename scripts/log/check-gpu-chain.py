@@ -36,7 +36,9 @@ FAULTS = [('10', f) for f in ('stuck-reset', 'no-reply-1', 'no-reply-2', 'no-rep
          [('21', f) for f in ('poison-bad', 'no-fence6', 'no-draw', 'wrong-pixel', 'cp-fault', 'smmu-fault', 'not-idle', 'gmu-fault', 'dropped-once',
                               'dropped-always', 'target-failed', 'flush-fails')] + \
          [('22', f) for f in ('no-fence7', 'no-draw', 'wrong-pixel', 'cp-fault', 'smmu-fault', 'not-idle', 'gmu-fault', 'dropped-once', 'dropped-always',
-                              'other-console', 'fill-failed', 'flush-fails', 'overdrawn')]
+                              'other-console', 'fill-failed', 'flush-fails', 'overdrawn', 'console',
+                              'quiet-console', 'quiet-already-off', 'quiet-wrong-pixel', 'quiet-gmu-fault', 'quiet-no-fence7', 'quiet-other-console',
+                              'quiet-fill-failed')]
 MODES = ['absent', '0', '1', '2', '3', '4', '5', '6', '7', '8', '9', '10', '11', '12', '13', '14', '15', '16', '17', '18', '19', '20', '21', '22', '23']
 
 # (name, file, old, new): each must be found exactly once and must make some mode fail.
@@ -97,6 +99,13 @@ MUTANTS = [
     ('G6a not run after the zap', 'AmethystGpuCxProbe.cpp', 'const unsigned a = !z && gWithRt ? g6aRenderTarget() : z;', 'const unsigned a = z;'),
     ('G6b not run after the render target', 'AmethystGpuCxProbe.cpp', 'const unsigned b = !a && gWithFill ? g6bFill() : a;', 'const unsigned b = a;'),
     ('G6c not run after the fill', 'AmethystGpuCxProbe.cpp', 'return !b && gWithFrame ? g6cFrame() : b;', 'return b;'),
+    ('the console not quieted', 'AmethystGpuCxProbe.cpp', '    __atomic_store_n(&disableConsoleOutput, 1, __ATOMIC_SEQ_CST);', ''),
+    ('quiet only after the band is mapped', 'AmethystGpuCxProbe.cpp', '    g6dQuiet();\n    r.adopt_status = static_cast<unsigned>(gBand.adopt(r.fb_base + AG6C_MAP_OFFSET, AG6C_MAP_BYTES, amethyst_gpu_g5b_result.oas, AG6C_MAP_BYTES));',
+     '    r.adopt_status = static_cast<unsigned>(gBand.adopt(r.fb_base + AG6C_MAP_OFFSET, AG6C_MAP_BYTES, amethyst_gpu_g5b_result.oas, AG6C_MAP_BYTES));\n    g6dQuiet();'),
+    ('quiet without its boot arg', 'AmethystGpuCxProbe.cpp', 'sizeof value) || value != 1) return;\n    IOLog("AMETHYST GPU-CX: g6d', 'sizeof value) && value == 99) return;\n    IOLog("AMETHYST GPU-CX: g6d'),
+    ('console restored before the hold', 'AmethystGpuCxProbe.cpp', '    if (r.drawn) {\n        for (r.held_steps', '    g6dRestore();\n    if (r.drawn) {\n        for (r.held_steps'),
+    ('console never restored', 'AmethystGpuCxProbe.cpp', '    __atomic_store_n(&disableConsoleOutput, gQuietSaved, __ATOMIC_SEQ_CST);', ''),
+    ('console restored to on, not to what it was', 'AmethystGpuCxProbe.cpp', '&disableConsoleOutput, gQuietSaved,', '&disableConsoleOutput, 0,'),
     ('G6c after a failed fill', 'AmethystGpuCxProbe.cpp', 'if (ag6b_verdict(&amethyst_gpu_g6b_guard, &amethyst_gpu_g6b_result) != 1) {', 'if (0) {'),
     ('the console not checked', 'AmethystGpuCxProbe.cpp', '    if (r.console_bad) {', '    if (0) {'),
     ('no hold', 'AmethystGpuG6c.h', '#define AG6C_HOLD_STEPS 100u', '#define AG6C_HOLD_STEPS 0u'),
