@@ -6,7 +6,8 @@ from pathlib import Path
 KIT = Path(__file__).resolve().parent
 CASES = ['ok', 'absent', 'zero', 'two', 'map', 'old-arbiter', 'no-apid', 'two-apids', 'two-first-denied', 'two-both-denied', 'two-first-timeout', 'three-apids', 'denied', 'failed-time', 'timeout', 'disabled', 'carry-once', 'carry-always',
          'set', 'set-limit', 'epoch-zero', 'epoch-old', 'epoch-far', 'set-read-failed',
-         'off', 'off-floor', 'off-low', 'off-far', 'off-wrap', 'off-stamped', 'off-read-failed']
+         'off', 'off-floor', 'off-low', 'off-far', 'off-wrap', 'off-stamped', 'off-read-failed', 'off-restarted', 'off-relearned',
+         'off-relearned-restart', 'off-placeholder', 'off-malformed', 'off-long', 'off-short']
 HOST = '''#pragma once
 #include <cstdint>
 #include <cstddef>
@@ -23,6 +24,7 @@ constexpr int KERN_SUCCESS = 0;
 void IOLog(const char *format, ...);
 void IODelay(unsigned);
 int PE_parse_boot_argn(const char *, void *, int);
+int PE_parse_boot_arg_str(const char *, char *, int);
 int kernel_thread_start(void (*)(void *, wait_result_t), void *, thread_t *);
 inline void thread_deallocate(thread_t) {}
 using clock_sec_t = uint64_t;
@@ -48,10 +50,16 @@ MUTANTS = [
     ('epoch range not checked', 'AmethystRtc.h', 'if (epoch < ART_WALL_MIN || epoch >= ART_WALL_MAX) return -157;', 'if (!epoch) return -157;'),
     ('the clock gated on the RTC read', 'AmethystRtc.cpp', 'if (epoch) {                                                      // set first', 'if (epoch && verdict == 1) {                                      // set first'),
     ('a refused stamp sets the clock', 'AmethystRtc.cpp', 'if (!clock_status) {', '{'),
-    ('a restarted counter accepted', 'AmethystRtc.h', 'if (counter < ART_OFFSET_MIN_COUNTER) return -158;', ''),
-    ('a wrapping offset accepted', 'AmethystRtc.h', 'if (offset >= ART_WALL_MAX) return -157;', ''),
-    ('the offset used on a stamped image', 'AmethystRtc.cpp', 'if (!epoch && PE_parse_boot_argn("amethyst-rtc-offset"', 'if (PE_parse_boot_argn("amethyst-rtc-offset"'),
-    ('the offset used after a failed read', 'AmethystRtc.cpp', 'clock_status = verdict == 1 ? art_offset_wall(offset, r.raw, &wall) : -159;', 'clock_status = art_offset_wall(offset, r.raw, &wall);'),
+    ('a restarted counter accepted', 'AmethystRtc.h', 'if (counter < floor) return -158;', ''),
+    ('the floor fixed at the old value', 'AmethystRtc.h', 'if (counter < floor) return -158;', 'if (counter < 80578u) return -158;'),
+    ('a malformed offset accepted', 'AmethystRtc.h', 'if (i == 10) {if (c != \'-\') return 1; continue;}', 'if (i == 10) continue;'),
+    ('a longer offset text accepted', 'AmethystRtc.h', 'if (s[ART_OFFSET_TEXT] || f > 0xffffffffull) return 1;', 'if (f > 0xffffffffull) return 1;'),
+    ('the placeholder used as an offset', 'AmethystRtc.h', '    return o || f ? 0 : 2;', '    return 0;'),
+    ('no learn line', 'AmethystRtc.cpp', '    if (clock_status == 1 && verdict == 1 && wall > r.raw)\n', '    if (0)\n'),
+    ('a learn line after a failed read', 'AmethystRtc.cpp', '    if (clock_status == 1 && verdict == 1 && wall > r.raw)\n', '    if (clock_status == 1 && wall > r.raw)\n'),
+    # (2026-11-28) 'a wrapping offset accepted' dropped: the offset text has 10 digits, so offset + counter cannot wrap; the range check covers it
+    ('the offset used on a stamped image', 'AmethystRtc.cpp', 'const int learned = !epoch && PE_parse_boot_arg_str(', 'const int learned = PE_parse_boot_arg_str('),
+    ('the offset used after a failed read', 'AmethystRtc.cpp', 'clock_status = verdict == 1 ? art_offset_wall(offset, floor, r.raw, &wall) : -159;', 'clock_status = art_offset_wall(offset, floor, r.raw, &wall);'),
     ('core mapped writable', 'AmethystRtc.cpp', 'kIOMapAnywhere | kIOMapReadOnly | kIOMapInhibitCache', 'kIOMapAnywhere | kIOMapInhibitCache'),
 ]
 

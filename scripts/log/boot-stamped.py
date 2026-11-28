@@ -10,8 +10,13 @@ fixed-width placeholder amethyst-epoch=0000000000; this tool writes a copy with 
 otherwise unchanged), waits until the stamped second arrives and then runs `fastboot boot` on the copy. The original is never changed.
 The copy contains the same private files as the original (trust bundle): it stays in ~/unixnu/stamped/, never share it.
 
+Unstamped boots with the learned RTC offset (2026-11-28): --offset fills the image's amethyst-rtc-offset=0000000000-0000000000 placeholder (same
+fixed width) with ~/unixnu/rtc-offset.txt (written by rtc-learn.py from a stamped boot's log) and leaves amethyst-epoch at zero, so the kernel sets
+the clock from offset + the RTC counter. An image without that placeholder is refused.
+
 Usage: boot-stamped.py IMAGE [--lead S] [--boot-delay S]   phone in fastboot: stamp start + delay, wait for start (now + lead), boot
-       boot-stamped.py IMAGE --stamp-only EPOCH --out FILE      write the copy only (no fastboot call at all)"""
+       boot-stamped.py IMAGE --stamp-only EPOCH --out FILE      write the copy only (no fastboot call at all)
+       boot-stamped.py IMAGE --offset [--out FILE]               fill the learned offset; boot it (phone in fastboot), or with --out only write it"""
 import argparse, gzip, struct, subprocess, sys, time, zlib
 from pathlib import Path
 
@@ -21,10 +26,32 @@ PAGE = 4096
 OUTDIR = Path.home() / 'unixnu/stamped'
 
 
+OFFSET_KEY = b'amethyst-rtc-offset='
+OFFSET_PLACEHOLDER = OFFSET_KEY + b'0000000000-0000000000'
+SAVED_OFFSET = Path(__import__('os').environ.get('RTC_OFFSET_FILE', Path.home() / 'unixnu/rtc-offset.txt'))   # the variable is for tests
+
+
 def stamp(image, epoch):
     """The image's bytes with amethyst-epoch=<epoch>; fails unless the layout and the one placeholder are exactly as expected."""
     if not 10**9 <= epoch < 10**10:
         raise SystemExit(f'boot-stamped: {epoch} is not a ten-digit Unix time')
+    return fill(image, PLACEHOLDER, KEY + b'%010d' % epoch)
+
+
+def learned_offset():
+    if not SAVED_OFFSET.exists():
+        raise SystemExit(f'boot-stamped: {SAVED_OFFSET} is missing: boot once with boot-stamped.py, pull the log, run rtc-learn.py LOG --save')
+    line = SAVED_OFFSET.read_text().splitlines()[0].encode()
+    if len(line) != len(OFFSET_PLACEHOLDER) or not line.startswith(OFFSET_KEY) or line == OFFSET_PLACEHOLDER or \
+            not line[len(OFFSET_KEY):len(OFFSET_KEY) + 10].isdigit() or line[len(OFFSET_KEY) + 10:len(OFFSET_KEY) + 11] != b'-' or \
+            not line[len(OFFSET_KEY) + 11:].isdigit():
+        raise SystemExit(f'boot-stamped: {SAVED_OFFSET} does not hold amethyst-rtc-offset=OOOOOOOOOO-FFFFFFFFFF')
+    return line
+
+
+def fill(image, placeholder, value):
+    """The image's bytes with the one `placeholder` replaced by `value` (same length): the FAT volume inside is otherwise unchanged."""
+    assert len(placeholder) == len(value)
     d = Path(image).read_bytes()
     if d[:8] != b'ANDROID!' or struct.unpack_from('<I', d, 40)[0] != 4:
         raise SystemExit('boot-stamped: not an Android boot image of header version 4')
@@ -38,10 +65,11 @@ def stamp(image, epoch):
     if not z.eof:
         raise SystemExit('boot-stamped: the kernel is not one gzip stream')
     appended = z.unused_data                                   # the device tree after the stream
-    at = raw.find(PLACEHOLDER)
-    if at < 0 or raw.count(KEY) != 1:
-        raise SystemExit(f'boot-stamped: expected exactly one {PLACEHOLDER.decode()} in this image')
-    raw[at:at + len(PLACEHOLDER)] = KEY + b'%010d' % epoch
+    key = placeholder.split(b'=')[0] + b'='
+    at = raw.find(placeholder)
+    if at < 0 or raw.count(key) != 1:
+        raise SystemExit(f'boot-stamped: expected exactly one {placeholder.decode()} in this image')
+    raw[at:at + len(placeholder)] = value
     packed = gzip.compress(bytes(raw), compresslevel=6, mtime=0)
     new = packed + appended
     header = bytearray(d[:PAGE])
@@ -61,7 +89,22 @@ def main():
     ap.add_argument('--boot-delay', type=int, default=25, help='estimated seconds from starting fastboot boot to the kernel setting its clock')
     ap.add_argument('--stamp-only', type=int, metavar='EPOCH')
     ap.add_argument('--out', type=Path)
+    ap.add_argument('--offset', action='store_true', help='unstamped boot with the learned RTC offset (rtc-learn.py)')
     opt = ap.parse_args()
+    if opt.offset:
+        value = learned_offset()
+        data = fill(opt.image, OFFSET_PLACEHOLDER, value)
+        out = opt.out or OUTDIR / (opt.image.stem + '.offset.img')
+        if opt.out and opt.out.exists():
+            raise SystemExit('boot-stamped: --out names an existing file')
+        if not opt.out and not fastboot_devices():
+            raise SystemExit('boot-stamped: no phone in fastboot (adb reboot bootloader first); nothing written')
+        OUTDIR.mkdir(exist_ok=True)
+        out.write_bytes(data)
+        print(f'filled {value.decode()} into {out}', flush=True)
+        if opt.out:
+            return
+        sys.exit(subprocess.run(['fastboot', 'boot', str(out)]).returncode)
     if opt.stamp_only is not None:
         if not opt.out or opt.out.exists():
             raise SystemExit('boot-stamped: --stamp-only needs --out naming a new file')

@@ -39,12 +39,27 @@ static inline int art_wall(uint64_t epoch, uint64_t *wall) {
     return 0;
 }
 
-// G7a: for an unstamped image (amethyst-epoch=0000000000): wall = amethyst-rtc-offset + the counter just read. The counter restarts when the PMIC loses
-// power, so one below the reading the offset was derived from (80578) is refused (-158); that cannot catch a restart once it has counted past it.
-#define ART_OFFSET_MIN_COUNTER 80578u
-static inline int art_offset_wall(uint64_t offset, uint32_t counter, uint64_t *wall) {
+// For an unstamped image (amethyst-epoch=0000000000): wall = offset + the counter just read. The counter restarts when the PMIC loses power (seen
+// 2026-11-28: 7366 after a forced reboot), so a counter below `floor`, the counter of the stamped boot the offset was learned from, is refused (-158);
+// that cannot catch a restart once the counter has counted past the floor again. Both come from amethyst-rtc-offset=OOOOOOOOOO-FFFFFFFFFF
+// (exactly 10 + 1 + 10 characters, so a host tool can fill the image's placeholder in place: scripts/log/rtc-learn.py, boot-stamped.py --offset).
+#define ART_OFFSET_TEXT 21u
+// 0 parsed; 1 not that exact shape; 2 the all-zero placeholder (nothing learned yet).
+static inline int art_parse_offset(const char *s, uint64_t *offset, uint32_t *floor) {
+    uint64_t o = 0, f = 0;
+    for (unsigned i = 0; i < ART_OFFSET_TEXT; ++i) {
+        const char c = s[i];
+        if (i == 10) {if (c != '-') return 1; continue;}
+        if (c < '0' || c > '9') return 1;
+        if (i < 10) o = o * 10u + (uint64_t)(c - '0'); else f = f * 10u + (uint64_t)(c - '0');
+    }
+    if (s[ART_OFFSET_TEXT] || f > 0xffffffffull) return 1;
+    *offset = o; *floor = (uint32_t)f;
+    return o || f ? 0 : 2;
+}
+static inline int art_offset_wall(uint64_t offset, uint32_t floor, uint32_t counter, uint64_t *wall) {
     *wall = 0;
-    if (counter < ART_OFFSET_MIN_COUNTER) return -158;
+    if (counter < floor) return -158;
     if (offset >= ART_WALL_MAX) return -157;
     return art_wall(offset + counter, wall);
 }

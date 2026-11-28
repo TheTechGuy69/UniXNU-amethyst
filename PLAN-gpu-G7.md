@@ -160,3 +160,15 @@ Log: g4f level 6 763000 kHz (row 5), vote perf=6 bw=5 status=0; g6c pixels bad=0
 G6c fence wait 5 polls (264 MHz: 16, 510 MHz: 7): indirect evidence. No temperature is read or logged by this port.
 The log ends with the owner-side power-off at 245 s ("Powerdown UI", fromUserPowerDown): the halt does not power the phone off; launchd then exits
 with signal 10. The pre-reboot flush wrote the log (header state 5, no crash export), unrelated to the GPU (powered down at 81 s).
+
+## 15. RTC offset re-learnable (2026-11-28): code and host tools, in no image yet
+The PMIC RTC counter restarted (owner: 7366 after the hung iOS shutdown and a forced reboot), so G7a's compiled floor (80578) refused it (-158).
+Nothing on the phone persists that our kernel may write, so learning goes through the host:
+- Kernel (AmethystRtc): `amethyst-rtc-offset=OOOOOOOOOO-FFFFFFFFFF` (offset and floor; exactly 21 characters). counter < floor: -158 with
+  "the RTC restarted" line; all zeros: "no offset learned yet", clock not set; any other shape: -160. A stamped boot with a good read logs
+  "AMETHYST RTC: learn amethyst-rtc-offset=<stamp - counter>-<counter>". check-rtc: 38 cases, 23 mutants.
+- `scripts/log/rtc-learn.py LOG [--save]`: from a stamped boot's log (the learn line, or the older epoch/counter lines) to ~/unixnu/rtc-offset.txt.
+  From G6d's stamped log it gives 1795704990-0000129338 (G7a's hand value was 1795704989).
+- `boot-stamped.py IMAGE --offset`: fills the image's `amethyst-rtc-offset=0000000000-0000000000` placeholder in a copy and boots it unstamped.
+- **Needs a rebuilt image:** the next image's BASE carries the zero placeholder instead of `=1795704989` (+11 bytes: 998 of 1000 with G7d-1's args).
+  Until then: boot stamped (boot-stamped.py, delay 25), which is also the boot that learns.

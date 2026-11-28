@@ -20,7 +20,7 @@ static unsigned gArgPresent, gArg, gThreads, gMaps, gReleases;
 static uint32_t gTime = 0x2c;                            // 44: a counter that started at power-on
 static uint64_t gEpoch, gCalendar = 12345;
 static unsigned gEpochPresent, gSets;
-static uint64_t gOffset;
+static std::string gOffsetText;
 static unsigned gOffsetPresent;
 void clock_set_calendar_microtime(clock_sec_t s, clock_usec_t u);
 void clock_get_calendar_microtime(clock_sec_t *s, clock_usec_t *u);
@@ -37,12 +37,12 @@ int PE_parse_boot_argn(const char *name, void *out, int bytes) {
         if (!gEpochPresent || bytes != 8) return 0;
         std::memcpy(out, &gEpoch, 8); return 1;
     }
-    if (!std::strcmp(name, "amethyst-rtc-offset")) {
-        if (!gOffsetPresent || bytes != 8) return 0;
-        std::memcpy(out, &gOffset, 8); return 1;
-    }
     if (std::strcmp(name, "amethyst-rtc") || !gArgPresent || bytes != 4) return 0;
     std::memcpy(out, &gArg, 4); return 1;
+}
+int PE_parse_boot_arg_str(const char *name, char *out, int bytes) {
+    if (std::strcmp(name, "amethyst-rtc-offset") || !gOffsetPresent) return 0;
+    std::snprintf(out, bytes, "%s", gOffsetText.c_str()); return 1;
 }
 int kernel_thread_start(void (*body)(void *, wait_result_t), void *arg, thread_t *t) {++gThreads; *t = reinterpret_cast<thread_t>(1); body(arg, 0); return KERN_SUCCESS;}
 IODeviceMemory *IODeviceMemory::withRange(uint64_t base, uint64_t bytes) {
@@ -102,10 +102,17 @@ int main(int argc, char **argv) {
     if (gFault == "set") gTime = 80732;                 // the counter plays no part in the time
     // G7a: the offset cases: an unstamped image (epoch 0) unless the name says stamped
     const bool offsets = gFault.rfind("off", 0) == 0;
-    if (offsets) {
+    uint64_t gOffset = 0;
+    uint32_t gFloor = 0;
+    if (offsets) {   // the offset learned on 2026-11-28 before the restart, and a re-learned one after it (counter 7366)
         gOffsetPresent = 1;
-        gOffset = gFault == "off-far" ? 2082758400ull - 100 : gFault == "off-wrap" ? ~0ull - 999 : 1795704989ull;
-        gTime = gFault == "off-low" ? 80577 : gFault == "off-floor" ? 80578 : gFault == "off-wrap" ? 1800000000u : 129338;   // off-wrap: the sum wraps to 2027
+        gOffset = gFault == "off-far" ? 2082758400ull - 100 : gFault == "off-wrap" ? 9999999999ull : gFault.rfind("off-relearned", 0) == 0 ? 1795840000ull : 1795704989ull;
+        gFloor = gFault.rfind("off-relearned", 0) == 0 ? 7366 : 80578;
+        gTime = gFault == "off-low" ? 80577 : gFault == "off-floor" ? 80578 : gFault == "off-restarted" ? 7366 : gFault == "off-relearned" ? 7400 :
+                gFault == "off-relearned-restart" ? 7000 : gFault == "off-wrap" ? 1800000000u : 129338;
+        char text[32];
+        std::snprintf(text, sizeof text, "%010llu-%010u", static_cast<unsigned long long>(gOffset), gFloor);
+        gOffsetText = gFault == "off-placeholder" ? "0000000000-0000000000" : gFault == "off-malformed" ? "1795704989+0000080578" : gFault == "off-short" ? "1795704989" : gFault == "off-long" ? std::string(text) + "0" : text;
         gEpochPresent = 1;
         gEpoch = gFault == "off-stamped" ? 1795785567ull : 0;
     }
@@ -135,12 +142,19 @@ int main(int argc, char **argv) {
     else CHECK(gFault == "ok" || gFault == "set" || gFault == "set-limit" || gFault == "epoch-zero" || gFault == "epoch-old" || gFault == "epoch-far");
     const bool sets = gFault == "set" || gFault == "set-limit" || gFault == "set-read-failed";   // a failed read does not gate the clock
     if (offsets) {
-        const bool by = gFault == "off" || gFault == "off-floor";
+        const bool by = gFault == "off" || gFault == "off-floor" || gFault == "off-relearned";
         const uint64_t expect = gFault == "off-stamped" ? 1795785567ull : by ? gOffset + gTime : 0;
         CHECK(gSets == (expect ? 1u : 0u) && amethyst_rtc_wall == expect && gCalendar == (expect ? expect : 12345u));
         CHECK(gLog.find(expect ? "(clock set)" : "(clock not set)") != std::string::npos);
-        CHECK((gLog.find("(offset 1795704989 + counter ") != std::string::npos) == by && (gLog.find("clock=2 ") != std::string::npos) == by);
-        if (gFault == "off-low") CHECK(gLog.find("clock=-158") != std::string::npos);
+        char line[96];
+        std::snprintf(line, sizeof line, "(offset %llu + counter %u, floor %u)", static_cast<unsigned long long>(gOffset), gTime, gFloor);
+        CHECK((gLog.find(line) != std::string::npos) == by && (gLog.find("clock=2 ") != std::string::npos) == by);
+        if (gFault == "off-low" || gFault == "off-restarted" || gFault == "off-relearned-restart")
+            CHECK(gLog.find("clock=-158") != std::string::npos && gLog.find("below the learned floor") != std::string::npos);
+        if (gFault == "off-placeholder") CHECK(gLog.find("no offset learned yet") != std::string::npos && gLog.find("clock=0 ") != std::string::npos);
+        if (gFault == "off-malformed" || gFault == "off-long" || gFault == "off-short") CHECK(gLog.find("clock=-160") != std::string::npos);
+        CHECK((gLog.find("AMETHYST RTC: learn ") != std::string::npos) == (gFault == "off-stamped"));
+        if (gFault == "off-stamped") CHECK(gLog.find("learn amethyst-rtc-offset=1795656229-0000129338\n") != std::string::npos);
         if (gFault == "off-far" || gFault == "off-wrap") CHECK(gLog.find("clock=-157") != std::string::npos);
         if (gFault == "off-read-failed") CHECK(gLog.find("clock=-159") != std::string::npos);
         CHECK(amethyst_rtc_verdict == want && gStores.size() == stores);
@@ -148,6 +162,7 @@ int main(int argc, char **argv) {
         return 0;
     }
     CHECK(gSets == (sets ? 1u : 0u) && amethyst_rtc_wall == (sets ? gEpoch : 0u) && gCalendar == (sets ? gEpoch : 12345u));
+    CHECK((gLog.find("AMETHYST RTC: learn ") != std::string::npos) == (sets && want == 1));   // only a stamped boot with a good read teaches
     if (gFault == "epoch-old" || gFault == "epoch-far") CHECK(gLog.find("clock=-157") != std::string::npos);
     if (gFault == "two-apids") CHECK(r.apid == kApid && !r.channel_index);
     if (gFault == "two-first-denied") CHECK(r.apid == kApid2 && r.channel_index == 1 && r.first_status == 5 && r.raw == gTime);

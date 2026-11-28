@@ -61,7 +61,7 @@ IMPORTS = {
     '_vm_map_page_size',
     # the probe itself
     '__ZN18IOMemoryDescriptor3mapEj', '__ZN11IOMemoryMap17getVirtualAddressEv', '__ZN11IOMemoryMap9getLengthEv', '__ZNK11IOMemoryMap9getLengthEv',
-    '__ZNK8OSObject7releaseEv', '__ZNK15OSMetaClassBase7releaseEv', '_IOLog', '_IOSleep', '_IODelay', '_PE_parse_boot_argn', '_kernel_thread_start',
+    '__ZNK8OSObject7releaseEv', '__ZNK15OSMetaClassBase7releaseEv', '_IOLog', '_IOSleep', '_IODelay', '_PE_parse_boot_argn', '_PE_parse_boot_arg_str', '_kernel_thread_start',
     '_thread_deallocate', '_memcpy', '_absolutetime_to_nanoseconds', '_memcmp',   # G4e: queued payload against the logged one
     '_PE_current_console', '_amethyst_boot_log_flush', '_snprintf',   # G5d: the framebuffer, the log flush before each access, its two lines
     '_pmap_valid_address',   # G5f: the zap region check
