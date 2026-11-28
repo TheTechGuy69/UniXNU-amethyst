@@ -1,0 +1,178 @@
+# Stages for scripts/unixnu_build.py. "~" means $HOME. One table per stage.
+#   builder         the archive builder, relative to the amethyst repo
+#   script          the image build script (it writes ~/unixnu/log-m5-<stage>-2-build.log)
+#   archive_log     where the builder's output goes
+#   image, logdir, report   the boot image, the pulled log folder, the report
+#   milestone_name  tag milestone/<name>; absent = this stage gets no milestone
+#   boot            "stamped" | "offset" | "plain"
+#   expect / forbid (g7d1 has no "(clock set)": it booted unstamped and the RTC was refused -158) exact substrings of the log's msgbuf.txt (from the stage's REPORT "Expected log" and the PLAN files)
+# Never weaken an expect line to make a log pass.
+
+current = "g7d2"
+folder_prefix = "gpu-"        # milestones folder = <NN>-<folder_prefix><milestone_name>, e.g. 36-gpu-g7d1-gpu-hold
+
+[cmdline]
+# DarwinBoot limit 1000 bytes (UniXNU/scripts/unixnu/payload.py); the image gets: prefix + BASE words from the stage's script + suffix
+prefix = "-v serial=3 debug=0x14e -enable_kprintf_spam -textconsole sheng-pmgr=2 sheng-aks=1 native-ufs-root=1 sheng-data-persist=0 sheng-log=1"
+suffix = "offline-apfs-load=1 offline-owner-root-audit=1"
+warn = 980
+limit = 1000
+
+[g6c]
+builder = "scripts/log/build-gpu-g6c.py"
+script = "~/unixnu/verify-g6c/build-g6c.sh"
+archive_log = "~/unixnu/verify-g6c/archive-build.log"
+image = "~/unixnu/boot-m5-g6c-2.img"
+logdir = "~/unixnu/logs/m5-gpu-g6c"
+report = "~/unixnu/REPORT-boot-m5-g6c-2026-11-27.md"
+# no milestone_name: G6c is the failed first try (-144); G6d carries the milestone
+boot = "stamped"
+expect = [
+  "g6c pixels bad=0",
+  "g6c held=10000 ms, pixels differing afterwards=0",
+  "g5 slumber done",
+  "g6c verdict=1",
+]
+forbid = ["panic(", " STOP", "REFUSED first", "g6c FAILED"]
+
+[g6d]
+builder = "scripts/log/build-gpu-g6d.py"
+script = "~/unixnu/verify-g6d/build-g6d.sh"
+archive_log = "~/unixnu/verify-g6d/archive-build.log"
+image = "~/unixnu/boot-m5-g6d-2.img"
+logdir = "~/unixnu/logs/m5-gpu-g6d"
+report = "~/unixnu/REPORT-boot-m5-g6d-2026-11-28.md"
+milestone_name = "g6-first-frame"
+boot = "stamped"
+expect = [
+  "g6c pixels bad=0",
+  "g6d console off the screen until the end of the hold",
+  "g6d console restored",
+  "g6c map adopt=0 st=0 smmu_stores_tried=0 check=0",
+  "g6c state fence done seen=7",
+  "g6c held=10000 ms, pixels differing afterwards=0",
+  "g5 slumber done",
+  "g6c verdict=1",
+]
+forbid = ["panic(", " STOP", "REFUSED first", "g6c FAILED"]
+
+[g7a]
+builder = "scripts/log/build-gpu-g7a.py"
+script = "~/unixnu/verify-g7a/build-g7a.sh"
+archive_log = "~/unixnu/verify-g7a/archive-build.log"
+image = "~/unixnu/boot-m5-g7a-2.img"
+logdir = "~/unixnu/logs/m5-gpu-g7a"
+report = "~/unixnu/REPORT-boot-m5-g7a-2026-11-28.md"
+milestone_name = "g7a-offset-clock"
+boot = "plain"
+expect = [
+  "log level 1",
+  "(clock set)",
+  "g7a log flush before the first GX request",
+  "g6c pixels bad=0",
+  "g6d console off the screen until the end of the hold",
+  "g6d console restored",
+  "g6c map adopt=0 st=0 smmu_stores_tried=0 check=0",
+  "g6c state fence done seen=7",
+  "g6c held=10000 ms, pixels differing afterwards=0",
+  "g5 slumber done",
+  "g6c verdict=1",
+]
+forbid = ["panic(", " STOP", "REFUSED first", "g6c FAILED"]
+
+[g7b]
+builder = "scripts/log/build-gpu-g7b.py"
+script = "~/unixnu/verify-g7b/build-g7b.sh"
+archive_log = "~/unixnu/verify-g7b/archive-build.log"
+image = "~/unixnu/boot-m5-g7b-2.img"
+logdir = "~/unixnu/logs/m5-gpu-g7b"
+report = "~/unixnu/REPORT-boot-m5-g7b-2026-11-28.md"
+milestone_name = "g7b-510mhz"
+boot = "plain"
+expect = [
+  "log level 1",
+  "(clock set)",
+  "g7a log flush before the first GX request",
+  "g6c pixels bad=0",
+  "g6d console off the screen until the end of the hold",
+  "g6d console restored",
+  "g6c map adopt=0 st=0 smmu_stores_tried=0 check=0",
+  "g6c state fence done seen=7",
+  "g6c held=10000 ms, pixels differing afterwards=0",
+  "g5 slumber done",
+  "g6c verdict=1",
+  "g4f level 3: 510000 kHz vote=00800403 dep=0fffc4ff; bandwidth row 2: 61d8c763 64d95365 60000004",
+  "g4f vote perf=3 bw=2 header=0050041e status=0",
+]
+forbid = ["panic(", " STOP", "REFUSED first", "g6c FAILED"]
+
+[g7c]
+builder = "scripts/log/build-gpu-g7c.py"
+script = "~/unixnu/verify-g7c/build-g7c.sh"
+archive_log = "~/unixnu/verify-g7c/archive-build.log"
+image = "~/unixnu/boot-m5-g7c-2.img"
+logdir = "~/unixnu/logs/m5-gpu-g7c"
+report = "~/unixnu/REPORT-boot-m5-g7c-2026-11-28.md"
+milestone_name = "g7c-763mhz"
+boot = "plain"
+expect = [
+  "log level 1",
+  "(clock set)",
+  "g7a log flush before the first GX request",
+  "g6c pixels bad=0",
+  "g6d console off the screen until the end of the hold",
+  "g6d console restored",
+  "g6c map adopt=0 st=0 smmu_stores_tried=0 check=0",
+  "g6c state fence done seen=7",
+  "g6c held=10000 ms, pixels differing afterwards=0",
+  "g5 slumber done",
+  "g6c verdict=1",
+  "g4f level 6: 763000 kHz vote=01000706 dep=0fffc7ff; bandwidth row 5: 631a4c69 6824e093 60000004",
+  "g4f vote perf=6 bw=5 header=0050041e status=0",
+]
+forbid = ["panic(", " STOP", "REFUSED first", "g6c FAILED"]
+
+[g7d1]
+builder = "scripts/log/build-gpu-g7d1.py"
+script = "~/unixnu/verify-g7d1/build-g7d1.sh"
+archive_log = "~/unixnu/verify-g7d1/archive-build.log"
+image = "~/unixnu/boot-m5-g7d1-2.img"
+logdir = "~/unixnu/logs/m5-gpu-g7d1"
+report = "~/unixnu/REPORT-boot-m5-g7d1-2026-11-28.md"
+milestone_name = "g7d1-gpu-hold"
+boot = "plain"
+expect = [
+  "log level 1",
+  "g7a log flush before the first GX request",
+  "g6c pixels bad=0",
+  "g6d console off the screen until the end of the hold",
+  "g6d console restored",
+  "g6c map adopt=0 st=0 smmu_stores_tried=0 check=0",
+  "g6c state fence done seen=7",
+  "g6c held=10000 ms, pixels differing afterwards=0",
+  "g5 slumber done",
+  "g6c verdict=1",
+  "g7d temp start",
+  "g7d stop: time after 600 s",
+  "g7d verdict=1",
+]
+forbid = ["panic(", " STOP", "REFUSED first", "g6c FAILED"]
+
+[g7d2]
+builder = "scripts/log/build-gpu-g7d2.py"
+script = "~/unixnu/verify-g7d2/build-g7d2.sh"
+archive_log = "~/unixnu/verify-g7d2/archive-build.log"
+image = "~/unixnu/boot-m5-g7d2-2.img"
+logdir = "~/unixnu/logs/m5-gpu-g7d2"
+report = "~/unixnu/REPORT-boot-m5-g7d2-2026-11-28.md"
+milestone_name = "g7d2-client-test"
+boot = "stamped"
+expect = [
+    "(clock set)",
+    "learn amethyst-rtc-offset=",   # the stamped first boot teaches the offset
+  "g7d2 ok steps=",
+  "matched 32 of 32",
+  "refused=0 info=1 code=1",
+  "g7d verdict=1",
+]
+forbid = ["panic(", " STOP", "REFUSED first", "g6c FAILED"]
