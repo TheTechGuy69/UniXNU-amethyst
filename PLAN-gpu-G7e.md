@@ -92,3 +92,10 @@ boot-m5-g7e0-2.img ce327b54..., archive libAmethystGpuG7e0.a 9456e867fd790535 fr
 checked = git archive). compile-gpu.py takes AMETHYST_ADRENO_SRC, build-gpu-g7d3.py AMETHYST_GPU_STAGE (absent = G7d-3 unchanged); build-gpu-g7e0.py sets
 both. Object proof: UserClient changed; probe and publish only the client size 0x18e8 -> 0x18f8; 16 others path-only. Chain --no-cache PASS.
 Command line 863 bytes (+ amethyst-gpu-hold=60).
+
+## 8. G7e-0 booted PASS (2026-11-28, logs/m5-gpu-g7e0, --offset)
+unixnu_build.py check g7e0: PASS (stamp ~/unixnu/.checks/boot-m5-g7e0-2.img.check). Screen (owner): UTC 13-28-25 correct, G7D2 OK CODE 1,
+G7D3 SVC R 4 4 B 32, G7D DONE CODE 1 after the 60 s hold, home. Log: clock set wall 1795872505 (counter 32535); publish status 0 service 1,
+opened 3 closed 3; rounds 4 4 burst 32 fences 41 42 74, wptr 68, TLBIVAL 12, TLBSYNC 12, refused 0 (same counts as 5e2b23e: the deferred unmap
+adds no invalidation on this path); hold 60 s, first 50.1/50.1 C, max 58.8/59.2 C (phone warm from gaming, owner ~53 C before boot);
+slumber done at 107 s; Home at 118.6 s; 0 crash reports. Driver pin 26c1da7 confirmed on hardware; G7e-1 next.
