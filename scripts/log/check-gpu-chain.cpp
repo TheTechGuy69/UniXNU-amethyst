@@ -104,6 +104,7 @@ static constexpr uint64_t FB = 0xe3940000ull;
 static bool gConsole, gQuietArg;              // a console that writes into the band; amethyst-gpu-quiet=1 (else =0, or absent)
 static bool gQuietAbsent;                      // G7b: the default
 static int gGuardsArg = -1;                    // G7d-1: amethyst-gpu-guards; -1 absent
+static int gHoldArg = -1;                      // amethyst-gpu-hold; -1 absent
 static std::string gHoldFault;                 // G7d-1: what the simulated hardware does during the hold
 static unsigned gHoldSeconds;                  // IOSleep(1000) calls seen while holding
 static int gVerdictInHold = 99;                // amethyst_gpu_read_verdict at the first hold second (the Home press gate)
@@ -712,6 +713,7 @@ static const char *gArg;
 int PE_parse_boot_argn(const char *name, void *out, int bytes) {
     if (!std::strcmp(name, "amethyst-gpu-log")) {if (gLogArg < 0 || bytes != 4) return 0; std::memcpy(out, &gLogArg, 4); return 1;}
     if (!std::strcmp(name, "amethyst-gpu-quiet")) {if (gQuietAbsent || bytes != 4) return 0; const uint32_t v = gQuietArg; std::memcpy(out, &v, 4); return 1;}
+    if (!std::strcmp(name, "amethyst-gpu-hold")) {if (gHoldArg < 0 || bytes != 4) return 0; std::memcpy(out, &gHoldArg, 4); return 1;}
     if (!std::strcmp(name, "amethyst-gpu-guards")) {if (gGuardsArg < 0 || bytes != 4) return 0; std::memcpy(out, &gGuardsArg, 4); return 1;}
     if (!std::strcmp(name, "amethyst-gpu-level")) {if (gMhzArg < 0 || bytes != 4) return 0; std::memcpy(out, &gMhzArg, 4); return 1;}
     if (std::strcmp(name, "sheng-gpu-power") || !std::strcmp(gArg, "absent") || bytes != 4) return 0;
@@ -823,6 +825,8 @@ int main(int argc, char **argv) {
         gGuardsArg = n == "guards1" ? 1 : n == "guards-absent" ? -1 : 0;
         if (n == "hold-level3") gMhzArg = 3;
         gHoldFault = n.rfind("hold-", 0) == 0 ? n.substr(5) : "";
+        if (gHoldFault == "short") gHoldArg = 60;                         // amethyst-gpu-hold=60
+        if (gHoldFault == "too-short") gHoldArg = 5;                      // refused: the default 600 s
         gG7eFault = n.rfind("client-", 0) == 0 ? n.substr(7) : "";
         tsens_set(4, (1u << 21) | 521); tsens_set(5, (1u << 21) | 524);   // 52.1 C and 52.4 C, as Android read
         if (n == "hold-notemp") tsens_set(5, 524);                         // the first reading of one sensor is not valid
@@ -841,7 +845,10 @@ int main(int argc, char **argv) {
         const ag7e_result &c = amethyst_gpu_g7e;
         const ag7e_guard &g = amethyst_gpu_g7e_guard;
         const char *stop = gHoldFault == "hot" ? "temperature" : gHoldFault == "bad" ? "no reading" : gHoldFault == "smmu" ? "fault" : gHoldFault == "gx" ? "gx lost" : "time";
-        const unsigned seconds = gHoldFault == "hot" ? 100 : gHoldFault == "bad" ? 52 : gHoldFault == "smmu" || gHoldFault == "gx" ? 20 : 600;
+        const unsigned seconds = gHoldFault == "hot" ? 100 : gHoldFault == "bad" ? 52 : gHoldFault == "smmu" || gHoldFault == "gx" ? 20 : gHoldFault == "short" ? 60 : 600;
+        CHECK(s.hold == (gGuardsArg != 0 ? 0u : gHoldFault == "short" ? 60u : 600u) &&   // read only on the amethyst-gpu-guards=0 path
+               (gLog.find("amethyst-gpu-hold=5 refused") != std::string::npos) == (gHoldFault == "too-short"));
+        if (held) CHECK(gLog.find(gHoldFault == "short" ? "reads only, up to 60 s," : "reads only, up to 600 s,") != std::string::npos);
         const int v7 = !held ? 0 : gHoldFault == "hot" ? -172 : gHoldFault == "bad" ? -173 : gHoldFault == "smmu" ? -174 : gHoldFault == "gx" ? -175 : 1;
         const bool clean = (!client || (gG7eFault != "stuck" && gG7eFault != "gx")) && (!held || (gHoldFault != "smmu" && gHoldFault != "gx"));
         const int want = !client ? 1 : held ? v7 : v8;

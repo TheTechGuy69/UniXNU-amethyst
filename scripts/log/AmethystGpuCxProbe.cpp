@@ -1932,7 +1932,7 @@ void g7dFirstRead() {
 unsigned g7dHold() {   // G7d-2: after the client test passed (the frame is not drawn from G7d-2 on, owner decision 3)
     ag7d_state &s = amethyst_gpu_g7d;
     __atomic_store_n(&amethyst_gpu_read_verdict, 1, __ATOMIC_RELEASE);   // the bring-up passed: the Home press need not wait for the hold
-    AGV("AMETHYST GPU-CX: g7d hold: GX stays on at %u kHz, reads only, up to %u s, stop at %d.%d C\n", gAgLevel->khz, AG7D_HOLD_S, AG7D_STOP_DECI / 10,
+    AGV("AMETHYST GPU-CX: g7d hold: GX stays on at %u kHz, reads only, up to %u s, stop at %d.%d C\n", gAgLevel->khz, s.hold, AG7D_STOP_DECI / 10,
         AG7D_STOP_DECI % 10);
     unsigned ok = 0, failed = 0;
     g5Flush(ok, failed);
@@ -1963,7 +1963,7 @@ unsigned g7dHold() {   // G7d-2: after the client test passed (the frame is not 
             snprintf(line2, sizeof line2, "GPU %s C %s C", a, b);
             g5dShow(line1, line2);
         }
-        if (!s.stop && s.seconds >= AG7D_HOLD_S) s.stop = AG7D_DONE;
+        if (!s.stop && s.seconds >= s.hold) s.stop = AG7D_DONE;
     }
     gG7dHolding = false;
     const int v = ag7d_verdict(&s);
@@ -2496,6 +2496,10 @@ void amethyst_gpu_read_start(void) {
     unsigned guards = 1;   // G7d-1: only amethyst-gpu-guards=0 holds GX on after the frame; absent or any other value = G7c
     if (PE_parse_boot_argn("amethyst-gpu-guards", &guards, sizeof guards) && guards == 0) {
         if (gMode == AGC_MODE_G6C && gAgLevel->perf == 1) {gG7dHold = true; AGV("AMETHYST GPU-CX: amethyst-gpu-guards=0: G7d-2, the in-kernel client test, then GX held\n");}
+        unsigned hold = 0;
+        const int given = PE_parse_boot_argn("amethyst-gpu-hold", &hold, sizeof hold);
+        amethyst_gpu_g7d.hold = ag7d_hold_seconds(given, hold);
+        if (given && amethyst_gpu_g7d.hold != hold) AGV("AMETHYST GPU-CX: amethyst-gpu-hold=%u refused (%u..%u s): %u s\n", hold, AG7D_HOLD_MIN, AG7D_HOLD_MAX, AG7D_HOLD_S);
         else AGV("AMETHYST GPU-CX: amethyst-gpu-guards=0 ignored (needs sheng-gpu-power=22 at level 1): G7c behaviour\n");
     }
     thread_t thread = nullptr;

@@ -44,7 +44,7 @@ FAULTS = [('10', f) for f in ('stuck-reset', 'no-reply-1', 'no-reply-2', 'no-rep
                               'mhz0-quiet-console', 'mhz6-quiet-console', 'mhz9-quiet-console',
                               'mhz7-quiet-console', 'mhz6-default-wrong-pixel', 'mhz6-default-gmu-fault',
                               'hold-ok', 'hold-hot', 'hold-warm', 'hold-bad', 'hold-bad-two', 'hold-one-bad', 'hold-smmu', 'hold-gx', 'hold-notemp',
-                              'hold-level3', 'guards1', 'guards-absent', 'client-stuck', 'client-wrong', 'client-gx')]
+                              'hold-level3', 'guards1', 'guards-absent', 'client-stuck', 'client-wrong', 'client-gx', 'hold-short', 'hold-too-short')]
 MODES = ['absent', '0', '1', '2', '3', '4', '5', '6', '7', '8', '9', '10', '11', '12', '13', '14', '15', '16', '17', '18', '19', '20', '21', '22', '23']
 
 # (name, file, old, new): each must be found exactly once and must make some mode fail.
@@ -139,7 +139,9 @@ MUTANTS = [
     ('an SMMU fault ignored in the hold', 'AmethystGpuCxProbe.cpp', 'if ((s.fsr & AG5F_FSR_FAULTS) || s.gfsr != s.gfsr_before) {s.stop = AG7D_FAULT; break;}', ''),
     ('GX lost ignored in the hold', 'AmethystGpuCxProbe.cpp', '        if (e) {s.stop = e == AG5E_GX_OFF', '        if (0) {s.stop = e == AG5E_GX_OFF'),
     ('a fault ends with the power-down', 'AmethystGpuCxProbe.cpp', 'return s.stop == AG7D_FAULT ? static_cast<unsigned>(AG4F_FAULT) :', 'return s.stop == AG7D_FAULT ? 0u :'),
-    ('a shorter hold', 'AmethystGpuG7d.h', '#define AG7D_HOLD_S 600u', '#define AG7D_HOLD_S 60u'),
+    ('a shorter hold', 'AmethystGpuG7d.h', '#define AG7D_HOLD_S 600u ', '#define AG7D_HOLD_S 60u '),
+    ('amethyst-gpu-hold ignored', 'AmethystGpuG7d.h', 'value >= AG7D_HOLD_MIN && value <= AG7D_HOLD_MAX ? value : AG7D_HOLD_S;', 'value >= AG7D_HOLD_MIN && value <= AG7D_HOLD_MAX ? AG7D_HOLD_S : AG7D_HOLD_S;'),
+    ('a hold below 30 s accepted', 'AmethystGpuG7d.h', 'value >= AG7D_HOLD_MIN && value', 'value >= 1u && value'),
     ('the wrong sensors', 'AmethystGpuG7d.h', 'ag7d_sensor[AG7D_SENSORS] = {4u, 5u};', 'ag7d_sensor[AG7D_SENSORS] = {3u, 4u};'),
     ('a level 6 table word altered', 'AmethystGpuG4f.h', '0x01000706u, 0x0fffc7ffu', '0x01000706u, 0x0fffc6ffu'),
     ('level 6 not found in the table', 'AmethystGpuG4f.h', 'for (unsigned i = 0; i < AG4F_LEVELS; ++i) if (ag4f_levels[i].perf == perf)', 'for (unsigned i = 0; i < 2u; ++i) if (ag4f_levels[i].perf == perf)'),

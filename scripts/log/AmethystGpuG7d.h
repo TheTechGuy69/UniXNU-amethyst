@@ -18,7 +18,10 @@ static const uint32_t ag7d_sensor[AG7D_SENSORS] = {4u, 5u};
 #define AG7D_MIN_DECI 0               // a plausible reading is 0.0 .. 125.0 C
 #define AG7D_MAX_DECI 1250
 #define AG7D_BAD_LIMIT 3u             // consecutive seconds without a plausible reading on either sensor
-#define AG7D_HOLD_S 600u
+#define AG7D_HOLD_S 600u               // the default; amethyst-gpu-hold=<seconds> (AG7D_HOLD_MIN..AG7D_HOLD_MAX) changes it
+#define AG7D_HOLD_MIN 30u
+#define AG7D_HOLD_MAX 1800u
+static inline unsigned ag7d_hold_seconds(int present, unsigned value) {return present && value >= AG7D_HOLD_MIN && value <= AG7D_HOLD_MAX ? value : AG7D_HOLD_S;}
 #define AG7D_LOG_EVERY 30u
 #define AG7D_SCREEN_EVERY 5u
 
@@ -33,7 +36,7 @@ static inline int ag7d_decode(uint32_t status, int *deci) {
 enum {AG7D_RUNNING, AG7D_DONE, AG7D_HOT, AG7D_BAD_TEMP, AG7D_FAULT, AG7D_GX_LOST, AG7D_IO, AG7D_NO_TEMP};
 static const char *const ag7d_stop_text[] = {"running", "time", "temperature", "no reading", "fault", "gx lost", "io", "no temperature at start"};
 struct ag7d_state {
-    unsigned ran, first_ok, seconds, bad_run, stop, rows;
+    unsigned ran, first_ok, seconds, bad_run, stop, rows, hold;   // hold: the seconds this boot holds (ag7d_hold_seconds)
     int first[AG7D_SENSORS], last[AG7D_SENSORS], max[AG7D_SENSORS];
     uint32_t raw[AG7D_SENSORS], fsr, gfsr, gfsr_before, rbbm, gx;
 };
@@ -56,7 +59,7 @@ static inline unsigned ag7d_note_temps(struct ag7d_state *s, const uint32_t raw[
 static inline int ag7d_verdict(const struct ag7d_state *s) {
     if (!s->ran) return -170;
     switch (s->stop) {
-    case AG7D_DONE: return s->seconds >= AG7D_HOLD_S ? 1 : -170;
+    case AG7D_DONE: return s->hold && s->seconds >= s->hold ? 1 : -170;
     case AG7D_NO_TEMP: return -171;
     case AG7D_HOT: return -172;
     case AG7D_BAD_TEMP: return -173;

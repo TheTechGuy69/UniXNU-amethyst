@@ -146,3 +146,33 @@ offline-legacy=1 replaces seven args; 842 bytes. Image boot-m5-g7d2p-2.img = G7d
 ## 14. G7d-2p on hardware (2026-11-28, logs/m5-gpu-g7d2p): PASS. The display preset and the learned RTC offset work
 unixnu_build.py check g7d2p: PASS. Clock by offset + counter 18266 (floor 16965) = 09:30:36 UTC; client test as G7d-2; hold 600 s, max
 57.2/57.6 C; Home at 122 s; log 939 s, 0 write errors. Owner: "Unstamped --offset boot; UTC 09-30-36 BY OFFSET, matched real UTC; display normal, home at 122 s; G7D2 OK CODE 1, R 4 4 BURST 32/32; hold to G7D DONE CODE 1, MAX 57.2/57.6 C."
+
+## 15. amethyst-gpu-hold=<seconds> (owner, 2026-11-28): in the source, in no image yet
+Default 600; 30..1800 accepted; any other value is refused with a log line and 600 is used. Read only on the amethyst-gpu-guards=0 path.
+Host: hold-short (60 s, verdict 1), hold-too-short (5: refused, 600 s); mutants: the argument ignored, a hold below 30 s accepted.
+On an image it costs 21 bytes of command line when given (842 now).
+
+## 16. G7d-3 plan: publish NativeAdreno (no user-space client yet). PLAN ONLY, not built
+After G7d-2's in-kernel client test passes, `native_adreno_publish(vm, &gSubmit7, gRing, clock, &gTimer7, &gInfo7, ias, oas)` registers
+the NativeAdrenoGpu service. Nothing in user space opens it in this stage (Metal discovery needs the accelerator, G7e).
+What publish adds (study S2, the agent reports, checked in code):
+- IOService NativeAdrenoGpu on the platform, its AGXDeviceUserClient class, a hangcheck thread (every 500 ms: RAM fence read; on no progress
+  8 GPU register reads; no restart hook, so a hang is only counted), a mailbox thread; table switching mode 1 (stores a callback only).
+- No new device write at publication itself in mode 1 (mode 2 needs the CP-aperture SMC, which we never make).
+- NativeAdrenoPublish.o has static initializers (its OSMetaClass constructors); the archive rule forbids them.
+- Hangcheck register reads go through the ring's read callback (our closed read list): refused reads make its progress check return false
+  (counted, no write), they do not poison the ring (that is only the stall snapshot, which needs now != 0).
+PASS: service registered, publish stats sane, hangcheck running with 0 hangs, then the hold; the home screen as before.
+
+### Decisions for the owner
+1. **Static initializers:** recommend the repo's pattern (as for the display, HID and keystore objects): strip __mod_init_func from
+   NativeAdrenoPublish.o, globalize its init symbol and call it from our probe once IOKit is up, just before publish.
+2. **Driver clock after publish:** recommend keeping the zero clock (no stall handling; every wait bounded at 50 ms). It caps user-space waits
+   at 50 ms, which matters only from G7e on; revisit there.
+3. **Test through the service:** recommend repeating rounds 1-2 + the burst through the published service (newUserClient(kernel_task),
+   externalMethod, clientMemoryForType), as upstream mode 17 did, after the direct-core test. Alternative: publish only.
+4. **GX after publish:** recommend the hold (temperature stop, amethyst-gpu-hold seconds), then the usual power-down even though the
+   service stays registered (nothing uses it in G7d-3; afterwards it is marked unusable). Alternative: GX on for the whole boot, with only
+   the temperature stop.
+5. **Fence after publish:** recommend keeping the offset fence for the rest of the boot; TTBR0 writes (process switches) stay refused until
+   G7e decides how user-space clients get their own address space.
