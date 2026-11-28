@@ -101,3 +101,32 @@ Unstamped boot: log level 1; RTC counter 131049, "calendar 28 -> 1795836038 (off
 "UTC 03-20-38 BY OFFSET", matching real UTC, and the frame; booted to home.
 171 GPU-CX lines (G6d 365), 36 log flushes (49), no per-store lines; GPU stage cx init -> verdict 18.6 s (G6d 20.5 s, both with the 13 s hold and screen).
 g6c pixels bad=0, 0 differing after the hold, g5f/g6a/g6b/g6c verdict 1, no panic, uptime 129 s, 0 write errors.
+
+## 9. G7b plan: GPU 510 MHz (level 3). APPROVED by the owner 2026-11-28 with option (a)
+**What changes: one HFI message.** GX_BW_PERF_VOTE (id 30) carries {ack 1, perf, bandwidth}. The GMU then sets the GX voltage and clock itself;
+the host writes no GPU clock register. The performance and bandwidth tables already sent to the GMU hold every level and are unchanged.
+
+| `amethyst-gpu-level` | MHz | ARC level | perf-table vote | MX dependency | bandwidth index / kB/s | bandwidth row words |
+|---|---|---|---|---|---|---|
+| 1 (absent) | 264 | 56 | 00380201 | 0fffc2ff | 1 / 2136718 | 60fe43f9 629b8a6e 60000004 |
+| 3 | 510 | 128 | 00800403 | 0fffc4ff | 2 / 3972656 | 61d8c763 64d95365 60000004 |
+Sources: G4a's log rows, ShengGmuVotesSource.h (bin table), AmethystGpuG4fBwTable.h (the table this phone's firmware acknowledged).
+Bandwidth index by upstream's rule (ShengGmuPerfVote): the table row whose kB/s equals the level's; the same rule gives 5 for level 6 (V41).
+
+**As built it would:**
+- A closed table of those two rows. Any other value (6 included, until G7c) is refused: nothing written, the GPU stage does not run.
+- The guard compares the queued vote with the selected row; the "level is the expected one" check compares kHz, vote word and bandwidth words.
+- Log: "g4f level 3: 510000 kHz vote=00800403 ...", "g4f vote perf=3 bw=2 ... status=0". Screen: the final line names the level.
+- Host: chain at levels absent/1/3/6/9 (same device accesses at 1 and 3 apart from the vote payload), guard refusals, mutants.
+
+**Proof the clock moved:** none direct (a frequency read would need new performance-counter writes). Indirect: the vote is acknowledged, and the
+G6c draw's fence wait was 16 polls at 264 MHz in both G6d and G7a; it should drop. Bandwidth rises too, so this is not a frequency measurement.
+
+**Risk:** a higher GX voltage and clock with nothing that throttles for temperature. GX is on for about 3 s of the boot, then powered down.
+V41 ran 763 MHz on this phone (old ROM). 510 has not run on this ROM. A failed vote gives -36/-45/-46 and the clean stop.
+
+**Boot argument room (owner: option a):** the line is 986 of 1000 bytes; `amethyst-gpu-level=3` adds 21.
+- (a, chosen) make the quiet console the default in this build and drop `amethyst-gpu-quiet=1` (21 bytes); `=0` would turn it off.
+- (b, not chosen) drop `amethyst-exc-log=1` (19 bytes: 988): loses the app-exception lines that will be useful for the Metal stages.
+
+**Image:** one logged image, boot-m5-g7b-2.img; stamped or unstamped. **PASS:** as G7a plus perf=3 bw=2 status 0. Then G7c (763), its own boot.
