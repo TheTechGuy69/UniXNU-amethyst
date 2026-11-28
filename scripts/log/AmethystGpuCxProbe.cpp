@@ -2204,7 +2204,7 @@ void amethyst_gpu_read_start(void) {
     AGV("AMETHYST GPU-CX: log level %u\n", level);
     unsigned perf = 1;
     if (PE_parse_boot_argn("amethyst-gpu-level", &perf, sizeof perf) && !ag4f_level_for(perf)) {
-        AGV("AMETHYST GPU-CX: amethyst-gpu-level=%u refused (this build: 1 or 3): the GPU stages do not run\n", perf);
+        AGV("AMETHYST GPU-CX: amethyst-gpu-level=%u refused (this build: 1, 3 or 6): the GPU stages do not run\n", perf);
         __atomic_store_n(&amethyst_gpu_read_verdict, -20, __ATOMIC_RELEASE);
         return;
     }

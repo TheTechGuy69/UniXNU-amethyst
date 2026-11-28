@@ -150,3 +150,6 @@ Boot args: amethyst-gpu-level=3 -> 6 (986 bytes). One logged image, boot-m5-g7c-
 **Risk:** the highest voltage and clock this boot has asked for on this ROM; upstream and V41 ran it on this phone (old ROM). No temperature
 throttling; GX on about 3 s. G7b: phone not warm. A level that is not the boot's choice stays 264 MHz by default.
 **PASS:** vote perf=6 bw=5 status 0; frame clean; verdicts 1; G6c fence wait expected below G7b's 7 polls (indirect).
+
+## 13. G7c as built (2026-11-28): built and proved, NOT booted
+As section 12. amethyst-gpu-level accepts 1, 3, 6; the image's args differ from G7b's in that one value.

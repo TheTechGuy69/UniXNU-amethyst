@@ -767,8 +767,8 @@ int main(int argc, char **argv) {
         else CHECK(false);
         const uint64_t untouched = gHwHash;
         amethyst_gpu_read_start();
-        if (gMhzArg >= 0 && gMhzArg != 1 && gMhzArg != 3) {   // a level this build does not know: nothing runs
-            CHECK(amethyst_gpu_read_verdict == -20 && !gThreads && gHwHash == untouched && gLog.find("refused (this build: 1 or 3)") != std::string::npos);
+        if (gMhzArg >= 0 && gMhzArg != 1 && gMhzArg != 3 && gMhzArg != 6) {   // a level this build does not know: nothing runs
+            CHECK(amethyst_gpu_read_verdict == -20 && !gThreads && gHwHash == untouched && gLog.find("refused (this build: 1, 3 or 6)") != std::string::npos);
             CHECK(gG8Stores.empty() && !amethyst_gpu_g6c_result.ran && !gVoteSeen[0]);
             std::printf("mode 22 fault %s: refused, no device access\n", argv[2]);
             return 0;
@@ -796,14 +796,18 @@ int main(int argc, char **argv) {
         if (quieted && amethyst_gpu_g6c_result.drawn) {
             char l1[AG5S_COLS + 1];
             std::snprintf(l1, sizeof l1, "G6D %s CODE %d", want == 1 ? "OK" : "FAIL", want);
-            check_screen(l1, gMhzArg == 3 ? "GPU 510 MHZ QUIET" : "GPU 264 MHZ QUIET");
+            check_screen(l1, gMhzArg == 6 ? "GPU 763 MHZ QUIET" : gMhzArg == 3 ? "GPU 510 MHZ QUIET" : "GPU 264 MHZ QUIET");
         }
-        // G7b: the level the GMU was asked for
-        const bool fast = gMhzArg == 3;
-        CHECK(gVoteSeen[0] == (fast ? 3u : 1u) && gVoteSeen[1] == (fast ? 2u : 1u));
-        if (gAgLog) CHECK(gLog.find(fast ? "g4f level 3: 510000 kHz vote=00800403 dep=0fffc4ff; bandwidth row 2: 61d8c763 64d95365 60000004" :
-                                          "g4f level 1: 264000 kHz vote=00380201 dep=0fffc2ff; bandwidth row 1: 60fe43f9 629b8a6e 60000004") != std::string::npos &&
-                          gLog.find(fast ? "g4f vote perf=3 bw=2 header=0050041e status=0" : "g4f vote perf=1 bw=1 header=0050041e status=0") != std::string::npos);
+        // G7b, G7c: the level the GMU was asked for
+        const unsigned asked = gMhzArg == 3 ? 1u : gMhzArg == 6 ? 2u : 0u;
+        static const unsigned vote[3][2] = {{1, 1}, {3, 2}, {6, 5}};
+        static const char *const row[3] = {"g4f level 1: 264000 kHz vote=00380201 dep=0fffc2ff; bandwidth row 1: 60fe43f9 629b8a6e 60000004",
+                                           "g4f level 3: 510000 kHz vote=00800403 dep=0fffc4ff; bandwidth row 2: 61d8c763 64d95365 60000004",
+                                           "g4f level 6: 763000 kHz vote=01000706 dep=0fffc7ff; bandwidth row 5: 631a4c69 6824e093 60000004"};
+        CHECK(gVoteSeen[0] == vote[asked][0] && gVoteSeen[1] == vote[asked][1]);
+        char voted[64];
+        std::snprintf(voted, sizeof voted, "g4f vote perf=%u bw=%u header=0050041e status=0", vote[asked][0], vote[asked][1]);
+        if (gAgLog) CHECK(gLog.find(row[asked]) != std::string::npos && gLog.find(voted) != std::string::npos);
         // G7a: what each log level prints and flushes
         const auto has = [](const char *t) {return gLog.find(t) != std::string::npos;};
         CHECK(gAgLog == (gLogArg < 0 ? 1u : gLogArg > 2 ? 2u : static_cast<unsigned>(gLogArg)));

@@ -199,7 +199,8 @@ int main(void) {
         CHECK(gConfig.gpu[l->perf].hz == l->khz * 1000ull && gConfig.gpu[l->perf].vote == l->vote && gConfig.gpu_dependency[l->perf] == l->dep);
         for (unsigned k = 0; k < 3; ++k) CHECK(ag4f_bandwidth_table[39 + 8 * (l->bw - 1) + k] == l->row[k]);
     }
-    CHECK(!ag4f_level_for(0) && !ag4f_level_for(2) && !ag4f_level_for(6) && !ag4f_level_for(9));
+    CHECK(AG4F_LEVELS == 3 && ag4f_level_for(6)->khz == 763000u);
+    for (unsigned perf = 0; perf < 32; ++perf) CHECK(!!ag4f_level_for(perf) == (perf == 1 || perf == 3 || perf == 6));
     CHECK(ag4f_bandwidth_table[39] == 0x60fe43f9u && ag4f_bandwidth_table[40] == 0x629b8a6eu && ag4f_bandwidth_table[41] == 0x60000004u);
     CHECK(AG4F_STORES == 173u && AG4F_VOTE_HEADER == ((5u << 20) | (4u << 8) | 30u));
     // ---- 1: the pass ----
@@ -232,7 +233,7 @@ int main(void) {
         uint32_t *vote = mem_hfi + 1024 + AG4F_VOTE_AT;
         const uint32_t was[2] = {vote[2], vote[3]};
         CHECK(was[0] == 1 && was[1] == 1);
-        for (unsigned set = 0; set < 2; ++set)
+        for (unsigned set = 0; set < AG4F_LEVELS; ++set)
             for (unsigned perf = 0; perf < 8; ++perf)
                 for (unsigned bw = 0; bw < 8; ++bw, ++refusals) {
                     d.refused = 0; ag4f_init(&f, &e); f.level = &ag4f_levels[set];

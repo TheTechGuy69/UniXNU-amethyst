@@ -45,13 +45,14 @@ static inline unsigned ag4f_check_bandwidth(const volatile uint32_t *p) {
     return 0;
 }
 
-// G7b (PLAN-gpu-G7.md section 9): the performance levels this build may vote, a closed table. khz, vote and dep are the HFI performance table's entry
+// G7b, G7c (PLAN-gpu-G7.md sections 9, 12): the performance levels this build may vote, a closed table. khz, vote and dep are the HFI performance table's entry
 // `perf` (G4a's log rows), bw the bandwidth-table row of the same kB/s (upstream's rule), row its three BCM words (AmethystGpuG4fBwTable.h).
 struct ag4f_level {uint32_t perf, bw, khz, vote, dep, row[3];};
-#define AG4F_LEVELS 2u
+#define AG4F_LEVELS 3u
 static const struct ag4f_level ag4f_levels[AG4F_LEVELS] = {
     {AG4F_VOTE_PERF, AG4F_VOTE_BW, 264000u, 0x00380201u, 0x0fffc2ffu, {0x60fe43f9u, 0x629b8a6eu, 0x60000004u}},
     {3u, 2u, 510000u, 0x00800403u, 0x0fffc4ffu, {0x61d8c763u, 0x64d95365u, 0x60000004u}},
+    {6u, 5u, 763000u, 0x01000706u, 0x0fffc7ffu, {0x631a4c69u, 0x6824e093u, 0x60000004u}},   // G7c: the highest this build knows
 };
 static inline const struct ag4f_level *ag4f_level_for(unsigned perf) {
     for (unsigned i = 0; i < AG4F_LEVELS; ++i) if (ag4f_levels[i].perf == perf) return &ag4f_levels[i];
