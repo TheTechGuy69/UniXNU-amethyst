@@ -130,3 +130,7 @@ V41 ran 763 MHz on this phone (old ROM). 510 has not run on this ROM. A failed v
 - (b, not chosen) drop `amethyst-exc-log=1` (19 bytes: 988): loses the app-exception lines that will be useful for the Metal stages.
 
 **Image:** one logged image, boot-m5-g7b-2.img; stamped or unstamped. **PASS:** as G7a plus perf=3 bw=2 status 0. Then G7c (763), its own boot.
+
+## 10. G7b as built (2026-11-28): built and proved, NOT booted
+As section 9 with option (a). Absent amethyst-gpu-level = 1; 3 = 510 MHz; any other value: "refused", verdict -20, no GPU stage runs. The quiet
+console is on unless amethyst-gpu-quiet=0. Screen after the frame: "G6D OK CODE 1" / "GPU 510 MHZ QUIET". Image args vs G7a: -quiet=1 +level=3.

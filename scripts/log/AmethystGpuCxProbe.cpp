@@ -159,6 +159,7 @@ uintptr_t gVa[AGC_WIN_SMMU + 1];
 IOMemoryMap *gMap[AGC_WIN_SMMU + 1];
 unsigned gStores;   // stores performed through wr()
 unsigned gMode;     // AGC_MODE_POWER to AGC_MODE_MAX
+const ag4f_level *gAgLevel = &ag4f_levels[0];   // G7b: amethyst-gpu-level
 
 int rd(void *, unsigned w, uint32_t off, uint32_t *out) {
     if (w > AGC_WIN_SMMU || !gVa[w] || off > kBytes[w] - 4 || (off & 3)) return -1;
@@ -1702,14 +1703,14 @@ unsigned g6bFill() {
 // ---- G6c: the first visible GPU frame. The console's pages are adopted (black), mapped, and the 2D engine fills them (AmethystGpuG6c.h). ----
 // From the write-pointer store to the end of the hold nothing is logged or drawn by this file: the results are reported after the hold.
 NativeAdrenoMemory gBand;   // never released
-// G6d (amethyst-gpu-quiet=1): XNU's video console writes into the band too (G6c: 21858 bad pixels, the first 00ffffff). Its writers all test
+// G6d, the default since G7b (amethyst-gpu-quiet=0 turns it off): XNU's video console writes into the band too (G6c: 21858 bad pixels, the first 00ffffff). Its writers all test
 // disableConsoleOutput (serial_console.c); the message log does not. Set before the band is zeroed, put back to what it was after the hold. The screen
 // text of this file is drawn directly and is not affected; a panic in between might not show on the screen.
 bool gQuiet;
 int gQuietSaved;
 void g6dQuiet() {
-    unsigned value = 0;
-    if (!PE_parse_boot_argn("amethyst-gpu-quiet", &value, sizeof value) || value != 1) return;
+    unsigned value = 1;
+    if (PE_parse_boot_argn("amethyst-gpu-quiet", &value, sizeof value) && value == 0) return;
     AGV("AMETHYST GPU-CX: g6d console off the screen until the end of the hold\n");
     gQuietSaved = __atomic_load_n(&disableConsoleOutput, __ATOMIC_SEQ_CST);
     __atomic_store_n(&disableConsoleOutput, 1, __ATOMIC_SEQ_CST);
@@ -1853,7 +1854,9 @@ void g6cHoldAndReport() {
     if (gQuiet) {   // the verdict on the screen for 3 s, above the band, while nothing scrolls it
         char line1[AG5S_COLS + 1];
         snprintf(line1, sizeof line1, "G6D %s CODE %d", v == 1 ? "OK" : "FAIL", v);
-        g5dShow(line1, "CONSOLE WAS QUIET");
+        char line2[AG5S_COLS + 1];
+        snprintf(line2, sizeof line2, "GPU %u MHZ QUIET", gAgLevel->khz / 1000u);
+        g5dShow(line1, line2);
         IOSleep(3000);
         g6dRestore();
     }
@@ -1927,8 +1930,8 @@ int g4fStage(const agc_result &, bool powerDown, bool survey, bool context, bool
     else if (context) IOLog("AMETHYST GPU-CX: g5b context stage: survey, then the GPU's SMMU context, with GX held; then the power-down\n");
     else if (survey) IOLog("AMETHYST GPU-CX: g5a checks stage: read-only survey with GX held (%u reads), then the power-down\n", AG5A_READS);
     else if (powerDown) IOLog("AMETHYST GPU-CX: g5 power-down stage: G4f's sequence, then the GX slumber (%u stores in all)\n", AG5_STORES);
-    else IOLog("AMETHYST GPU-CX: g4f first power vote: G4e's cold start (no reset), vote perf %u bw %u (264 MHz, level 1 only), OOB GPU_SET, release; %u stores behind the guard\n",
-          AG4F_VOTE_PERF, AG4F_VOTE_BW, AG4F_STORES);
+    else IOLog("AMETHYST GPU-CX: g4f first power vote: G4e's cold start (no reset), vote perf %u bw %u (%u kHz), OOB GPU_SET, release; %u stores behind the guard\n",
+          gAgLevel->perf, gAgLevel->bw, gAgLevel->khz, AG4F_STORES);
     // The startup messages and the vote, checked and logged BEFORE anything is written.
     static const AdrenoHfiStartupStage kStage[AG4E_RINGS] = {AdrenoHfiStagePerformance, AdrenoHfiStageBandwidth, AdrenoHfiStageCoreStart, AdrenoHfiStageStart};
     for (unsigned n = 0; n < AG4E_RINGS; ++n) {
@@ -1944,10 +1947,13 @@ int g4fStage(const agc_result &, bool powerDown, bool survey, bool context, bool
             return -30;
         }
     }
-    const uint32_t level_khz = static_cast<uint32_t>(gStartup.gpu[AG4F_VOTE_PERF].hz / 1000);
-    IOLog("AMETHYST GPU-CX: g4f level %u: %u kHz vote=%08x dep=%08x; bandwidth row %u: %08x %08x %08x\n", AG4F_VOTE_PERF, level_khz, gStartup.gpu[AG4F_VOTE_PERF].vote,
-          gStartup.gpu_dependency[AG4F_VOTE_PERF], AG4F_VOTE_BW, ag4f_bandwidth_table[39], ag4f_bandwidth_table[40], ag4f_bandwidth_table[41]);
-    if (level_khz != 264000u || gStartup.gpu[AG4F_VOTE_PERF].vote != 0x00380201u) {AGV("AMETHYST GPU-CX: g4f level 1 is not the expected one, nothing written\n"); return -30;}
+    const ag4f_level &lv = *gAgLevel;
+    const uint32_t *row = ag4f_bandwidth_table + 39u + 8u * (lv.bw - 1u);
+    const uint32_t level_khz = static_cast<uint32_t>(gStartup.gpu[lv.perf].hz / 1000);
+    IOLog("AMETHYST GPU-CX: g4f level %u: %u kHz vote=%08x dep=%08x; bandwidth row %u: %08x %08x %08x\n", lv.perf, level_khz, gStartup.gpu[lv.perf].vote,
+          gStartup.gpu_dependency[lv.perf], lv.bw, row[0], row[1], row[2]);
+    if (level_khz != lv.khz || gStartup.gpu[lv.perf].vote != lv.vote || gStartup.gpu_dependency[lv.perf] != lv.dep || row[0] != lv.row[0] || row[1] != lv.row[1] ||
+        row[2] != lv.row[2]) {AGV("AMETHYST GPU-CX: g4f level %u is not the expected one, nothing written\n", lv.perf); return -30;}
     const uint32_t gdscr_before = gxGdscr();
     ag5a_survey &z = amethyst_gpu_g5a_survey;
     __builtin_memset(&z, 0, sizeof z);
@@ -1969,6 +1975,7 @@ int g4fStage(const agc_result &, bool powerDown, bool survey, bool context, bool
     ShengGmuDevice &d = gG4dDevice;
     ag4e_init(&e, &load, gG4dConfig.hfi.cpu, static_cast<uint32_t>(gG4dConfig.hfi.iova));
     ag4f_init(&g, &e);
+    g.level = gAgLevel;
     ag5_init(&amethyst_gpu_g5_guard, &g);
     ag5_result &y = amethyst_gpu_g5_result;
     __builtin_memset(&y, 0, sizeof y);
@@ -2012,8 +2019,8 @@ int g4fStage(const agc_result &, bool powerDown, bool survey, bool context, bool
     if (cold) {
         IOLog("AMETHYST GPU-CX: g4f gx %s step=%u msgq/info before=%08x ao=%08x gx %08x>%08x later=%08x released=%08x gdscr %08x>%08x\n",
               x.failed < 9 ? ag4f_fail_text[x.failed] : "?", x.step, x.info_before, x.ao_before, x.gx_before, x.gx_after, x.gx_later, x.gx_released, gdscr_before, gxGdscr());
-        IOLog("AMETHYST GPU-CX: g4f vote perf=%u bw=%u header=%08x status=%u fw=%08x polls=%u t=%uus | oob polls=%u info=%08x | end info=%08x ao=%08x\n", AG4F_VOTE_PERF,
-              AG4F_VOTE_BW, x.wire_header, x.vote_status, x.fw_error, x.vote_polls, x.vote_us, x.oob_polls, x.info_ack, x.info_end, x.ao_end);
+        IOLog("AMETHYST GPU-CX: g4f vote perf=%u bw=%u header=%08x status=%u fw=%08x polls=%u t=%uus | oob polls=%u info=%08x | end info=%08x ao=%08x\n", g.level->perf,
+              g.level->bw, x.wire_header, x.vote_status, x.fw_error, x.vote_polls, x.vote_us, x.oob_polls, x.info_ack, x.info_end, x.ao_end);
         if (x.rbbm_read == 4) IOLog("AMETHYST GPU-CX: g4f rbbm status=%08x gfx=%08x br=%08x gbif_halt=%08x\n", x.rbbm[0], x.rbbm[1], x.rbbm[2], x.rbbm[3]);
         else AGV("AMETHYST GPU-CX: g4f rbbm skipped (%u of 4 read): GX did not read ON or the stage stopped before it\n", x.rbbm_read);
         if (x.failed) AGV("AMETHYST GPU-CX: g4f clean stop: oob_requested=%u released=%u release_failed=%u reset readback=%08x verified=%u (reboot after a failed run)\n",
@@ -2195,6 +2202,13 @@ void amethyst_gpu_read_start(void) {
     if (PE_parse_boot_argn("amethyst-gpu-log", &level, sizeof level) && level > 2u) level = 2u;   // an unknown value logs the most
     gAgLog = level;
     AGV("AMETHYST GPU-CX: log level %u\n", level);
+    unsigned perf = 1;
+    if (PE_parse_boot_argn("amethyst-gpu-level", &perf, sizeof perf) && !ag4f_level_for(perf)) {
+        AGV("AMETHYST GPU-CX: amethyst-gpu-level=%u refused (this build: 1 or 3): the GPU stages do not run\n", perf);
+        __atomic_store_n(&amethyst_gpu_read_verdict, -20, __ATOMIC_RELEASE);
+        return;
+    }
+    gAgLevel = ag4f_level_for(perf);
     thread_t thread = nullptr;
     if (kernel_thread_start(cxThread, nullptr, &thread) == KERN_SUCCESS) thread_deallocate(thread);
     else __atomic_store_n(&amethyst_gpu_read_verdict, -21, __ATOMIC_RELEASE);

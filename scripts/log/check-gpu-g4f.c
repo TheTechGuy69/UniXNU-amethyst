@@ -191,6 +191,15 @@ int main(void) {
     for (unsigned i = 0; i < 159; ++i) if (bw[i] != ag4f_bandwidth_table[i]) {fprintf(stderr, "bandwidth word %u: built %08x, phone %08x\n", i, bw[i], ag4f_bandwidth_table[i]); return 1;}
     CHECK(ag4f_check_bandwidth(bw) == 0 && gConfig.gpu[1].hz == 264000000ull && gConfig.gpu[1].vote == 0x00380201u && gConfig.gpu_dependency[1] == 0x0fffc2ffu);
     unsigned best = 0; CHECK(ShengGmuPerfVote(1, &best) == 1 && best == 1 && AG4F_VOTE_PERF == 1 && AG4F_VOTE_BW == 1);
+    // G7b: the closed level table agrees with what the kit builds from this phone's command DB and with upstream's bandwidth rule
+    for (unsigned i = 0; i < AG4F_LEVELS; ++i) {
+        const struct ag4f_level *l = &ag4f_levels[i];
+        unsigned row = 0;
+        CHECK(ag4f_level_for(l->perf) == l && ShengGmuPerfVote(l->perf, &row) == l->perf && row == l->bw);
+        CHECK(gConfig.gpu[l->perf].hz == l->khz * 1000ull && gConfig.gpu[l->perf].vote == l->vote && gConfig.gpu_dependency[l->perf] == l->dep);
+        for (unsigned k = 0; k < 3; ++k) CHECK(ag4f_bandwidth_table[39 + 8 * (l->bw - 1) + k] == l->row[k]);
+    }
+    CHECK(!ag4f_level_for(0) && !ag4f_level_for(2) && !ag4f_level_for(6) && !ag4f_level_for(9));
     CHECK(ag4f_bandwidth_table[39] == 0x60fe43f9u && ag4f_bandwidth_table[40] == 0x629b8a6eu && ag4f_bandwidth_table[41] == 0x60000004u);
     CHECK(AG4F_STORES == 173u && AG4F_VOTE_HEADER == ((5u << 20) | (4u << 8) | 30u));
     // ---- 1: the pass ----
@@ -215,6 +224,23 @@ int main(void) {
         static const struct {unsigned w; uint32_t off, value;} bad[] = {{0,0x47650,1},{0,0x47650,0x40000000u},{0,0x47650,0x80000000u},{0,0x47650,0x20000000u},
             {0,0x47644,0xffffffffu},{0,0x47644,1},{0,0x47644,0x80000000u},{0,0x4764c,0xff7fffffu},{0,0x4764c,0},{3,0xf000,0x20023000u},{1,0x404,0},{0,0x47000,0}};
         for (unsigned i = 0; i < sizeof bad / sizeof *bad; ++i, ++refusals) {s.load.refused = 0; CHECK(!ag4f_allow(&s.f, bad[i].w, bad[i].off, bad[i].value) && s.load.refused == 1);}
+    }
+    // G7b: a guard set to level 3 takes only level 3's vote, and the level-1 guard does not take it
+    {
+        struct ag4d_guard d = s.load; struct ag4e_guard e = s.g; struct ag4f_guard f;
+        d.refused = 0; e.load = &d; e.queue = mem_hfi;
+        uint32_t *vote = mem_hfi + 1024 + AG4F_VOTE_AT;
+        const uint32_t was[2] = {vote[2], vote[3]};
+        CHECK(was[0] == 1 && was[1] == 1);
+        for (unsigned set = 0; set < 2; ++set)
+            for (unsigned perf = 0; perf < 8; ++perf)
+                for (unsigned bw = 0; bw < 8; ++bw, ++refusals) {
+                    d.refused = 0; ag4f_init(&f, &e); f.level = &ag4f_levels[set];
+                    CHECK(ag4f_allow(&f, 0, 0x47644, 0xffffffffu) && ag4f_allow(&f, 0, 0x4764c, AG4F_MASK_VALUE));
+                    vote[2] = perf; vote[3] = bw;
+                    CHECK(ag4f_allow(&f, 0, 0x47650, 1) == (perf == ag4f_levels[set].perf && bw == ag4f_levels[set].bw));
+                }
+        vote[2] = was[0]; vote[3] = was[1];
     }
     // a fresh guard stopped just before each stage store, over the queue the pass left (the vote still in it)
     {

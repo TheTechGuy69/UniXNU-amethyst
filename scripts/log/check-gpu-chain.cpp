@@ -100,7 +100,10 @@ static std::vector<uint32_t> gG8Stores;
 static unsigned gHoldSleeps;
 static size_t gLogAtDraw;
 static constexpr uint64_t FB = 0xe3940000ull;
-static bool gConsole, gQuietArg;              // a console that writes into the band; amethyst-gpu-quiet=1
+static bool gConsole, gQuietArg;              // a console that writes into the band; amethyst-gpu-quiet=1 (else =0, or absent)
+static bool gQuietAbsent;                      // G7b: the default
+static int gMhzArg = -1;                       // amethyst-gpu-level; -1 absent
+static uint32_t gVoteSeen[2];                  // the level and bandwidth index the GMU was asked for
 static int gLogArg = 2;                       // amethyst-gpu-log; -1 absent. Earlier cases run at 2: every line and flush as before G7a
 static bool gGxFlushSeen;                     // a log flush after the "before the first GX request" line
 static uint64_t gHwHash = 1469598103934665603ull;   // every device write and SMC, in order: the same at every log level
@@ -117,6 +120,7 @@ static void hfi_answer() {
     uint32_t *h2f = m + 6, *f2h = m + 18;
     while (h2f[10] != h2f[11]) {
         const uint32_t header = m[1024 + h2f[10]], count = (header >> 8) & 255;
+        if (header == AG4F_VOTE_HEADER) {gVoteSeen[0] = m[1024 + h2f[10] + 2]; gVoteSeen[1] = m[1024 + h2f[10] + 3];}
         h2f[10] = (h2f[10] + ((count + 3) & ~3u)) % 1024;
         if (gDoorbells == gNoReply) continue;
         uint32_t *out = m + 2048 + f2h[11];
@@ -632,7 +636,8 @@ void IOLog(const char *format, ...) {
 static const char *gArg;
 int PE_parse_boot_argn(const char *name, void *out, int bytes) {
     if (!std::strcmp(name, "amethyst-gpu-log")) {if (gLogArg < 0 || bytes != 4) return 0; std::memcpy(out, &gLogArg, 4); return 1;}
-    if (!std::strcmp(name, "amethyst-gpu-quiet") && gQuietArg && bytes == 4) {const uint32_t one = 1; std::memcpy(out, &one, 4); return 1;}
+    if (!std::strcmp(name, "amethyst-gpu-quiet")) {if (gQuietAbsent || bytes != 4) return 0; const uint32_t v = gQuietArg; std::memcpy(out, &v, 4); return 1;}
+    if (!std::strcmp(name, "amethyst-gpu-level")) {if (gMhzArg < 0 || bytes != 4) return 0; std::memcpy(out, &gMhzArg, 4); return 1;}
     if (std::strcmp(name, "sheng-gpu-power") || !std::strcmp(gArg, "absent") || bytes != 4) return 0;
     const uint32_t v = static_cast<uint32_t>(std::strtoul(gArg, nullptr, 0));
     std::memcpy(out, &v, 4);
@@ -739,7 +744,9 @@ int main(int argc, char **argv) {
         std::string n = argv[2];
         for (const auto &[prefix, value] : {std::pair<const char *, int>{"log0-", 0}, {"log1-", 1}, {"logabsent-", -1}, {"logbad-", 9}})
             if (n.rfind(prefix, 0) == 0) {gLogArg = value; n = n.substr(std::strlen(prefix)); break;}
+        if (n.rfind("mhz", 0) == 0 && n.size() > 5) {gMhzArg = n[3] - '0'; n = n.substr(5);}
         if (n.rfind("quiet-", 0) == 0) {gQuietArg = true; n = n.substr(6);}
+        if (n.rfind("default-", 0) == 0) {gQuietArg = true; gQuietAbsent = true; n = n.substr(8);}
         gConsole = n == "console" || n == "already-off";
         if (n == "already-off") disableConsoleOutput = 1;
         const int flag = disableConsoleOutput;
@@ -758,7 +765,14 @@ int main(int argc, char **argv) {
         else if (n == "overdrawn" || n == "already-off") {}
         else if (n == "console") {if (!gQuietArg) want = -144;}
         else CHECK(false);
+        const uint64_t untouched = gHwHash;
         amethyst_gpu_read_start();
+        if (gMhzArg >= 0 && gMhzArg != 1 && gMhzArg != 3) {   // a level this build does not know: nothing runs
+            CHECK(amethyst_gpu_read_verdict == -20 && !gThreads && gHwHash == untouched && gLog.find("refused (this build: 1 or 3)") != std::string::npos);
+            CHECK(gG8Stores.empty() && !amethyst_gpu_g6c_result.ran && !gVoteSeen[0]);
+            std::printf("mode 22 fault %s: refused, no device access\n", argv[2]);
+            return 0;
+        }
         char line[64];
         std::snprintf(line, sizeof line, "verdict=%d ", want);
         CHECK(amethyst_gpu_read_verdict == want && gLog.find(line) != std::string::npos);
@@ -782,8 +796,14 @@ int main(int argc, char **argv) {
         if (quieted && amethyst_gpu_g6c_result.drawn) {
             char l1[AG5S_COLS + 1];
             std::snprintf(l1, sizeof l1, "G6D %s CODE %d", want == 1 ? "OK" : "FAIL", want);
-            check_screen(l1, "CONSOLE WAS QUIET");
+            check_screen(l1, gMhzArg == 3 ? "GPU 510 MHZ QUIET" : "GPU 264 MHZ QUIET");
         }
+        // G7b: the level the GMU was asked for
+        const bool fast = gMhzArg == 3;
+        CHECK(gVoteSeen[0] == (fast ? 3u : 1u) && gVoteSeen[1] == (fast ? 2u : 1u));
+        if (gAgLog) CHECK(gLog.find(fast ? "g4f level 3: 510000 kHz vote=00800403 dep=0fffc4ff; bandwidth row 2: 61d8c763 64d95365 60000004" :
+                                          "g4f level 1: 264000 kHz vote=00380201 dep=0fffc2ff; bandwidth row 1: 60fe43f9 629b8a6e 60000004") != std::string::npos &&
+                          gLog.find(fast ? "g4f vote perf=3 bw=2 header=0050041e status=0" : "g4f vote perf=1 bw=1 header=0050041e status=0") != std::string::npos);
         // G7a: what each log level prints and flushes
         const auto has = [](const char *t) {return gLog.find(t) != std::string::npos;};
         CHECK(gAgLog == (gLogArg < 0 ? 1u : gLogArg > 2 ? 2u : static_cast<unsigned>(gLogArg)));

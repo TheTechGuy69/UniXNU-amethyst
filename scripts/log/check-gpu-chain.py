@@ -39,7 +39,9 @@ FAULTS = [('10', f) for f in ('stuck-reset', 'no-reply-1', 'no-reply-2', 'no-rep
                               'other-console', 'fill-failed', 'flush-fails', 'overdrawn', 'console',
                               'quiet-console', 'quiet-already-off', 'quiet-wrong-pixel', 'quiet-gmu-fault', 'quiet-no-fence7', 'quiet-other-console',
                               'quiet-fill-failed', 'log0-quiet-console', 'log1-quiet-console', 'logabsent-quiet-console', 'logbad-quiet-console',
-                              'log0-quiet-wrong-pixel', 'log0-quiet-gmu-fault', 'log1-quiet-flush-fails')]
+                              'log0-quiet-wrong-pixel', 'log0-quiet-gmu-fault', 'log1-quiet-flush-fails',
+                              'default-console', 'default-gmu-fault', 'mhz1-quiet-console', 'mhz3-quiet-console', 'mhz3-default-wrong-pixel',
+                              'mhz0-quiet-console', 'mhz6-quiet-console', 'mhz9-quiet-console')]
 MODES = ['absent', '0', '1', '2', '3', '4', '5', '6', '7', '8', '9', '10', '11', '12', '13', '14', '15', '16', '17', '18', '19', '20', '21', '22', '23']
 
 # (name, file, old, new): each must be found exactly once and must make some mode fail.
@@ -108,7 +110,12 @@ MUTANTS = [
     ('the console not quieted', 'AmethystGpuCxProbe.cpp', '    __atomic_store_n(&disableConsoleOutput, 1, __ATOMIC_SEQ_CST);', ''),
     ('quiet only after the band is mapped', 'AmethystGpuCxProbe.cpp', '    g6dQuiet();\n    r.adopt_status = static_cast<unsigned>(gBand.adopt(r.fb_base + AG6C_MAP_OFFSET, AG6C_MAP_BYTES, amethyst_gpu_g5b_result.oas, AG6C_MAP_BYTES));',
      '    r.adopt_status = static_cast<unsigned>(gBand.adopt(r.fb_base + AG6C_MAP_OFFSET, AG6C_MAP_BYTES, amethyst_gpu_g5b_result.oas, AG6C_MAP_BYTES));\n    g6dQuiet();'),
-    ('quiet without its boot arg', 'AmethystGpuCxProbe.cpp', 'sizeof value) || value != 1) return;\n    AGV("AMETHYST GPU-CX: g6d', 'sizeof value) && value == 99) return;\n    AGV("AMETHYST GPU-CX: g6d'),
+    ('amethyst-gpu-quiet=0 ignored', 'AmethystGpuCxProbe.cpp', 'sizeof value) && value == 0) return;\n    AGV("AMETHYST GPU-CX: g6d', 'sizeof value) && value == 99) return;\n    AGV("AMETHYST GPU-CX: g6d'),
+    ('the console not quiet by default', 'AmethystGpuCxProbe.cpp', '    unsigned value = 1;\n    if (PE_parse_boot_argn("amethyst-gpu-quiet"', '    unsigned value = 0;\n    if (!PE_parse_boot_argn("amethyst-gpu-quiet"'),
+    ('the GPU level ignored', 'AmethystGpuCxProbe.cpp', '    g.level = gAgLevel;\n', ''),
+    ('an unknown GPU level accepted', 'AmethystGpuCxProbe.cpp', 'sizeof perf) && !ag4f_level_for(perf)) {', 'sizeof perf) && !ag4f_level_for(perf) && 0) {'),
+    ('the vote payload stays at level 1', 'AmethystGpuG4f.h', '{AG4F_VOTE_ACK_TYPE, g->level->perf, g->level->bw};', '{AG4F_VOTE_ACK_TYPE, 1u, 1u};'),
+    ('a level 3 table word altered', 'AmethystGpuG4f.h', '0x00800403u, 0x0fffc4ffu', '0x00800403u, 0x0fffc3ffu'),
     ('console restored before the hold', 'AmethystGpuCxProbe.cpp', '    if (r.drawn) {\n        for (r.held_steps', '    g6dRestore();\n    if (r.drawn) {\n        for (r.held_steps'),
     ('console never restored', 'AmethystGpuCxProbe.cpp', '    __atomic_store_n(&disableConsoleOutput, gQuietSaved, __ATOMIC_SEQ_CST);', ''),
     ('console restored to on, not to what it was', 'AmethystGpuCxProbe.cpp', '&disableConsoleOutput, gQuietSaved,', '&disableConsoleOutput, 0,'),
@@ -364,6 +371,11 @@ def main():
             if len(levels) != 5 or len({l.split('device hash ')[1] for l in levels}) != 1:
                 raise SystemExit('FAIL check-gpu-chain: the log level changes the device accesses\n' + '\n'.join(levels))
             print(f'PASS log levels: 5 runs, one device hash {levels[0].split("device hash ")[1]}')
+            # G7b: 264 and 510 MHz differ in the vote payload (RAM) only
+            clocks = [l for l in out if re.match(r'mode 22 fault (mhz[13]-)?quiet-console:', l)]
+            if len(clocks) != 3 or len({l.split('device hash ')[1] for l in clocks}) != 1:
+                raise SystemExit('FAIL check-gpu-chain: the GPU level changes the device accesses\n' + '\n'.join(clocks))
+            print(f'PASS GPU levels: 3 runs, one device hash {clocks[0].split("device hash ")[1]}')
             sys.stdout.flush()
             uncaught = []
             for mutant, failed in zip(MUTANTS, pool.map(mutate, enumerate(MUTANTS))):   # map yields in list order

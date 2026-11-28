@@ -45,20 +45,34 @@ static inline unsigned ag4f_check_bandwidth(const volatile uint32_t *p) {
     return 0;
 }
 
+// G7b (PLAN-gpu-G7.md section 9): the performance levels this build may vote, a closed table. khz, vote and dep are the HFI performance table's entry
+// `perf` (G4a's log rows), bw the bandwidth-table row of the same kB/s (upstream's rule), row its three BCM words (AmethystGpuG4fBwTable.h).
+struct ag4f_level {uint32_t perf, bw, khz, vote, dep, row[3];};
+#define AG4F_LEVELS 2u
+static const struct ag4f_level ag4f_levels[AG4F_LEVELS] = {
+    {AG4F_VOTE_PERF, AG4F_VOTE_BW, 264000u, 0x00380201u, 0x0fffc2ffu, {0x60fe43f9u, 0x629b8a6eu, 0x60000004u}},
+    {3u, 2u, 510000u, 0x00800403u, 0x0fffc4ffu, {0x61d8c763u, 0x64d95365u, 0x60000004u}},
+};
+static inline const struct ag4f_level *ag4f_level_for(unsigned perf) {
+    for (unsigned i = 0; i < AG4F_LEVELS; ++i) if (ag4f_levels[i].perf == perf) return &ag4f_levels[i];
+    return 0;
+}
+
 struct ag4f_guard {
     struct ag4e_guard *e;               // G4e's guard (and through it G4d's): load, startup doorbells, refusal counters
     unsigned cleared, masked, vote_rung, oob_requested, ack_seen, ack_cleared, released, gx_on_seen;
     unsigned stores;                    // S1..S6 stored
     unsigned bad_vote;                  // why the vote ring was refused: 1 queue header, 2 write index, 3 packet
+    const struct ag4f_level *level;     // what may be voted (level 1 unless the caller chose another)
 };
-static inline void ag4f_init(struct ag4f_guard *g, struct ag4e_guard *e) {*g = (struct ag4f_guard){0}; g->e = e;}
+static inline void ag4f_init(struct ag4f_guard *g, struct ag4e_guard *e) {*g = (struct ag4f_guard){0}; g->e = e; g->level = &ag4f_levels[0];}
 // Queue 0 holds exactly the vote after the four startup messages.
 static inline unsigned ag4f_check_vote(const struct ag4f_guard *g) {
     const volatile uint32_t *m = g->e->queue;
     if (!m || m[0] != 0u || m[1] != 168u || m[6] != 1u || m[7] != g->e->hfi_iova + 4096u || m[9] != AG4E_QUEUE_WORDS) return 1;
     if (m[6 + 11] != AG4F_VOTE_AT + 4u) return 2;
     const volatile uint32_t *p = m + AG4E_QUEUE_WORDS + AG4F_VOTE_AT;
-    if (p[0] != AG4F_VOTE_HEADER || p[1] != AG4F_VOTE_ACK_TYPE || p[2] != AG4F_VOTE_PERF || p[3] != AG4F_VOTE_BW) return 3;
+    if (p[0] != AG4F_VOTE_HEADER || p[1] != AG4F_VOTE_ACK_TYPE || p[2] != g->level->perf || p[3] != g->level->bw) return 3;
     return 0;
 }
 // Queue 1 holds a reply to sequence 5 without a firmware error (walks the packets from the start; the queue never wraps in this stage).
@@ -192,7 +206,7 @@ static inline void ag4f_run(const struct ag4f_io *io, struct ag4f_guard *g, Adre
     // 3: the vote, bounded by polls and by the clock
     r->step = 3;
     {
-        const uint32_t vote[3] = {AG4F_VOTE_ACK_TYPE, AG4F_VOTE_PERF, AG4F_VOTE_BW};
+        const uint32_t vote[3] = {AG4F_VOTE_ACK_TYPE, g->level->perf, g->level->bw};
         const unsigned refused = g->e->load->refused;
         const uint64_t begin = io->now_us(io->cookie);
         r->vote_status = (uint32_t)AdrenoHfiSend(hfi, AG4F_VOTE_ID, vote, 3, &r->wire_header);
