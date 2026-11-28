@@ -33,6 +33,11 @@ static unsigned legacyArg(const char *name, unsigned preset, unsigned fallback) 
 extern "C" kmod_info_t g_kernel_kmod_info;
 extern "C" void native_legacy_display_static_init(void) __asm__("__GLOBAL__sub_I_NativeLegacyDisplay.cpp");
 extern "C" IOService *native_legacy_display_allocate(void);
+// G7d-3 (scripts/log/PLAN-gpu-G7d.md section 16): NativeAdrenoPublish.o's class constructors, its __mod_init_func stripped (build-gpu-g7d3.py),
+// run in this same OSMetaClass window. Weak: absent from every image without the G7d-3 GPU archive. The GPU probe publishes only when set.
+extern "C" void native_adreno_publish_static_init(void) __asm__("__GLOBAL__sub_I_NativeAdrenoPublish.cpp") __attribute__((weak));
+extern "C" volatile uint32_t native_adreno_publish_classes;
+volatile uint32_t native_adreno_publish_classes;
 // display2: AppleKeyStore stand-in (package/AmethystKeyStoreState.cpp), only with sheng-aks-nopasscode=1; software only.
 extern "C" void amethyst_aks_static_init(void);
 extern "C" void amethyst_aks_publish(void);
@@ -546,8 +551,11 @@ void native_legacy_display_probe(void) {
     if(native_legacy_stage)return;
     native_legacy_stage=1;amethyst_hid_prepare();void *handle=OSMetaClass::preModLoad(g_kernel_kmod_info.name);
     if(!handle){native_legacy_display_checkpoint();return;}
-    native_legacy_display_static_init();amethyst_aks_static_init();amethyst_hid_static_init();native_legacy_meta_status=OSMetaClass::postModLoad(handle);
+    native_legacy_display_static_init();amethyst_aks_static_init();amethyst_hid_static_init();
+    if(native_adreno_publish_static_init)native_adreno_publish_static_init();
+    native_legacy_meta_status=OSMetaClass::postModLoad(handle);
     if(native_legacy_meta_status){native_legacy_display_checkpoint();return;}
+    if(native_adreno_publish_static_init)native_adreno_publish_classes=1;
     PE_Video video={};native_legacy_stage=2;
     if(PE_current_console(&video) || !video.v_baseAddr || !video.v_width || !video.v_height || video.v_depth!=32
         || video.v_rotate || video.v_width>16384 || video.v_height>16384 || video.v_rowBytes<video.v_width*4

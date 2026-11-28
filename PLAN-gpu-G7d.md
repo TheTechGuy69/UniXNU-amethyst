@@ -176,3 +176,17 @@ PASS: service registered, publish stats sane, hangcheck running with 0 hangs, th
    the temperature stop.
 5. **Fence after publish:** recommend keeping the offset fence for the rest of the boot; TTBR0 writes (process switches) stay refused until
    G7e decides how user-space clients get their own address space.
+
+## 17. G7d-3 built (2026-11-28): one logged image, NOT booted
+Owner decisions 1-5 as recommended (strip + explicit constructors in the display probe's OSMetaClass window; zero clock; rounds repeated
+through the published service; hold for amethyst-gpu-hold then power-down; fence kept). Added on review:
+- The service keeps the probe's clock for the boot, so G7d-2's per-call poll counter could not bound later waits: g7fIdle bounds each wait
+  itself (ag7f_idle_poll: 2500 polls or 50 ms, a 5 ms gap starts a new wait).
+- gG7fClosed: set after the hold (or at a clean stop); from then on every driver access (ring read/write, AHB fence status, timer, SMMU
+  read/write) is refused without touching the bus, for the service that stays registered.
+- Publication finds no board context (nothing calls NativeAdrenoGpuContextBringup; checked by the builder): table switching off.
+Host: the stand-in for AmethystGpuPublish.cpp runs the same rounds through the client core's dispatch() with the service's clock (the real
+file needs IOKit and is not host-run). New cases service-publish/-stuck/-wrong; the wait bound unit test; 14 mutants.
+Archive libAmethystGpuG7d3.a 0e34de1b3430f708 (chain --no-cache: 163 fault runs, 158 mutants; 275 imports, reviewed list
+gpu-g7d3-imports.txt). Image ~/unixnu/boot-m5-g7d3-2.img sha256 91aaf389194246978fa17942ae0be2f47986d77065ec75f953d46f901221235f, 842-byte command
+line (= G7d-2p). Report: ~/unixnu/REPORT-boot-m5-g7d3-2026-11-28.md.

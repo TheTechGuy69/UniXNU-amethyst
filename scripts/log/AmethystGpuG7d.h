@@ -126,4 +126,45 @@ static inline int ag7e_verdict(const struct ag7e_guard *g, const struct ag7e_res
     default: return -180;
     }
 }
+
+// ---- G7d-3 (PLAN-gpu-G7d.md section 16): NativeAdreno published, then the same rounds through the published service (upstream mode 17
+// steps 3-5: newUserClient(kernel_task), externalMethod, clientMemoryForType). Only after G7d-2's direct test passed; the offset fence and the
+// zero clock stay; after the hold the GPU is powered down and the service is left registered but unusable (every later store and ring read
+// is refused). Publication finds no board GPU context object (our chain owns its context), so table switching stays off: no user process can
+// get an address space, and no TTBR0 write can come from it.
+enum {AG7F_RUNNING, AG7F_OK, AG7F_PUBLISH, AG7F_SETUP, AG7F_REFUSED, AG7F_TIMEOUT, AG7F_WORDS, AG7F_GX};
+static const char *const ag7f_stop_text[] = {"running", "ok", "publish failed", "setup", "refused", "stall (50 ms)", "wrong words", "gx or fault"};
+struct ag7f_result {
+    unsigned ran, stop, publish_status, service, opened, closed, steps, failed_step, switching;
+    uint32_t failed_status;
+    int matched[2], burst;
+    uint64_t fence[3];
+};
+// 1 PASS; -190 not run; -191 publish failed; -192 a service step failed; -193 a store refused; -194 a job stuck 50 ms; -195 wrong words;
+// -196 GX or a fault during the rounds.
+static inline int ag7f_verdict(const struct ag7f_result *r) {
+    if (!r->ran) return -190;
+    switch (r->stop) {
+    case AG7F_OK: return r->matched[0] == 4 && r->matched[1] == 4 && r->burst == 32 && r->opened == 3 && r->closed == 3 ? 1 : -195;
+    case AG7F_PUBLISH: return -191;
+    case AG7F_SETUP: return -192;
+    case AG7F_REFUSED: return -193;
+    case AG7F_TIMEOUT: return -194;
+    case AG7F_WORDS: return -195;
+    case AG7F_GX: return -196;
+    default: return -190;
+    }
+}
+// The published service keeps the probe's clock (owner decision 2: now_us always 0) for every later wait, so G7d-2's poll counter (reset per
+// call by g7eClock) cannot bound it. Its idle callback bounds each wait by itself: a poll more than AG7F_GAP_NS after the previous one starts
+// a new wait; a wait stops after AG7E_POLLS polls or AG7F_WAIT_NS, whichever comes first.
+#define AG7F_GAP_NS 5000000ull     // 5 ms without a poll: the next poll belongs to a new wait (polls inside a wait are ~20 us apart)
+#define AG7F_WAIT_NS 50000000ull   // 50 ms, as G7d-2's stall stop
+struct ag7f_idle {uint64_t last_ns, start_ns; unsigned polls, waits, stops;};
+static inline int ag7f_idle_poll(struct ag7f_idle *s, uint64_t now_ns) {
+    if (!s->waits || now_ns - s->last_ns > AG7F_GAP_NS) {s->polls = 0; s->start_ns = now_ns; ++s->waits;}
+    s->last_ns = now_ns;
+    if (++s->polls > AG7E_POLLS || now_ns - s->start_ns >= AG7F_WAIT_NS) {++s->stops; return 1;}
+    return 0;
+}
 #endif

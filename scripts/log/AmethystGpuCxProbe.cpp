@@ -175,6 +175,15 @@ ag7d_state amethyst_gpu_g7d;
 ag7e_guard amethyst_gpu_g7e_guard;     // G7d-2: the offset fence on NativeAdreno's writes (AmethystGpuG7d.h)
 ag7e_result amethyst_gpu_g7e;
 int g7eStore(uint32_t offset, uint32_t value);
+// G7d-3 (PLAN-gpu-G7d.md section 16): AmethystGpuPublish.cpp, in the G7d-3 archive only (weak: absent = G7d-2). gG7fClosed: set once the
+// GPU is done (after the hold, or at a clean stop); from then on every driver access (ring, fence, timer, SMMU) is refused without touching
+// the bus, for the service that stays registered.
+extern "C" int amethyst_gpu_g7f_publish(NativeAdrenoVm *, NativeAdrenoSubmit *, NativeAdrenoRing *, const NativeAdrenoRingClock *, const NativeAdrenoTimer *,
+                                        const NativeAdrenoAbiDeviceInfo *, uint32_t, uint32_t, ag7f_result *) __attribute__((weak));
+extern "C" void amethyst_gpu_g7f_rounds(ag7f_result *, int (*)(void)) __attribute__((weak));
+ag7f_result amethyst_gpu_g7f;
+ag7f_idle gG7fIdle;
+volatile bool gG7fClosed;
 IOMemoryMap *gTsensMap;
 uintptr_t gTsens;
 
@@ -794,10 +803,11 @@ uint64_t g4fNow(void *);
 ArmSmmu4KMmio gMmio5b;
 ArmSmmu4KIo gBaseIo5b, gGuardIo5b;
 struct {unsigned bytes; uint32_t offset; uint64_t value;} gStoreLog5b[AG5C_MAX_STORES];
-int g5bwRead32(void *, size_t at, uint32_t *v) {return gBaseIo5b.read32(gBaseIo5b.cookie, at, v);}
-int g5bwRead64(void *, size_t at, uint64_t *v) {return gBaseIo5b.read64(gBaseIo5b.cookie, at, v);}
+int g5bwRead32(void *, size_t at, uint32_t *v) {return gG7fClosed ? 1 : gBaseIo5b.read32(gBaseIo5b.cookie, at, v);}
+int g5bwRead64(void *, size_t at, uint64_t *v) {return gG7fClosed ? 1 : gBaseIo5b.read64(gBaseIo5b.cookie, at, v);}
 int g5bwBarrier(void *) {return gBaseIo5b.barrier(gBaseIo5b.cookie);}
 int g5bwWrite32(void *, size_t at, uint32_t v) {
+    if (gG7fClosed) return 1;
     if (amethyst_gpu_g7e_guard.enabled)   // G7d-2: the driver's SMMU writes, offsets from the closed list only
         return ag7e_allow(&amethyst_gpu_g7e_guard, AG7E_SMMU, 4, at, v) ? gBaseIo5b.write32(gBaseIo5b.cookie, at, v) : 1;
     ag5c_guard &g = amethyst_gpu_g5b_guard;
@@ -807,6 +817,7 @@ int g5bwWrite32(void *, size_t at, uint32_t v) {
     return gBaseIo5b.write32(gBaseIo5b.cookie, at, v);
 }
 int g5bwWrite64(void *, size_t at, uint64_t v) {
+    if (gG7fClosed) return 1;
     if (amethyst_gpu_g7e_guard.enabled) return ag7e_allow(&amethyst_gpu_g7e_guard, AG7E_SMMU, 8, at, v) ? gBaseIo5b.write64(gBaseIo5b.cookie, at, v) : 1;
     ag5c_guard &g = amethyst_gpu_g5b_guard;
     const unsigned n = g.stores;
@@ -1075,10 +1086,11 @@ __attribute__((noinline)) int g5eStore(uint32_t offset, uint32_t value) {
     return 0;
 }
 int g5eRingWrite(void *, uint32_t reg, uint32_t value) {return g5eStore(reg * 4u, value);}
-int g5eRingRead(void *, uint32_t reg, uint32_t *value) {return g5eRead(AG5F_WIN_GPU, reg * 4u, value);}
+int g5eRingRead(void *, uint32_t reg, uint32_t *value) {return gG7fClosed ? 1 : g5eRead(AG5F_WIN_GPU, reg * 4u, value);}
 int g5eBarrier(void *) {__asm__ volatile("dsb sy" ::: "memory"); return 0;}
 // The GMU's AHB register fence: bit 0 = the last fenced write (the write pointer) was dropped; the kit then writes it again.
 int g5eFenceStatus(void *, int clear, uint32_t *status) {
+    if (gG7fClosed) return 1;
     if (clear) {IODelay(10); return 0;}   // nothing to clear (a6xx_fenced_write only writes again)
     if (g5eRead(AG5F_WIN_GMU, AG5F_FENCE_STATUS, status)) return 1;
     amethyst_gpu_g5e_result.fence_status = *status;
@@ -1997,13 +2009,13 @@ int g7eIdle(void *) {
 const NativeAdrenoRingClock gClock7 = {nullptr, g7eZero, g7eIdle};
 const NativeAdrenoRingClock *g7eClock() {gG7ePolls = 0; return &gClock7;}
 int g7eTimerRead(void *, uint32_t reg, uint32_t *value) {
-    if (!ag7e_timer_allowed(reg) || !gG4dVa[AG4D_WIN_GPU] || g5dGate(nullptr)) return 1;
+    if (gG7fClosed || !ag7e_timer_allowed(reg) || !gG4dVa[AG4D_WIN_GPU] || g5dGate(nullptr)) return 1;
     *value = AG_MMIO_READ32(gG4dVa[AG4D_WIN_GPU] + reg * 4u);
     return 0;
 }
 const NativeAdrenoTimeIo gTimerIo7 = {nullptr, g7eTimerRead};
 __attribute__((noinline)) int g7eStore(uint32_t offset, uint32_t value) {   // the driver's ring writes: the write pointer only
-    if (!gG4dVa[AG4D_WIN_GPU] || (offset & 3u) || offset > kG4dBytes[AG4D_WIN_GPU] - 4u || g5dGate(nullptr)) return 1;
+    if (gG7fClosed || !gG4dVa[AG4D_WIN_GPU] || (offset & 3u) || offset > kG4dBytes[AG4D_WIN_GPU] - 4u || g5dGate(nullptr)) return 1;
     if (!ag7e_allow(&amethyst_gpu_g7e_guard, AG7E_GPU, 4, offset, value)) return 1;   // never reaches the bus when refused
     AG_MMIO_WRITE32(gG4dVa[AG4D_WIN_GPU] + offset, value);
     __asm__ volatile("dsb sy" ::: "memory");
@@ -2126,7 +2138,7 @@ unsigned g7eTest() {
     if (r.matched[1] >= 0) r.burst = g7eClient(3, true);
     IOLog("AMETHYST GPU-CX: g7d2 burst: last fence %llu, matched %d of 32, word 31 %08x, word 32 %08x\n", static_cast<unsigned long long>(r.fence[2]), r.burst,
           r.burst_words[0], r.burst_words[1]);
-    amethyst_gpu_g7e_guard.enabled = 0;
+    if (!amethyst_gpu_g7f_publish) amethyst_gpu_g7e_guard.enabled = 0;   // G7d-3: the fence stays for the rest of the boot (owner decision 5)
     if (!r.stop) r.stop = r.matched[0] == 4 && r.matched[1] == 4 && r.burst == 32 ? AG7E_OK : AG7E_WORDS;
     const ag7e_guard &g = amethyst_gpu_g7e_guard;
     const int v = ag7e_verdict(&g, &r);
@@ -2139,6 +2151,42 @@ unsigned g7eTest() {
     snprintf(line2, sizeof line2, "R %d %d BURST %d", r.matched[0], r.matched[1], r.burst);
     g5dShow(line1, line2);
     return r.stop == AG7E_OK || r.stop == AG7E_WORDS || r.stop == AG7E_SETUP ? 0u : static_cast<unsigned>(AG4F_FAULT);
+}
+
+// ---- G7d-3: publish, then the rounds through the published service (AmethystGpuPublish.cpp). ----
+int g7fIdle(void *) {
+    IODelay(20);
+    if (gG7fClosed || ag7f_idle_poll(&gG7fIdle, g4fNow(nullptr) * 1000ull)) return 1;   // each wait: 2500 polls or 50 ms
+    if (g5dGate(nullptr)) {if (!amethyst_gpu_g7f.stop) amethyst_gpu_g7f.stop = AG7F_GX; return 1;}
+    return 0;
+}
+const NativeAdrenoRingClock gClock7f = {nullptr, g7eZero, g7fIdle};   // decision 2: the zero clock, kept by the service for the boot
+int g7fStopped() {return amethyst_gpu_g7e_guard.refused || amethyst_gpu_g7f.stop == AG7F_GX;}
+// 0, or the AG4F_ failure for G4f's clean stop (as g7eTest).
+unsigned g7fTest() {
+    ag7f_result &r = amethyst_gpu_g7f;
+    r = {};
+    r.matched[0] = r.matched[1] = r.burst = -1;
+    AGV("AMETHYST GPU-CX: g7d3 publish NativeAdrenoGpu, then two rounds and a burst of 32 through the service\n");
+    unsigned ok = 0, failed = 0;
+    g5Flush(ok, failed);
+    const unsigned ias = gGpuContext->inputBits();
+    if (!amethyst_gpu_g7f_publish(gGpuContext->vm(), &gSubmit7, gRing, &gClock7f, &gTimer7, &gInfo7, ias, amethyst_gpu_g5b_result.oas, &r))
+        amethyst_gpu_g7f_rounds(&r, g7fStopped);
+    const int v = ag7f_verdict(&r);
+    const ag7e_guard &g = amethyst_gpu_g7e_guard;
+    AGV("AMETHYST GPU-CX: g7d3 publish status %x service %u switching %x; %s steps=%u failed_step=%u status=%x opened=%u closed=%u\n", r.publish_status,
+        r.service, r.switching, ag7f_stop_text[r.stop], r.steps, r.failed_step, r.failed_status, r.opened, r.closed);
+    IOLog("AMETHYST GPU-CX: g7d3 rounds %d %d burst %d fences %llu %llu %llu; waits %u stopped %u; writes wptr=%u tlbival=%u tlbiasid=%u tlbsync=%u refused=%u code=%d\n",
+          r.matched[0], r.matched[1], r.burst, static_cast<unsigned long long>(r.fence[0]), static_cast<unsigned long long>(r.fence[1]),
+          static_cast<unsigned long long>(r.fence[2]), gG7fIdle.waits, gG7fIdle.stops, g.wptr, g.tlbival, g.tlbiasid, g.tlbsync, g.refused, v);
+    if (g.refused) AGV("AMETHYST GPU-CX: g7d3 REFUSED first: %s %u-bit %05x = %016llx\n", g.first_window == AG7E_GPU ? "gpu" : "smmu", g.first_bytes * 8,
+                       g.first_offset, static_cast<unsigned long long>(g.first_value));
+    char line1[AG5S_COLS + 1], line2[AG5S_COLS + 1];
+    snprintf(line1, sizeof line1, "G7D3 %s CODE %d", v == 1 ? "OK" : "FAIL", v);
+    snprintf(line2, sizeof line2, "SVC R %d %d B %d", r.matched[0], r.matched[1], r.burst);
+    g5dShow(line1, line2);
+    return r.stop == AG7F_TIMEOUT || r.stop == AG7F_REFUSED || r.stop == AG7F_GX || g.refused ? static_cast<unsigned>(AG4F_FAULT) : 0u;
 }
 
 bool gWithContext;   // modes 15 to 19
@@ -2166,8 +2214,14 @@ unsigned g5aHeld(void *) {
     if (b || !gWithFrame) return b;
     if (!gG7dHold) return g6cFrame();
     const unsigned t = g7eTest();   // G7d-2: the client test instead of the visible frame, then the hold
-    if (t || ag7e_verdict(&amethyst_gpu_g7e_guard, &amethyst_gpu_g7e) != 1) return t;
-    return g7dHold();
+    if (t || ag7e_verdict(&amethyst_gpu_g7e_guard, &amethyst_gpu_g7e) != 1) {gG7fClosed = amethyst_gpu_g7f_publish != nullptr; return t;}
+    if (amethyst_gpu_g7f_publish) {   // G7d-3: publish + the rounds through the service, then the hold; the service is closed before power-down
+        const unsigned f = g7fTest();
+        if (f || ag7f_verdict(&amethyst_gpu_g7f) != 1) {gG7fClosed = true; return f;}
+    }
+    const unsigned hold = g7dHold();
+    gG7fClosed = amethyst_gpu_g7f_publish != nullptr;
+    return hold;
 }
 uint32_t gxGdscr() {uint32_t v = 0xdeadbeefu; if (rd(nullptr, 2, GPB_CC_GX_GDSCR, &v)) v = 0xdeadbeefu; return v;}
 int g4fStage(const agc_result &, bool powerDown, bool survey, bool context, bool sqe, bool hwinit, bool cp, bool zap,
@@ -2370,8 +2424,13 @@ int g4fStage(const agc_result &, bool powerDown, bool survey, bool context, bool
         if (verdict == 1 || amethyst_gpu_g7e.stop != AG7E_OK) verdict = ag7e_verdict(&amethyst_gpu_g7e_guard, &amethyst_gpu_g7e);
         AGV("AMETHYST GPU-CX: g7d2 verdict=%d\n", verdict);
     }
+    const bool service = client && amethyst_gpu_g7f.ran;   // G7d-3: the published service's rounds, between the client test and the hold
+    if (service) {
+        if (verdict == 1 || amethyst_gpu_g7f.stop != AG7F_OK) verdict = ag7f_verdict(&amethyst_gpu_g7f);
+        AGV("AMETHYST GPU-CX: g7d3 verdict=%d\n", verdict);
+    }
     if (held && (verdict == 1 || ag7d_verdict(&amethyst_gpu_g7d) < -173)) verdict = ag7d_verdict(&amethyst_gpu_g7d);   // the hold's result last
-    AGV("AMETHYST GPU-CX: %s verdict=%d\n", held ? "g7d" : client ? "g7d2" : frame ? "g6c" : fill ? "g6b" : rt ? "g6a" : zap ? "g5f" : cp ? "g5e" : hwinit ? "g5d" : sqe ? "g5c" : context ? "g5b" : survey ? "g5a" : powerDown ? "g5" : "g4f", verdict);
+    AGV("AMETHYST GPU-CX: %s verdict=%d\n", held ? "g7d" : service ? "g7d3" : client ? "g7d2" : frame ? "g6c" : fill ? "g6b" : rt ? "g6a" : zap ? "g5f" : cp ? "g5e" : hwinit ? "g5d" : sqe ? "g5c" : context ? "g5b" : survey ? "g5a" : powerDown ? "g5" : "g4f", verdict);
     return verdict;
 }
 

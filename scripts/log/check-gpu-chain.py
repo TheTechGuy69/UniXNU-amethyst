@@ -44,7 +44,7 @@ FAULTS = [('10', f) for f in ('stuck-reset', 'no-reply-1', 'no-reply-2', 'no-rep
                               'mhz0-quiet-console', 'mhz6-quiet-console', 'mhz9-quiet-console',
                               'mhz7-quiet-console', 'mhz6-default-wrong-pixel', 'mhz6-default-gmu-fault',
                               'hold-ok', 'hold-hot', 'hold-warm', 'hold-bad', 'hold-bad-two', 'hold-one-bad', 'hold-smmu', 'hold-gx', 'hold-notemp',
-                              'hold-level3', 'guards1', 'guards-absent', 'client-stuck', 'client-wrong', 'client-gx', 'hold-short', 'hold-too-short')]
+                              'hold-level3', 'guards1', 'guards-absent', 'client-stuck', 'client-wrong', 'client-gx', 'hold-short', 'hold-too-short', 'service-publish', 'service-stuck', 'service-wrong')]
 MODES = ['absent', '0', '1', '2', '3', '4', '5', '6', '7', '8', '9', '10', '11', '12', '13', '14', '15', '16', '17', '18', '19', '20', '21', '22', '23']
 
 # (name, file, old, new): each must be found exactly once and must make some mode fail.
@@ -142,6 +142,20 @@ MUTANTS = [
     ('a shorter hold', 'AmethystGpuG7d.h', '#define AG7D_HOLD_S 600u ', '#define AG7D_HOLD_S 60u '),
     ('amethyst-gpu-hold ignored', 'AmethystGpuG7d.h', 'value >= AG7D_HOLD_MIN && value <= AG7D_HOLD_MAX ? value : AG7D_HOLD_S;', 'value >= AG7D_HOLD_MIN && value <= AG7D_HOLD_MAX ? AG7D_HOLD_S : AG7D_HOLD_S;'),
     ('a hold below 30 s accepted', 'AmethystGpuG7d.h', 'value >= AG7D_HOLD_MIN && value', 'value >= 1u && value'),
+    ('the service left open after the hold', 'AmethystGpuCxProbe.cpp', '    gG7fClosed = amethyst_gpu_g7f_publish != nullptr;\n    return hold;', '    return hold;'),
+    ('the service left open after a failed client test', 'AmethystGpuCxProbe.cpp', '{gG7fClosed = amethyst_gpu_g7f_publish != nullptr; return t;}', '{return t;}'),
+    ('a closed ring read reaches the bus', 'AmethystGpuCxProbe.cpp', 'return gG7fClosed ? 1 : g5eRead(AG5F_WIN_GPU, reg * 4u, value);', 'return g5eRead(AG5F_WIN_GPU, reg * 4u, value);'),
+    ('a closed SMMU 32-bit write reaches the bus', 'AmethystGpuCxProbe.cpp', '    if (gG7fClosed) return 1;\n    if (amethyst_gpu_g7e_guard.enabled)   // G7d-2', '    if (amethyst_gpu_g7e_guard.enabled)   // G7d-2'),
+    ('a closed write pointer reaches the bus', 'AmethystGpuCxProbe.cpp', 'if (gG7fClosed || !gG4dVa[AG4D_WIN_GPU] || (offset & 3u)', 'if (!gG4dVa[AG4D_WIN_GPU] || (offset & 3u)'),
+    ('the fence dropped after the direct test', 'AmethystGpuCxProbe.cpp', 'if (!amethyst_gpu_g7f_publish) amethyst_gpu_g7e_guard.enabled = 0;', 'amethyst_gpu_g7e_guard.enabled = 0;'),
+    ('the service given a real clock', 'AmethystGpuCxProbe.cpp', 'gClock7f = {nullptr, g7eZero, g7fIdle};', 'gClock7f = {nullptr, g4fNow, g7fIdle};'),
+    ("the service given the direct test's idle", 'AmethystGpuCxProbe.cpp', 'gClock7f = {nullptr, g7eZero, g7fIdle};', 'gClock7f = {nullptr, g7eZero, g7eIdle};'),
+    ('the service verdict not reported', 'AmethystGpuCxProbe.cpp', 'if (verdict == 1 || amethyst_gpu_g7f.stop != AG7F_OK) verdict = ag7f_verdict(&amethyst_gpu_g7f);', 'if (0) verdict = ag7f_verdict(&amethyst_gpu_g7f);'),
+    ('the hold after a failed service test', 'AmethystGpuCxProbe.cpp', 'if (f || ag7f_verdict(&amethyst_gpu_g7f) != 1) {gG7fClosed = true; return f;}', 'if (f) {gG7fClosed = true; return f;}'),
+    ('a stuck service job powers down', 'AmethystGpuCxProbe.cpp', 'return r.stop == AG7F_TIMEOUT || r.stop == AG7F_REFUSED', 'return r.stop == AG7F_REFUSED'),
+    ('the service wait gap ignored', 'AmethystGpuG7d.h', 'now_ns - s->last_ns > AG7F_GAP_NS', '0'),
+    ('the service wait time bound dropped', 'AmethystGpuG7d.h', ' || now_ns - s->start_ns >= AG7F_WAIT_NS', ''),
+    ('a 500 ms service wait', 'AmethystGpuG7d.h', '#define AG7F_WAIT_NS 50000000ull', '#define AG7F_WAIT_NS 500000000ull'),
     ('the wrong sensors', 'AmethystGpuG7d.h', 'ag7d_sensor[AG7D_SENSORS] = {4u, 5u};', 'ag7d_sensor[AG7D_SENSORS] = {3u, 4u};'),
     ('a level 6 table word altered', 'AmethystGpuG4f.h', '0x01000706u, 0x0fffc7ffu', '0x01000706u, 0x0fffc6ffu'),
     ('level 6 not found in the table', 'AmethystGpuG4f.h', 'for (unsigned i = 0; i < AG4F_LEVELS; ++i) if (ag4f_levels[i].perf == perf)', 'for (unsigned i = 0; i < 2u; ++i) if (ag4f_levels[i].perf == perf)'),

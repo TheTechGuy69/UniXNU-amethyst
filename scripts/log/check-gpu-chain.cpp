@@ -164,6 +164,7 @@ extern "C" volatile uint32_t native_adreno_unstick[15];   // NativeAdrenoSubmit.
 static unsigned gTimerReads;
 static std::string gG7eFault;                  // G7d-2: what the simulated CP does with the client's jobs
 static unsigned gG7eSubmits, gG7eIbs;
+static std::string gG7fFault;                  // G7d-3: "publish": native_adreno_publish fails; "stuck"/"wrong": what the CP does with the service's jobs
 static uint32_t hw_read(uint64_t at) {
     if (at == GPU0 + 0x239c || at == GPU0 + 0x23a0) {++gTimerReads; return at == GPU0 + 0x239c ? 0x1000u + 19u * gTimerReads : 0u;}   // CP_ALWAYS_ON_COUNTER
     if (at == CC + 0x90bc || at == CC + 0x9008 || at == CC + 0x9010) return 0;                 // never retain the enable bit (G4b/G4c logs)
@@ -266,7 +267,8 @@ void chain_write32(uintptr_t address, uint32_t value) {
         if (offset == AG5F_WPTR) cp_run(value);
         return;
     }
-    if (amethyst_gpu_g7e_guard.enabled && at >= GPU0 && at < GPU0 + 0x40000) {   // G7d-2: only the write pointer gets here (g7eStore's fence)
+    if (amethyst_gpu_g7e_guard.enabled && !gG7fClosed && at >= GPU0 && at < GPU0 + 0x40000) {   // G7d-2/3: only the write pointer gets here (g7eStore's fence);
+        // once closed (G7d-3, after the hold) the probe's own power-down stores follow through their own guard
         CHECK(at == GPU0 + AG7E_WPTR && gOobSet == 1 && !gOobClear && !(reg(GMU + AG4F_PWR_CLK_STATUS) & 3u));
         ++gG7eSubmits;
         hw_write(at, value);
@@ -631,12 +633,13 @@ static void cp_run(uint32_t wptr) {
             const uint64_t ib = w[1] | static_cast<uint64_t>(w[2]) << 32;
             const unsigned n = w[3] & 0xfffff;
             if (gG7eFault == "stuck" && gG7eIbs >= 2) return;                       // the CP never finishes this job
+            if (gG7fFault == "stuck" && gG7eIbs >= 36) return;                      // G7d-3: the service's round 2
             if (gG7eFault == "gx") {poke(GMU + AG4F_PWR_CLK_STATUS, 3); return;}  // GX drops while the job runs
             for (unsigned k = 0; k < n;) {
                 const volatile uint32_t *p = g7e_resolve(ib + 4ull * k, false);
                 CHECK(p[0] == 0x703d8003u && k + 4 <= n);                          // only CP_MEM_WRITE count 3 in the test's IBs
                 volatile uint32_t *t = const_cast<volatile uint32_t *>(g7e_resolve(p[1] | static_cast<uint64_t>(p[2]) << 32, true));
-                *t = gG7eFault == "wrong" && gG7eIbs == 2 && k == 4 ? 0x12345678u : p[3];
+                *t = (gG7eFault == "wrong" && gG7eIbs == 2 && k == 4) || (gG7fFault == "wrong" && gG7eIbs == 36 && k == 4) ? 0x12345678u : p[3];
                 k += 4;
             }
             at += 4;
@@ -813,12 +816,113 @@ static const Stage kStages[] = {
 };
 static_assert(sizeof kStages / sizeof *kStages == AGC_MODE_MAX - AGC_MODE_POWER + 1, "a mode was added: give its stage a row (start line and PASS rows) here");
 
+// ---- G7d-3: the host's stand-in for AmethystGpuPublish.cpp (which needs the real IOKit: NativeAdrenoPublish.cpp's service and user client). The
+// stand-in checks what the probe hands to native_adreno_publish and runs the same rounds through the client core's dispatch() with the clock the
+// service keeps (externalMethod's path), CPU views as clientMemoryForType gives them, and releaseAll with that clock as clientClose does. ----
+static unsigned gG7fPublished;
+static NativeAdrenoRingClock gG7fClock;        // the clock the service keeps (native_adreno_publish copies it)
+extern "C" int amethyst_gpu_g7f_publish(NativeAdrenoVm *vm, NativeAdrenoSubmit *submit, NativeAdrenoRing *ring, const NativeAdrenoRingClock *clock,
+                                        const NativeAdrenoTimer *timer, const NativeAdrenoAbiDeviceInfo *info, uint32_t in, uint32_t out, ag7f_result *r) {
+    r->ran = 1;
+    CHECK(vm == gGpuContext->vm() && submit == &gSubmit7 && ring == gRing && timer == &gTimer7 && info == &gInfo7 && in == gGpuContext->inputBits() &&
+          out == amethyst_gpu_g5b_result.oas && info->va_size);
+    CHECK(clock && clock->now_us && clock->now_us(clock->cookie) == 0 && clock->idle == g7fIdle);   // decision 2: the zero clock, own wait bound
+    CHECK(amethyst_gpu_g7e_guard.enabled && !amethyst_gpu_g7e_guard.refused && !gG7fClosed && amethyst_gpu_g7e.stop == AG7E_OK);   // decision 5
+    ++gG7fPublished;
+    if (gG7fFault == "publish") {r->stop = AG7F_PUBLISH; r->publish_status = kIOReturnNoMemory; return -1;}
+    gG7fClock = *clock;
+    r->service = 1; r->switching = kIOReturnNotReady;   // no board context object: table switching stays off
+    return 0;
+}
+static int g7fRound(ag7f_result *r, int (*stopped)(void), unsigned which, bool burst) {
+    auto step = [&](IOReturn status) {
+        ++r->steps;
+        if (status == kIOReturnSuccess && !stopped()) return true;
+        if (!r->stop) r->stop = stopped() ? (amethyst_gpu_g7f.stop == AG7F_GX ? AG7F_GX : AG7F_REFUSED) : status == kIOReturnTimeout ? AG7F_TIMEOUT : AG7F_SETUP;
+        if (!r->failed_step) {r->failed_step = r->steps; r->failed_status = static_cast<uint32_t>(status);}
+        return false;
+    };
+    auto call = [&](NativeAdrenoUserClient *uc, uint32_t method, const void *in, void *outp) {
+        const size_t is = NativeAdrenoUserClient::inputSize(method), os = NativeAdrenoUserClient::outputSize(method);
+        return uc->dispatch(method, is ? in : nullptr, is, os ? outp : nullptr, os, &gG7fClock);
+    };
+    NativeAdrenoUserClient *uc = new NativeAdrenoUserClient;   // newUserClient: the service opens the core on its VM, submit object, ring and timer
+    if (!step(uc->open(NativeAdrenoAbiVersion, gGpuContext->vm(), &gSubmit7, gRing, gGpuContext->inputBits(), amethyst_gpu_g5b_result.oas)) ||
+        !step(uc->attachTimer(&gTimer7)) || !step(uc->attachDeviceInfo(&gInfo7)) || !step(uc->setScope(0, 0, 0))) return -1;
+    const uint64_t ib = burst ? 0x20040000ull : 0x20030000ull + 0x4000ull * which, tgt = ib + 0x1000;
+    const NativeAdrenoAbiBoAlloc alloc{0x1000, 12, 0};
+    uint64_t handle[2] = {};
+    IOMemoryMap *map[2] = {};
+    bool ok = true;
+    for (unsigned i = 0; i < 2 && ok; ++i) {
+        NativeAdrenoAbiBoAllocReply a{};
+        ok = step(call(uc, NativeAdrenoMethodBoAlloc, &alloc, &a));
+        handle[i] = a.handle;
+        const NativeAdrenoAbiBoMap m{a.handle, i ? tgt : ib, i ? 3u : 1u, 0, 2, 0};
+        NativeAdrenoAbiBoMapReply mr{};
+        if (ok) ok = step(call(uc, NativeAdrenoMethodBoMap, &m, &mr));
+        const NativeAdrenoAbiBoCpuMap cm{a.handle};
+        NativeAdrenoAbiBoCpuMapReply cr{};
+        if (ok) ok = step(call(uc, NativeAdrenoMethodBoCpuMap, &cm, &cr));
+        NativeAdrenoMemory *memory = ok ? uc->memoryOf(a.handle) : nullptr;
+        if (ok) ok = step(memory && memory->descriptor() ? kIOReturnSuccess : kIOReturnNotReady);
+        if (ok) {map[i] = memory->descriptor()->map(kIOMapAnywhere); ok = step(map[i] ? kIOReturnSuccess : kIOReturnNoMemory);}
+        if (ok) {gG7eBo[i] = {a.handle, i ? tgt : ib, memory, map[i], reinterpret_cast<volatile uint32_t *>(map[i]->getVirtualAddress())};}
+    }
+    int matched = -1;
+    if (ok) {
+        volatile uint32_t *iw = gG7eBo[0].cpu, *tw = gG7eBo[1].cpu;
+        for (unsigned i = 0; i < 1024; ++i) tw[i] = 0xdeadbeefu;
+        uint64_t fence = 0;
+        for (unsigned j = 0; j < (burst ? 32u : 1u) && ok; ++j) {
+            const uint32_t one = 0xb0000000u | j, three[3] = {0x0badc0deu, 0xfeed0000u | (0x10u + which), 0x600d0a81u};
+            const unsigned dwords = burst ? g7eWrites(iw + 4 * j, tgt, j, &one, 1) : g7eWrites(iw, tgt, 0, three, 3);
+            NativeAdrenoAbiSubmit sb{};
+            sb.buffer_count = 1;
+            sb.buffers[0] = {handle[0], ib + (burst ? 16ull * j : 0), static_cast<uint64_t>(dwords) * 4};
+            NativeAdrenoAbiSubmitReply sr{};
+            ok = step(dwords ? kIOReturnSuccess : kIOReturnInternalError) && step(call(uc, NativeAdrenoMethodSubmit, &sb, &sr));
+            fence = sr.fence;
+        }
+        r->fence[burst ? 2 : which - 1] = fence;
+        const NativeAdrenoAbiWaitFence wait{fence, 50000000ull};
+        if (ok && step(call(uc, NativeAdrenoMethodWaitFence, &wait, nullptr))) {
+            if (burst) {matched = 0; for (unsigned i = 0; i < 32; ++i) matched += tw[i] == (0xb0000000u | i);}
+            else matched = (tw[0] == 0x0badc0deu) + (tw[1] == (0xfeed0000u | (0x10u + which))) + (tw[2] == 0x600d0a81u) + (tw[3] == 0xdeadbeefu);
+        } else ok = false;
+    }
+    for (auto &b : gG7eBo) if (b.map) {b.map->release(); b.map = nullptr; b.cpu = nullptr;}
+    if (ok) {step(uc->releaseAll(&gG7fClock, 50000)); delete uc;}   // clientClose; a stuck job: the connection is left, no further wait
+    return ok ? matched : -1;
+}
+extern "C" void amethyst_gpu_g7f_rounds(ag7f_result *r, int (*stopped)(void)) {
+    CHECK(stopped == g7fStopped && gG7fPublished == 1);
+    r->matched[0] = r->matched[1] = r->burst = -1;
+    r->matched[0] = g7fRound(r, stopped, 1, false);
+    if (r->matched[0] >= 0) r->matched[1] = g7fRound(r, stopped, 2, false);
+    if (r->matched[1] >= 0) r->burst = g7fRound(r, stopped, 3, true);
+    r->opened = 1u + (r->matched[0] >= 0) + (r->matched[1] >= 0);                      // the service's counters: connections opened, closed
+    r->closed = static_cast<unsigned>((r->matched[0] >= 0) + (r->matched[1] >= 0) + (r->burst >= 0));
+    if (!r->stop) r->stop = r->matched[0] == 4 && r->matched[1] == 4 && r->burst == 32 ? AG7F_OK : AG7F_WORDS;
+    if (r->stop == AG7F_OK) {   // the closed switch alone, while GX is still on (the gate would pass): nothing reaches the bus or is counted
+        const ag7e_guard &g = amethyst_gpu_g7e_guard;
+        const unsigned before = g.wptr + g.tlbival + g.tlbiasid + g.tlbsync;
+        const uint64_t hash = gHwHash;
+        uint32_t v = 0;
+        CHECK(!g5dGate(nullptr) && g5eRingRead(nullptr, 0x0048 / 4, &v) == 0);   // open: a listed read passes
+        gG7fClosed = true;
+        CHECK(g5eRingRead(nullptr, 0x0048 / 4, &v) == 1 && g7eStore(AG7E_WPTR, 1) == 1 && g5bwWrite32(nullptr, 0x207f0, 0) == 1 && g7eTimerRead(nullptr, AG7E_TIMER_LO, &v) == 1);
+        gG7fClosed = false;
+        CHECK(g.wptr + g.tlbival + g.tlbiasid + g.tlbsync == before && gHwHash == hash && !g.refused);
+    }
+}
+
 int main(int argc, char **argv) {
     CHECK(argc == 2 || argc == 3);
     gArg = argv[1];
     gMyMode = static_cast<unsigned>(std::strtoul(gArg, nullptr, 0));
     seed();
-    if (argc == 3 && !std::strcmp(gArg, "22") && (!std::strncmp(argv[2], "hold", 4) || !std::strncmp(argv[2], "guards", 6) || !std::strncmp(argv[2], "client", 6))) {
+    if (argc == 3 && !std::strcmp(gArg, "22") && (!std::strncmp(argv[2], "hold", 4) || !std::strncmp(argv[2], "guards", 6) || !std::strncmp(argv[2], "client", 6) || !std::strncmp(argv[2], "service", 7))) {
         // G7d-2: with amethyst-gpu-guards=0 the client test replaces the frame, then the hold; anything else is G7c (the frame, the power-down)
         const std::string n = argv[2];
         gQuietArg = true; gQuietAbsent = true;                  // the image's defaults: quiet console, level 1
@@ -828,6 +932,7 @@ int main(int argc, char **argv) {
         if (gHoldFault == "short") gHoldArg = 60;                         // amethyst-gpu-hold=60
         if (gHoldFault == "too-short") gHoldArg = 5;                      // refused: the default 600 s
         gG7eFault = n.rfind("client-", 0) == 0 ? n.substr(7) : "";
+        gG7fFault = n.rfind("service-", 0) == 0 ? n.substr(8) : "";   // G7d-3
         tsens_set(4, (1u << 21) | 521); tsens_set(5, (1u << 21) | 524);   // 52.1 C and 52.4 C, as Android read
         if (n == "hold-notemp") tsens_set(5, 524);                         // the first reading of one sensor is not valid
         // the fence itself: exactly these offsets
@@ -839,7 +944,19 @@ int main(int argc, char **argv) {
         const bool asked = n != "hold-level3" && n != "guards1" && n != "guards-absent";
         const bool client = asked && n != "hold-notemp";
         const int v8 = !client ? 0 : gG7eFault == "stuck" ? -183 : gG7eFault == "wrong" ? -184 : gG7eFault == "gx" ? -185 : 1;
-        const bool held = client && v8 == 1;
+        const int v9 = !client || v8 != 1 ? 0 : gG7fFault == "publish" ? -191 : gG7fFault == "stuck" ? -194 : gG7fFault == "wrong" ? -195 : 1;
+        const bool held = client && v8 == 1 && v9 == 1;
+        {   // G7d-3: the service's own wait bound (ag7f_idle_poll): 50 ms at ~21 us a poll, a 6 ms pause starts a new wait, 2500 polls without time
+            ag7f_idle st{};
+            uint64_t now = 1000;
+            unsigned polls = 0;
+            while (!ag7f_idle_poll(&st, now)) {now += 21000; ++polls; CHECK(polls < 3000);}
+            CHECK(polls >= 2300 && polls <= 2400 && st.waits == 1 && st.stops == 1);
+            now += 6000000;
+            CHECK(!ag7f_idle_poll(&st, now) && st.waits == 2 && st.polls == 1);
+            ag7f_idle q{};
+            for (unsigned i = 0; i <= AG7E_POLLS; ++i) CHECK(ag7f_idle_poll(&q, 1000) == (i == AG7E_POLLS ? 1 : 0));
+        }
         amethyst_gpu_read_start();
         const ag7d_state &s = amethyst_gpu_g7d;
         const ag7e_result &c = amethyst_gpu_g7e;
@@ -850,10 +967,21 @@ int main(int argc, char **argv) {
                (gLog.find("amethyst-gpu-hold=5 refused") != std::string::npos) == (gHoldFault == "too-short"));
         if (held) CHECK(gLog.find(gHoldFault == "short" ? "reads only, up to 60 s," : "reads only, up to 600 s,") != std::string::npos);
         const int v7 = !held ? 0 : gHoldFault == "hot" ? -172 : gHoldFault == "bad" ? -173 : gHoldFault == "smmu" ? -174 : gHoldFault == "gx" ? -175 : 1;
-        const bool clean = (!client || (gG7eFault != "stuck" && gG7eFault != "gx")) && (!held || (gHoldFault != "smmu" && gHoldFault != "gx"));
-        const int want = !client ? 1 : held ? v7 : v8;
+        const bool clean = (!client || (gG7eFault != "stuck" && gG7eFault != "gx" && gG7fFault != "stuck")) && (!held || (gHoldFault != "smmu" && gHoldFault != "gx"));
+        const int want = !client ? 1 : held ? v7 : v8 != 1 ? v8 : v9;
         CHECK(amethyst_gpu_read_verdict == want && c.ran == (client ? 1u : 0u) && (gLog.find("g7d temp start") != std::string::npos) == asked);
-        CHECK(!gG7dHolding && !g.enabled && !g.refused);
+        CHECK(!gG7dHolding && g.enabled == (client ? 1u : 0u) && !g.refused);   // G7d-3: the fence stays for the boot (decision 5)
+        CHECK(gG7fClosed == client && gG7fPublished == (client && v8 == 1 ? 1u : 0u) && amethyst_gpu_g7f.ran == gG7fPublished);
+        if (client) {   // closed: every driver access is refused without touching the bus, and is not counted
+            const unsigned before = g.tlbiasid + g.tlbival + g.tlbsync + g.wptr;
+            const uint64_t hash = gHwHash;
+            uint32_t v = 0;
+            uint64_t v64 = 0;
+            CHECK(g5eRingRead(nullptr, 0x0928, &v) == 1 && g5bwRead32(nullptr, 0x20058, &v) == 1 && g5bwRead64(nullptr, 0x20020, &v64) == 1);
+            CHECK(g5bwWrite32(nullptr, 0x20610, 2) == 1 && g5bwWrite64(nullptr, 0x20620, 0) == 1 && g7eStore(AG7E_WPTR, 1) == 1 && g5eRingWrite(nullptr, 0x807, 1) == 1);
+            CHECK(g7eTimerRead(nullptr, AG7E_TIMER_LO, &v) == 1 && g5eFenceStatus(nullptr, 0, &v) == 1 && g7fIdle(nullptr) == 1);
+            CHECK(g.tlbiasid + g.tlbival + g.tlbsync + g.wptr == before && gHwHash == hash && !g.refused);
+        }
         if (!client) CHECK(gLog.find("g6c pixels bad=0") != std::string::npos && !gTimerReads);   // G7c: the frame, no client
         else CHECK(gLog.find("g6c pixels") == std::string::npos && gLog.find("g6c adopting") == std::string::npos);   // the frame is not drawn
         if (client) {
@@ -868,8 +996,26 @@ int main(int argc, char **argv) {
                 CHECK(gLog.find("round 1: fence 7, words 0badc0de feed0001 600d0a81 deadbeef") != std::string::npos);
                 CHECK(gLog.find("round 2: fence 8, words 0badc0de feed0002 600d0a81 deadbeef") != std::string::npos);
                 CHECK(gLog.find("burst: last fence 40, matched 32 of 32, word 31 b000001f, word 32 deadbeef") != std::string::npos);
-                CHECK(g.wptr == 34 && g.tlbival == 6 && g.tlbsync == 6 && !g.tlbiasid && gG7eSubmits == 34 && gG7eIbs == 34 && gTimerReads >= 6);
-                CHECK(gLog.find("g7d2 ok steps=") < gLog.find("g7d hold: GX stays on") && gLog.find("refused=0 info=1 code=1") != std::string::npos);
+                CHECK(gLog.find("g7d2 ok steps=") != std::string::npos && gLog.find("refused=0 info=1 code=1") != std::string::npos);
+                char l9[200];
+                std::snprintf(l9, sizeof l9, "g7d3 verdict=%d\n", v9);
+                CHECK(gLog.find(l9) != std::string::npos && ag7f_verdict(&amethyst_gpu_g7f) == v9 && gG7fIdle.stops == (gG7fFault == "stuck" ? 1u : 0u));
+                const ag7f_result &f = amethyst_gpu_g7f;
+                if (v9 == 1) {   // 34 jobs direct, 34 through the service; fences go on from 40
+                    CHECK(g.wptr == 68 && g.tlbival == 12 && g.tlbsync == 12 && !g.tlbiasid && gG7eSubmits == 68 && gG7eIbs == 68 && gTimerReads >= 6);
+                    CHECK(gLog.find("g7d3 rounds 4 4 burst 32 fences 41 42 74;") != std::string::npos && f.opened == 3 && f.closed == 3);
+                    CHECK(gLog.find("g7d2 ok steps=") < gLog.find("g7d3 publish NativeAdrenoGpu") && gLog.find("g7d3 publish status 0 service 1 switching") < gLog.find("g7d hold: GX stays on") && gLog.find("; ok steps=116 failed_step=0") != std::string::npos);
+                    CHECK(!gG7fIdle.stops && !native_adreno_unstick[0] && !native_adreno_unstick[4]);
+                } else {
+                    char l1[AG5S_COLS + 1], l2[AG5S_COLS + 1];
+                    std::snprintf(l1, sizeof l1, "G7D3 FAIL CODE %d", v9);
+                    std::snprintf(l2, sizeof l2, "SVC R %d %d B %d", f.matched[0], f.matched[1], f.burst);
+                    check_screen(l1, l2);
+                    CHECK(!gHoldSeconds && !s.seconds);
+                    if (gG7fFault == "publish") CHECK(f.stop == AG7F_PUBLISH && f.matched[0] == -1 && g.wptr == 34);
+                    if (gG7fFault == "stuck") CHECK(f.stop == AG7F_TIMEOUT && f.matched[0] == 4 && f.matched[1] == -1 && g.wptr == 36 && gSubmit7.stats().timeouts == 1 && f.opened == 2 && f.closed == 1);
+                    if (gG7fFault == "wrong") CHECK(f.stop == AG7F_WORDS && f.matched[1] == 3 && f.burst == 32 && f.closed == 3);
+                }
             }
             if (gG7eFault == "stuck") CHECK(c.stop == AG7E_TIMEOUT && c.matched[0] == 4 && c.matched[1] == -1 && g.tlbival == 2 && g.wptr == 2 && gSubmit7.stats().timeouts == 1);   // round 2 left as it is
             if (gG7eFault == "wrong") CHECK(c.stop == AG7E_WORDS && c.matched[1] == 3 && c.burst == 32);

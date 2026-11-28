@@ -8,7 +8,7 @@
 #   expect / forbid (g7d1 has no "(clock set)": it booted unstamped and the RTC was refused -158) exact substrings of the log's msgbuf.txt (from the stage's REPORT "Expected log" and the PLAN files)
 # Never weaken an expect line to make a log pass.
 
-current = "g7d2p"
+current = "g7d3"
 folder_prefix = "gpu-"        # milestones folder = <NN>-<folder_prefix><milestone_name>, e.g. 36-gpu-g7d1-gpu-hold
 
 [cmdline]
@@ -198,3 +198,29 @@ expect = [
   "amethyst-home: Home press 1 of 5 requested",
 ]
 forbid = ["panic(", " STOP", "REFUSED first", "g6c FAILED", "learn amethyst-rtc-offset="]
+
+[g7d3]
+# G7d-3 (PLAN-gpu-G7d.md section 16): G7d-2p + NativeAdreno published and the rounds repeated through the published service, then the hold
+# (amethyst-gpu-hold, default 600 s) and the power-down with the service closed. Same arguments as G7d-2p. Booted with --offset.
+builder = "scripts/log/build-gpu-g7d3.py"
+script = "~/unixnu/verify-g7d3/build-g7d3.sh"
+archive_log = "~/unixnu/verify-g7d3/archive-build.log"
+image = "~/unixnu/boot-m5-g7d3-2.img"
+logdir = "~/unixnu/logs/m5-gpu-g7d3"
+report = "~/unixnu/REPORT-boot-m5-g7d3-2026-11-28.md"
+milestone_name = "g7d3-publish"
+boot = "offset"
+expect = [
+  "(offset 1795839970 + counter ",
+  "(clock set)",
+  "g7d2 ok steps=",
+  "refused=0 info=1 code=1",
+  "g7d3 publish NativeAdrenoGpu, then two rounds",
+  "g7d3 publish status 0 service 1 switching e00002d8; ok steps=",
+  "g7d3 rounds 4 4 burst 32 fences 41 42 74;",
+  "wptr=68 tlbival=12 tlbiasid=0 tlbsync=12 refused=0 code=1",
+  "g7d3 verdict=1",
+  "g7d verdict=1",
+  "amethyst-home: Home press 1 of 5 requested",
+]
+forbid = ["panic(", " STOP", "REFUSED first", "g6c FAILED", "learn amethyst-rtc-offset=", "G7D3 FAIL"]
