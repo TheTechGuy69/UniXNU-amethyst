@@ -100,7 +100,8 @@ No IOService, no hangcheck thread, nothing in user space can reach it.
    (TLBIALL + write pointer again, then the GBIF halt).
 3. **After the test:** recommend keeping G7d-1's hold (temperature stop, 600 s). Alternative: power down right after the test.
 4. **Size:** recommend upstream's two rounds + the burst of 32. Alternative: round 1 only first.
-5. **RTC:** recommend this image carries the zero placeholder, so `boot-stamped.py` learns and `--offset` then works (no other arg change).
+5. **RTC: decided (owner, 2026-11-28): yes.** The G7d-2 build includes the re-learnable offset (2145995) and carries the zero placeholder;
+   its first stamped boot learns the offset, `boot-stamped.py --offset` uses it after that.
 
 ## 9. G7d-1 on hardware (2026-11-28, logs/m5-gpu-g7d1): PASS
 GX held 600 s at 264 MHz after a clean frame; reads only. TSENS first 43.0/42.6 C, max 54.8/54.8 C (iOS start), then 42.6-44.9 C; the two
