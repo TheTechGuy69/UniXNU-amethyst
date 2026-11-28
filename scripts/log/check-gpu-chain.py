@@ -42,7 +42,9 @@ FAULTS = [('10', f) for f in ('stuck-reset', 'no-reply-1', 'no-reply-2', 'no-rep
                               'log0-quiet-wrong-pixel', 'log0-quiet-gmu-fault', 'log1-quiet-flush-fails',
                               'default-console', 'default-gmu-fault', 'mhz1-quiet-console', 'mhz3-quiet-console', 'mhz3-default-wrong-pixel',
                               'mhz0-quiet-console', 'mhz6-quiet-console', 'mhz9-quiet-console',
-                              'mhz7-quiet-console', 'mhz6-default-wrong-pixel', 'mhz6-default-gmu-fault')]
+                              'mhz7-quiet-console', 'mhz6-default-wrong-pixel', 'mhz6-default-gmu-fault',
+                              'hold-ok', 'hold-hot', 'hold-warm', 'hold-bad', 'hold-bad-two', 'hold-one-bad', 'hold-smmu', 'hold-gx', 'hold-notemp',
+                              'hold-wrong-pixel', 'hold-level3', 'guards1', 'guards-absent')]
 MODES = ['absent', '0', '1', '2', '3', '4', '5', '6', '7', '8', '9', '10', '11', '12', '13', '14', '15', '16', '17', '18', '19', '20', '21', '22', '23']
 
 # (name, file, old, new): each must be found exactly once and must make some mode fail.
@@ -102,7 +104,7 @@ MUTANTS = [
     ('zap not run after the CP start', 'AmethystGpuCxProbe.cpp', 'const unsigned z = !p && gWithZap ? g5fZap() : p;', 'const unsigned z = p;'),
     ('G6a not run after the zap', 'AmethystGpuCxProbe.cpp', 'const unsigned a = !z && gWithRt ? g6aRenderTarget() : z;', 'const unsigned a = z;'),
     ('G6b not run after the render target', 'AmethystGpuCxProbe.cpp', 'const unsigned b = !a && gWithFill ? g6bFill() : a;', 'const unsigned b = a;'),
-    ('G6c not run after the fill', 'AmethystGpuCxProbe.cpp', 'return !b && gWithFrame ? g6cFrame() : b;', 'return b;'),
+    ('G6c not run after the fill', 'AmethystGpuCxProbe.cpp', '    const unsigned f = g6cFrame();\n', '    const unsigned f = 0;\n'),
     ('the log level ignored', 'AmethystGpuCxProbe.cpp', '    gAgLog = level;\n', '    gAgLog = 2;\n'),
     ('an unknown log value logs nothing', 'AmethystGpuCxProbe.cpp', 'level > 2u) level = 2u;', 'level > 2u) level = 0u;'),
     ('verdicts hidden at level 0', 'AmethystGpuCxProbe.cpp', '#define AGV(...) (IOLog)(__VA_ARGS__)', '#define AGV(...) do {if (gAgLog) (IOLog)(__VA_ARGS__);} while (0)'),
@@ -116,6 +118,20 @@ MUTANTS = [
     ('the GPU level ignored', 'AmethystGpuCxProbe.cpp', '    g.level = gAgLevel;\n', ''),
     ('an unknown GPU level accepted', 'AmethystGpuCxProbe.cpp', 'sizeof perf) && !ag4f_level_for(perf)) {', 'sizeof perf) && !ag4f_level_for(perf) && 0) {'),
     ('the vote payload stays at level 1', 'AmethystGpuG4f.h', '{AG4F_VOTE_ACK_TYPE, g->level->perf, g->level->bw};', '{AG4F_VOTE_ACK_TYPE, 1u, 1u};'),
+    ('the temperature stop ignored', 'AmethystGpuG7d.h', '        if (d >= AG7D_STOP_DECI) return AG7D_HOT;\n', ''),
+    ('a stop value above 70 C', 'AmethystGpuG7d.h', '#define AG7D_STOP_DECI 700', '#define AG7D_STOP_DECI 701'),
+    ('missing readings tolerated', 'AmethystGpuG7d.h', 'return ++s->bad_run >= AG7D_BAD_LIMIT ? AG7D_BAD_TEMP : AG7D_RUNNING;', 'return AG7D_RUNNING;'),
+    ('the valid bit ignored', 'AmethystGpuG7d.h', 'return (status & AG7D_VALID) && t', 'return t'),
+    ('a hold without amethyst-gpu-guards=0', 'AmethystGpuCxProbe.cpp', 'sizeof guards) && guards == 0) {', 'sizeof guards) || guards == 0) {'),
+    ('a hold at a higher clock', 'AmethystGpuCxProbe.cpp', 'gMode == AGC_MODE_G6C && gAgLevel->perf == 1) {gG7dHold', 'gMode == AGC_MODE_G6C) {gG7dHold'),
+    ('a hold without a first temperature', 'AmethystGpuCxProbe.cpp', 's.ran = 1; s.stop = AG7D_NO_TEMP; gG7dHold = false;', 's.ran = 1;'),
+    ('the frame reported after the hold', 'AmethystGpuCxProbe.cpp', '    g6cHoldAndReport();   // the frame', '    // the frame'),
+    ('the Home gate kept shut during the hold', 'AmethystGpuCxProbe.cpp', '    __atomic_store_n(&amethyst_gpu_read_verdict, 1, __ATOMIC_RELEASE);   // the bring-up', '    // the bring-up'),
+    ('an SMMU fault ignored in the hold', 'AmethystGpuCxProbe.cpp', 'if ((s.fsr & AG5F_FSR_FAULTS) || s.gfsr != s.gfsr_before) {s.stop = AG7D_FAULT; break;}', ''),
+    ('GX lost ignored in the hold', 'AmethystGpuCxProbe.cpp', '        if (e) {s.stop = e == AG5E_GX_OFF', '        if (0) {s.stop = e == AG5E_GX_OFF'),
+    ('a fault ends with the power-down', 'AmethystGpuCxProbe.cpp', 'return s.stop == AG7D_FAULT ? static_cast<unsigned>(AG4F_FAULT) :', 'return s.stop == AG7D_FAULT ? 0u :'),
+    ('a shorter hold', 'AmethystGpuG7d.h', '#define AG7D_HOLD_S 600u', '#define AG7D_HOLD_S 60u'),
+    ('the wrong sensors', 'AmethystGpuG7d.h', 'ag7d_sensor[AG7D_SENSORS] = {4u, 5u};', 'ag7d_sensor[AG7D_SENSORS] = {3u, 4u};'),
     ('a level 6 table word altered', 'AmethystGpuG4f.h', '0x01000706u, 0x0fffc7ffu', '0x01000706u, 0x0fffc6ffu'),
     ('level 6 not found in the table', 'AmethystGpuG4f.h', 'for (unsigned i = 0; i < AG4F_LEVELS; ++i) if (ag4f_levels[i].perf == perf)', 'for (unsigned i = 0; i < 2u; ++i) if (ag4f_levels[i].perf == perf)'),
     ('a level 3 table word altered', 'AmethystGpuG4f.h', '0x00800403u, 0x0fffc4ffu', '0x00800403u, 0x0fffc3ffu'),
@@ -378,6 +394,11 @@ def main():
             clocks = [l for l in out if re.match(r'mode 22 fault (mhz[136]-)?quiet-console:', l)]
             if len(clocks) != 4 or len({l.split('device hash ')[1] for l in clocks}) != 1:
                 raise SystemExit('FAIL check-gpu-chain: the GPU level changes the device accesses\n' + '\n'.join(clocks))
+            # G7d-1: the hold writes nothing: a held run that ends by time or temperature makes exactly G7c's device writes and SMCs
+            holds = [l for l in out if re.match(r'mode 22 (fault default-console|hold (hold-ok|hold-hot|hold-bad|hold-notemp|guards1|guards-absent)):', l)]
+            if len(holds) != 7 or len({l.split('device hash ')[1] for l in holds}) != 1:
+                raise SystemExit('FAIL check-gpu-chain: the hold changes the device accesses\n' + '\n'.join(holds))
+            print(f'PASS G7d-1 hold: 6 runs equal to G7c, device hash {holds[0].split("device hash ")[1]}')
             print(f'PASS GPU levels: 4 runs, one device hash {clocks[0].split("device hash ")[1]}')
             sys.stdout.flush()
             uncaught = []

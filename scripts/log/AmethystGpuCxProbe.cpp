@@ -65,6 +65,7 @@ extern "C" {
 #include "AmethystGpuG6a.h"
 #include "AmethystGpuG6b.h"
 #include "AmethystGpuG6c.h"
+#include "AmethystGpuG7d.h"
 #include "ArmSmmu4KMmio.h"
 #include "ShengGmuCommandDb.h"
 #include "ShengGmuCommandDbSource.h"
@@ -160,6 +161,12 @@ IOMemoryMap *gMap[AGC_WIN_SMMU + 1];
 unsigned gStores;   // stores performed through wr()
 unsigned gMode;     // AGC_MODE_POWER to AGC_MODE_MAX
 const ag4f_level *gAgLevel = &ag4f_levels[0];   // G7b: amethyst-gpu-level
+bool gG7dHold;          // G7d-1: amethyst-gpu-guards=0 at mode 22, level 1, and a valid first temperature
+bool gG7dHolding;       // inside the hold (no device store or SMC may happen; the host test checks it)
+bool gG6cReported;      // G6c's results were reported before the hold
+ag7d_state amethyst_gpu_g7d;
+IOMemoryMap *gTsensMap;
+uintptr_t gTsens;
 
 int rd(void *, unsigned w, uint32_t off, uint32_t *out) {
     if (w > AGC_WIN_SMMU || !gVa[w] || off > kBytes[w] - 4 || (off & 3)) return -1;
@@ -1870,6 +1877,97 @@ void g6cHoldAndReport() {
     if (g.refused) AGV("AMETHYST GPU-CX: g6c REFUSED first: %05x = %08x\n", g.first_refused_offset, g.first_refused_value);
 }
 
+// ---- G7d-1: hold GX on after the frame, reads only, with a temperature stop (AmethystGpuG7d.h). ----
+// 0, or 1 when the TM window could not be read. Reads both GPU sensors' status words; nothing in the window is written.
+int g7dTemps(uint32_t raw[AG7D_SENSORS]) {
+    if (!gTsens) return 1;
+    for (unsigned i = 0; i < AG7D_SENSORS; ++i) raw[i] = AG_MMIO_READ32(gTsens + AG7D_SN_STATUS(ag7d_sensor[i]));
+    return 0;
+}
+void g7dDeci(char *out, unsigned n, uint32_t raw) {   // "52.1" or "--.-"
+    int d = 0;
+    if (ag7d_decode(raw, &d)) snprintf(out, n, "%d.%d", d / 10, d % 10);
+    else snprintf(out, n, "--.-");
+}
+// Before any GPU work: map tsens1's TM window read-only and read the two GPU sensors once. An invalid first reading cancels the hold.
+void g7dFirstRead() {
+    ag7d_state &s = amethyst_gpu_g7d;
+    AGV("AMETHYST GPU-CX: g7d reading tsens1 %llx sensors %u and %u next (read only)\n", AG7D_TSENS_PHYS, ag7d_sensor[0], ag7d_sensor[1]);
+    unsigned ok = 0, failed = 0;
+    g5Flush(ok, failed);
+    IODeviceMemory *memory = IODeviceMemory::withRange(AG7D_TSENS_PHYS, AG7D_TSENS_BYTES);
+    if (memory) {gTsensMap = memory->map(kIOMapAnywhere | kIOMapInhibitCache | kIOMapReadOnly); memory->release();}
+    if (gTsensMap && gTsensMap->getVirtualAddress() && gTsensMap->getLength() >= AG7D_TSENS_BYTES) gTsens = static_cast<uintptr_t>(gTsensMap->getVirtualAddress());
+    uint32_t raw[AG7D_SENSORS] = {};
+    const int io = g7dTemps(raw);
+    unsigned valid = 0;
+    for (unsigned i = 0; i < AG7D_SENSORS; ++i) {
+        int d = 0;
+        if (!io && ag7d_decode(raw[i], &d)) {++valid; s.first[i] = s.last[i] = s.max[i] = d;}
+    }
+    char a[8], b[8];
+    g7dDeci(a, sizeof a, raw[0]); g7dDeci(b, sizeof b, raw[1]);
+    AGV("AMETHYST GPU-CX: g7d temp start sensor%u=%s C sensor%u=%s C raw %08x %08x mapped=%u\n", ag7d_sensor[0], a, ag7d_sensor[1], b, raw[0], raw[1], gTsens != 0);
+    s.first_ok = valid == AG7D_SENSORS;
+    if (!s.first_ok) {
+        s.ran = 1; s.stop = AG7D_NO_TEMP; gG7dHold = false;
+        AGV("AMETHYST GPU-CX: g7d NO TEMPERATURE: no hold, this boot runs as G7c\n");
+        g5dShow("G7D NO TEMPERATURE", "NO HOLD");
+    }
+}
+unsigned g7dHold() {
+    ag7d_state &s = amethyst_gpu_g7d;
+    g6cHoldAndReport();   // the frame's results and the console back before the hold (G6c reported them only after the power-down)
+    gG6cReported = true;
+    if (ag6c_verdict(&amethyst_gpu_g6c_guard, &amethyst_gpu_g6c_result) != 1) {AGV("AMETHYST GPU-CX: g7d not held: the frame did not pass\n"); return 0;}
+    __atomic_store_n(&amethyst_gpu_read_verdict, 1, __ATOMIC_RELEASE);   // the bring-up passed: the Home press need not wait for the hold
+    AGV("AMETHYST GPU-CX: g7d hold: GX stays on at %u kHz, reads only, up to %u s, stop at %d.%d C\n", gAgLevel->khz, AG7D_HOLD_S, AG7D_STOP_DECI / 10,
+        AG7D_STOP_DECI % 10);
+    unsigned ok = 0, failed = 0;
+    g5Flush(ok, failed);
+    s.ran = 1;
+    if (g5eRead(AG5F_WIN_SMMU, 0x00048, &s.gfsr_before)) {s.stop = AG7D_IO; return AG4F_IO;}
+    gG7dHolding = true;
+    while (!s.stop) {
+        IOSleep(1000);
+        ++s.seconds;
+        const unsigned e = g5dGate(nullptr);
+        if (e) {s.stop = e == AG5E_GX_OFF ? AG7D_GX_LOST : e == AG5E_IO ? AG7D_IO : AG7D_FAULT; break;}
+        if (g5eRead(AG5F_WIN_SMMU, 0x20058, &s.fsr) || g5eRead(AG5F_WIN_SMMU, 0x00048, &s.gfsr) || g5eRead(AG5F_WIN_GPU, 0x0048, &s.rbbm) ||
+            g4fSeqRead(nullptr, AG4D_WIN_GMU, AG4F_PWR_CLK_STATUS, &s.gx)) {s.stop = AG7D_IO; break;}
+        if ((s.fsr & AG5F_FSR_FAULTS) || s.gfsr != s.gfsr_before) {s.stop = AG7D_FAULT; break;}
+        uint32_t raw[AG7D_SENSORS] = {};
+        if (g7dTemps(raw)) {s.stop = AG7D_IO; break;}
+        s.stop = ag7d_note_temps(&s, raw);
+        char a[8], b[8];
+        g7dDeci(a, sizeof a, raw[0]); g7dDeci(b, sizeof b, raw[1]);
+        if (!(s.seconds % AG7D_LOG_EVERY) || s.stop) {
+            ++s.rows;
+            IOLog("AMETHYST GPU-CX: g7d t=%u s temps %s C %s C raw %08x %08x gx=%08x rbbm=%08x fsr=%08x gfsr=%08x\n", s.seconds, a, b, raw[0], raw[1], s.gx,
+                  s.rbbm, s.fsr, s.gfsr);
+        }
+        if (!(s.seconds % AG7D_SCREEN_EVERY)) {
+            char line1[AG5S_COLS + 1], line2[AG5S_COLS + 1];
+            snprintf(line1, sizeof line1, "G7D HOLD T+%u S", s.seconds);
+            snprintf(line2, sizeof line2, "GPU %s C %s C", a, b);
+            g5dShow(line1, line2);
+        }
+        if (!s.stop && s.seconds >= AG7D_HOLD_S) s.stop = AG7D_DONE;
+    }
+    gG7dHolding = false;
+    const int v = ag7d_verdict(&s);
+    AGV("AMETHYST GPU-CX: g7d stop: %s after %u s, max %d.%d C %d.%d C, first %d.%d C %d.%d C\n", ag7d_stop_text[s.stop], s.seconds, s.max[0] / 10, s.max[0] % 10,
+        s.max[1] / 10, s.max[1] % 10, s.first[0] / 10, s.first[0] % 10, s.first[1] / 10, s.first[1] % 10);
+    AGV("AMETHYST GPU-CX: g7d verdict=%d\n", v);
+    char line1[AG5S_COLS + 1], line2[AG5S_COLS + 1];
+    snprintf(line1, sizeof line1, "G7D %s CODE %d", v == 1 ? "DONE" : "STOP", v);
+    snprintf(line2, sizeof line2, "MAX %d.%d C %d.%d C", s.max[0] / 10, s.max[0] % 10, s.max[1] / 10, s.max[1] % 10);
+    g5dShow(line1, line2);
+    // a fault takes G4f's clean stop (no slumber), GX lost or io likewise; time, heat and missing readings take the proven release + power-down
+    return s.stop == AG7D_FAULT ? static_cast<unsigned>(AG4F_FAULT) : s.stop == AG7D_GX_LOST ? static_cast<unsigned>(AG4F_GX_NOT_ON) :
+           s.stop == AG7D_IO ? static_cast<unsigned>(AG4F_IO) : 0u;
+}
+
 bool gWithContext;   // modes 15 to 19
 bool gWithSqe;       // modes 16 to 19
 bool gWithHwInit;    // modes 17 to 19
@@ -1892,7 +1990,9 @@ unsigned g5aHeld(void *) {
     const unsigned z = !p && gWithZap ? g5fZap() : p;
     const unsigned a = !z && gWithRt ? g6aRenderTarget() : z;
     const unsigned b = !a && gWithFill ? g6bFill() : a;
-    return !b && gWithFrame ? g6cFrame() : b;
+    if (b || !gWithFrame) return b;
+    const unsigned f = g6cFrame();
+    return f || !gG7dHold ? f : g7dHold();
 }
 uint32_t gxGdscr() {uint32_t v = 0xdeadbeefu; if (rd(nullptr, 2, GPB_CC_GX_GDSCR, &v)) v = 0xdeadbeefu; return v;}
 int g4fStage(const agc_result &, bool powerDown, bool survey, bool context, bool sqe, bool hwinit, bool cp, bool zap,
@@ -2011,7 +2111,7 @@ int g4fStage(const agc_result &, bool powerDown, bool survey, bool context, bool
         amethyst_gpu_g5_guard.enabled = 1;
         ag5_slumber(&io, &amethyst_gpu_g5_guard, &d.hfi, &y);   // no log line inside
     }
-    if (amethyst_gpu_g6c_result.ran) g6cHoldAndReport();   // before the sequence's own rows: the console would scroll the frame
+    if (amethyst_gpu_g6c_result.ran && !gG6cReported) g6cHoldAndReport();   // before the sequence's own rows: the console would scroll the frame
     IOLog("AMETHYST GPU-CX: g4f load %s phase=%u fw_ready=%u hfi_ready=%u init=%08x reset_ok=%u\n", status < 11 ? kShengStatus[status] : "?", l.phase,
           l.firmware_ready_observed, l.hfi_ready_observed, l.firmware_init_result, l.reset_verified);
     IOLog("AMETHYST GPU-CX: g4f hfi startup=%u stage=%u acked=%08x sent=%u fw_err=%08x t=%lluus health=%u cold_ok=%d\n", s.protocol_status, p.stage, p.acknowledged_stages,
@@ -2088,7 +2188,12 @@ int g4fStage(const agc_result &, bool powerDown, bool survey, bool context, bool
         AGV("AMETHYST GPU-CX: g6b verdict=%d\n", verdict);
         if (verdict == 1 || (amethyst_gpu_g6c_result.ran && x.reset_verified)) verdict = ag6c_verdict(&amethyst_gpu_g6c_guard, &amethyst_gpu_g6c_result);
     }
-    AGV("AMETHYST GPU-CX: %s verdict=%d\n", frame ? "g6c" : fill ? "g6b" : rt ? "g6a" : zap ? "g5f" : cp ? "g5e" : hwinit ? "g5d" : sqe ? "g5c" : context ? "g5b" : survey ? "g5a" : powerDown ? "g5" : "g4f", verdict);
+    const bool held = frame && amethyst_gpu_g7d.ran && amethyst_gpu_g7d.stop != AG7D_NO_TEMP;
+    if (held) {   // G7d-1: the hold's result is the boot's GPU result
+        AGV("AMETHYST GPU-CX: g6c verdict=%d\n", verdict);
+        if (verdict == 1 || ag7d_verdict(&amethyst_gpu_g7d) < -173) verdict = ag7d_verdict(&amethyst_gpu_g7d);
+    }
+    AGV("AMETHYST GPU-CX: %s verdict=%d\n", held ? "g7d" : frame ? "g6c" : fill ? "g6b" : rt ? "g6a" : zap ? "g5f" : cp ? "g5e" : hwinit ? "g5d" : sqe ? "g5c" : context ? "g5b" : survey ? "g5a" : powerDown ? "g5" : "g4f", verdict);
     return verdict;
 }
 
@@ -2122,6 +2227,7 @@ int g5bSurveyStage() {
 
 void cxThread(void *, wait_result_t) {
     IOSleep(10000);
+    if (gG7dHold) g7dFirstRead();
     unsigned have = 0;
     for (unsigned w = 0; w < AGC_WIN_SMMU; ++w) if (mapWindow(w)) have |= 1u << w;   // the SMMU window is mapped only after the power-up
     IOLog("AMETHYST GPU-CX: m%u windows %x; running\n", gMode, have);
@@ -2209,6 +2315,11 @@ void amethyst_gpu_read_start(void) {
         return;
     }
     gAgLevel = ag4f_level_for(perf);
+    unsigned guards = 1;   // G7d-1: only amethyst-gpu-guards=0 holds GX on after the frame; absent or any other value = G7c
+    if (PE_parse_boot_argn("amethyst-gpu-guards", &guards, sizeof guards) && guards == 0) {
+        if (gMode == AGC_MODE_G6C && gAgLevel->perf == 1) {gG7dHold = true; AGV("AMETHYST GPU-CX: amethyst-gpu-guards=0: G7d-1, GX held after the frame\n");}
+        else AGV("AMETHYST GPU-CX: amethyst-gpu-guards=0 ignored (needs sheng-gpu-power=22 at level 1): G7c behaviour\n");
+    }
     thread_t thread = nullptr;
     if (kernel_thread_start(cxThread, nullptr, &thread) == KERN_SUCCESS) thread_deallocate(thread);
     else __atomic_store_n(&amethyst_gpu_read_verdict, -21, __ATOMIC_RELEASE);

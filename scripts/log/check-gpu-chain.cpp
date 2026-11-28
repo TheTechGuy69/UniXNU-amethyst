@@ -20,6 +20,7 @@ static Region gRegions[] = {
     {0x81c60000ull, 0x20000, false, nullptr, nullptr}, {0xe6440000ull, 0x2000000, false, nullptr, nullptr},
     {0xe3940000ull, 0xca0000, false, nullptr, nullptr},                    // the firmware framebuffer, 1220 x 2712
     {0x9ea9a000ull, 0x2000, false, nullptr, nullptr},                      // gpu_microcode_region
+    {0x0c229000ull, 0x1000, true, nullptr, nullptr},                       // G7d-1: tsens1's TM window (read only)
 };
 static std::string gLog;
 void *chain_phys(uint64_t physical, uint64_t bytes) {
@@ -102,6 +103,12 @@ static size_t gLogAtDraw;
 static constexpr uint64_t FB = 0xe3940000ull;
 static bool gConsole, gQuietArg;              // a console that writes into the band; amethyst-gpu-quiet=1 (else =0, or absent)
 static bool gQuietAbsent;                      // G7b: the default
+static int gGuardsArg = -1;                    // G7d-1: amethyst-gpu-guards; -1 absent
+static std::string gHoldFault;                 // G7d-1: what the simulated hardware does during the hold
+static unsigned gHoldSeconds;                  // IOSleep(1000) calls seen while holding
+static int gVerdictInHold = 99;                // amethyst_gpu_read_verdict at the first hold second (the Home press gate)
+static constexpr uint64_t TSENS = 0x0c229000ull;
+static void tsens_set(unsigned sensor, uint32_t status) {poke(TSENS + 0xa0 + 4 * sensor, status);}
 static int gMhzArg = -1;                       // amethyst-gpu-level; -1 absent
 static uint32_t gVoteSeen[2];                  // the level and bandwidth index the GMU was asked for
 static int gLogArg = 2;                       // amethyst-gpu-log; -1 absent. Earlier cases run at 2: every line and flush as before G7a
@@ -206,6 +213,7 @@ static void hw_write(uint64_t at, uint32_t v) {
 uint32_t chain_read32(uintptr_t address) {return hw_read(phys_of(reinterpret_cast<const void *>(address)));}
 void chain_write32(uintptr_t address, uint32_t value) {
     const uint64_t at = phys_of(reinterpret_cast<const void *>(address));
+    CHECK(!gG7dHolding && !(at >= TSENS && at < TSENS + 0x1000));   // G7d-1: no store during the hold, none ever into TSENS
     if (amethyst_gpu_g5f_guard.enabled && at >= GPU0 && at < GPU0 + 0x40000) {
         const uint32_t offset = static_cast<uint32_t>(at - GPU0);
         CHECK(gOobSet == 1 && !gOobClear && !(reg(GMU + AG4F_PWR_CLK_STATUS) & 3u) && offset != AG5G_TRUST);
@@ -409,6 +417,7 @@ extern "C" int pmap_valid_address(uint64_t physical) {
 }
 // TrustZone: only the five calls, in their order, with their arguments. It reads the metadata from memory, so an uncleaned page is wrong to it.
 void chain_smc(uint64_t *r) {
+    CHECK(!gG7dHolding);
     hash_device(r[0], r[1]);
     CHECK(gSmcSeen.size() < 2000);
     static unsigned pending;
@@ -460,7 +469,20 @@ static void console_scribble() {              // what XNU's video console did on
 void chain_sleep(unsigned ms) {
     if (ms == 100) console_scribble();
     if (gQuietArg && amethyst_gpu_g6c_result.drawn && (ms == 100 || ms == 3000)) CHECK(disableConsoleOutput == 1);
-    if (amethyst_gpu_g6c_result.drawn && ms == 100) {
+    if (gG7dHolding && ms == 1000) {   // one second of the hold: GX on, console back, the Home gate already open; the scripted hardware events
+        CHECK(gOobSet == 1 && !gOobClear && !(reg(GMU + AG4F_PWR_CLK_STATUS) & 3u) && disableConsoleOutput == 0);
+        if (!gHoldSeconds++) gVerdictInHold = amethyst_gpu_read_verdict;
+        const unsigned t = gHoldSeconds;
+        if (gHoldFault == "hot" && t == 100) tsens_set(5, (1u << 21) | 700);
+        if (gHoldFault == "warm" && t == 100) tsens_set(5, (1u << 21) | 699);
+        if (gHoldFault == "bad" && t == 50) {tsens_set(4, 521); tsens_set(5, 524);}
+        if (gHoldFault == "bad-two" && t == 50) {tsens_set(4, 521); tsens_set(5, 524);}
+        if (gHoldFault == "bad-two" && t == 52) {tsens_set(4, (1u << 21) | 530); tsens_set(5, (1u << 21) | 531);}
+        if (gHoldFault == "one-bad" && t == 50) tsens_set(5, (1u << 21) | 0xfff);   // -0.1 C: implausible; sensor 4 still good
+        if (gHoldFault == "smmu" && t == 20) poke(SMMU + 0x20058, reg(SMMU + 0x20058) | 2u);
+        if (gHoldFault == "gx" && t == 20) poke(GMU + AG4F_PWR_CLK_STATUS, 3);
+    }
+    if (amethyst_gpu_g6c_result.drawn && ms == 100 && !gG7dHold) {
         // after the GPU is powered down, and nothing of ours is logged or drawn between the draw and the end of the hold
         CHECK(gOobClear == 1 && (reg(GMU + AG4F_PWR_CLK_STATUS) & 3u) == 3u);
         CHECK(gLog.find("g6c pixels") == std::string::npos && gLog.find("g4f load ", gLogAtDraw) == std::string::npos);
@@ -637,6 +659,7 @@ static const char *gArg;
 int PE_parse_boot_argn(const char *name, void *out, int bytes) {
     if (!std::strcmp(name, "amethyst-gpu-log")) {if (gLogArg < 0 || bytes != 4) return 0; std::memcpy(out, &gLogArg, 4); return 1;}
     if (!std::strcmp(name, "amethyst-gpu-quiet")) {if (gQuietAbsent || bytes != 4) return 0; const uint32_t v = gQuietArg; std::memcpy(out, &v, 4); return 1;}
+    if (!std::strcmp(name, "amethyst-gpu-guards")) {if (gGuardsArg < 0 || bytes != 4) return 0; std::memcpy(out, &gGuardsArg, 4); return 1;}
     if (!std::strcmp(name, "amethyst-gpu-level")) {if (gMhzArg < 0 || bytes != 4) return 0; std::memcpy(out, &gMhzArg, 4); return 1;}
     if (std::strcmp(name, "sheng-gpu-power") || !std::strcmp(gArg, "absent") || bytes != 4) return 0;
     const uint32_t v = static_cast<uint32_t>(std::strtoul(gArg, nullptr, 0));
@@ -740,6 +763,52 @@ int main(int argc, char **argv) {
     gArg = argv[1];
     gMyMode = static_cast<unsigned>(std::strtoul(gArg, nullptr, 0));
     seed();
+    if (argc == 3 && !std::strcmp(gArg, "22") && (!std::strncmp(argv[2], "hold", 4) || !std::strncmp(argv[2], "guards", 6))) {   // G7d-1
+        const std::string n = argv[2];
+        gQuietArg = true; gQuietAbsent = true;                  // the image's defaults: quiet console, level 1
+        gGuardsArg = n == "guards1" ? 1 : n == "guards-absent" ? -1 : 0;
+        if (n == "hold-level3") gMhzArg = 3;
+        gHoldFault = n.size() > 5 ? n.substr(5) : "";
+        tsens_set(4, (1u << 21) | 521); tsens_set(5, (1u << 21) | 524);   // 52.1 C and 52.4 C, as Android read
+        if (n == "hold-notemp") tsens_set(5, 524);                         // the first reading of one sensor is not valid
+        if (n == "hold-wrong-pixel") gG8Fault = "wrong-pixel";
+        const bool asked = n.rfind("hold", 0) == 0 && n != "hold-level3";
+        const bool held = asked && n != "hold-notemp" && n != "hold-wrong-pixel";
+        amethyst_gpu_read_start();
+        const ag7d_state &s = amethyst_gpu_g7d;
+        const char *stop = gHoldFault == "hot" ? "temperature" : gHoldFault == "bad" ? "no reading" : gHoldFault == "smmu" ? "fault" : gHoldFault == "gx" ? "gx lost" : "time";
+        const unsigned seconds = gHoldFault == "hot" ? 100 : gHoldFault == "bad" ? 52 : gHoldFault == "smmu" || gHoldFault == "gx" ? 20 : 600;
+        const int v7 = !held ? (n == "hold-notemp" ? -171 : n == "hold-wrong-pixel" ? -170 : 0) : gHoldFault == "hot" ? -172 : gHoldFault == "bad" ? -173 :
+                       gHoldFault == "smmu" ? -174 : gHoldFault == "gx" ? -175 : 1;
+        const bool clean = !held || (gHoldFault != "smmu" && gHoldFault != "gx");
+        const int want = n == "hold-wrong-pixel" ? -144 : held ? v7 : 1;   // a held boot's GPU result is the hold's
+        CHECK(amethyst_gpu_read_verdict == want);
+        CHECK(gG7dHold == (asked && n != "hold-notemp") && !gG7dHolding && (gLog.find("g7d temp start") != std::string::npos) == asked);
+        if (held) {
+            char line[160];
+            CHECK(gHoldSeconds == seconds && s.seconds == seconds && gVerdictInHold == 1 && s.rows == seconds / 30 + (seconds % 30 && clean ? 1 : 0));   // a fault ends the hold before that second's row
+            std::snprintf(line, sizeof line, "g7d stop: %s after %u s", stop, seconds);
+            CHECK(gLog.find(line) != std::string::npos);
+            std::snprintf(line, sizeof line, "g7d verdict=%d\n", v7);
+            CHECK(gLog.find(line) != std::string::npos && ag7d_verdict(&s) == v7);
+            if (seconds >= 30) CHECK(gLog.find("g7d t=30 s temps 52.1 C 52.4 C raw 00200209 0020020c") != std::string::npos);
+            CHECK(gLog.find("g6c pixels bad=0") < gLog.find("g7d hold: GX stays on"));   // the frame reported before the hold
+            char l1[AG5S_COLS + 1], l2[AG5S_COLS + 1];
+            std::snprintf(l1, sizeof l1, "G7D %s CODE %d", v7 == 1 ? "DONE" : "STOP", v7);
+            std::snprintf(l2, sizeof l2, "MAX %d.%d C %d.%d C", s.max[0] / 10, s.max[0] % 10, s.max[1] / 10, s.max[1] % 10);
+            check_screen(l1, l2);
+            if (gHoldFault == "hot") CHECK(s.max[1] == 700);
+            if (gHoldFault == "warm") CHECK(s.max[1] == 699);
+            if (gHoldFault == "one-bad") CHECK(s.max[0] == 521 && s.last[1] == 524);
+        } else CHECK(!gHoldSeconds && (n != "hold-notemp" || gLog.find("g7d NO TEMPERATURE") != std::string::npos));
+        // after the hold: the proven ends. Release + power-down (12 slumber stores) unless a fault took the clean stop
+        CHECK(gOobClear == 1 && amethyst_gpu_g5_guard.next == (clean ? 12u : 0u));
+        CHECK(disableConsoleOutput == 0 && gLog.find("g6c pixels bad=") == gLog.rfind("g6c pixels bad="));   // reported once
+        std::printf("mode 22 hold %s: verdict %d, g7d %d, held %u s, %s; device hash %016llx\n", argv[2], want, v7, gHoldSeconds, clean ? "powered down" : "clean stop",
+                    static_cast<unsigned long long>(gHwHash));
+        if (std::getenv("CHAIN_LOG")) std::fputs(gLog.c_str(), stdout);
+        return 0;
+    }
     if (argc == 3 && !std::strcmp(gArg, "22")) {   // a fault run of mode 22
         std::string n = argv[2];
         for (const auto &[prefix, value] : {std::pair<const char *, int>{"log0-", 0}, {"log1-", 1}, {"logabsent-", -1}, {"logbad-", 9}})

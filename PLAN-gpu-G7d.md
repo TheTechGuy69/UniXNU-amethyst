@@ -70,3 +70,8 @@ Study rules: up to 2 Sonnet subagents, read-only research in their own worktrees
 Host: chain cases for each stop reason, guards absent/1/0, no store during the hold (device hash equal to G7c's up to the hold), mutants.
 Boot args: drop amethyst-gpu-level=6, add amethyst-gpu-guards=0 (same length, 986 bytes). Hold time, interval and 75 C are compiled in.
 Address confirmed on the phone (tsens1@c229000; Android gpuss-0/1 52 C at idle). Owner sees: G7c's screens, then "G7D HOLD" with temperature rows for 10 minutes, then the power-down lines and home. Watch the phone too.
+
+## 7. G7d-1 as built (2026-11-28): built and proved, NOT booted
+As section 6 with a **70.0 C** stop (owner). Changes found while building: (a) the Home press waits for the GPU verdict, so the bring-up publishes 1
+when the hold starts (the final verdict replaces it); (b) the boot's GPU verdict is the hold's ("g7d verdict="), since the frame's verdict would
+otherwise hide a fault in the hold. Command line 987 bytes.
