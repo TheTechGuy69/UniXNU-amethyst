@@ -205,3 +205,9 @@ end of the hold. Console not 1220x2712/4880/page aligned -> nothing mapped. Afte
 - A panic inside that window (about 11 s) might not appear on the screen.
 - PASS: as section 14, with `g6c pixels bad=0`, 0 pixels differing after the hold, `g6c verdict=1`. Then tag milestone/g6-first-frame and push progress.
 - One logged image only (owner): boot-m5-g6d-2.img.
+
+## 17. G6d on hardware (2026-11-28, g6d-2, logs/m5-gpu-g6d): PASS. First clean visible GPU frame
+`g6c pixels bad=0`, samples ffffffff ffff0000 ff00ff00 ff0000ff, fence 7, rptr 330, no fault, **0 pixels differing after the 10 s hold**,
+g5f/g6a/g6b/g6c verdict 1, GX powered down, no panic. Console restored (0). Uptime 117 s, 0 write errors.
+The read-back with the console quiet confirms what G6c's 21858 pixels were. Clock: stamp 1795834328 (delay 25 s), counter 129338 at the set;
+the Android offset (1795704989) + counter = 1795834327, 1 s apart.
