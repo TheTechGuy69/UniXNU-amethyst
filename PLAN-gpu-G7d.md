@@ -1,0 +1,57 @@
+# Plan: G7d, keep the GPU on and hand it to NativeAdreno. 2026-11-28. Decisions taken (section 5); host-only study started; nothing built
+
+Done before it: G7a logging, G7b 510 MHz, G7c 763 MHz (all PASS). Owner decisions that bind this stage (PLAN-gpu-G7.md section 6): the SMMU
+replaces the per-write guards in G7d only; the old guards stay behind `amethyst-gpu-guards=1`; the trust cache gains only the add-on's hashes,
+logged (owner 2026-11-28: the new path only with `amethyst-gpu-guards=0`). **First step is a host-only study: no image, no phone.**
+
+## 0. One thing to be clear about: what the SMMU does and does not replace
+- The SMMU limits **what the GPU can reach in memory**: only pages mapped in its context. It does that for any work a client submits.
+- It does **not** limit what the **kernel driver** writes to registers. Our guards check CPU writes against closed lists; after G7d those writes
+  are trusted driver code (NativeAdreno), checked by reading it, not at run time.
+- What a submitted command stream can write inside the GPU is limited by CP_PROTECT (47 writes in hw_init) and the secure-mode exit.
+So G7d trades run-time checks of our writes for review of NativeAdreno's writes. The study must list them.
+
+## 1. What is known now (quick read, not the study)
+- `native_adreno_publish` (NativeAdrenoPublish.cpp) wants a live VM, submit object, ring, clock, timer, device info and address sizes. Our chain
+  leaves a VM, ring and a started CP; it has no submit object or timer attached, and forces NativeAdreno's BO pool off.
+- publish switches page tables per process (TTBR0 writes into the GPU's SMMU bank) and starts a hangcheck thread. a8xx has no hang recovery.
+- Our archive (G7c) holds NativeAdreno's memory, VM, ring and context code, **not** publish or the user client.
+- Our chain ends by releasing GX and powering the GPU down. G7d must not do that.
+- **No temperature is read or logged anywhere.** GX has been on about 3 s per boot so far; G7d leaves it on for the whole boot.
+- Drivers are at 26c1da7, the revision the add-on (2026-11-19) was built against.
+- Trust bundles, checked on the host: owner-trust.bundle = one new module with **2 entries** (cdhash ac372c31.., c09bf0ba..) in front of the
+  original two modules, byte-for-byte unchanged. Which add-on files the two hashes belong to is not yet checked.
+- The kernel already has the add-on mount hooks (native_gpu_addon*, sheng-gpu-addon=1); adt-add-gpuaddon.py and pack-log.py add the payload.
+
+## 2. Study (S), host only
+| # | Question | Done when |
+|---|---|---|
+| S1 handoff | Exactly what state publish and the user client expect, against what our chain leaves (GMU, OOB request, ring pointers, fences, VM, pool, submit, timer, IRQ off). Reuse our state, or let NativeAdreno bring up after G5-level steps? | a table, with the chosen design and every function to link |
+| S2 writes and limits | Every device write after publish (file, register, when): submit, TTBR0 switch, hangcheck, memory maintenance. Context banks, stream IDs, CP_PROTECT coverage, GMU pool reach | the list; anything outside the SMMU and CP_PROTECT is named |
+| S3 trust cache | Which add-on files give ac372c31 and c09bf0ba; a pack-time check "owner bundle = original + exactly these" ; how the boot logs them | both hashes matched to files, or a stop |
+| S4 add-on and boot args | NGPUADD2 contents, mount path, ADT property, sandbox grant naming backboardd, seed CA keys; command line room | checklist with our tree's status |
+| S5 temperature | Can a GPU temperature be read read-only (TSENS) on this phone? Sources, address, risk | a read proposal, or "not available" |
+Output: REPORT-g7d-study and a revision of this plan. No code that runs on the phone.
+
+## 3. Stages after the study (each one logged image, its own approval; sizes may change with S1)
+| Stage | Content | PASS |
+|---|---|---|
+| G7d-1 | G7c's chain, then **no power-down**: GX stays on, idle; periodic health (and temperature, if S5 finds one) in the log | home reached, 10 minutes with no fault, owner: not hot |
+| G7d-2 | submit object, timer, BO pool; an **in-kernel** client (upstream's mode 17 test), no publish | all steps pass, fences, no SMMU fault |
+| G7d-3 | `native_adreno_publish`; hangcheck; nothing in user space opens it yet | service registered, system as before |
+| G7e | accelerator for Metal discovery | discovered; system as before |
+| G7f | add-on + trust cache (2 hashes, logged) | backboardd composites on the GPU, picture correct |
+
+## 4. Rules for all of G7d
+- **`amethyst-gpu-guards=0` is the only way into the new path.** Absent (or any other value) = G7c behaviour: the guarded chain with power-down,
+  nothing of G7d runs. Every G7d image keeps this fallback.
+- A GPU fault or hang: no retry, no restart; log it, stop submitting, leave the system on the CPU display. Reboot to try again.
+- Images stay local. Nothing from the add-on, firmware or trust bundle goes into git.
+
+## 5. Owner decisions (2026-11-28)
+1. 264 MHz while GX stays on (no `amethyst-gpu-level`; 510/763 only for short tests).
+2. The new path only with `amethyst-gpu-guards=0`; leaving it out = G7c behaviour (the safer default).
+3. The visible-frame test stays in G7d-1 and is dropped from G7d-2 on.
+4. A temperature reading and a stop value if S5 finds a safe read; otherwise G7d-1 is a 10-minute run the owner watches.
+5. The existing owner-trust.bundle is approved once both hashes are matched to add-on files; asked again before G7f.
+Study rules: up to 2 Sonnet subagents, read-only research in their own worktrees; handoff design, proofs and commits by the main model (Opus).
