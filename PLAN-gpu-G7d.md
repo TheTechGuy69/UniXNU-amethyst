@@ -69,4 +69,4 @@ Study rules: up to 2 Sonnet subagents, read-only research in their own worktrees
    needs a new image without the temperature stop: asked then).
 Host: chain cases for each stop reason, guards absent/1/0, no store during the hold (device hash equal to G7c's up to the hold), mutants.
 Boot args: drop amethyst-gpu-level=6, add amethyst-gpu-guards=0 (same length, 986 bytes). Hold time, interval and 75 C are compiled in.
-Owner sees: G7c's screens, then "G7D HOLD" with temperature rows for 10 minutes, then the power-down lines and home. Watch the phone too.
+Address confirmed on the phone (tsens1@c229000; Android gpuss-0/1 52 C at idle). Owner sees: G7c's screens, then "G7D HOLD" with temperature rows for 10 minutes, then the power-down lines and home. Watch the phone too.
