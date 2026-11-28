@@ -153,3 +153,10 @@ throttling; GX on about 3 s. G7b: phone not warm. A level that is not the boot's
 
 ## 13. G7c as built (2026-11-28): built and proved, NOT booted
 As section 12. amethyst-gpu-level accepts 1, 3, 6; the image's args differ from G7b's in that one value.
+
+## 14. G7c on hardware (2026-11-28, logs/m5-gpu-g7c): PASS. Clock steps done, ceiling 763 MHz
+Owner: "UTC 04-22-09 BY OFFSET", counter 134740, frame drew, "G6D OK CODE 1", "GPU 763 MHZ QUIET", reached home, warm but not hot.
+Log: g4f level 6 763000 kHz (row 5), vote perf=6 bw=5 status=0; g6c pixels bad=0, 0 differing after the hold; g5f/g6a/g6b/g6c verdict 1; power-down.
+G6c fence wait 5 polls (264 MHz: 16, 510 MHz: 7): indirect evidence. No temperature is read or logged by this port.
+The log ends with the owner-side power-off at 245 s ("Powerdown UI", fromUserPowerDown): the halt does not power the phone off; launchd then exits
+with signal 10. The pre-reboot flush wrote the log (header state 5, no crash export), unrelated to the GPU (powered down at 81 s).
