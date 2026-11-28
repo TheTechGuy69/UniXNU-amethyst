@@ -58,7 +58,7 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument('image', type=Path)
     ap.add_argument('--lead', type=int, default=10, help='seconds from now to the stamped moment; must cover the repacking')
-    ap.add_argument('--boot-delay', type=int, default=15, help='estimated seconds from starting fastboot boot to the kernel setting its clock')
+    ap.add_argument('--boot-delay', type=int, default=25, help='estimated seconds from starting fastboot boot to the kernel setting its clock')
     ap.add_argument('--stamp-only', type=int, metavar='EPOCH')
     ap.add_argument('--out', type=Path)
     opt = ap.parse_args()

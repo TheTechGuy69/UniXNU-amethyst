@@ -39,6 +39,16 @@ static inline int art_wall(uint64_t epoch, uint64_t *wall) {
     return 0;
 }
 
+// G7a: for an unstamped image (amethyst-epoch=0000000000): wall = amethyst-rtc-offset + the counter just read. The counter restarts when the PMIC loses
+// power, so one below the reading the offset was derived from (80578) is refused (-158); that cannot catch a restart once it has counted past it.
+#define ART_OFFSET_MIN_COUNTER 80578u
+static inline int art_offset_wall(uint64_t offset, uint32_t counter, uint64_t *wall) {
+    *wall = 0;
+    if (counter < ART_OFFSET_MIN_COUNTER) return -158;
+    if (offset >= ART_WALL_MAX) return -157;
+    return art_wall(offset + counter, wall);
+}
+
 struct art_io {
     void *cookie;
     uint32_t (*core_read)(void *, unsigned offset);          // read-only mapping

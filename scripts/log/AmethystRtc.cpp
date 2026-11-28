@@ -80,7 +80,7 @@ void artThread(void *, wait_result_t) {
     const int verdict = art_verdict(&r);
     uint64_t epoch = 0, wall = 0;
     if (!PE_parse_boot_argn("amethyst-epoch", &epoch, sizeof epoch)) epoch = 0;
-    int clock_status = 0;                                             // 0 no stamp, 1 set, -157 refused
+    int clock_status = 0;                                             // 0 nothing, 1 set by the stamp, 2 by the offset; -157..-159 refused
     if (epoch) {                                                      // set first: nothing about the RTC read gates it
         clock_status = art_wall(epoch, &wall);
         if (!clock_status) {
@@ -95,6 +95,21 @@ void artThread(void *, wait_result_t) {
                   static_cast<unsigned long long>(epoch));
         }
     }
+    uint64_t offset = 0;
+    if (!epoch && PE_parse_boot_argn("amethyst-rtc-offset", &offset, sizeof offset) && offset) {   // unstamped: after the read, the counter is the time
+        clock_status = verdict == 1 ? art_offset_wall(offset, r.raw, &wall) : -159;
+        if (clock_status == 0) {
+            clock_sec_t before = 0, after = 0;
+            clock_usec_t micro = 0;
+            clock_get_calendar_microtime(&before, &micro);
+            clock_set_calendar_microtime(static_cast<clock_sec_t>(wall), 0);
+            clock_get_calendar_microtime(&after, &micro);
+            amethyst_rtc_wall = wall;
+            clock_status = 2;
+            IOLog("AMETHYST RTC: calendar %llu -> %llu (offset %llu + counter %u)\n", static_cast<unsigned long long>(before), static_cast<unsigned long long>(after),
+                  static_cast<unsigned long long>(offset), r.raw);
+        }
+    }
     IOLog("AMETHYST RTC: spmi version=%08x apids=%u matches=%u apid=%u,%u used=%u status=%x first_status=%x polls=%u retried=%u\n", r.version, r.count,
           r.apid_matches, r.apids[0], r.apids[1], r.channel_index, r.status, r.first_status, r.polls, r.retried);
     IOLog("AMETHYST RTC: control=%02x raw=%u (%08x) lsb=%02x uptime_ms=%llu stores=%u refused=%u read=%d\n", r.control, r.raw, r.raw, r.lsb,
@@ -105,7 +120,7 @@ void artThread(void *, wait_result_t) {
     if (verdict == 1) snprintf(line1, sizeof line1, "RTC COUNTER %u", r.raw);
     else snprintf(line1, sizeof line1, "RTC READ FAIL %d", verdict);
     const unsigned day = static_cast<unsigned>(wall % 86400u);
-    if (wall) snprintf(line2, sizeof line2, "UTC %02u-%02u-%02u SET", day / 3600u, day / 60u % 60u, day % 60u);
+    if (wall) snprintf(line2, sizeof line2, "UTC %02u-%02u-%02u %s", day / 3600u, day / 60u % 60u, day % 60u, clock_status == 2 ? "BY OFFSET" : "SET");
     else snprintf(line2, sizeof line2, "CLOCK NOT SET %d", clock_status);
     artShow(line1, line2);
     gCore = gObs = 0;

@@ -81,3 +81,17 @@ Today the clock is set only from the stamp (boot-stamped.py); a plain `fastboot 
 2. Trust cache: add only the Metal add-on's hashes, and log them.
 3. GPU clock 264 -> 510 (G7b) -> 763 (G7c), stop at 763, one step per boot.
 4. Order: G7a = logging levels and the offset-clock fallback first.
+
+## 7. G7a as built (2026-11-28)
+**Logging, `amethyst-gpu-log`** (absent = 1; above 2 = 2). The level changes lines and flushes only: the host chain shows one hash of all device
+writes and SMCs at 0, 1, 2, absent and an unknown value. Screen text is the same at every level (it is outside the frame's rows).
+- 2: as every earlier stage (366 lines, 49 flushes in the host model).
+- 1: a line per step; no per-store dumps, register-by-register survey or table rows; the command processor logs and flushes its first store and each
+  submission only; the power-up list flushes once. Added: one flush before GX is first requested (171 lines, 36 flushes).
+- 0: verdicts, failures, refusals, skips and the TrustZone call lines (33 lines, 36 flushes).
+**Timing change:** below level 2 the command processor's stores come without a flush between them; they have not run that close together on hardware.
+**Offset clock, `amethyst-rtc-offset`:** only when amethyst-epoch is 0 (a plain `fastboot boot`) and the RTC read passed. wall = offset + counter.
+Refused: counter below 80578 (-158), result outside 2026-2035 (-157), failed read (-159). Screen: "UTC HH-MM-SS BY OFFSET"; stamped: "SET".
+Offset in the image: 1795704989 (within 1 s of the stamped clock in G6d). boot-stamped.py's --boot-delay default is now 25.
+**Boot arguments:** the command line is limited to 1000 bytes. The image omits amethyst-gpu-log (1 is the default) and drops amethyst-exc-mem=1
+(print-only fault detail, section 2 "review for removal"): 986 bytes. G7b's argument needs 21 more, so another may have to go then.

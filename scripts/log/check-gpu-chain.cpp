@@ -101,6 +101,10 @@ static unsigned gHoldSleeps;
 static size_t gLogAtDraw;
 static constexpr uint64_t FB = 0xe3940000ull;
 static bool gConsole, gQuietArg;              // a console that writes into the band; amethyst-gpu-quiet=1
+static int gLogArg = 2;                       // amethyst-gpu-log; -1 absent. Earlier cases run at 2: every line and flush as before G7a
+static bool gGxFlushSeen;                     // a log flush after the "before the first GX request" line
+static uint64_t gHwHash = 1469598103934665603ull;   // every device write and SMC, in order: the same at every log level
+static void hash_device(uint64_t a, uint64_t b) {for (uint64_t v : {a, b}) for (int i = 0; i < 8; ++i) gHwHash = (gHwHash ^ (v >> (8 * i) & 255)) * 1099511628211ull;}
 static uint32_t reg2d(uint32_t r) {for (auto it = g2dRegs.rbegin(); it != g2dRegs.rend(); ++it) if (it->first == r) return it->second; return 0xdeadbeefu;}
 static unsigned gRtcStarts;
 extern "C" void amethyst_rtc_start(void) {++gRtcStarts;}
@@ -165,6 +169,7 @@ static uint32_t hw_read(uint64_t at) {
     return reg(at);
 }
 static void hw_write(uint64_t at, uint32_t v) {
+    hash_device(at, v);
     if (at >= SMMU + 0x20000 && (at & 0xfff) == 0x58) {poke(at, reg(at) & ~v); return;}         // context FSR: write one to clear
     if (at >= SMMU + 0x20000 && (at & 0xfff) == 0x10) v |= 0x60;                                // TCR2.TBI reads 1
     if (at >= SMMU + 0x20000 && (at & 0xfff) == 0x000) v &= ~0x1000u;                           // SCTLR.ASIDPNE reads 0
@@ -186,6 +191,7 @@ static void hw_write(uint64_t at, uint32_t v) {
     if (at == GMU + AG4E_DOORBELL) {
         if (v == 1) {++gDoorbells; hfi_answer();}
         else if (v == AG4F_OOB_SET) {
+            CHECK(gAgLog >= 2u || gNoLog || gGxFlushSeen);   // below level 2 the log is flushed before GX is requested
             ++gOobSet;
             if (!gNoAck) poke(GMU + AG4F_INTR_INFO, reg(GMU + AG4F_INTR_INFO) | AG4F_OOB_ACK);
             if (!gNoAck && !gGxStuckOff) poke(GMU + AG4F_PWR_CLK_STATUS, 0);
@@ -208,7 +214,7 @@ void chain_write32(uintptr_t address, uint32_t value) {
             else std::snprintf(l1, sizeof l1, "G5F LIST W %02u/%u", g.apertures, AG5G_APERTURES);
             std::snprintf(l2, sizeof l2, "GPU %05X = %08X", offset, value);
             check_screen(l1, l2);
-            if (g.exit_stored && !gFlushFails) {   // logged and flushed before the store
+            if (g.exit_stored && !gFlushFails && gAgLog) {   // logged and flushed before the store
                 char line[64];
                 std::snprintf(line, sizeof line, "g5f store gpu %05x = %08x\n", offset, value);
                 const size_t pos = gLog.rfind(line);
@@ -224,8 +230,8 @@ void chain_write32(uintptr_t address, uint32_t value) {
         CHECK(gOobSet == 1 && !gOobClear && !(reg(GMU + AG4F_PWR_CLK_STATUS) & 3u) && offset == AG5F_WPTR && value == AG6C_RING_USED && gG7Stores.size() == 1);
         if (gG8Stores.empty()) {
             const size_t pos = gLog.rfind("g6c store gpu 0201c = 0000014a\n");
-            CHECK(pos != std::string::npos);
-            if (!gFlushFails) CHECK(gFlushedBytes >= pos);
+            CHECK(!gAgLog || pos != std::string::npos);
+            if (!gFlushFails && gAgLog) CHECK(gFlushedBytes >= pos);
             // the band was adopted before the store: black
             const uint32_t *fb = static_cast<const uint32_t *>(chain_phys(FB, 4));
             if (!(gConsole && !gQuietArg))   // a console left on writes here, as on the phone
@@ -244,8 +250,8 @@ void chain_write32(uintptr_t address, uint32_t value) {
         CHECK(gOobSet == 1 && !gOobClear && !(reg(GMU + AG4F_PWR_CLK_STATUS) & 3u) && offset == AG5F_WPTR && value == AG6B_RING_USED && gG6Stores.size() == 1);
         if (gG7Stores.empty()) {
             const size_t pos = gLog.rfind("g6b store gpu 0201c = 00000075\n");
-            CHECK(pos != std::string::npos);
-            if (!gFlushFails) CHECK(gFlushedBytes >= pos);
+            CHECK(!gAgLog || pos != std::string::npos);
+            if (!gFlushFails && gAgLog) CHECK(gFlushedBytes >= pos);
             check_screen("G6B 2D FILL", "WPTR 117 COLOR FFC08040");
         }
         gG7Stores.push_back(value);
@@ -260,8 +266,8 @@ void chain_write32(uintptr_t address, uint32_t value) {
         CHECK(gOobSet == 1 && !gOobClear && !(reg(GMU + AG4F_PWR_CLK_STATUS) & 3u) && offset == AG5F_WPTR && value == AG6A_RING_USED && gSecureExit == 1);
         if (gG6Stores.empty()) {   // announced, flushed and on the screen before the store
             const size_t pos = gLog.rfind("g6a store gpu 0201c = 00000045\n");
-            CHECK(pos != std::string::npos);
-            if (!gFlushFails) CHECK(gFlushedBytes >= pos);
+            CHECK(!gAgLog || pos != std::string::npos);
+            if (!gFlushFails && gAgLog) CHECK(gFlushedBytes >= pos);
             check_screen("G6A THREE CP WRITES", "IOVA 00400000 WPTR 69");
         }
         gG6Stores.push_back(value);
@@ -282,8 +288,10 @@ void chain_write32(uintptr_t address, uint32_t value) {
             char line[96], l1[AG5S_COLS + 1], l2[AG5S_COLS + 1];
             std::snprintf(line, sizeof line, "g5e %s %02u/%u gpu %05x = %08x\n", g.aperture ? "aperture" : "store", number, total, offset, value);
             const size_t pos = gLog.rfind("AMETHYST GPU-CX: g5e ");
-            CHECK(pos != std::string::npos && gLog.compare(pos + 17, std::strlen(line), line) == 0);
-            if (!gFlushFails) CHECK(gFlushedBytes >= pos + 17 + std::strlen(line));
+            if (gAgLog >= 2u) {
+                CHECK(pos != std::string::npos && gLog.compare(pos + 17, std::strlen(line), line) == 0);
+                if (!gFlushFails) CHECK(gFlushedBytes >= pos + 17 + std::strlen(line));
+            }
             std::snprintf(l1, sizeof l1, "G5E %s %02u/%u", g.aperture ? "AP" : "W", number, total);
             std::snprintf(l2, sizeof l2, "GPU %05X = %08X", offset, value);
             check_screen(l1, l2);
@@ -397,6 +405,7 @@ extern "C" int pmap_valid_address(uint64_t physical) {
 }
 // TrustZone: only the five calls, in their order, with their arguments. It reads the metadata from memory, so an uncleaned page is wrong to it.
 void chain_smc(uint64_t *r) {
+    hash_device(r[0], r[1]);
     CHECK(gSmcSeen.size() < 2000);
     static unsigned pending;
     const uint8_t *region = static_cast<const uint8_t *>(chain_phys(0x9ea9a000ull, 0x2000));
@@ -462,6 +471,7 @@ int PE_current_console(PE_Video *v) {
 extern "C" int amethyst_boot_log_flush(const char *why) {
     CHECK(!std::strcmp(why, "g5d"));
     ++gFlushCalls;
+    if (gLog.find("g7a log flush before the first GX request") != std::string::npos) gGxFlushSeen = true;
     if (gNoLog) return -1;
     if (gFlushFails) return -3;
     if (gFlushBusy && gFlushCalls % 3) return -2;
@@ -598,8 +608,8 @@ static void check_announced(bool write, unsigned number, const char *where, uint
         char begins[48];
         std::snprintf(begins, sizeof begins, "g5d step %u begins\n", step);
         const size_t at = gLog.rfind(begins);
-        CHECK(at != std::string::npos);
-        if (!gFlushFails) CHECK(gFlushedBytes >= at + std::strlen(begins));
+        CHECK(!gAgLog || at != std::string::npos);
+        if (!gFlushFails && gAgLog) CHECK(gFlushedBytes >= at + std::strlen(begins));
     } else {
         const size_t at = gLog.rfind("AMETHYST GPU-CX: g5d ");
         CHECK(at != std::string::npos && gLog.compare(at + 17, std::strlen(line), line) == 0);        // the last line names this access
@@ -621,6 +631,7 @@ void IOLog(const char *format, ...) {
 }
 static const char *gArg;
 int PE_parse_boot_argn(const char *name, void *out, int bytes) {
+    if (!std::strcmp(name, "amethyst-gpu-log")) {if (gLogArg < 0 || bytes != 4) return 0; std::memcpy(out, &gLogArg, 4); return 1;}
     if (!std::strcmp(name, "amethyst-gpu-quiet") && gQuietArg && bytes == 4) {const uint32_t one = 1; std::memcpy(out, &one, 4); return 1;}
     if (std::strcmp(name, "sheng-gpu-power") || !std::strcmp(gArg, "absent") || bytes != 4) return 0;
     const uint32_t v = static_cast<uint32_t>(std::strtoul(gArg, nullptr, 0));
@@ -726,6 +737,8 @@ int main(int argc, char **argv) {
     seed();
     if (argc == 3 && !std::strcmp(gArg, "22")) {   // a fault run of mode 22
         std::string n = argv[2];
+        for (const auto &[prefix, value] : {std::pair<const char *, int>{"log0-", 0}, {"log1-", 1}, {"logabsent-", -1}, {"logbad-", 9}})
+            if (n.rfind(prefix, 0) == 0) {gLogArg = value; n = n.substr(std::strlen(prefix)); break;}
         if (n.rfind("quiet-", 0) == 0) {gQuietArg = true; n = n.substr(6);}
         gConsole = n == "console" || n == "already-off";
         if (n == "already-off") disableConsoleOutput = 1;
@@ -771,8 +784,18 @@ int main(int argc, char **argv) {
             std::snprintf(l1, sizeof l1, "G6D %s CODE %d", want == 1 ? "OK" : "FAIL", want);
             check_screen(l1, "CONSOLE WAS QUIET");
         }
-        std::printf("mode 22 fault %s: verdict %d, %zu write-pointer stores, %s, hold %u x 100 ms\n", argv[2], want, gG8Stores.size(), stopped ? "clean stop" : "powered down",
-                    gHoldSleeps);
+        // G7a: what each log level prints and flushes
+        const auto has = [](const char *t) {return gLog.find(t) != std::string::npos;};
+        CHECK(gAgLog == (gLogArg < 0 ? 1u : gLogArg > 2 ? 2u : static_cast<unsigned>(gLogArg)));
+        size_t lines = 0;
+        for (size_t at = gLog.find("AMETHYST GPU-CX:"); at != std::string::npos; at = gLog.find("AMETHYST GPU-CX:", at + 1)) ++lines;
+        if (gAgLog >= 2u) CHECK(has("g5b store 1: ") && has("g4f store ") && has("g5a reading") && !has("g7a log flush"));
+        else CHECK(!has(" store 1: ") && !has("g5a reading") && !has("g5a value") && !has("g4f store 1") && has("g7a log flush") && gGxFlushSeen);
+        if (gAgLog) CHECK(has("GPU-CX: stage ") && (!stores || has("g6c store gpu 0201c")));
+        else CHECK(!has("GPU-CX: stage ") && !has("g6c store gpu") && !has("g6c state fence") && lines < 60);
+        CHECK(has("g6c verdict=") && has("g5f smc 5/5") && (!amethyst_gpu_g6c_result.ran || has("g6c pixels bad=")));
+        std::printf("mode 22 fault %s: verdict %d, %zu write-pointer stores, %s, hold %u x 100 ms; log %u: %zu lines, %u flushes, device hash %016llx\n", argv[2], want,
+                    gG8Stores.size(), stopped ? "clean stop" : "powered down", gHoldSleeps, gAgLog, lines, gFlushCalls, static_cast<unsigned long long>(gHwHash));
         return 0;
     }
     if (argc == 3 && !std::strcmp(gArg, "21")) {   // a fault run of mode 21

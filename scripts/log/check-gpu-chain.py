@@ -38,7 +38,8 @@ FAULTS = [('10', f) for f in ('stuck-reset', 'no-reply-1', 'no-reply-2', 'no-rep
          [('22', f) for f in ('no-fence7', 'no-draw', 'wrong-pixel', 'cp-fault', 'smmu-fault', 'not-idle', 'gmu-fault', 'dropped-once', 'dropped-always',
                               'other-console', 'fill-failed', 'flush-fails', 'overdrawn', 'console',
                               'quiet-console', 'quiet-already-off', 'quiet-wrong-pixel', 'quiet-gmu-fault', 'quiet-no-fence7', 'quiet-other-console',
-                              'quiet-fill-failed')]
+                              'quiet-fill-failed', 'log0-quiet-console', 'log1-quiet-console', 'logabsent-quiet-console', 'logbad-quiet-console',
+                              'log0-quiet-wrong-pixel', 'log0-quiet-gmu-fault', 'log1-quiet-flush-fails')]
 MODES = ['absent', '0', '1', '2', '3', '4', '5', '6', '7', '8', '9', '10', '11', '12', '13', '14', '15', '16', '17', '18', '19', '20', '21', '22', '23']
 
 # (name, file, old, new): each must be found exactly once and must make some mode fail.
@@ -99,10 +100,15 @@ MUTANTS = [
     ('G6a not run after the zap', 'AmethystGpuCxProbe.cpp', 'const unsigned a = !z && gWithRt ? g6aRenderTarget() : z;', 'const unsigned a = z;'),
     ('G6b not run after the render target', 'AmethystGpuCxProbe.cpp', 'const unsigned b = !a && gWithFill ? g6bFill() : a;', 'const unsigned b = a;'),
     ('G6c not run after the fill', 'AmethystGpuCxProbe.cpp', 'return !b && gWithFrame ? g6cFrame() : b;', 'return b;'),
+    ('the log level ignored', 'AmethystGpuCxProbe.cpp', '    gAgLog = level;\n', '    gAgLog = 2;\n'),
+    ('an unknown log value logs nothing', 'AmethystGpuCxProbe.cpp', 'level > 2u) level = 2u;', 'level > 2u) level = 0u;'),
+    ('verdicts hidden at level 0', 'AmethystGpuCxProbe.cpp', '#define AGV(...) (IOLog)(__VA_ARGS__)', '#define AGV(...) do {if (gAgLog) (IOLog)(__VA_ARGS__);} while (0)'),
+    ('per-store lines at level 1', 'AmethystGpuCxProbe.cpp', 'if (gAgLog >= 2u) (IOLog)(__VA_ARGS__);} while (0)       // level 2', 'if (gAgLog >= 1u) (IOLog)(__VA_ARGS__);} while (0)       // level 2'),
+    ('no flush before the first GX request', 'AmethystGpuCxProbe.cpp', '            g5Flush(gAgGxFlushes, gAgGxFlushFailed);\n', ''),
     ('the console not quieted', 'AmethystGpuCxProbe.cpp', '    __atomic_store_n(&disableConsoleOutput, 1, __ATOMIC_SEQ_CST);', ''),
     ('quiet only after the band is mapped', 'AmethystGpuCxProbe.cpp', '    g6dQuiet();\n    r.adopt_status = static_cast<unsigned>(gBand.adopt(r.fb_base + AG6C_MAP_OFFSET, AG6C_MAP_BYTES, amethyst_gpu_g5b_result.oas, AG6C_MAP_BYTES));',
      '    r.adopt_status = static_cast<unsigned>(gBand.adopt(r.fb_base + AG6C_MAP_OFFSET, AG6C_MAP_BYTES, amethyst_gpu_g5b_result.oas, AG6C_MAP_BYTES));\n    g6dQuiet();'),
-    ('quiet without its boot arg', 'AmethystGpuCxProbe.cpp', 'sizeof value) || value != 1) return;\n    IOLog("AMETHYST GPU-CX: g6d', 'sizeof value) && value == 99) return;\n    IOLog("AMETHYST GPU-CX: g6d'),
+    ('quiet without its boot arg', 'AmethystGpuCxProbe.cpp', 'sizeof value) || value != 1) return;\n    AGV("AMETHYST GPU-CX: g6d', 'sizeof value) && value == 99) return;\n    AGV("AMETHYST GPU-CX: g6d'),
     ('console restored before the hold', 'AmethystGpuCxProbe.cpp', '    if (r.drawn) {\n        for (r.held_steps', '    g6dRestore();\n    if (r.drawn) {\n        for (r.held_steps'),
     ('console never restored', 'AmethystGpuCxProbe.cpp', '    __atomic_store_n(&disableConsoleOutput, gQuietSaved, __ATOMIC_SEQ_CST);', ''),
     ('console restored to on, not to what it was', 'AmethystGpuCxProbe.cpp', '&disableConsoleOutput, gQuietSaved,', '&disableConsoleOutput, 0,'),
@@ -146,7 +152,7 @@ MUTANTS = [
     ('G5e skipped in mode 18', 'AmethystGpuCxProbe.cpp', 'gMode == AGC_MODE_G5E && r.verdict', 'gMode == AGC_MODE_G5E + 100 && r.verdict'),
     ('CP not started after hw_init', 'AmethystGpuCxProbe.cpp', 'if (h || !gWithCp) return h;', 'if (h || gWithCp) return h;'),
     ('hw_init step not flushed', 'AmethystGpuCxProbe.cpp', '            g5dFlush();\n        }\n    } else {', '        }\n    } else {'),
-    ('G5e store not flushed', 'AmethystGpuCxProbe.cpp', '        g5Flush(r.flushes, r.flush_failed);\n        g5dShow(line1, line2);', '        g5dShow(line1, line2);'),
+    ('G5e store not flushed', 'AmethystGpuCxProbe.cpp', '            g5Flush(r.flushes, r.flush_failed);\n        }\n        g5dShow(line1, line2);', '        }\n        g5dShow(line1, line2);'),
     ('ring not cleaned to memory', 'AmethystGpuCxProbe.cpp', 'if (NativeAdrenoMaintainOwnedPages(const_cast<uint32_t *>(words), bytes, NativeAdrenoClean)',
      'if (bytes != AG5F_RING_BYTES && NativeAdrenoMaintainOwnedPages(const_cast<uint32_t *>(words), bytes, NativeAdrenoClean)'),
     ('fence read without invalidating', 'AmethystGpuCxProbe.cpp', 'if (NativeAdrenoMaintainOwnedPages(const_cast<uint32_t *>(words), bytes, NativeAdrenoCleanInvalidate) != kIOReturnSuccess) return 1;', ''),
@@ -353,6 +359,11 @@ def main():
             print('\n'.join(out))
             if failed:
                 raise SystemExit(f'FAIL check-gpu-chain: mode {failed[0][0]}\n{failed[0][1][:6000]}')
+            # G7a: the same run at every log level makes the same device writes and SMCs
+            levels = [l for l in out if re.match(r'mode 22 fault (log[a-z0-9]+-)?quiet-console:', l)]
+            if len(levels) != 5 or len({l.split('device hash ')[1] for l in levels}) != 1:
+                raise SystemExit('FAIL check-gpu-chain: the log level changes the device accesses\n' + '\n'.join(levels))
+            print(f'PASS log levels: 5 runs, one device hash {levels[0].split("device hash ")[1]}')
             sys.stdout.flush()
             uncaught = []
             for mutant, failed in zip(MUTANTS, pool.map(mutate, enumerate(MUTANTS))):   # map yields in list order

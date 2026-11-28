@@ -5,7 +5,8 @@ from pathlib import Path
 
 KIT = Path(__file__).resolve().parent
 CASES = ['ok', 'absent', 'zero', 'two', 'map', 'old-arbiter', 'no-apid', 'two-apids', 'two-first-denied', 'two-both-denied', 'two-first-timeout', 'three-apids', 'denied', 'failed-time', 'timeout', 'disabled', 'carry-once', 'carry-always',
-         'set', 'set-limit', 'epoch-zero', 'epoch-old', 'epoch-far', 'set-read-failed']
+         'set', 'set-limit', 'epoch-zero', 'epoch-old', 'epoch-far', 'set-read-failed',
+         'off', 'off-floor', 'off-low', 'off-far', 'off-wrap', 'off-stamped', 'off-read-failed']
 HOST = '''#pragma once
 #include <cstdint>
 #include <cstddef>
@@ -47,6 +48,10 @@ MUTANTS = [
     ('epoch range not checked', 'AmethystRtc.h', 'if (epoch < ART_WALL_MIN || epoch >= ART_WALL_MAX) return -157;', 'if (!epoch) return -157;'),
     ('the clock gated on the RTC read', 'AmethystRtc.cpp', 'if (epoch) {                                                      // set first', 'if (epoch && verdict == 1) {                                      // set first'),
     ('a refused stamp sets the clock', 'AmethystRtc.cpp', 'if (!clock_status) {', '{'),
+    ('a restarted counter accepted', 'AmethystRtc.h', 'if (counter < ART_OFFSET_MIN_COUNTER) return -158;', ''),
+    ('a wrapping offset accepted', 'AmethystRtc.h', 'if (offset >= ART_WALL_MAX) return -157;', ''),
+    ('the offset used on a stamped image', 'AmethystRtc.cpp', 'if (!epoch && PE_parse_boot_argn("amethyst-rtc-offset"', 'if (PE_parse_boot_argn("amethyst-rtc-offset"'),
+    ('the offset used after a failed read', 'AmethystRtc.cpp', 'clock_status = verdict == 1 ? art_offset_wall(offset, r.raw, &wall) : -159;', 'clock_status = art_offset_wall(offset, r.raw, &wall);'),
     ('core mapped writable', 'AmethystRtc.cpp', 'kIOMapAnywhere | kIOMapReadOnly | kIOMapInhibitCache', 'kIOMapAnywhere | kIOMapInhibitCache'),
 ]
 

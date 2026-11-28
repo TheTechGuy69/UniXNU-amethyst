@@ -20,6 +20,8 @@ static unsigned gArgPresent, gArg, gThreads, gMaps, gReleases;
 static uint32_t gTime = 0x2c;                            // 44: a counter that started at power-on
 static uint64_t gEpoch, gCalendar = 12345;
 static unsigned gEpochPresent, gSets;
+static uint64_t gOffset;
+static unsigned gOffsetPresent;
 void clock_set_calendar_microtime(clock_sec_t s, clock_usec_t u);
 void clock_get_calendar_microtime(clock_sec_t *s, clock_usec_t *u);
 static const unsigned kApid = 37, kApid2 = 50;
@@ -34,6 +36,10 @@ int PE_parse_boot_argn(const char *name, void *out, int bytes) {
     if (!std::strcmp(name, "amethyst-epoch")) {
         if (!gEpochPresent || bytes != 8) return 0;
         std::memcpy(out, &gEpoch, 8); return 1;
+    }
+    if (!std::strcmp(name, "amethyst-rtc-offset")) {
+        if (!gOffsetPresent || bytes != 8) return 0;
+        std::memcpy(out, &gOffset, 8); return 1;
     }
     if (std::strcmp(name, "amethyst-rtc") || !gArgPresent || bytes != 4) return 0;
     std::memcpy(out, &gArg, 4); return 1;
@@ -67,7 +73,7 @@ void art_host_write(uintptr_t at, uint32_t command) {
     if (reg == 0x46) data = gFault == "disabled" ? 0x00 : 0x80;
     else if (length == 4) data = gTime;
     else data = gTime & 0xff;
-    if (gFault == "denied" || gFault == "set-read-failed") status = 1 | 4;
+    if (gFault == "denied" || gFault == "set-read-failed" || gFault == "off-read-failed") status = 1 | 4;
     if (gFault == "timeout") status = 0;
     if (gFault == "failed-time" && length == 4) status = 1 | 2;
     if ((gFault == "carry-once" && gStores.size() == 3) || (gFault == "carry-always" && reg == 0x48 && length == 1)) data = 0;
@@ -94,6 +100,15 @@ int main(int argc, char **argv) {
     gEpochPresent = stamped;
     gEpoch = gFault == "epoch-old" ? 1700000000ull : gFault == "epoch-far" ? 2100000000ull : gFault == "epoch-zero" ? 0 : 1795785567ull;
     if (gFault == "set") gTime = 80732;                 // the counter plays no part in the time
+    // G7a: the offset cases: an unstamped image (epoch 0) unless the name says stamped
+    const bool offsets = gFault.rfind("off", 0) == 0;
+    if (offsets) {
+        gOffsetPresent = 1;
+        gOffset = gFault == "off-far" ? 2082758400ull - 100 : gFault == "off-wrap" ? ~0ull - 999 : 1795704989ull;
+        gTime = gFault == "off-low" ? 80577 : gFault == "off-floor" ? 80578 : gFault == "off-wrap" ? 1800000000u : 129338;   // off-wrap: the sum wraps to 2027
+        gEpochPresent = 1;
+        gEpoch = gFault == "off-stamped" ? 1795785567ull : 0;
+    }
     amethyst_rtc_start();
     amethyst_rtc_start();                                                        // a second call does nothing
     const art_result &r = amethyst_rtc_result;
@@ -115,9 +130,23 @@ int main(int argc, char **argv) {
     else if (gFault == "disabled") {want = -155; stores = 1;}
     else if (gFault == "carry-once") stores = 5;
     else if (gFault == "carry-always") {want = -156; stores = 5;}
-    else if (gFault == "set-read-failed") {want = -153; stores = 1;}
+    else if (gFault == "set-read-failed" || gFault == "off-read-failed") {want = -153; stores = 1;}
+    else if (offsets) {}
     else CHECK(gFault == "ok" || gFault == "set" || gFault == "set-limit" || gFault == "epoch-zero" || gFault == "epoch-old" || gFault == "epoch-far");
     const bool sets = gFault == "set" || gFault == "set-limit" || gFault == "set-read-failed";   // a failed read does not gate the clock
+    if (offsets) {
+        const bool by = gFault == "off" || gFault == "off-floor";
+        const uint64_t expect = gFault == "off-stamped" ? 1795785567ull : by ? gOffset + gTime : 0;
+        CHECK(gSets == (expect ? 1u : 0u) && amethyst_rtc_wall == expect && gCalendar == (expect ? expect : 12345u));
+        CHECK(gLog.find(expect ? "(clock set)" : "(clock not set)") != std::string::npos);
+        CHECK((gLog.find("(offset 1795704989 + counter ") != std::string::npos) == by && (gLog.find("clock=2 ") != std::string::npos) == by);
+        if (gFault == "off-low") CHECK(gLog.find("clock=-158") != std::string::npos);
+        if (gFault == "off-far" || gFault == "off-wrap") CHECK(gLog.find("clock=-157") != std::string::npos);
+        if (gFault == "off-read-failed") CHECK(gLog.find("clock=-159") != std::string::npos);
+        CHECK(amethyst_rtc_verdict == want && gStores.size() == stores);
+        std::printf("rtc %s: verdict %d, %zu read commands, clock %s\n", argv[1], want, stores, expect ? by ? "by offset" : "by stamp" : "not set");
+        return 0;
+    }
     CHECK(gSets == (sets ? 1u : 0u) && amethyst_rtc_wall == (sets ? gEpoch : 0u) && gCalendar == (sets ? gEpoch : 12345u));
     if (gFault == "epoch-old" || gFault == "epoch-far") CHECK(gLog.find("clock=-157") != std::string::npos);
     if (gFault == "two-apids") CHECK(r.apid == kApid && !r.channel_index);
