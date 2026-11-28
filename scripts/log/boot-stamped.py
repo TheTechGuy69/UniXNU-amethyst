@@ -67,7 +67,10 @@ def fill(image, placeholder, value):
     appended = z.unused_data                                   # the device tree after the stream
     key = placeholder.split(b'=')[0] + b'='
     at = raw.find(placeholder)
-    if at < 0 or raw.count(key) != 1:
+    # the epoch's key appears once in the whole payload; the offset's key also appears in the kernel's own log strings (AmethystRtc.cpp), so
+    # for it the placeholder itself must appear once and end where the boot argument ends
+    ends = at >= 0 and raw[at + len(placeholder):at + len(placeholder) + 1] in (b' ', b'\0', b'\n', b'"')
+    if at < 0 or raw.count(placeholder) != 1 or not ends or (placeholder == PLACEHOLDER and raw.count(key) != 1):
         raise SystemExit(f'boot-stamped: expected exactly one {placeholder.decode()} in this image')
     raw[at:at + len(placeholder)] = value
     packed = gzip.compress(bytes(raw), compresslevel=6, mtime=0)

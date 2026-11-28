@@ -119,6 +119,28 @@ static uint32_t reg2d(uint32_t r) {for (auto it = g2dRegs.rbegin(); it != g2dReg
 static unsigned gRtcStarts;
 extern "C" void amethyst_rtc_start(void) {++gRtcStarts;}
 static void cp_run(uint32_t wptr);
+// G7d-2: a GPU address of the client test's buffers to host memory, as the SMMU would: through the VM's mapping record (permissions: a write to
+// the read-only IB would fault), the buffer's physical span, and a leaf in the VM's page tables for that page. Anything else is a CHECK.
+static const volatile uint32_t *g7e_resolve(uint64_t iova, bool write) {
+    for (const auto &b : gG7eBo) {
+        if (!b.memory || iova < b.iova || iova + 4 > b.iova + b.memory->bytes()) continue;
+        NativeAdrenoVm *vm = gGpuContext->vm();
+        uint64_t base = 0, leaf = 0, physical = 0;
+        size_t bytes = 0;
+        unsigned permissions = 0;
+        const uint64_t h = vm->handleAt(iova);
+        CHECK(h && vm->describe(h, &base, &bytes, &permissions) == kIOReturnSuccess && base == b.iova && (permissions & 1u) && (!write || (permissions & 2u)));
+        const size_t offset = static_cast<size_t>(iova - b.iova);
+        for (size_t s = 0; s < b.memory->spanCount(); ++s) {
+            const NativeAdrenoPhysicalSpan &sp = b.memory->spans()[s];
+            if (offset >= sp.offset && offset < sp.offset + sp.bytes) physical = (sp.physical + offset - sp.offset) & ~0xfffull;
+        }
+        CHECK(physical && vm->leafPhysical(physical, &leaf));
+        return reinterpret_cast<volatile uint32_t *>(static_cast<uint8_t *>(b.memory->descriptor()->raw) + offset);
+    }
+    CHECK(false);
+    return nullptr;
+}
 static void check_screen(const char *l1, const char *l2);
 static void check_announced(bool write, unsigned number, const char *where, uint32_t offset, uint32_t value);
 static void hfi_answer() {
@@ -136,7 +158,13 @@ static void hfi_answer() {
         poke(GMU + AG4F_INTR_INFO, reg(GMU + AG4F_INTR_INFO) | 1u);   // MSGQ: a reply is queued
     }
 }
+extern "C" int proc_selfpid(void) {return 0;}
+extern "C" volatile uint32_t native_adreno_unstick[15];   // NativeAdrenoSubmit.cpp: [0] stall stage 1 (TLBIALL + write pointer), [4] stage 3 (bus halt)   // the kernel task (G7d-2: the client core logs who asks)
+static unsigned gTimerReads;
+static std::string gG7eFault;                  // G7d-2: what the simulated CP does with the client's jobs
+static unsigned gG7eSubmits, gG7eIbs;
 static uint32_t hw_read(uint64_t at) {
+    if (at == GPU0 + 0x239c || at == GPU0 + 0x23a0) {++gTimerReads; return at == GPU0 + 0x239c ? 0x1000u + 19u * gTimerReads : 0u;}   // CP_ALWAYS_ON_COUNTER
     if (at == CC + 0x90bc || at == CC + 0x9008 || at == CC + 0x9010) return 0;                 // never retain the enable bit (G4b/G4c logs)
     if (at == CC + 0x0 && (reg(CC + 0x4) & 1) && ++gPllReads >= 2) return reg(at) | 0x80000000u; // PLL0 lock
     if ((at == CC + 0x93ec || at == CC + 0x9318) && (reg(at) & 1)) poke(at, reg(at) & ~1u);      // RCG UPDATE self-clears
@@ -235,6 +263,13 @@ void chain_write32(uintptr_t address, uint32_t value) {
         }
         hw_write(at, value);
         if (offset == AG5F_WPTR) cp_run(value);
+        return;
+    }
+    if (amethyst_gpu_g7e_guard.enabled && at >= GPU0 && at < GPU0 + 0x40000) {   // G7d-2: only the write pointer gets here (g7eStore's fence)
+        CHECK(at == GPU0 + AG7E_WPTR && gOobSet == 1 && !gOobClear && !(reg(GMU + AG4F_PWR_CLK_STATUS) & 3u));
+        ++gG7eSubmits;
+        hw_write(at, value);
+        cp_run(value);
         return;
     }
     if (amethyst_gpu_g6c_guard.enabled && at >= GPU0 && at < GPU0 + 0x40000) {
@@ -544,7 +579,7 @@ static void cp_run(uint32_t wptr) {
         if (op == 0x48) CHECK(count == 7 && w[1] == 0x14b && w[2] == 3 && w[3] == 0x20000000 && w[4] == 2 && w[5] == 0x301000 && !w[6] && w[7] == 0x80000000u);
         if (op == 0x66) {CHECK(count == 1 && !w[1]); if (!gAuth) return; ++gSecureExit;}   // secure mode is left only with the zap loaded
         if (op == 0x46 && count == 1) {   // an event without a write: only the colour clean matters to memory
-            CHECK(w[1] == 0x19 || w[1] == 0x33 || w[1] == 0x21);
+            CHECK(w[1] == 0x19 || w[1] == 0x33 || w[1] == 0x21 || w[1] == 0x18 || w[1] == 0x26 || w[1] == 0x31 || w[1] == 0x32);
             if (w[1] == 0x21) {
                 for (const auto &p : g2dCcu) {
                     if (p.first & 0x80000000u) *static_cast<uint32_t *>(chain_phys(FB + AG6C_MAP_OFFSET + (p.first & 0x7fffffffu) * 4ull, 4)) = p.second;
@@ -588,7 +623,24 @@ static void cp_run(uint32_t wptr) {
             at += 2;
             continue;
         }
-        if (op == 0x17 || op == 0x26 || op == 0x65) {at += 1 + count; continue;}
+        if (op == 0x17 || op == 0x26 || op == 0x65 || op == 0x14 || op == 0x1f || op == 0x3c) {at += 1 + count; continue;}
+        if (op == 0x3f) {   // G7d-2: CP_INDIRECT_BUFFER {iova lo, hi, dwords}: its CP_MEM_WRITEs, each address through the GPU's own mapping
+            CHECK(count == 3 && amethyst_gpu_g7e.ran && (w[3] & 0xfffff) && (w[3] & 0xfffff) <= 64);
+            ++gG7eIbs;
+            const uint64_t ib = w[1] | static_cast<uint64_t>(w[2]) << 32;
+            const unsigned n = w[3] & 0xfffff;
+            if (gG7eFault == "stuck" && gG7eIbs >= 2) return;                       // the CP never finishes this job
+            if (gG7eFault == "gx") {poke(GMU + AG4F_PWR_CLK_STATUS, 3); return;}  // GX drops while the job runs
+            for (unsigned k = 0; k < n;) {
+                const volatile uint32_t *p = g7e_resolve(ib + 4ull * k, false);
+                CHECK(p[0] == 0x703d8003u && k + 4 <= n);                          // only CP_MEM_WRITE count 3 in the test's IBs
+                volatile uint32_t *t = const_cast<volatile uint32_t *>(g7e_resolve(p[1] | static_cast<uint64_t>(p[2]) << 32, true));
+                *t = gG7eFault == "wrong" && gG7eIbs == 2 && k == 4 ? 0x12345678u : p[3];
+                k += 4;
+            }
+            at += 4;
+            continue;
+        }
         if (op == 0x3d && w[1] >= AG6A_IOVA && w[1] < AG6A_IOVA + AG6A_BYTES) {   // into the render target, through the kit's own mapping
             CHECK(gSecureExit == 1 && !w[2] && count == 3);
             const uint32_t offset = w[1] - AG6A_IOVA;
@@ -608,7 +660,8 @@ static void cp_run(uint32_t wptr) {
             continue;
         }
         if (op == 0x3d && !gMemLost) {CHECK((w[1] == 0x302000 || w[1] == 0x302004) && !w[2]); gScratchMem.dram[(w[1] - 0x302000) / 4] = w[3];}
-        if (op == 0x46) {CHECK(w[2] == 0x300004 && !w[3]); gMemptrsMem.dram[1] = w[4]; poke(GPU0 + 0x1a8, reg(GPU0 + 0x1a8) | (1u << 20));}
+        if (op == 0x46 && w[2] == 0x30000c) {CHECK(!w[3] && amethyst_gpu_g7e.ran); gMemptrsMem.dram[3] = w[4];}   // G7d-2: the BV timestamp
+        else if (op == 0x46) {CHECK(w[2] == 0x300004 && !w[3]); gMemptrsMem.dram[1] = w[4]; poke(GPU0 + 0x1a8, reg(GPU0 + 0x1a8) | (1u << 20));}
         at += 1 + count;
     }
     poke(GPU0 + 0x2018, wptr);
@@ -763,27 +816,65 @@ int main(int argc, char **argv) {
     gArg = argv[1];
     gMyMode = static_cast<unsigned>(std::strtoul(gArg, nullptr, 0));
     seed();
-    if (argc == 3 && !std::strcmp(gArg, "22") && (!std::strncmp(argv[2], "hold", 4) || !std::strncmp(argv[2], "guards", 6))) {   // G7d-1
+    if (argc == 3 && !std::strcmp(gArg, "22") && (!std::strncmp(argv[2], "hold", 4) || !std::strncmp(argv[2], "guards", 6) || !std::strncmp(argv[2], "client", 6))) {
+        // G7d-2: with amethyst-gpu-guards=0 the client test replaces the frame, then the hold; anything else is G7c (the frame, the power-down)
         const std::string n = argv[2];
         gQuietArg = true; gQuietAbsent = true;                  // the image's defaults: quiet console, level 1
         gGuardsArg = n == "guards1" ? 1 : n == "guards-absent" ? -1 : 0;
         if (n == "hold-level3") gMhzArg = 3;
-        gHoldFault = n.size() > 5 ? n.substr(5) : "";
+        gHoldFault = n.rfind("hold-", 0) == 0 ? n.substr(5) : "";
+        gG7eFault = n.rfind("client-", 0) == 0 ? n.substr(7) : "";
         tsens_set(4, (1u << 21) | 521); tsens_set(5, (1u << 21) | 524);   // 52.1 C and 52.4 C, as Android read
         if (n == "hold-notemp") tsens_set(5, 524);                         // the first reading of one sensor is not valid
-        if (n == "hold-wrong-pixel") gG8Fault = "wrong-pixel";
-        const bool asked = n.rfind("hold", 0) == 0 && n != "hold-level3";
-        const bool held = asked && n != "hold-notemp" && n != "hold-wrong-pixel";
+        // the fence itself: exactly these offsets
+        for (uint64_t off = 0; off < 0x40000; off += 4) {
+            CHECK(ag7e_offset_allowed(AG7E_GPU, 4, off) == (off == 0x201c));
+            CHECK(ag7e_offset_allowed(AG7E_SMMU, 4, off) == (off == 0x20610 || off == 0x207f0));
+            CHECK(ag7e_offset_allowed(AG7E_SMMU, 8, off) == (off == 0x20620));
+        }
+        const bool asked = n != "hold-level3" && n != "guards1" && n != "guards-absent";
+        const bool client = asked && n != "hold-notemp";
+        const int v8 = !client ? 0 : gG7eFault == "stuck" ? -183 : gG7eFault == "wrong" ? -184 : gG7eFault == "gx" ? -185 : 1;
+        const bool held = client && v8 == 1;
         amethyst_gpu_read_start();
         const ag7d_state &s = amethyst_gpu_g7d;
+        const ag7e_result &c = amethyst_gpu_g7e;
+        const ag7e_guard &g = amethyst_gpu_g7e_guard;
         const char *stop = gHoldFault == "hot" ? "temperature" : gHoldFault == "bad" ? "no reading" : gHoldFault == "smmu" ? "fault" : gHoldFault == "gx" ? "gx lost" : "time";
         const unsigned seconds = gHoldFault == "hot" ? 100 : gHoldFault == "bad" ? 52 : gHoldFault == "smmu" || gHoldFault == "gx" ? 20 : 600;
-        const int v7 = !held ? (n == "hold-notemp" ? -171 : n == "hold-wrong-pixel" ? -170 : 0) : gHoldFault == "hot" ? -172 : gHoldFault == "bad" ? -173 :
-                       gHoldFault == "smmu" ? -174 : gHoldFault == "gx" ? -175 : 1;
-        const bool clean = !held || (gHoldFault != "smmu" && gHoldFault != "gx");
-        const int want = n == "hold-wrong-pixel" ? -144 : held ? v7 : 1;   // a held boot's GPU result is the hold's
-        CHECK(amethyst_gpu_read_verdict == want);
-        CHECK(gG7dHold == (asked && n != "hold-notemp") && !gG7dHolding && (gLog.find("g7d temp start") != std::string::npos) == asked);
+        const int v7 = !held ? 0 : gHoldFault == "hot" ? -172 : gHoldFault == "bad" ? -173 : gHoldFault == "smmu" ? -174 : gHoldFault == "gx" ? -175 : 1;
+        const bool clean = (!client || (gG7eFault != "stuck" && gG7eFault != "gx")) && (!held || (gHoldFault != "smmu" && gHoldFault != "gx"));
+        const int want = !client ? 1 : held ? v7 : v8;
+        CHECK(amethyst_gpu_read_verdict == want && c.ran == (client ? 1u : 0u) && (gLog.find("g7d temp start") != std::string::npos) == asked);
+        CHECK(!gG7dHolding && !g.enabled && !g.refused);
+        if (!client) CHECK(gLog.find("g6c pixels bad=0") != std::string::npos && !gTimerReads);   // G7c: the frame, no client
+        else CHECK(gLog.find("g6c pixels") == std::string::npos && gLog.find("g6c adopting") == std::string::npos);   // the frame is not drawn
+        if (client) {
+            char line[200];
+            CHECK(ag7e_verdict(&g, &c) == v8);
+            std::snprintf(line, sizeof line, "g7d2 verdict=%d\n", v8);
+            CHECK(gLog.find(line) != std::string::npos);
+            // the driver never ran its stall handling: no TLBIALL, write pointer again or bus halt (the clock it was given reads 0)
+            CHECK(!native_adreno_unstick[0] && !native_adreno_unstick[4] && gG7ePolls <= AG7E_POLLS + 1);
+            CHECK(gClock7.now_us(nullptr) == 0 && gClock7.now_us(nullptr) == 0);   // the clock the driver was given reads 0, so its stall handling cannot arm
+            if (v8 == 1) {
+                CHECK(gLog.find("round 1: fence 7, words 0badc0de feed0001 600d0a81 deadbeef") != std::string::npos);
+                CHECK(gLog.find("round 2: fence 8, words 0badc0de feed0002 600d0a81 deadbeef") != std::string::npos);
+                CHECK(gLog.find("burst: last fence 40, matched 32 of 32, word 31 b000001f, word 32 deadbeef") != std::string::npos);
+                CHECK(g.wptr == 34 && g.tlbival == 6 && g.tlbsync == 6 && !g.tlbiasid && gG7eSubmits == 34 && gG7eIbs == 34 && gTimerReads >= 6);
+                CHECK(gLog.find("g7d2 ok steps=") < gLog.find("g7d hold: GX stays on") && gLog.find("refused=0 info=1 code=1") != std::string::npos);
+            }
+            if (gG7eFault == "stuck") CHECK(c.stop == AG7E_TIMEOUT && c.matched[0] == 4 && c.matched[1] == -1 && g.tlbival == 2 && g.wptr == 2 && gSubmit7.stats().timeouts == 1);   // round 2 left as it is
+            if (gG7eFault == "wrong") CHECK(c.stop == AG7E_WORDS && c.matched[1] == 3 && c.burst == 32);
+            if (gG7eFault == "gx") CHECK(c.stop == AG7E_GX && c.matched[0] == -1);
+            if (v8 != 1) {
+                char l1[AG5S_COLS + 1];
+                std::snprintf(l1, sizeof l1, "G7D2 FAIL CODE %d", v8);
+                std::snprintf(line, sizeof line, "R %d %d BURST %d", c.matched[0], c.matched[1], c.burst);
+                check_screen(l1, line);
+                CHECK(!gHoldSeconds && !s.seconds);
+            }
+        }
         if (held) {
             char line[160];
             CHECK(gHoldSeconds == seconds && s.seconds == seconds && gVerdictInHold == 1 && s.rows == seconds / 30 + (seconds % 30 && clean ? 1 : 0));   // a fault ends the hold before that second's row
@@ -792,7 +883,6 @@ int main(int argc, char **argv) {
             std::snprintf(line, sizeof line, "g7d verdict=%d\n", v7);
             CHECK(gLog.find(line) != std::string::npos && ag7d_verdict(&s) == v7);
             if (seconds >= 30) CHECK(gLog.find("g7d t=30 s temps 52.1 C 52.4 C raw 00200209 0020020c") != std::string::npos);
-            CHECK(gLog.find("g6c pixels bad=0") < gLog.find("g7d hold: GX stays on"));   // the frame reported before the hold
             char l1[AG5S_COLS + 1], l2[AG5S_COLS + 1];
             std::snprintf(l1, sizeof l1, "G7D %s CODE %d", v7 == 1 ? "DONE" : "STOP", v7);
             std::snprintf(l2, sizeof l2, "MAX %d.%d C %d.%d C", s.max[0] / 10, s.max[0] % 10, s.max[1] / 10, s.max[1] % 10);
@@ -801,11 +891,11 @@ int main(int argc, char **argv) {
             if (gHoldFault == "warm") CHECK(s.max[1] == 699);
             if (gHoldFault == "one-bad") CHECK(s.max[0] == 521 && s.last[1] == 524);
         } else CHECK(!gHoldSeconds && (n != "hold-notemp" || gLog.find("g7d NO TEMPERATURE") != std::string::npos));
-        // after the hold: the proven ends. Release + power-down (12 slumber stores) unless a fault took the clean stop
+        // the proven ends: release + power-down (12 slumber stores), or G4f's clean stop after a stuck job, GX loss or a fault
         CHECK(gOobClear == 1 && amethyst_gpu_g5_guard.next == (clean ? 12u : 0u));
-        CHECK(disableConsoleOutput == 0 && gLog.find("g6c pixels bad=") == gLog.rfind("g6c pixels bad="));   // reported once
-        std::printf("mode 22 hold %s: verdict %d, g7d %d, held %u s, %s; device hash %016llx\n", argv[2], want, v7, gHoldSeconds, clean ? "powered down" : "clean stop",
-                    static_cast<unsigned long long>(gHwHash));
+        CHECK(disableConsoleOutput == 0);
+        std::printf("mode 22 hold %s: verdict %d, client %d, hold %d, held %u s, %s; device hash %016llx\n", argv[2], want, v8, v7, gHoldSeconds,
+                    clean ? "powered down" : "clean stop", static_cast<unsigned long long>(gHwHash));
         if (std::getenv("CHAIN_LOG")) std::fputs(gLog.c_str(), stdout);
         return 0;
     }

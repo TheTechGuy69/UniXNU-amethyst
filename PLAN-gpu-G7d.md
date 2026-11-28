@@ -108,3 +108,27 @@ GX held 600 s at 264 MHz after a clean frame; reads only. TSENS first 43.0/42.6 
 sensors within 0.8 C at every row (numbering confirmed); gx 0, rbbm 1, fsr 0x400 (format field), gfsr 0 throughout; "stop: time after 600 s";
 power-down; g5f..g7d verdict 1; Home pressed at 124 s (gate opened at the hold); log 853 s, 0 write errors. Owner: phone not hot.
 RTC: counter 7366 after the forced reboot, clock=-158 (the old compiled floor; fixed in 2145995 for the next image).
+
+## 10. G7d-2 as built (2026-11-28): built and proved, NOT booted
+Owner decisions 1-4 as recommended (offset fence, 50 ms clean stop with no bus halt, the hold after, the full test); decision 5 the RTC placeholder.
+- With `amethyst-gpu-guards=0`: after G6b's fill (no frame), NativeAdrenoSubmit + Timer on our VM and ring, then three client cores straight on the
+  kernel VM (no publish, no IOService, no hangcheck thread): round 1, round 2, a burst of 32 (upstream mode 17 steps 2, 4, 5); then G7d-1's hold.
+- Fence (AmethystGpuG7d.h ag7e_*): GPU write pointer 0x201c; SMMU bank 0 TLBIASID 0x20610, TLBIVAL 0x20620 (64-bit), TLBSYNC 0x207f0. Enforced
+  in g5eStore (ring) and g5bwWrite32/64 (SMMU), the only two paths. Timer reads 0x8e7/0x8e8 only.
+- Stall: the driver's clock reads 0 (its stall handling needs now != 0); each wait is bounded by 2500 polls x 20 us = 50 ms; a stuck job stops the
+  test with no further wait, then G4f's clean stop. A refused write, GX loss: clean stop. Wrong words: power-down, no hold.
+- Found by two read-only research agents (Sonnet) and checked in code: the client core builds without NativeAdrenoPublish (+4 objects, +1 import
+  proc_selfpid); G5b's closed guard would have refused the driver's unmap TLBIVAL and poisoned the kernel VM.
+- Host: the CP model follows CP_INDIRECT_BUFFER through the VM's mapping records (permissions, physical span, a page-table leaf) and writes the
+  framed fences; the expected writes appear exactly: 34 write pointers, 6 TLBIVAL, 6 TLBSYNC.
+
+## 11. Command-line space before G7d-3 (998/1000). PLAN ONLY
+Measured groups: display `offline-*` 230 bytes (10 args, read in NativeLegacyDisplay.cpp and the display probe); touch stages 176 (7);
+diagnostics 129; home press 44. G7e/G7f will need about 35 more (`sheng-gpu-addon=1 sheng-gpu-irq=0`).
+1. **Display preset (recommended first, about 200 bytes):** `offline-legacy=1` stands for today's nine offline-legacy-* values and
+   offline-mobile-graphics-load=1 (unchanged since display6). One helper replaces each PE_parse_boot_argn("offline-legacy-X") with "the arg if
+   given, else the preset value when offline-legacy=1". Host check: every value read equals today's. Its own boot with nothing else changed.
+2. **Touch preset (about 150 bytes):** `amethyst-touch=1` for snapshot=2, dma-preflight=1, loopback=1, goodix=1, events=2, sheng-touch-hid=1,
+   home-touch-gate=3, the same way. Later, if needed.
+3. Not recommended: dropping `-enable_kprintf_spam` (21 bytes): it puts kprintf lines (initialize_screen, etc.) into the log we read.
+Decision for the owner: approve 1 (as its own image and boot before G7d-3), and whether 2 should follow.

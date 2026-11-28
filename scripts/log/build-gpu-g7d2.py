@@ -1,0 +1,226 @@
+#!/usr/bin/env python3
+"""G7d-2: build scripts/log/gpu-g7d2-build/libAmethystGpuG7d2.a (with amethyst-gpu-guards=0: upstream's in-kernel client test on the kernel VM, without
+publish, behind an offset fence and a zero clock; then G7d-1's hold; the re-learnable RTC offset). Still mode 22. Absent = G7c.
+
+The archive = G7d-1's objects + NativeAdrenoSubmit, Timer, UserClient (the core) and Profile; NativeAdrenoPublish is never linked.
+Checks, all fatal:
+  * check-gpu-chain.py: the real probe's whole stage chain on the host, for every sheng-gpu-power value, and its mutants (added 2026-11-26 after
+    G4d-2 skipped the pool test and every later stage);
+  * check-gpu-cx.c (G2, the pool test's mode range) and check-gpu-mode.c;
+  * check-rtc.py (the real AmethystRtc.cpp against a model SPMI arbiter, and its mutants);
+  * derive-g6-ring.py (G6b's ring words rebuilt from the pinned register database; no register in a CP protect range);
+  * check-gpu-g6c.c (mode 22: guard, 16 blits draw exactly the picture inside the mapping, console check, verdicts);
+  * check-gpu-g6b.c (mode 21: guard, ring framing, pixels, verdicts);
+  * check-gpu-g6a.c (mode 20: the write-pointer guard, ring words, content check, verdicts);
+  * check-gpu-g5f.c (mode 19: the SMC, region, secure-exit and list guards, verdicts);
+  * check-gpu-g5e.c (mode 18: the CP start's guard, ring words, verdicts);
+  * check-gpu-g5d.c (mode 17: hw_init's table, guard, failures, verdicts, the screen);
+  * check-gpu-g5c.c (mode 16: the SQE copy and read-back);
+  * check-gpu-g5b.c (mode 15: the 18-store guard, gate and verdict);
+  * check-gpu-g5b0.c (mode 14: the bank survey, reads only);
+  * check-gpu-g5a.c (mode 13: the 22 reads behind their gate, no store);
+  * check-gpu-g5.c (mode 12: G4f's sequence + Linux's power-down, every wait and access failing, refusals);
+  * check-gpu-g4f.c (mode 11: the real cold start and G4f sequence, 173 stores, the clean stop, refusals);
+  * check-gpu-g4e.c (mode 10: the real cold start and HFI protocol, 168 stores, failures at each command, altered messages refused);
+  * the host tests check-gpu-g3c.c (the real kit against a software GPU SMMU: pinned encoder values, 17-store flow, failure paths, guard) and
+    check-gpu-g4a.c (mode 6 = 29 reads, 0 writes, V39 mask, verdicts) and
+    check-gpu-g4b.c (mode 7: the 29/34 guarded GPUCC+vote stores, leave-on-timeout, bounded waits, guard refusals, verdicts) and
+    check-gpu-g4c.c (mode 8: read only, the GMU clock gate keeps the windows untouched, verdicts) and
+    check-gpu-g4d.c (mode 9: the REAL ShengGmu.c over simulated windows through the guard: 163-store plan, failures at every store, refusals) pass;
+  * no static initializer in any object;
+  * every undefined symbol is defined inside the archive or is on IMPORTS below (kernel / IOKit): nothing that maps or writes device memory other than
+    IODeviceMemory::withRange + IOMemoryDescriptor::map (the probe's own GPUCC / SMMU windows and NativeAdrenoMemory's pool wrap);
+  * every undefined symbol that is not defined here exists in the kernel the images are linked against (if the kernel file is present).
+The store proof on the probe object (which addresses, which store instructions) is done separately (verify-g4a)."""
+import hashlib, json, re, subprocess
+from pathlib import Path
+
+KIT = Path(__file__).resolve().parent
+PROJECT = KIT.parents[2]
+spec = __import__('importlib.util').util.spec_from_file_location('compile_gpu', KIT / 'compile-gpu.py')
+cg = __import__('importlib.util').util.module_from_spec(spec); spec.loader.exec_module(cg)
+ct = cg.ct
+OUT = KIT / 'gpu-g7d2-build'
+OBJ = OUT / 'obj'
+ARCHIVE = OUT / 'libAmethystGpuG7d2.a'
+PROBE = KIT / 'AmethystGpuCxProbe.cpp'
+ADRENO_OBJS = ['NativeAdrenoSha256', 'NativeAdrenoMemory', 'NativeAdrenoSmmuMemory', 'NativeAdrenoVm', 'NativeAdrenoGmuMemory', 'NativeAdrenoSmmuContext',
+               'NativeAdrenoGmuContext', 'NativeAdrenoCpu', 'NativeAdrenoGpuContext', 'NativeAdrenoRing', 'NativeAdrenoCpInit', 'NativeAdrenoPwrup',
+               'NativeAdrenoSubmit', 'NativeAdrenoTimer', 'NativeAdrenoUserClient', 'NativeAdrenoProfile']   # G7d-2: the client core; never NativeAdrenoPublish
+KIT_OBJS = ['ArmSmmu4K', 'ArmSmmu4KContext', 'ArmSmmu4KLive', 'ArmSmmu4KMmio', 'ArmSmmu4KProgram', 'ArmSmmu4KStreams', 'ArmSmmu4KTableMemory',
+            'ArmSmmu4KAudit']
+KIT_C_EXTRA = [(KIT / 'ShengGmuVotes.c', 'ShengGmuVotes'), (cg.SOC / 'ShengGmuCommandDb.c', 'ShengGmuCommandDb'), (cg.HFI / 'AdrenoHfiVotes.c', 'AdrenoHfiVotes'),
+               (cg.HFI / 'AdrenoHfiStartup.c', 'AdrenoHfiStartup'), (cg.HFI / 'AdrenoHfi.c', 'AdrenoHfi'), (cg.SOC / 'ShengGmu.c', 'ShengGmu'), (cg.HFI / 'AdrenoFirmware.c', 'AdrenoFirmware'), (cg.PM4 / 'AdrenoPM4.c', 'AdrenoPM4'), (KIT / 'AmethystSmc.c', 'AmethystSmc')]
+KERNEL = PROJECT / 'UniXNU/out/amethyst/ipados-17.7.11-21H461/amethyst/kernel/kernel.macho'
+# Imports from the kernel / IOKit / compiler runtime (the closure of the objects above minus what they define, checked 2026-11-25).
+IMPORTS = {
+    '_IOFreeData', '_IOMalloc_internal', '_KHEAP_DATA_BUFFERS', '_KHEAP_DEFAULT', '_PAGE_SHIFT_CONST', '__ZN14IODeviceMemory9withRangeEyy',
+    '__ZN18IOMemoryDescriptor16withAddressRangeEyyjP4task', '__ZN24IOBufferMemoryDescriptor17inTaskWithOptionsEP4taskjmm',
+    '__ZN24IOBufferMemoryDescriptor22inTaskWithPhysicalMaskEP4taskjyy', '__Znwm', '___stack_chk_fail', '___stack_chk_guard',
+    '___ubsan_handle_negate_overflow_minimal', '___ubsan_handle_add_overflow_minimal', '__disable_preemption', '__enable_preemption', '_bzero', '_gPhysBase', '_gPhysSize', '_kernel_map',
+    '_kernel_task', '_mach_absolute_time', '_memmove', '_page_size', '_phystokv', '_pmap_cache_attributes', '_pmap_set_cache_attributes',
+    '_vm_map_page_size',
+    # the probe itself
+    '__ZN18IOMemoryDescriptor3mapEj', '__ZN11IOMemoryMap17getVirtualAddressEv', '__ZN11IOMemoryMap9getLengthEv', '__ZNK11IOMemoryMap9getLengthEv',
+    '__ZNK8OSObject7releaseEv', '__ZNK15OSMetaClassBase7releaseEv', '_IOLog', '_IOSleep', '_IODelay', '_PE_parse_boot_argn', '_PE_parse_boot_arg_str', '_proc_selfpid', '_kernel_thread_start',
+    '_thread_deallocate', '_memcpy', '_absolutetime_to_nanoseconds', '_memcmp',   # G4e: queued payload against the logged one
+    '_PE_current_console', '_amethyst_boot_log_flush', '_snprintf',   # G5d: the framebuffer, the log flush before each access, its two lines
+    '_pmap_valid_address',   # G5f: the zap region check
+    '_clock_set_calendar_microtime', '_clock_get_calendar_microtime',   # RTC step 2
+    '_disableConsoleOutput',   # G6d: the video console off while the frame is on the screen (amethyst-gpu-quiet=1)
+    '__ZdlPvm',   # G5b: operator delete in NativeAdrenoGpuContext (process VMs; not reached by bring-up)
+}
+
+
+def run(cmd):
+    return subprocess.run([str(c) for c in cmd], check=True, capture_output=True, text=True).stdout
+
+
+def sha(p):
+    return hashlib.sha256(Path(p).read_bytes()).hexdigest()
+
+
+def symbols(obj):
+    defined, undefined = set(), set()
+    for line in run(['llvm-nm', '-g', obj]).splitlines():
+        p = line.split()
+        if len(p) == 3 and p[1] in 'TDSBtdsbW': defined.add(p[2])
+        elif len(p) == 3 and p[1] in 'wW': defined.add(p[2])
+        elif len(p) == 2 and p[0] == 'U': undefined.add(p[1])
+    return defined, undefined
+
+
+def main():
+    OUT.mkdir(exist_ok=True); OBJ.mkdir(exist_ok=True)
+    # 0. the chain test (real probe, every mode, mutants) and the G2 / boot-arg tests
+    chain = run(['python3', KIT / 'check-gpu-chain.py', '--no-cache']).strip()   # the PASS that counts: a full run, nothing reused
+    print(chain)
+    print(run(['python3', KIT / 'check-rtc.py']).strip())
+    print(run(['python3', KIT / 'derive-g6-ring.py']).strip())
+    for name in ('check-gpu-cx', 'check-gpu-mode'):
+        exe = OUT / name
+        run(['cc', '-Wall', '-Wextra', '-Wno-unused-function', '-Wno-unused-parameter', '-I', KIT, '-I', cg.ADRENO, '-I', cg.GEN, KIT / f'{name}.c', '-o', exe])
+        print(run([exe]).strip()); exe.unlink()
+    # 1. host test: the real kit against the software SMMU
+    host = OUT / 'check-gpu-g3c'
+    smmu = cg.SMMU4K
+    run(['cc', '-Wall', '-Wextra', '-Wno-unused-function', '-I', KIT, '-I', smmu, '-I', cg.ADRENO, '-I', cg.GEN, KIT / 'check-gpu-g3c.c',
+         *[smmu / f'{n}.c' for n in ('ArmSmmu4KProgram', 'ArmSmmu4KStreams', 'ArmSmmu4KContext', 'ArmSmmu4KLive', 'ArmSmmu4KAudit', 'ArmSmmu4K')], '-o', host])
+    print(run([host]).strip()); host.unlink()
+    host4d = OUT / 'check-gpu-g4d'
+    hfi_host = OUT / 'AdrenoHfi.host.c'   # the host copy of AdrenoHfi.c: only the AArch64 guard and the three barrier bodies differ (checked below)
+    src = (cg.HFI / 'AdrenoHfi.c').read_text()
+    host_src = re.sub(r'__asm__ volatile\("d[ms]b [a-z]*":::"memory"\)', '__atomic_thread_fence(__ATOMIC_SEQ_CST)', src.replace('#if !defined(__aarch64__) || __BYTE_ORDER__ != __ORDER_LITTLE_ENDIAN__', '#if 0'))
+    if host_src.count('__atomic_thread_fence') != 3 or '#if 0' not in host_src: raise SystemExit('AdrenoHfi.c host copy: unexpected source')
+    hfi_host.write_text(host_src)
+    sha_shim = OUT / 'check-gpu-g4d-sha.o'; sha_impl = OUT / 'NativeAdrenoSha256.host.o'
+    run(['c++', '-c', '-I', cg.ADRENO, KIT / 'check-gpu-g4d-sha.cpp', '-o', sha_shim]); run(['c++', '-c', '-I', cg.ADRENO, cg.ADRENO / 'NativeAdrenoSha256.cpp', '-o', sha_impl])
+    run(['cc', '-Wall', '-Wextra', '-Wno-unused-function', '-Wno-unused-parameter', '-Wno-unused-variable', '-Wno-sign-compare', '-DSHENG_GMU_HOST_TEST=1', '-I', KIT, '-I', cg.SOC, '-I', cg.GEN,
+         '-I', cg.HFI, KIT / 'check-gpu-g4d.c', cg.SOC / 'ShengGmu.c', cg.HFI / 'AdrenoFirmware.c', hfi_host, cg.HFI / 'AdrenoHfiStartup.c', sha_shim, sha_impl, '-lstdc++', '-o', host4d])
+    print(run([host4d]).strip()); host4d.unlink()
+    host4e = OUT / 'check-gpu-g4e'
+    run(['cc', '-Wall', '-Wextra', '-Wno-unused-function', '-Wno-unused-parameter', '-Wno-unused-variable', '-Wno-sign-compare', '-DSHENG_GMU_HOST_TEST=1', '-I', KIT, '-I', cg.SOC, '-I', cg.GEN,
+         '-I', cg.HFI, KIT / 'check-gpu-g4e.c', cg.SOC / 'ShengGmu.c', cg.HFI / 'AdrenoFirmware.c', hfi_host, cg.HFI / 'AdrenoHfiStartup.c', cg.HFI / 'AdrenoHfiVotes.c',
+         KIT / 'ShengGmuVotes.c', cg.SOC / 'ShengGmuCommandDb.c', sha_shim, sha_impl, '-lstdc++', '-o', host4e])
+    print(run([host4e]).strip()); host4e.unlink()
+    host4f = OUT / 'check-gpu-g4f'
+    run(['cc', '-Wall', '-Wextra', '-Wno-unused-function', '-Wno-unused-parameter', '-Wno-unused-variable', '-Wno-sign-compare', '-DSHENG_GMU_HOST_TEST=1', '-I', KIT, '-I', cg.SOC, '-I', cg.GEN,
+         '-I', cg.HFI, KIT / 'check-gpu-g4f.c', cg.SOC / 'ShengGmu.c', cg.HFI / 'AdrenoFirmware.c', hfi_host, cg.HFI / 'AdrenoHfiStartup.c', cg.HFI / 'AdrenoHfiVotes.c',
+         KIT / 'ShengGmuVotes.c', cg.SOC / 'ShengGmuCommandDb.c', sha_shim, sha_impl, '-lstdc++', '-o', host4f])
+    print(run([host4f]).strip()); host4f.unlink()
+    host5 = OUT / 'check-gpu-g5'
+    run(['cc', '-Wall', '-Wextra', '-Wno-unused-function', '-Wno-unused-parameter', '-Wno-unused-variable', '-Wno-sign-compare', '-DSHENG_GMU_HOST_TEST=1', '-I', KIT, '-I', cg.SOC, '-I', cg.GEN,
+         '-I', cg.HFI, KIT / 'check-gpu-g5.c', cg.SOC / 'ShengGmu.c', cg.HFI / 'AdrenoFirmware.c', hfi_host, cg.HFI / 'AdrenoHfiStartup.c', cg.HFI / 'AdrenoHfiVotes.c',
+         KIT / 'ShengGmuVotes.c', cg.SOC / 'ShengGmuCommandDb.c', sha_shim, sha_impl, '-lstdc++', '-o', host5])
+    print(run([host5]).strip()); host5.unlink()
+    host5a = OUT / 'check-gpu-g5a'
+    run(['cc', '-Wall', '-Wextra', '-Wno-unused-function', '-Wno-unused-parameter', '-Wno-unused-variable', '-I', KIT, '-I', cg.HFI, '-I', cg.ADRENO, KIT / 'check-gpu-g5a.c', hfi_host, '-o', host5a])
+    print(run([host5a]).strip()); host5a.unlink(); hfi_host.unlink()
+    host5b = OUT / 'check-gpu-g5b0'
+    run(['cc', '-Wall', '-Wextra', '-I', KIT, KIT / 'check-gpu-g5b0.c', '-o', host5b])
+    print(run([host5b]).strip()); host5b.unlink()
+    host5c = OUT / 'check-gpu-g5b'
+    run(['cc', '-Wall', '-Wextra', '-I', KIT, KIT / 'check-gpu-g5b.c', '-o', host5c])
+    print(run([host5c]).strip()); host5c.unlink()
+    host5d = OUT / 'check-gpu-g5c'
+    shim, impl = OUT / 'sha-shim.o', OUT / 'sha-impl.o'
+    run(['c++', '-c', '-I', cg.ADRENO, KIT / 'check-gpu-g4d-sha.cpp', '-o', shim]); run(['c++', '-c', '-I', cg.ADRENO, cg.ADRENO / 'NativeAdrenoSha256.cpp', '-o', impl])
+    run(['cc', '-Wall', '-Wextra', '-Wno-unused-variable', '-I', KIT, '-I', cg.GEN, KIT / 'check-gpu-g5c.c', shim, impl, '-lstdc++', '-o', host5d])
+    print(run([host5d]).strip()); host5d.unlink(); shim.unlink(); impl.unlink(); sha_shim.unlink(); sha_impl.unlink()
+    host5e = OUT / 'check-gpu-g5d'
+    run(['cc', '-Wall', '-Wextra', '-Wno-unused-function', '-Wno-unused-variable', '-Wno-unused-parameter', '-I', KIT, '-I', cg.ADRENO, '-I', cg.GEN, KIT / 'check-gpu-g5d.c', '-o', host5e])
+    print(run([host5e]).strip()); host5e.unlink()
+    host5f = OUT / 'check-gpu-g5e'
+    run(['cc', '-Wall', '-Wextra', '-I', KIT, '-I', cg.PM4, KIT / 'check-gpu-g5e.c', cg.PM4 / 'AdrenoPM4.c', '-o', host5f])
+    print(run([host5f]).strip()); host5f.unlink()
+    host5g = OUT / 'check-gpu-g5f'
+    run(['cc', '-Wall', '-Wextra', '-Wno-unused-function', '-Wno-unused-variable', '-I', KIT, '-I', cg.ADRENO, KIT / 'check-gpu-g5f.c', '-o', host5g])
+    print(run([host5g]).strip()); host5g.unlink()
+    host6a = OUT / 'check-gpu-g6a'
+    run(['cc', '-Wall', '-Wextra', '-Wno-unused-function', '-Wno-unused-variable', '-Wno-misleading-indentation', '-I', KIT, '-I', cg.ADRENO, '-I', cg.PM4,
+         KIT / 'check-gpu-g6a.c', cg.PM4 / 'AdrenoPM4.c', '-o', host6a])
+    print(run([host6a]).strip()); host6a.unlink()
+    host6b = OUT / 'check-gpu-g6b'
+    run(['cc', '-Wall', '-Wextra', '-Wno-unused-function', '-Wno-unused-variable', '-Wno-misleading-indentation', '-I', KIT, '-I', cg.ADRENO, '-I', cg.PM4,
+         KIT / 'check-gpu-g6b.c', cg.PM4 / 'AdrenoPM4.c', '-o', host6b])
+    print(run([host6b]).strip()); host6b.unlink()
+    host6c = OUT / 'check-gpu-g6c'
+    run(['cc', '-Wall', '-Wextra', '-Wno-unused-function', '-Wno-unused-variable', '-Wno-misleading-indentation', '-I', KIT, '-I', cg.ADRENO, '-I', cg.PM4,
+         KIT / 'check-gpu-g6c.c', cg.PM4 / 'AdrenoPM4.c', '-o', host6c])
+    print(run([host6c]).strip()); host6c.unlink()
+    host4c = OUT / 'check-gpu-g4c'
+    run(['cc', '-Wall', '-Wextra', '-Wno-unused-function', '-Wno-unused-parameter', '-I', KIT, '-I', cg.ADRENO, '-I', cg.GEN, KIT / 'check-gpu-g4c.c', '-o', host4c])
+    print(run([host4c]).strip()); host4c.unlink()
+    host4b = OUT / 'check-gpu-g4b'
+    run(['cc', '-Wall', '-Wextra', '-Wno-unused-function', '-Wno-unused-parameter', '-I', KIT, '-I', cg.ADRENO, '-I', cg.GEN, KIT / 'check-gpu-g4b.c', '-o', host4b])
+    print(run([host4b]).strip()); host4b.unlink()
+    host4 = OUT / 'check-gpu-g4a'
+    run(['cc', '-Wall', '-Wextra', '-Wno-unused-function', '-Wno-unused-parameter', '-I', KIT, '-I', cg.ADRENO, '-I', cg.GEN, KIT / 'check-gpu-g4a.c', '-o', host4])
+    print(run([host4]).strip()); host4.unlink()
+    # 2. compile
+    objs = []
+    for name in ADRENO_OBJS:
+        o = OBJ / (name + '.o'); cg.compile_with(ct.RECIPE_CPP, cg.ADRENO / (name + '.cpp'), o); objs.append(o)
+    for name in KIT_OBJS:
+        o = OBJ / (name + '.o'); cg.compile_with(ct.RECIPE_C, smmu / (name + '.c'), o); objs.append(o)
+    for src, name in KIT_C_EXTRA:
+        o = OBJ / (name + '.o'); cg.compile_with(ct.RECIPE_C, src, o); objs.append(o)
+    probe = OBJ / 'AmethystGpuCxProbe.o'; cg.compile_with(ct.RECIPE_CPP, PROBE, probe); objs.insert(0, probe)
+    rtc = OBJ / 'AmethystRtc.o'; cg.compile_with(ct.RECIPE_CPP, KIT / 'AmethystRtc.cpp', rtc); objs.insert(1, rtc)
+    # 3. checks
+    defined, undefined = set(), set()
+    for o in objs:
+        sections = run(['llvm-objdump', '-h', o])
+        if '__mod_init_func' in sections or '__mod_term_func' in sections:
+            raise SystemExit(f'static initializer in {o.name}')
+        d, u = symbols(o); defined |= d; undefined |= u
+    external = undefined - defined
+    # G4d: ShengGmu.c's own MMIO adapter (the only device store and dsb of that object) is reachable only through ShengGmuBindMmio; nothing calls it
+    for o in objs:
+        if o.name != 'ShengGmu.o' and '_ShengGmuBindMmio' in symbols(o)[1]: raise SystemExit(f'{o.name} references ShengGmuBindMmio')
+    if '_ShengGmuLoadAndStartHfi' not in defined or '_ShengGmuColdStart' not in defined: raise SystemExit('ShengGmu entry points missing')
+    bad = sorted(external - IMPORTS)
+    if bad:
+        raise SystemExit(f'unexpected imports: {bad}')
+    if KERNEL.exists():
+        ksyms = set()
+        for line in run(['llvm-nm', '-m', KERNEL]).splitlines():
+            m = re.match(r'^[0-9a-f]+ \(.*?\) (?:weak )?(?:external|non-external \(was a private external\)) (\S+)', line)
+            if m: ksyms.add(m.group(1))
+        missing = sorted(s for s in external if s not in ksyms and s not in defined)
+        # symbols the probe defines weakly itself (native_pmap_user_mappings) are in `defined`
+        if missing:
+            raise SystemExit(f'imports absent from the kernel: {missing}')
+        print(f'PASS: {len(external)} imports all present in the kernel')
+    ARCHIVE.unlink(missing_ok=True)
+    run(['llvm-ar', 'rcs', ARCHIVE, *objs])
+    exported = sorted(l.split()[-1] for l in run(['llvm-nm', '-g', '--defined-only', ARCHIVE]).splitlines() if len(l.split()) == 3)
+    (OUT / 'build-report.json').write_text(json.dumps(dict(
+        source_sha256={p.name: sha(p) for p in (PROBE, KIT / 'AmethystGpuCx.h', KIT / 'AmethystGpuG3c.h', KIT / 'AmethystGpuG4a.h', KIT / 'AmethystGpuG4b.h', KIT / 'AmethystGpuG4c.h', KIT / 'AmethystGpuG4d.h', KIT / 'AmethystGpuG4e.h', KIT / 'AmethystGpuG4f.h', KIT / 'AmethystGpuG4fBwTable.h', KIT / 'AmethystGpuG5.h', KIT / 'AmethystGpuG5a.h', KIT / 'AmethystGpuG5b0.h', KIT / 'AmethystGpuG5b.h', KIT / 'AmethystGpuG5c.h', KIT / 'AmethystGpuG5d.h', KIT / 'AmethystGpuG5e.h', KIT / 'AmethystGpuG5f.h', KIT / 'check-gpu-g5f.c', KIT / 'AmethystGpuG6a.h', KIT / 'check-gpu-g6a.c', KIT / 'AmethystRtc.h', KIT / 'AmethystRtc.cpp', KIT / 'check-rtc.cpp', KIT / 'check-rtc.py', KIT / 'AmethystGpuG6b.h', KIT / 'check-gpu-g6b.c', KIT / 'AmethystGpuG6c.h', KIT / 'AmethystGpuG7d.h', KIT / 'check-gpu-g6c.c', KIT / 'derive-g6-ring.py', KIT / 'chaincache.py', KIT / 'AmethystSmc.c', cg.GEN / 'ShengZapFirmware.h', cg.ADRENO / 'NativeAdrenoPwrup.cpp', KIT / 'check-gpu-g5e.c', cg.ADRENO / 'NativeAdrenoRing.cpp', cg.ADRENO / 'NativeAdrenoCpInit.cpp', KIT / 'AmethystGpuG5dTable.h', KIT / 'AmethystGpuG5dScreen.h', KIT / 'check-gpu-g5d.c', KIT / 'GpuPowerBoard.h', cg.ADRENO / 'NativeAdrenoA810HwInit.h', KIT / 'check-gpu-g5c.c', cg.GEN / 'ShengSqeFirmware.h', KIT / 'check-gpu-g5b.c', KIT / 'check-gpu-g5b0.c', KIT / 'check-gpu-g5a.c', KIT / 'check-gpu-g5.c', KIT / 'check-gpu-g4f.c', KIT / 'check-gpu-g4e.c', KIT / 'check-gpu-db-fixture.h', KIT / 'AmethystGpuRead.h', KIT / 'GpuPowerMode.h',
+                                                KIT / 'check-gpu-g3c.c', KIT / 'check-gpu-g4a.c', KIT / 'check-gpu-g4b.c', KIT / 'check-gpu-g4c.c', KIT / 'check-gpu-g4d.c', KIT / 'check-gpu-g4d-sha.cpp', KIT / 'check-gpu-cx.c', KIT / 'check-gpu-mode.c', KIT / 'check-gpu-chain.cpp', KIT / 'check-gpu-chain.py', cg.SOC / 'ShengGmu.c', cg.GEN / 'ShengGmuSource.h', cg.GEN / 'ShengGmuFirmware.h', Path(__file__))},
+        chain=[l for l in chain.splitlines() if l.startswith(('PASS', 'TIMING'))],
+        object_sha256={o.name: sha(o) for o in objs}, archive_sha256=sha(ARCHIVE), imports=sorted(external), globals=exported), indent=2) + '\n')
+    print(f'PASS build-gpu-g7d2: {ARCHIVE} {sha(ARCHIVE)[:16]}, {len(objs)} objects, {len(external)} imports')
+
+
+main()

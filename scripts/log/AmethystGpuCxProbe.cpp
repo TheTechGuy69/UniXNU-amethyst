@@ -80,6 +80,13 @@ extern "C" {
 #include "NativeAdrenoGmuContext.h"
 #include "NativeAdrenoGpuContext.h"
 #include "NativeAdrenoRing.h"
+#include "NativeAdrenoSubmit.h"        // G7d-2: the in-kernel client (no NativeAdrenoPublish.cpp in this archive)
+#include "NativeAdrenoTimer.h"
+#include "NativeAdrenoUserClient.h"
+#include "NativeAdrenoRegisters.h"
+extern "C" {
+#include "AdrenoPM4.h"
+}
 #include "NativeAdrenoCpInit.h"
 #include "NativeAdrenoPwrup.h"
 #include <IOKit/IOBufferMemoryDescriptor.h>
@@ -136,7 +143,7 @@ extern uint64_t gPhysBase, gPhysSize;
 int amethyst_boot_log_flush(const char *why);   // BootLog.c (in every image): the message buffer to the log window now; -1 no log, -2 writer busy
 extern volatile uint32_t native_adreno_pool_mib;   // NativeAdrenoMemory.cpp: default 1536 MiB, forced to 0 here before the GPU context
 // NativeAdrenoGpuContext.cpp refers to these; their owners (UserClient, Ring) are not in this image. The paths that read them are not taken without a pool.
-__attribute__((weak)) volatile uint32_t native_adreno_wc_enabled, native_adreno_owned_coherent, native_adreno_table_switches[8];
+__attribute__((weak)) volatile uint32_t native_adreno_table_switches[8];   // (G7d-2: wc_enabled/owned_coherent come from NativeAdrenoUserClient.cpp)
 void amethyst_gpu_read_start(void);
 void amethyst_rtc_start(void);                      // AmethystRtc.cpp: amethyst-rtc=1, independent of every GPU stage
 // NativeAdrenoMemory.cpp reads this weakly; GpuPowerProbe.cpp (not in this image) defines the same zero stand-in.
@@ -165,6 +172,9 @@ bool gG7dHold;          // G7d-1: amethyst-gpu-guards=0 at mode 22, level 1, and
 bool gG7dHolding;       // inside the hold (no device store or SMC may happen; the host test checks it)
 bool gG6cReported;      // G6c's results were reported before the hold
 ag7d_state amethyst_gpu_g7d;
+ag7e_guard amethyst_gpu_g7e_guard;     // G7d-2: the offset fence on NativeAdreno's writes (AmethystGpuG7d.h)
+ag7e_result amethyst_gpu_g7e;
+int g7eStore(uint32_t offset, uint32_t value);
 IOMemoryMap *gTsensMap;
 uintptr_t gTsens;
 
@@ -788,6 +798,8 @@ int g5bwRead32(void *, size_t at, uint32_t *v) {return gBaseIo5b.read32(gBaseIo5
 int g5bwRead64(void *, size_t at, uint64_t *v) {return gBaseIo5b.read64(gBaseIo5b.cookie, at, v);}
 int g5bwBarrier(void *) {return gBaseIo5b.barrier(gBaseIo5b.cookie);}
 int g5bwWrite32(void *, size_t at, uint32_t v) {
+    if (amethyst_gpu_g7e_guard.enabled)   // G7d-2: the driver's SMMU writes, offsets from the closed list only
+        return ag7e_allow(&amethyst_gpu_g7e_guard, AG7E_SMMU, 4, at, v) ? gBaseIo5b.write32(gBaseIo5b.cookie, at, v) : 1;
     ag5c_guard &g = amethyst_gpu_g5b_guard;
     const unsigned n = g.stores;
     if (!ag5c_allow(&g, 4, at, v)) return 1;               // never reaches the bus
@@ -795,6 +807,7 @@ int g5bwWrite32(void *, size_t at, uint32_t v) {
     return gBaseIo5b.write32(gBaseIo5b.cookie, at, v);
 }
 int g5bwWrite64(void *, size_t at, uint64_t v) {
+    if (amethyst_gpu_g7e_guard.enabled) return ag7e_allow(&amethyst_gpu_g7e_guard, AG7E_SMMU, 8, at, v) ? gBaseIo5b.write64(gBaseIo5b.cookie, at, v) : 1;
     ag5c_guard &g = amethyst_gpu_g5b_guard;
     const unsigned n = g.stores;
     if (!ag5c_allow(&g, 8, at, v)) return 1;
@@ -1036,6 +1049,7 @@ int g6aStore(uint32_t offset, uint32_t value);
 int g6bStore(uint32_t offset, uint32_t value);
 int g6cStore(uint32_t offset, uint32_t value);
 __attribute__((noinline)) int g5eStore(uint32_t offset, uint32_t value) {
+    if (amethyst_gpu_g7e_guard.enabled) return g7eStore(offset, value);   // G7d-2: the driver's ring writes
     if (amethyst_gpu_g6c_guard.enabled) return g6cStore(offset, value);
     if (amethyst_gpu_g6b_guard.enabled) return g6bStore(offset, value);
     if (amethyst_gpu_g6a_guard.enabled) return g6aStore(offset, value);   // G6a uses the same ring object: its own guard decides
@@ -1915,11 +1929,8 @@ void g7dFirstRead() {
         g5dShow("G7D NO TEMPERATURE", "NO HOLD");
     }
 }
-unsigned g7dHold() {
+unsigned g7dHold() {   // G7d-2: after the client test passed (the frame is not drawn from G7d-2 on, owner decision 3)
     ag7d_state &s = amethyst_gpu_g7d;
-    g6cHoldAndReport();   // the frame's results and the console back before the hold (G6c reported them only after the power-down)
-    gG6cReported = true;
-    if (ag6c_verdict(&amethyst_gpu_g6c_guard, &amethyst_gpu_g6c_result) != 1) {AGV("AMETHYST GPU-CX: g7d not held: the frame did not pass\n"); return 0;}
     __atomic_store_n(&amethyst_gpu_read_verdict, 1, __ATOMIC_RELEASE);   // the bring-up passed: the Home press need not wait for the hold
     AGV("AMETHYST GPU-CX: g7d hold: GX stays on at %u kHz, reads only, up to %u s, stop at %d.%d C\n", gAgLevel->khz, AG7D_HOLD_S, AG7D_STOP_DECI / 10,
         AG7D_STOP_DECI % 10);
@@ -1968,6 +1979,168 @@ unsigned g7dHold() {
            s.stop == AG7D_IO ? static_cast<unsigned>(AG4F_IO) : 0u;
 }
 
+// ---- G7d-2: upstream's in-kernel client test (GpuPowerProbe.cpp mode 17 steps 2, 4, 5) straight on the client core, no publish. ----
+NativeAdrenoSubmit gSubmit7;
+NativeAdrenoTimer gTimer7;
+NativeAdrenoAbiDeviceInfo gInfo7 = {GPB_A810_CHIP_ID, GPB_A810_GMEM_BYTES, GPB_GMEM_RANGE_MIN, GPB_UCHE_TRAP_BASE, GpuClientVaStart, 0, GPB_UBWC_HBB,
+                                    GPB_UBWC_SWIZZLE, 0, GPB_UBWC_VERSION, NativeAdrenoDeviceClientIova, 0};
+struct g7eBuffer {uint64_t handle, iova; NativeAdrenoMemory *memory; IOMemoryMap *map; volatile uint32_t *cpu;};
+g7eBuffer gG7eBo[2];          // the round's IB and target (the host test's CP model reads them through these records too)
+unsigned gG7ePolls;
+uint64_t g7eZero(void *) {return 0;}   // the driver's clock: always 0, so NativeAdrenoSubmit::noteStall never runs its stall handling
+int g7eIdle(void *) {
+    IODelay(20);
+    if (++gG7ePolls > AG7E_POLLS) return 1;                          // 50 ms: the stall stop
+    if (g5dGate(nullptr)) {if (!amethyst_gpu_g7e.stop) amethyst_gpu_g7e.stop = AG7E_GX; return 1;}
+    return 0;
+}
+const NativeAdrenoRingClock gClock7 = {nullptr, g7eZero, g7eIdle};
+const NativeAdrenoRingClock *g7eClock() {gG7ePolls = 0; return &gClock7;}
+int g7eTimerRead(void *, uint32_t reg, uint32_t *value) {
+    if (!ag7e_timer_allowed(reg) || !gG4dVa[AG4D_WIN_GPU] || g5dGate(nullptr)) return 1;
+    *value = AG_MMIO_READ32(gG4dVa[AG4D_WIN_GPU] + reg * 4u);
+    return 0;
+}
+const NativeAdrenoTimeIo gTimerIo7 = {nullptr, g7eTimerRead};
+__attribute__((noinline)) int g7eStore(uint32_t offset, uint32_t value) {   // the driver's ring writes: the write pointer only
+    if (!gG4dVa[AG4D_WIN_GPU] || (offset & 3u) || offset > kG4dBytes[AG4D_WIN_GPU] - 4u || g5dGate(nullptr)) return 1;
+    if (!ag7e_allow(&amethyst_gpu_g7e_guard, AG7E_GPU, 4, offset, value)) return 1;   // never reaches the bus when refused
+    AG_MMIO_WRITE32(gG4dVa[AG4D_WIN_GPU] + offset, value);
+    __asm__ volatile("dsb sy" ::: "memory");
+    return 0;
+}
+bool g7eStep(IOReturn status) {   // false stops the test at the first failure
+    ag7e_result &r = amethyst_gpu_g7e;
+    ++r.steps;
+    if (status == kIOReturnSuccess && !amethyst_gpu_g7e_guard.refused && !r.stop) return true;
+    if (!r.stop) r.stop = amethyst_gpu_g7e_guard.refused ? AG7E_REFUSED : status == kIOReturnTimeout ? AG7E_TIMEOUT : AG7E_SETUP;
+    if (!r.failed_step) {r.failed_step = r.steps; r.failed_status = static_cast<uint32_t>(status);}
+    return false;
+}
+// The two buffers of a round: allocated, mapped (IB read-only, target read-write), and given a kernel CPU view as clientMemoryForType does.
+bool g7eBuffers(NativeAdrenoUserClient *core, uint64_t ib, uint64_t tgt) {
+    const NativeAdrenoAbiBoAlloc alloc{0x1000, 12, 0};
+    for (unsigned i = 0; i < 2; ++i) {
+        gG7eBo[i] = {};
+        NativeAdrenoAbiBoAllocReply a{};
+        if (!g7eStep(core->allocBo(&alloc, &a))) return false;
+        gG7eBo[i].handle = a.handle;
+        gG7eBo[i].iova = i ? tgt : ib;
+        const NativeAdrenoAbiBoMap map{a.handle, gG7eBo[i].iova, i ? 3u : 1u, 0, 2, 0};
+        NativeAdrenoAbiBoMapReply m{};
+        if (!g7eStep(core->mapBo(&map, &m))) return false;
+        NativeAdrenoMemory *memory = core->memoryOf(a.handle);
+        if (!g7eStep(memory && memory->descriptor() ? kIOReturnSuccess : kIOReturnNotReady)) return false;
+        gG7eBo[i].memory = memory;
+        gG7eBo[i].map = memory->descriptor()->map(kIOMapAnywhere);
+        if (!g7eStep(gG7eBo[i].map && gG7eBo[i].map->getVirtualAddress() ? kIOReturnSuccess : kIOReturnNoMemory)) return false;
+        gG7eBo[i].cpu = reinterpret_cast<volatile uint32_t *>(gG7eBo[i].map->getVirtualAddress());
+    }
+    return true;
+}
+unsigned g7eWrites(volatile uint32_t *w, uint64_t tgt, unsigned first, const uint32_t *values, unsigned count) {   // upstream's ucWrites
+    unsigned k = 0;
+    for (unsigned i = 0; i < count; ++i) {
+        uint32_t header = 0;
+        if (AdrenoPM4Type7(GPB_CP_MEM_WRITE, 3, &header) != AdrenoPM4Success) return 0;
+        const uint64_t at = tgt + 4ull * (first + i);
+        w[k++] = header; w[k++] = static_cast<uint32_t>(at); w[k++] = static_cast<uint32_t>(at >> 32); w[k++] = values[i];
+    }
+    return k;
+}
+// One client: open, round (burst=false) or burst, check, then close. -1 when the test stopped (a stuck job is left as it is: no further wait).
+int g7eClient(unsigned round, bool burst) {
+    ag7e_result &r = amethyst_gpu_g7e;
+    NativeAdrenoUserClient *core = new NativeAdrenoUserClient;
+    if (!g7eStep(core ? kIOReturnSuccess : kIOReturnNoMemory)) return -1;
+    if (!g7eStep(core->open(NativeAdrenoAbiVersion, gGpuContext->vm(), &gSubmit7, gRing, gGpuContext->inputBits(), amethyst_gpu_g5b_result.oas)) ||
+        !g7eStep(core->attachTimer(&gTimer7)) || !g7eStep(core->attachDeviceInfo(&gInfo7)) || !g7eStep(core->setScope(0, 0, 0))) return -1;
+    NativeAdrenoAbiParams params{};
+    NativeAdrenoAbiDeviceInfo info{};
+    if (!g7eStep(core->query(&params)) || !g7eStep(core->deviceInfo(&info))) return -1;
+    if (!burst && round == 1) r.info_ok = info.chip_id == GPB_A810_CHIP_ID && info.gmem_bytes == GPB_A810_GMEM_BYTES;
+    const uint64_t ib = burst ? 0x20010000ull : 0x20004000ull, tgt = ib + 0x1000;
+    if (!g7eBuffers(core, ib, tgt)) return -1;
+    volatile uint32_t *iw = gG7eBo[0].cpu, *tw = gG7eBo[1].cpu;
+    for (unsigned i = 0; i < 1024; ++i) tw[i] = 0xdeadbeefu;
+    uint64_t fence = 0;
+    const unsigned jobs = burst ? 32u : 1u;
+    for (unsigned j = 0; j < jobs; ++j) {
+        const uint32_t one = 0xb0000000u | j, three[3] = {0x0badc0deu, 0xfeed0000u | round, 0x600d0a81u};
+        const unsigned dwords = burst ? g7eWrites(iw + 4 * j, tgt, j, &one, 1) : g7eWrites(iw, tgt, 0, three, 3);
+        __asm__ volatile("dsb sy" ::: "memory");
+        NativeAdrenoAbiSubmit submit{};
+        submit.buffer_count = 1;
+        submit.buffers[0] = {gG7eBo[0].handle, ib + (burst ? 16ull * j : 0), static_cast<uint64_t>(dwords) * 4};
+        NativeAdrenoAbiSubmitReply reply{};
+        if (!g7eStep(dwords ? kIOReturnSuccess : kIOReturnInternalError) || !g7eStep(core->submit(&submit, &reply, g7eClock()))) return -1;
+        fence = reply.fence;
+    }
+    r.fence[burst ? 2 : round - 1] = fence;
+    const NativeAdrenoAbiWaitFence wait{fence, 50000000ull};
+    if (!g7eStep(core->waitFence(&wait, g7eClock()))) return -1;   // 50 ms (the poll bound): a stuck job stops the test here
+    __asm__ volatile("dsb sy" ::: "memory");
+    int matched = 0;
+    if (burst) {
+        for (unsigned i = 0; i < 32; ++i) matched += tw[i] == (0xb0000000u | i);
+        r.burst_words[0] = tw[31]; r.burst_words[1] = tw[32];
+    } else {
+        matched = (tw[0] == 0x0badc0deu) + (tw[1] == (0xfeed0000u | round)) + (tw[2] == 0x600d0a81u) + (tw[3] == 0xdeadbeefu);
+        for (unsigned i = 0; i < 4; ++i) r.words[round - 1][i] = tw[i];
+        NativeAdrenoAbiTimestamp ts{};
+        if (g7eStep(core->timestamp(&ts))) r.ticks[round - 1] = ts.ticks;
+    }
+    for (auto &b : gG7eBo) if (b.map) {b.map->release(); b.map = nullptr; b.cpu = nullptr;}
+    if (!g7eStep(core->releaseAll(g7eClock(), 50000))) return -1;   // waits for the client's jobs (done), unmaps (TLBIVAL + TLBSYNC), frees, closes
+    delete core;
+    return matched;
+}
+// 0, or the AG4F_ failure for G4f's clean stop (a stuck job, a refused write or a fault: no power-down, as the plan's clean stop).
+unsigned g7eTest() {
+    ag7e_result &r = amethyst_gpu_g7e;
+    r = {};
+    r.ran = 1;
+    r.matched[0] = r.matched[1] = r.burst = -1;
+    AGV("AMETHYST GPU-CX: g7d2 in-kernel client: submit object, timer, two rounds and a burst of 32 on the kernel VM (no publish)\n");
+    unsigned ok = 0, failed = 0;
+    g5Flush(ok, failed);
+    if (!gGpuContext || !gGpuContext->vm() || !gRing) {r.stop = AG7E_SETUP; return 0;}
+    r.submit_attach = static_cast<unsigned>(gSubmit7.attach(gGpuContext->vm(), gRing));
+    if (!r.submit_attach) r.timer_attach = static_cast<unsigned>(NativeAdrenoTimer::setRegisters(NativeAdrenoRegisterTable::gen8()));
+    if (!r.submit_attach && !r.timer_attach) r.timer_attach = static_cast<unsigned>(gTimer7.attach(&gTimerIo7, NativeAdrenoTimeCp));
+    AGV("AMETHYST GPU-CX: g7d2 submit attach %x timer attach %x; bits in %u out %u; poisoned vm %u submit %u ring %u\n", r.submit_attach, r.timer_attach,
+        gGpuContext->inputBits(), amethyst_gpu_g5b_result.oas, gGpuContext->vm()->poisoned(), gSubmit7.poisoned(), gRing->poisoned());
+    if (r.submit_attach || r.timer_attach) {r.stop = AG7E_SETUP; return 0;}
+    {   // as upstream before publication: the clients' GPU space ends at 2^ias
+        const unsigned ias = gGpuContext->inputBits();
+        gInfo7.va_size = ias > 32 ? (1ull << ias) - GpuClientVaStart : 0;
+    }
+    amethyst_gpu_g7e_guard = {};
+    amethyst_gpu_g7e_guard.enabled = 1;
+    r.matched[0] = g7eClient(1, false);
+    IOLog("AMETHYST GPU-CX: g7d2 round 1: fence %llu, words %08x %08x %08x %08x, ticks %llu, matched %d of 4\n", static_cast<unsigned long long>(r.fence[0]),
+          r.words[0][0], r.words[0][1], r.words[0][2], r.words[0][3], static_cast<unsigned long long>(r.ticks[0]), r.matched[0]);
+    if (r.matched[0] >= 0) r.matched[1] = g7eClient(2, false);
+    IOLog("AMETHYST GPU-CX: g7d2 round 2: fence %llu, words %08x %08x %08x %08x, ticks %llu, matched %d of 4\n", static_cast<unsigned long long>(r.fence[1]),
+          r.words[1][0], r.words[1][1], r.words[1][2], r.words[1][3], static_cast<unsigned long long>(r.ticks[1]), r.matched[1]);
+    if (r.matched[1] >= 0) r.burst = g7eClient(3, true);
+    IOLog("AMETHYST GPU-CX: g7d2 burst: last fence %llu, matched %d of 32, word 31 %08x, word 32 %08x\n", static_cast<unsigned long long>(r.fence[2]), r.burst,
+          r.burst_words[0], r.burst_words[1]);
+    amethyst_gpu_g7e_guard.enabled = 0;
+    if (!r.stop) r.stop = r.matched[0] == 4 && r.matched[1] == 4 && r.burst == 32 ? AG7E_OK : AG7E_WORDS;
+    const ag7e_guard &g = amethyst_gpu_g7e_guard;
+    const int v = ag7e_verdict(&g, &r);
+    AGV("AMETHYST GPU-CX: g7d2 %s steps=%u failed_step=%u status=%x writes: wptr=%u tlbival=%u tlbiasid=%u tlbsync=%u refused=%u info=%u code=%d\n",
+        ag7e_stop_text[r.stop], r.steps, r.failed_step, r.failed_status, g.wptr, g.tlbival, g.tlbiasid, g.tlbsync, g.refused, r.info_ok, v);
+    if (g.refused) AGV("AMETHYST GPU-CX: g7d2 REFUSED first: %s %u-bit %05x = %016llx\n", g.first_window == AG7E_GPU ? "gpu" : "smmu", g.first_bytes * 8,
+                       g.first_offset, static_cast<unsigned long long>(g.first_value));
+    char line1[AG5S_COLS + 1], line2[AG5S_COLS + 1];
+    snprintf(line1, sizeof line1, "G7D2 %s CODE %d", v == 1 ? "OK" : "FAIL", v);
+    snprintf(line2, sizeof line2, "R %d %d BURST %d", r.matched[0], r.matched[1], r.burst);
+    g5dShow(line1, line2);
+    return r.stop == AG7E_OK || r.stop == AG7E_WORDS || r.stop == AG7E_SETUP ? 0u : static_cast<unsigned>(AG4F_FAULT);
+}
+
 bool gWithContext;   // modes 15 to 19
 bool gWithSqe;       // modes 16 to 19
 bool gWithHwInit;    // modes 17 to 19
@@ -1991,8 +2164,10 @@ unsigned g5aHeld(void *) {
     const unsigned a = !z && gWithRt ? g6aRenderTarget() : z;
     const unsigned b = !a && gWithFill ? g6bFill() : a;
     if (b || !gWithFrame) return b;
-    const unsigned f = g6cFrame();
-    return f || !gG7dHold ? f : g7dHold();
+    if (!gG7dHold) return g6cFrame();
+    const unsigned t = g7eTest();   // G7d-2: the client test instead of the visible frame, then the hold
+    if (t || ag7e_verdict(&amethyst_gpu_g7e_guard, &amethyst_gpu_g7e) != 1) return t;
+    return g7dHold();
 }
 uint32_t gxGdscr() {uint32_t v = 0xdeadbeefu; if (rd(nullptr, 2, GPB_CC_GX_GDSCR, &v)) v = 0xdeadbeefu; return v;}
 int g4fStage(const agc_result &, bool powerDown, bool survey, bool context, bool sqe, bool hwinit, bool cp, bool zap,
@@ -2186,14 +2361,17 @@ int g4fStage(const agc_result &, bool powerDown, bool survey, bool context, bool
     }
     if (frame) {
         AGV("AMETHYST GPU-CX: g6b verdict=%d\n", verdict);
-        if (verdict == 1 || (amethyst_gpu_g6c_result.ran && x.reset_verified)) verdict = ag6c_verdict(&amethyst_gpu_g6c_guard, &amethyst_gpu_g6c_result);
+        if (!amethyst_gpu_g7e.ran && (verdict == 1 || (amethyst_gpu_g6c_result.ran && x.reset_verified)))
+            verdict = ag6c_verdict(&amethyst_gpu_g6c_guard, &amethyst_gpu_g6c_result);
     }
-    const bool held = frame && amethyst_gpu_g7d.ran && amethyst_gpu_g7d.stop != AG7D_NO_TEMP;
-    if (held) {   // G7d-1: the hold's result is the boot's GPU result
-        AGV("AMETHYST GPU-CX: g6c verdict=%d\n", verdict);
-        if (verdict == 1 || ag7d_verdict(&amethyst_gpu_g7d) < -173) verdict = ag7d_verdict(&amethyst_gpu_g7d);
+    const bool client = frame && amethyst_gpu_g7e.ran;   // G7d-2: the client test replaced the frame; then the hold
+    const bool held = client && amethyst_gpu_g7d.ran && amethyst_gpu_g7d.stop != AG7D_NO_TEMP;
+    if (client) {
+        if (verdict == 1 || amethyst_gpu_g7e.stop != AG7E_OK) verdict = ag7e_verdict(&amethyst_gpu_g7e_guard, &amethyst_gpu_g7e);
+        AGV("AMETHYST GPU-CX: g7d2 verdict=%d\n", verdict);
     }
-    AGV("AMETHYST GPU-CX: %s verdict=%d\n", held ? "g7d" : frame ? "g6c" : fill ? "g6b" : rt ? "g6a" : zap ? "g5f" : cp ? "g5e" : hwinit ? "g5d" : sqe ? "g5c" : context ? "g5b" : survey ? "g5a" : powerDown ? "g5" : "g4f", verdict);
+    if (held && (verdict == 1 || ag7d_verdict(&amethyst_gpu_g7d) < -173)) verdict = ag7d_verdict(&amethyst_gpu_g7d);   // the hold's result last
+    AGV("AMETHYST GPU-CX: %s verdict=%d\n", held ? "g7d" : client ? "g7d2" : frame ? "g6c" : fill ? "g6b" : rt ? "g6a" : zap ? "g5f" : cp ? "g5e" : hwinit ? "g5d" : sqe ? "g5c" : context ? "g5b" : survey ? "g5a" : powerDown ? "g5" : "g4f", verdict);
     return verdict;
 }
 
@@ -2317,7 +2495,7 @@ void amethyst_gpu_read_start(void) {
     gAgLevel = ag4f_level_for(perf);
     unsigned guards = 1;   // G7d-1: only amethyst-gpu-guards=0 holds GX on after the frame; absent or any other value = G7c
     if (PE_parse_boot_argn("amethyst-gpu-guards", &guards, sizeof guards) && guards == 0) {
-        if (gMode == AGC_MODE_G6C && gAgLevel->perf == 1) {gG7dHold = true; AGV("AMETHYST GPU-CX: amethyst-gpu-guards=0: G7d-1, GX held after the frame\n");}
+        if (gMode == AGC_MODE_G6C && gAgLevel->perf == 1) {gG7dHold = true; AGV("AMETHYST GPU-CX: amethyst-gpu-guards=0: G7d-2, the in-kernel client test, then GX held\n");}
         else AGV("AMETHYST GPU-CX: amethyst-gpu-guards=0 ignored (needs sheng-gpu-power=22 at level 1): G7c behaviour\n");
     }
     thread_t thread = nullptr;

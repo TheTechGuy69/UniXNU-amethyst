@@ -64,4 +64,63 @@ static inline int ag7d_verdict(const struct ag7d_state *s) {
     default: return -175;
     }
 }
+
+// ---- G7d-2 (PLAN-gpu-G7d.md section 8): upstream's in-kernel client test (two rounds + a burst of 32) on the kernel VM, without publish. ----
+// The fence on NativeAdreno's writes (owner decision 1): register OFFSETS only, values not checked. GPU window: the CP write pointer.
+// GPU SMMU (context bank 0 at +0x20000): TLBIASID (32-bit), TLBIVAL (64-bit), TLBSYNC (32-bit). The bus halt (GPU 0xf114), TLBIALL, TTBR0,
+// S2CR/SMR and anything else are refused, logged, and stop the test. The timer reads CP_ALWAYS_ON_COUNTER (index 0x8e7, 0x8e8) and nothing else.
+// Stalls (decision 2): the driver gets a clock whose now_us is always 0, so its stall handling (TLBIALL + write pointer at 50 ms, the bus
+// halt at 200 ms) never runs (NativeAdrenoSubmit::noteStall needs now != 0); every wait is bounded by the idle callback's poll count instead.
+#define AG7E_CB 0x20000u
+#define AG7E_WPTR 0x0201cu
+#define AG7E_POLLS 2500u                 // x 20 us = 50 ms, the stall stop
+#define AG7E_TIMER_LO 0x8e7u
+#define AG7E_TIMER_HI 0x8e8u
+enum {AG7E_GPU, AG7E_SMMU};
+struct ag7e_guard {
+    unsigned enabled, refused, wptr, tlbiasid, tlbival, tlbsync, first_window, first_bytes;
+    uint32_t first_offset;
+    uint64_t first_value;
+};
+static inline int ag7e_offset_allowed(unsigned window, unsigned bytes, uint64_t offset) {
+    if (window == AG7E_GPU) return bytes == 4 && offset == AG7E_WPTR;
+    if (window == AG7E_SMMU) return (bytes == 8 && offset == AG7E_CB + 0x620u) || (bytes == 4 && (offset == AG7E_CB + 0x610u || offset == AG7E_CB + 0x7f0u));
+    return 0;
+}
+// 1 = the store may reach the bus (and is counted); 0 = refused, the first refusal recorded.
+static inline int ag7e_allow(struct ag7e_guard *g, unsigned window, unsigned bytes, uint64_t offset, uint64_t value) {
+    if (!g->enabled || g->refused || !ag7e_offset_allowed(window, bytes, offset)) {
+        if (!g->refused++) {g->first_window = window; g->first_bytes = bytes; g->first_offset = (uint32_t)offset; g->first_value = value;}
+        return 0;
+    }
+    if (window == AG7E_GPU) ++g->wptr;
+    else if (offset == AG7E_CB + 0x620u) ++g->tlbival;
+    else if (offset == AG7E_CB + 0x610u) ++g->tlbiasid;
+    else ++g->tlbsync;
+    return 1;
+}
+static inline int ag7e_timer_allowed(uint32_t reg) {return reg == AG7E_TIMER_LO || reg == AG7E_TIMER_HI;}
+enum {AG7E_RUNNING, AG7E_OK, AG7E_SETUP, AG7E_REFUSED, AG7E_TIMEOUT, AG7E_WORDS, AG7E_GX};
+static const char *const ag7e_stop_text[] = {"running", "ok", "setup", "refused", "stall (50 ms)", "wrong words", "gx or fault"};
+struct ag7e_result {
+    unsigned ran, stop, steps, failed_step, submit_attach, timer_attach, info_ok;
+    uint32_t failed_status;
+    int matched[2], burst;
+    uint64_t fence[3], ticks[2];
+    uint32_t words[2][4], burst_words[2];
+};
+// 1 PASS; -180 not run; -181 setup (attach, open, alloc, map, CPU map); -182 a write refused; -183 a job stuck 50 ms (no stall handling ran);
+// -184 wrong words; -185 GX or a fault during the test.
+static inline int ag7e_verdict(const struct ag7e_guard *g, const struct ag7e_result *r) {
+    if (!r->ran) return -180;
+    if (g->refused || r->stop == AG7E_REFUSED) return -182;
+    switch (r->stop) {
+    case AG7E_OK: return r->matched[0] == 4 && r->matched[1] == 4 && r->burst == 32 && r->info_ok ? 1 : -184;
+    case AG7E_SETUP: return -181;
+    case AG7E_TIMEOUT: return -183;
+    case AG7E_WORDS: return -184;
+    case AG7E_GX: return -185;
+    default: return -180;
+    }
+}
 #endif

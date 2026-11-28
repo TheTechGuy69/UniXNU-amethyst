@@ -44,7 +44,7 @@ FAULTS = [('10', f) for f in ('stuck-reset', 'no-reply-1', 'no-reply-2', 'no-rep
                               'mhz0-quiet-console', 'mhz6-quiet-console', 'mhz9-quiet-console',
                               'mhz7-quiet-console', 'mhz6-default-wrong-pixel', 'mhz6-default-gmu-fault',
                               'hold-ok', 'hold-hot', 'hold-warm', 'hold-bad', 'hold-bad-two', 'hold-one-bad', 'hold-smmu', 'hold-gx', 'hold-notemp',
-                              'hold-wrong-pixel', 'hold-level3', 'guards1', 'guards-absent')]
+                              'hold-level3', 'guards1', 'guards-absent', 'client-stuck', 'client-wrong', 'client-gx')]
 MODES = ['absent', '0', '1', '2', '3', '4', '5', '6', '7', '8', '9', '10', '11', '12', '13', '14', '15', '16', '17', '18', '19', '20', '21', '22', '23']
 
 # (name, file, old, new): each must be found exactly once and must make some mode fail.
@@ -104,7 +104,7 @@ MUTANTS = [
     ('zap not run after the CP start', 'AmethystGpuCxProbe.cpp', 'const unsigned z = !p && gWithZap ? g5fZap() : p;', 'const unsigned z = p;'),
     ('G6a not run after the zap', 'AmethystGpuCxProbe.cpp', 'const unsigned a = !z && gWithRt ? g6aRenderTarget() : z;', 'const unsigned a = z;'),
     ('G6b not run after the render target', 'AmethystGpuCxProbe.cpp', 'const unsigned b = !a && gWithFill ? g6bFill() : a;', 'const unsigned b = a;'),
-    ('G6c not run after the fill', 'AmethystGpuCxProbe.cpp', '    const unsigned f = g6cFrame();\n', '    const unsigned f = 0;\n'),
+    ('G6c not run after the fill', 'AmethystGpuCxProbe.cpp', '    if (!gG7dHold) return g6cFrame();\n', '    if (!gG7dHold) return 0;\n'),
     ('the log level ignored', 'AmethystGpuCxProbe.cpp', '    gAgLog = level;\n', '    gAgLog = 2;\n'),
     ('an unknown log value logs nothing', 'AmethystGpuCxProbe.cpp', 'level > 2u) level = 2u;', 'level > 2u) level = 0u;'),
     ('verdicts hidden at level 0', 'AmethystGpuCxProbe.cpp', '#define AGV(...) (IOLog)(__VA_ARGS__)', '#define AGV(...) do {if (gAgLog) (IOLog)(__VA_ARGS__);} while (0)'),
@@ -125,7 +125,16 @@ MUTANTS = [
     ('a hold without amethyst-gpu-guards=0', 'AmethystGpuCxProbe.cpp', 'sizeof guards) && guards == 0) {', 'sizeof guards) || guards == 0) {'),
     ('a hold at a higher clock', 'AmethystGpuCxProbe.cpp', 'gMode == AGC_MODE_G6C && gAgLevel->perf == 1) {gG7dHold', 'gMode == AGC_MODE_G6C) {gG7dHold'),
     ('a hold without a first temperature', 'AmethystGpuCxProbe.cpp', 's.ran = 1; s.stop = AG7D_NO_TEMP; gG7dHold = false;', 's.ran = 1;'),
-    ('the frame reported after the hold', 'AmethystGpuCxProbe.cpp', '    g6cHoldAndReport();   // the frame', '    // the frame'),
+    ('the bus halt allowed', 'AmethystGpuG7d.h', 'if (window == AG7E_GPU) return bytes == 4 && offset == AG7E_WPTR;', 'if (window == AG7E_GPU) return bytes == 4 && (offset == AG7E_WPTR || offset == 0xf114u);'),
+    ('TLBIALL allowed', 'AmethystGpuG7d.h', '(offset == AG7E_CB + 0x610u || offset == AG7E_CB + 0x7f0u)', '(offset == AG7E_CB + 0x610u || offset == AG7E_CB + 0x618u || offset == AG7E_CB + 0x7f0u)'),
+    ('the driver given a real clock', 'AmethystGpuCxProbe.cpp', 'const NativeAdrenoRingClock gClock7 = {nullptr, g7eZero, g7eIdle};', 'const NativeAdrenoRingClock gClock7 = {nullptr, g5eNow, g7eIdle};'),
+    ('no 50 ms bound', 'AmethystGpuCxProbe.cpp', '    if (++gG7ePolls > AG7E_POLLS) return 1;', '    if (++gG7ePolls > 100u * AG7E_POLLS) return 1;'),
+    ('a stuck job waited for again', 'AmethystGpuCxProbe.cpp', '    if (!g7eStep(core->waitFence(&wait, g7eClock()))) return -1;', '    if (!g7eStep(core->waitFence(&wait, g7eClock()))) {(void)core->releaseAll(g7eClock(), 50000); return -1;}'),
+    ('the SMMU writes not fenced', 'AmethystGpuCxProbe.cpp', '    if (amethyst_gpu_g7e_guard.enabled)   // G7d-2: the driver', '    if (0)   // G7d-2: the driver'),
+    ('the ring writes not fenced', 'AmethystGpuCxProbe.cpp', '    if (amethyst_gpu_g7e_guard.enabled) return g7eStore(offset, value);', '    if (0) return g7eStore(offset, value);'),
+    ('wrong words accepted', 'AmethystGpuCxProbe.cpp', 'r.burst == 32 ? AG7E_OK : AG7E_WORDS;', 'r.burst == 32 ? AG7E_OK : AG7E_OK;'),
+    ('GX loss ignored in the client', 'AmethystGpuCxProbe.cpp', '    if (g5dGate(nullptr)) {if (!amethyst_gpu_g7e.stop) amethyst_gpu_g7e.stop = AG7E_GX; return 1;}', ''),
+    ('the frame drawn with the client', 'AmethystGpuCxProbe.cpp', '    if (!gG7dHold) return g6cFrame();\n', '    if (!gG7dHold || 1) (void)g6cFrame();\n'),
     ('the Home gate kept shut during the hold', 'AmethystGpuCxProbe.cpp', '    __atomic_store_n(&amethyst_gpu_read_verdict, 1, __ATOMIC_RELEASE);   // the bring-up', '    // the bring-up'),
     ('an SMMU fault ignored in the hold', 'AmethystGpuCxProbe.cpp', 'if ((s.fsr & AG5F_FSR_FAULTS) || s.gfsr != s.gfsr_before) {s.stop = AG7D_FAULT; break;}', ''),
     ('GX lost ignored in the hold', 'AmethystGpuCxProbe.cpp', '        if (e) {s.stop = e == AG5E_GX_OFF', '        if (0) {s.stop = e == AG5E_GX_OFF'),
@@ -255,6 +264,9 @@ def headers(inc):
     f = must_replace(f, 'std::free(device_raw);} else', '} else', 'fixture')
     f = must_replace(f, 'void *va=nullptr;unsigned options=0;', 'void *va=nullptr;unsigned options=0;uint64_t bytes=0;\n    uint64_t getLength() {return bytes;}', 'fixture')
     f = must_replace(f, 'm->va=device_raw;m->options=map_options;', 'm->va=device_raw;m->options=map_options;m->bytes=bytes;', 'fixture')
+    # G7d-2: a kernel view of a system buffer (IOBufferMemoryDescriptor inherits IOMemoryDescriptor::map in XNU): its own pages
+    f = must_replace(f, '    void retain() {++retains;}\n', '    void retain() {++retains;}\n    class IOMemoryMap *map(unsigned options);\n', 'fixture')
+    f = must_replace(f, '/* withRange over an existing physical range', 'inline IOMemoryMap *IOBufferMemoryDescriptor::map(unsigned o) {\n    auto *m=new IOMemoryMap;m->va=raw;m->options=o;m->bytes=bytes;++fixture.maps_live;return m;\n}\n/* withRange over an existing physical range', 'fixture')
     f = must_replace(f, 'using IOReturn=int;', 'void *chain_phys(uint64_t physical,uint64_t bytes);\nusing IOReturn=int;', 'fixture')
     f = must_replace(f, 'inline uint64_t mach_absolute_time() {static uint64_t now;return ++now;}', 'inline uint64_t chain_clock_us;\ninline uint64_t mach_absolute_time() {return ++chain_clock_us;}', 'fixture')
     f = must_replace(f, 'inline void IODelay(unsigned) {}', 'inline void IODelay(unsigned us) {chain_clock_us+=us;}', 'fixture')
@@ -334,7 +346,8 @@ def main():
                     cg.HFI / 'AdrenoHfiStartup.c', cg.SOC / 'ShengGmu.c', cg.HFI / 'AdrenoFirmware.c'):
             obj('clang', src, '-std=c11')
         for n in ('NativeAdrenoMemory', 'NativeAdrenoSha256', 'NativeAdrenoSmmuMemory', 'NativeAdrenoVm', 'NativeAdrenoGmuMemory', 'NativeAdrenoSmmuContext',
-                  'NativeAdrenoGmuContext', 'NativeAdrenoGpuContext', 'NativeAdrenoRing', 'NativeAdrenoCpInit', 'NativeAdrenoPwrup'):
+                  'NativeAdrenoGmuContext', 'NativeAdrenoGpuContext', 'NativeAdrenoRing', 'NativeAdrenoCpInit', 'NativeAdrenoPwrup',
+                  'NativeAdrenoSubmit', 'NativeAdrenoTimer', 'NativeAdrenoUserClient', 'NativeAdrenoProfile'):   # G7d-2: the in-kernel client
             (gen / f'{n}.cpp').write_text(fence((adreno / f'{n}.cpp').read_text()))
             obj('clang++', f'gen/{n}.cpp', '-std=c++23', '-include', 'chain_host.h')
 
@@ -395,10 +408,12 @@ def main():
             if len(clocks) != 4 or len({l.split('device hash ')[1] for l in clocks}) != 1:
                 raise SystemExit('FAIL check-gpu-chain: the GPU level changes the device accesses\n' + '\n'.join(clocks))
             # G7d-1: the hold writes nothing: a held run that ends by time or temperature makes exactly G7c's device writes and SMCs
-            holds = [l for l in out if re.match(r'mode 22 (fault default-console|hold (hold-ok|hold-hot|hold-bad|hold-notemp|guards1|guards-absent)):', l)]
-            if len(holds) != 7 or len({l.split('device hash ')[1] for l in holds}) != 1:
-                raise SystemExit('FAIL check-gpu-chain: the hold changes the device accesses\n' + '\n'.join(holds))
-            print(f'PASS G7d-1 hold: 6 runs equal to G7c, device hash {holds[0].split("device hash ")[1]}')
+            # G7d-2: the hold writes nothing (held runs ending by time, heat or missing readings: one hash); without guards=0 the boot is G7c's
+            g7c = [l for l in out if re.match(r'mode 22 (fault default-console|hold (hold-notemp|hold-level3|guards1|guards-absent)):', l)]
+            held = [l for l in out if re.match(r'mode 22 hold (hold-ok|hold-hot|hold-bad|hold-warm|hold-one-bad):', l)]
+            if len(g7c) != 5 or len({l.split('device hash ')[1] for l in g7c}) != 1 or len(held) != 5 or len({l.split('device hash ')[1] for l in held}) != 1:
+                raise SystemExit('FAIL check-gpu-chain: device accesses differ\n' + '\n'.join(g7c + held))
+            print(f'PASS G7d-2: 4 runs equal to G7c ({g7c[0].split("device hash ")[1]}), 5 held runs equal ({held[0].split("device hash ")[1]})')
             print(f'PASS GPU levels: 4 runs, one device hash {clocks[0].split("device hash ")[1]}')
             sys.stdout.flush()
             uncaught = []
