@@ -75,3 +75,29 @@ Address confirmed on the phone (tsens1@c229000; Android gpuss-0/1 52 C at idle).
 As section 6 with a **70.0 C** stop (owner). Changes found while building: (a) the Home press waits for the GPU verdict, so the bring-up publishes 1
 when the hold starts (the final verdict replaces it); (b) the boot's GPU verdict is the hold's ("g7d verdict="), since the frame's verdict would
 otherwise hide a fault in the hold. Command line 987 bytes.
+
+## 8. G7d-2 plan: the in-kernel test client (PLAN ONLY, not built; needs the G7d-1 log first)
+Basis: upstream mode 17 steps 2, 4, 5 (GpuPowerProbe.cpp:1063-1075, 1423-1460), **without step 3 (publish)**: the client core
+(NativeAdrenoUserClient: open(abi, vm, submit, ring, ...), allocBo, mapBo, cpuMap, submit, waitFence) runs directly in the kernel on the kernel VM.
+No IOService, no hangcheck thread, nothing in user space can reach it.
+- Only with `amethyst-gpu-guards=0` (absent = G7c); 264 MHz; no visible frame (decision 3); RTC placeholder `0000000000-0000000000` in (998 bytes).
+- Order after G6b's fill: NativeAdrenoSubmit attached to our VM and ring; NativeAdrenoTimer on CP_ALWAYS_ON_COUNTER (reads); one client core;
+  round 1 and round 2 (2 system BOs each: IB and target; map, CPU map, an IB of three CP_MEM_WRITEs, submit, wait, check, close = slot reused);
+  a burst of 32 submissions, then one wait: all 32 words. Then G7d-1's hold (temperature stop) for the rest of the 600 s, then the power-down.
+- **New device writes, all from NativeAdreno** (study S2): CP write pointer per submit; SMMU TLB invalidations + sync on BO unmap/free
+  (kernel VM); stall handling (TLBIALL + write pointer again at 50 ms, GBIF halt at 200 ms). No SMC, HFI, clock or power write.
+- Link: NativeAdrenoSubmit, Timer, UserClient core, Client into the GPU archive; NOT NativeAdrenoPublish. To check while building: that the core
+  compiles without the IOService/IOUserClient parts.
+- Host: the chain test's CP model must follow CP_INDIRECT_BUFFER through the GPU page table and run CP_MEM_WRITE; fences in order; a stall model.
+  This is the largest piece of work.
+- PASS: round 1 and 2 checks, burst 32/32, fences in order, no SMMU fault, then the hold as G7d-1. Verdicts -180..-189 (to be fixed in the build).
+
+### Decisions for the owner
+1. **Fence on the driver's writes.** Recommend: the adapters our chain already passes to NativeAdreno (ring writes, SMMU MMIO) enforce a closed
+   list of register offsets (write pointer; the GPU bank's TLBIASID/TLBIVA/TLBIALL/TLBSYNC; the GBIF halt only if decision 2 allows it), values not
+   checked; anything else is refused, logged and stops the test. Alternative: audit only (count and log every offset, refuse nothing).
+2. **Stalls.** Recommend: a job stuck for 50 ms stops the test (clean stop, no GBIF halt). Alternative: allow NativeAdreno's own stall handling
+   (TLBIALL + write pointer again, then the GBIF halt).
+3. **After the test:** recommend keeping G7d-1's hold (temperature stop, 600 s). Alternative: power down right after the test.
+4. **Size:** recommend upstream's two rounds + the burst of 32. Alternative: round 1 only first.
+5. **RTC:** recommend this image carries the zero placeholder, so `boot-stamped.py` learns and `--offset` then works (no other arg change).
