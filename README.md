@@ -42,7 +42,7 @@ iPadOS 17.7.11 running on the Xiaomi Redmi Note 14 Pro+ 5G (`amethyst`, SM7635),
 | G6 | render buffer, 2D fill, **first GPU-drawn frame on screen** (white panel with red, green and blue squares), clean pixel read-back ✅ |
 | G7a | log levels, **offset clock** (time without a PC stamp) ✅ |
 | G7b–G7c | GPU clock **264 → 510 → 763 MHz** (draw wait 16 → 7 → 5 polls) ✅ |
-| G7d-1 | GPU stays on at 264 MHz for 10 min, GPU temperature read (tsens), 70 °C safety stop 🟡 testing |
+| G7d-1 | GPU stays on at 264 MHz for 10 min, GPU temperature read (tsens), 70 °C safety stop ✅ |
 | G7d-2–G7f | in-kernel test client, NativeAdreno hand-off, Metal discovery, Metal add-on 🔜 |
 | G8 | GPU-accelerated iPadOS UI (smooth, icons, blur) 🎯 |
 
