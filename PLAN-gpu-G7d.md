@@ -55,3 +55,18 @@ Output: REPORT-g7d-study and a revision of this plan. No code that runs on the p
 4. A temperature reading and a stop value if S5 finds a safe read; otherwise G7d-1 is a 10-minute run the owner watches.
 5. The existing owner-trust.bundle is approved once both hashes are matched to add-on files; asked again before G7f.
 Study rules: up to 2 Sonnet subagents, read-only research in their own worktrees; handoff design, proofs and commits by the main model (Opus).
+
+## 6. Study result (REPORT-g7d-study-2026-11-28.md) and the G7d-1 build plan. NOT built
+**G7d-1, only with `amethyst-gpu-guards=0`** (absent = G7c exactly). Logged image only. Mode 22 chain at 264 MHz (no level arg), frame test kept.
+1. Before any GPU work: map tsens1 TM read-only, uncached; read sensors 4 and 5 once with a log line before the read (a bus hang names it).
+2. After G6c's frame and read-back: report G6c and restore the console **then** (today that happens after the power-down), screen "G7D HOLD".
+3. Hold, instead of release + slumber: every 1 s read GMU health (AO, INTR_INFO, SYSRESET, HFI), GX status, RBBM status, SMMU FSR/GFSR,
+   both temperatures. Reads only, all on today's allowed-read lists: **no new device store in G7d-1.** Log a row every 30 s; screen row every 5 s
+   ("GPU 54.3 C 54.0 C T+120 S").
+4. Stop -> the proven release + slumber: a fault bit, GX lost, a temperature >= 75 C (10 C under Linux's passive trip), an invalid or impossible
+   reading (< 0 or > 125 C) for 3 s in a row, or 600 s elapsed. Each stop logged with its reason; verdict 1 only for the 600 s end.
+5. If the first temperature read is invalid: no hold; the boot behaves like G7c plus a "NO TEMPERATURE" line (then decision 4's watched run
+   needs a new image without the temperature stop: asked then).
+Host: chain cases for each stop reason, guards absent/1/0, no store during the hold (device hash equal to G7c's up to the hold), mutants.
+Boot args: drop amethyst-gpu-level=6, add amethyst-gpu-guards=0 (same length, 986 bytes). Hold time, interval and 75 C are compiled in.
+Owner sees: G7c's screens, then "G7D HOLD" with temperature rows for 10 minutes, then the power-down lines and home. Watch the phone too.
