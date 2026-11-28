@@ -134,3 +134,8 @@ V41 ran 763 MHz on this phone (old ROM). 510 has not run on this ROM. A failed v
 ## 10. G7b as built (2026-11-28): built and proved, NOT booted
 As section 9 with option (a). Absent amethyst-gpu-level = 1; 3 = 510 MHz; any other value: "refused", verdict -20, no GPU stage runs. The quiet
 console is on unless amethyst-gpu-quiet=0. Screen after the frame: "G6D OK CODE 1" / "GPU 510 MHZ QUIET". Image args vs G7a: -quiet=1 +level=3.
+
+## 11. G7b on hardware (2026-11-28, logs/m5-gpu-g7b): PASS
+Owner: "G6D OK CODE 1", "GPU 510 MHZ QUIET", "UTC 03-44-35 BY OFFSET", counter 132486, reached home, phone not warm.
+Log: g4f level 3 510000 kHz (row 2), vote perf=3 bw=2 status=0; g6c pixels bad=0, 0 differing after the hold; g5f/g6a/g6b/g6c verdict 1;
+power-down; no panic; uptime 127 s, 0 write errors. G6c fence wait 7 polls (16 at 264 MHz, G6d and G7a): indirect evidence, bandwidth rose too.
