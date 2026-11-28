@@ -1,0 +1,62 @@
+// SPDX-License-Identifier: MIT
+// G7e-1 (PLAN-gpu-G7e.md section 4, decision 2): the registry-visible accelerator for the original Metal discovery
+// (IOServiceMatching("IOAcceleratorES") -> MetalPluginName -> /System/Library/Extensions/<name>.bundle). NativeAdreno 26c1da7's
+// NativeAdrenoAccelerator.cpp (MIT) with one change: newUserClient forwards nothing. It records the opener's name and type and answers
+// ag7g_open_answer (kIOReturnUnsupported for every type, the plugin's 0x4147 included); G7f puts the forward to native_adreno_new_user_client
+// back. copyProperty counts readers as the driver does (native_adreno_note_property_read, NativeAdrenoPublish.cpp).
+// The base is the original IOAcceleratorES of IOGPUFamily (UniXNU drivers/AdrenoMetal/OriginalAcceleratorABI.h); its constructor, destructor
+// and metaclass are bound to the audited addresses of this kernel (build-gpu-g7e1.py). The static initializer is staged out of
+// __mod_init_func and run by AmethystGpuMetal.cpp after IOGPUFamily has loaded, inside its own OSMetaClass window.
+#include "OriginalAcceleratorABI.h"
+#include <IOKit/IOUserClient.h>
+#include <string.h>
+extern "C" {
+#include "AmethystGpuG7d.h"
+}
+
+extern "C" void native_adreno_note_property_read(const char *);
+extern "C" void proc_selfname(char *, int);
+extern "C" {
+// Opens seen: [0] how many, [1] answered with success (stays 0: decision 2); the first AG7G_OPENS openers and types.
+volatile uint32_t amethyst_accel_opens[2];
+char amethyst_accel_opener[AG7G_OPENS][17];
+uint32_t amethyst_accel_open_type[AG7G_OPENS];
+}
+
+class AGXAccelerator : public IOAcceleratorES {
+    OSDeclareDefaultStructors(AGXAccelerator)
+public:
+    IOReturn newUserClient(task_t owningTask, void *securityID, UInt32 type, OSDictionary *properties, IOUserClient **handler) APPLE_KEXT_OVERRIDE;
+    OSObject *copyProperty(const OSSymbol *key) const APPLE_KEXT_OVERRIDE;
+    OSObject *copyProperty(const OSString *key) const APPLE_KEXT_OVERRIDE;
+    OSObject *copyProperty(const char *key) const APPLE_KEXT_OVERRIDE;
+};
+OSDefineMetaClassAndStructors(AGXAccelerator, IOAcceleratorES)
+
+IOReturn AGXAccelerator::newUserClient(task_t, void *, UInt32 type, OSDictionary *, IOUserClient **handler)
+{
+    if (handler) *handler = nullptr;
+    // Unlocked: a lost count is harmless; a row is claimed by its index.
+    const uint32_t n = __atomic_fetch_add(&amethyst_accel_opens[0], 1u, __ATOMIC_RELAXED);
+    if (n < AG7G_OPENS) {proc_selfname(amethyst_accel_opener[n], 17); amethyst_accel_open_type[n] = type;}
+    const IOReturn answer = static_cast<IOReturn>(ag7g_open_answer(type));
+    if (answer == kIOReturnSuccess) __atomic_fetch_add(&amethyst_accel_opens[1], 1u, __ATOMIC_RELAXED);
+    return answer;
+}
+OSObject *AGXAccelerator::copyProperty(const OSSymbol *key) const
+{
+    native_adreno_note_property_read(key ? key->getCStringNoCopy() : nullptr);
+    return IORegistryEntry::copyProperty(key);
+}
+OSObject *AGXAccelerator::copyProperty(const OSString *key) const
+{
+    native_adreno_note_property_read(key ? key->getCStringNoCopy() : nullptr);
+    return IORegistryEntry::copyProperty(key);
+}
+OSObject *AGXAccelerator::copyProperty(const char *key) const
+{
+    native_adreno_note_property_read(key);
+    return IORegistryEntry::copyProperty(key);
+}
+extern "C" IOService *amethyst_accel_allocate(void) {return new AGXAccelerator;}
+extern "C" unsigned amethyst_accel_instance_size(void) {return sizeof(AGXAccelerator);}

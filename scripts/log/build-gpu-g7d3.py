@@ -45,7 +45,14 @@ ct = cg.ct
 # G7e-0: AMETHYST_GPU_STAGE=g7e0 (set by build-gpu-g7e0.py together with AMETHYST_ADRENO_SRC) = the same objects and checks into
 # gpu-g7e0-build/libAmethystGpuG7e0.a; absent = G7d-3.
 STAGE = __import__('os').environ.get('AMETHYST_GPU_STAGE', 'g7d3')
-if STAGE not in ('g7d3', 'g7e0'): raise SystemExit(f'unknown AMETHYST_GPU_STAGE {STAGE}')
+# G7e-1: AMETHYST_GPU_STAGE=g7e1 (build-gpu-g7e1.py) adds AmethystGpuMetal.o, AmethystGpuAccelerator.late.o and the IOAcceleratorES bindings
+# object (PLAN-gpu-G7e.md section 4); every G7d-3 check stays.
+if STAGE not in ('g7d3', 'g7e0', 'g7e1'): raise SystemExit(f'unknown AMETHYST_GPU_STAGE {STAGE}')
+G7E1 = STAGE == 'g7e1'
+ACCEL_INIT = '__GLOBAL__sub_I_AmethystGpuAccelerator.cpp'
+ACCEL_ABI = PROJECT / 'UniXNU/scripts/data/ioaccelerator-base-abi.json'   # the audited original base (UniXNU audit-target-accelerator-base.py)
+ACCEL_HEADER = PROJECT / 'UniXNU/drivers/AdrenoMetal'                      # OriginalAcceleratorABI.h
+CANDIDATE = PROJECT / 'UniXNU/out/amethyst/ipados-17.7.11-21H461/amethyst/tree/build/xnu-prelink/native-owner-mobile-graphics-candidate.macho'
 OUT = KIT / f'gpu-{STAGE}-build'
 OBJ = OUT / 'obj'
 ARCHIVE = OUT / f'libAmethystGpu{STAGE.capitalize()}.a'
@@ -59,6 +66,7 @@ KIT_OBJS = ['ArmSmmu4K', 'ArmSmmu4KContext', 'ArmSmmu4KLive', 'ArmSmmu4KMmio', '
 KIT_C_EXTRA = [(KIT / 'ShengGmuVotes.c', 'ShengGmuVotes'), (cg.SOC / 'ShengGmuCommandDb.c', 'ShengGmuCommandDb'), (cg.HFI / 'AdrenoHfiVotes.c', 'AdrenoHfiVotes'),
                (cg.HFI / 'AdrenoHfiStartup.c', 'AdrenoHfiStartup'), (cg.HFI / 'AdrenoHfi.c', 'AdrenoHfi'), (cg.SOC / 'ShengGmu.c', 'ShengGmu'), (cg.HFI / 'AdrenoFirmware.c', 'AdrenoFirmware'), (cg.PM4 / 'AdrenoPM4.c', 'AdrenoPM4'), (KIT / 'AmethystSmc.c', 'AmethystSmc')]
 PUBLISH_IMPORTS = {l.strip() for l in (KIT / 'gpu-g7d3-imports.txt').read_text().splitlines() if l.strip() and not l.startswith('#')}   # reviewed list, one symbol a line (G7d-3)
+if G7E1: PUBLISH_IMPORTS |= {l.strip() for l in (KIT / 'gpu-g7e1-imports.txt').read_text().splitlines() if l.strip() and not l.startswith('#')}   # G7e-1's additions
 KERNEL = PROJECT / 'UniXNU/out/amethyst/ipados-17.7.11-21H461/amethyst/kernel/kernel.macho'
 # Imports from the kernel / IOKit / compiler runtime (the closure of the objects above minus what they define, checked 2026-11-25).
 IMPORTS = {
@@ -94,10 +102,54 @@ def symbols(obj):
     defined, undefined = set(), set()
     for line in run(['llvm-nm', '-g', obj]).splitlines():
         p = line.split()
-        if len(p) == 3 and p[1] in 'TDSBtdsbW': defined.add(p[2])
+        if len(p) == 3 and p[1] in 'TDSBtdsbWA': defined.add(p[2])   # A: the G7e-1 bindings (absolute)
         elif len(p) == 3 and p[1] in 'wW': defined.add(p[2])
         elif len(p) == 2 and p[0] == 'U': undefined.add(p[1])
     return defined, undefined
+
+
+def g7e1_objects():
+    """G7e-1: the glue, the accelerator without its __mod_init_func, and the bindings of its three original IOAcceleratorES imports to the
+    audited addresses, each re-checked in this kernel's candidate collection (the 32 bytes at each entry, IOGPUFamily's whole text)."""
+    import sys
+    sys.path.insert(0, str(PROJECT / 'UniXNU/kits/XnuPrelink'))
+    from native_prelink import macho, backed_offset
+    abi = json.loads(ACCEL_ABI.read_text())
+    if abi['operational_overrides'] or abi['instance_bytes'] != 136 or abi['virtual_entries'] != 168: raise SystemExit('unexpected IOAcceleratorES ABI record')
+    raw = CANDIDATE.read_bytes(); im = macho(raw)
+    def read(va, n):
+        at = backed_offset(im['segments'], va, n, len(raw)); return raw[at:at + n]
+    for va, want in abi['original_entry_sha256'].items():
+        if hashlib.sha256(read(int(va, 16), 32)).hexdigest() != want: raise SystemExit(f'{CANDIDATE.name}: entry {va} differs from the audited base')
+    plan = json.loads(CANDIDATE.with_suffix('.json').read_text())
+    ext = [e for e in plan['extents'] if e['module'] == 'com.apple.iokit.IOGPUFamily']
+    text = next(e for e in ext if e['segment'] == '__TEXT_EXEC')
+    if hashlib.sha256(read(text['va'], text['size'])).hexdigest() != abi['original_iogpu_text_sha256']: raise SystemExit('IOGPUFamily text differs from the audited one')
+    meta = int(abi['metaclass'], 16)
+    if not any(e['segment'] == '__DATA' and e['va'] <= meta < e['va'] + e['size'] for e in ext): raise SystemExit('metaclass outside IOGPUFamily __DATA')
+    bindings = {'__ZN15IOAcceleratorESC2EPK11OSMetaClass': int(abi['protected_compatible_constructor_aliases'][0], 16),
+                '__ZN15IOAcceleratorESD2Ev': int(abi['nondeleting_destructor'], 16), '__ZN15IOAcceleratorES10gMetaClassE': meta}
+    print(f'PASS bindings: 3 IOAcceleratorES addresses and IOGPUFamily text equal the audited base in {CANDIDATE.name}', flush=True)
+    asm = OUT / 'accel-bindings.S'
+    asm.write_text(''.join(f'.globl {n}\n.set {n}, {va:#x}\n' for n, va in sorted(bindings.items())))
+    bind = OBJ / 'AmethystAccelBindings.o'
+    run(['xcrun', 'clang', '-target', 'arm64-apple-ios17.0', '-c', asm, '-o', bind]); asm.unlink()
+    got = {l.split()[2]: (l.split()[1], int(l.split()[0], 16)) for l in run(['llvm-nm', '-g', bind]).splitlines() if len(l.split()) == 3}
+    if got != {n: ('A', va) for n, va in bindings.items()}: raise SystemExit(f'bindings object: {got}')
+    saved = list(cg.FLAGS)
+    cg.FLAGS += ['-I', str(ACCEL_HEADER), '-Wno-overloaded-virtual']
+    full = OUT / 'AmethystGpuAccelerator.full.o'; cg.compile_with(ct.RECIPE_CPP, KIT / 'AmethystGpuAccelerator.cpp', full)
+    metal = OBJ / 'AmethystGpuMetal.o'; cg.compile_with(ct.RECIPE_CPP, KIT / 'AmethystGpuMetal.cpp', metal)
+    cg.FLAGS[:] = saved
+    if '__mod_init_func' not in run(['llvm-objdump', '-h', full]): raise SystemExit('AmethystGpuAccelerator.o: expected a __mod_init_func')
+    imports = {u for u in symbols(full)[1] if 'IOAcceleratorES' in u}
+    if not imports or imports - set(bindings): raise SystemExit(f'accelerator imports of the original base beyond the three bound: {sorted(imports)}')
+    late = OBJ / 'AmethystGpuAccelerator.late.o'
+    run(['llvm-objcopy', '--remove-section=__DATA,__mod_init_func', f'--globalize-symbol={ACCEL_INIT}', full, late])
+    dis = lambda o: [l for l in run(['llvm-objdump', '-d', '--no-show-raw-insn', o]).splitlines()[2:]]
+    if dis(full) != dis(late): raise SystemExit('the accelerator code changed beyond its initializer registration')
+    full.unlink()
+    return [metal, late, bind]
 
 
 def main():
@@ -207,6 +259,7 @@ def main():
     objs.append(pub)
     glue = OBJ / 'AmethystGpuPublish.o'; cg.compile_with(ct.RECIPE_CPP, KIT / 'AmethystGpuPublish.cpp', glue); objs.append(glue)
     rtc = OBJ / 'AmethystRtc.o'; cg.compile_with(ct.RECIPE_CPP, KIT / 'AmethystRtc.cpp', rtc); objs.insert(1, rtc)
+    if G7E1: objs += g7e1_objects()
     # 3. checks
     defined, undefined = set(), set()
     for o in objs:
@@ -223,6 +276,16 @@ def main():
         if o.name != 'NativeAdrenoGpuContext.o' and '_NativeAdrenoGpuContextBringup' in symbols(o)[1]: raise SystemExit(f'{o.name} references NativeAdrenoGpuContextBringup')
     if '_native_adreno_publish' not in symbols(probe)[1] and '_native_adreno_publish' not in symbols(glue)[1]: raise SystemExit('nothing calls native_adreno_publish')
     if '_amethyst_gpu_g7f_publish' not in symbols(glue)[0] or '_amethyst_gpu_g7f_rounds' not in symbols(glue)[0]: raise SystemExit('G7d-3 entry points missing')
+    if G7E1:
+        accel = next(o for o in objs if o.name == 'AmethystGpuAccelerator.late.o'); metal = next(o for o in objs if o.name == 'AmethystGpuMetal.o')
+        if ACCEL_INIT not in symbols(accel)[0] or ACCEL_INIT not in symbols(metal)[1]: raise SystemExit('the accelerator initializer is not handed to the glue')
+        for f in ('_amethyst_gpu_g7g_load', '_amethyst_gpu_g7g_register', '_amethyst_gpu_g7g_report', '_amethyst_gpu_g7g_hang'):
+            if f not in symbols(metal)[0] or f not in symbols(probe)[1]: raise SystemExit(f'G7e-1 entry point {f} missing')
+        if '_native_adreno_new_user_client' in symbols(accel)[1]: raise SystemExit('the accelerator forwards opens (decision 2: every open refused)')
+        text = run(['llvm-strings', metal])
+        for key, value in (('MetalPluginName', 'NativeAdrenoMetal'), ('MetalPluginClassName', 'NativeAdrenoMetalDevice'), ('NativeSandboxGrantProcess', 'backboardd'),
+                           ('com.apple.iokit.IOGPUFamily', 'IOAcceleratorES')):
+            if key not in text.split('\n') or value not in text.split('\n'): raise SystemExit(f'AmethystGpuMetal.o: string {key} / {value} missing')
     if '_ShengGmuLoadAndStartHfi' not in defined or '_ShengGmuColdStart' not in defined: raise SystemExit('ShengGmu entry points missing')
     bad = sorted(external - IMPORTS - IMAGE_DEFINED)
     if bad:
@@ -241,7 +304,7 @@ def main():
     run(['llvm-ar', 'rcs', ARCHIVE, *objs])
     exported = sorted(l.split()[-1] for l in run(['llvm-nm', '-g', '--defined-only', ARCHIVE]).splitlines() if len(l.split()) == 3)
     (OUT / 'build-report.json').write_text(json.dumps(dict(
-        source_sha256={p.name: sha(p) for p in (PROBE, KIT / 'AmethystGpuPublish.cpp', cg.ADRENO / 'NativeAdrenoPublish.cpp', KIT / 'gpu-g7d3-imports.txt', KIT / 'AmethystGpuCx.h', KIT / 'AmethystGpuG3c.h', KIT / 'AmethystGpuG4a.h', KIT / 'AmethystGpuG4b.h', KIT / 'AmethystGpuG4c.h', KIT / 'AmethystGpuG4d.h', KIT / 'AmethystGpuG4e.h', KIT / 'AmethystGpuG4f.h', KIT / 'AmethystGpuG4fBwTable.h', KIT / 'AmethystGpuG5.h', KIT / 'AmethystGpuG5a.h', KIT / 'AmethystGpuG5b0.h', KIT / 'AmethystGpuG5b.h', KIT / 'AmethystGpuG5c.h', KIT / 'AmethystGpuG5d.h', KIT / 'AmethystGpuG5e.h', KIT / 'AmethystGpuG5f.h', KIT / 'check-gpu-g5f.c', KIT / 'AmethystGpuG6a.h', KIT / 'check-gpu-g6a.c', KIT / 'AmethystRtc.h', KIT / 'AmethystRtc.cpp', KIT / 'check-rtc.cpp', KIT / 'check-rtc.py', KIT / 'AmethystGpuG6b.h', KIT / 'check-gpu-g6b.c', KIT / 'AmethystGpuG6c.h', KIT / 'AmethystGpuG7d.h', KIT / 'check-gpu-g6c.c', KIT / 'derive-g6-ring.py', KIT / 'chaincache.py', KIT / 'AmethystSmc.c', cg.GEN / 'ShengZapFirmware.h', cg.ADRENO / 'NativeAdrenoPwrup.cpp', KIT / 'check-gpu-g5e.c', cg.ADRENO / 'NativeAdrenoRing.cpp', cg.ADRENO / 'NativeAdrenoCpInit.cpp', KIT / 'AmethystGpuG5dTable.h', KIT / 'AmethystGpuG5dScreen.h', KIT / 'check-gpu-g5d.c', KIT / 'GpuPowerBoard.h', cg.ADRENO / 'NativeAdrenoA810HwInit.h', KIT / 'check-gpu-g5c.c', cg.GEN / 'ShengSqeFirmware.h', KIT / 'check-gpu-g5b.c', KIT / 'check-gpu-g5b0.c', KIT / 'check-gpu-g5a.c', KIT / 'check-gpu-g5.c', KIT / 'check-gpu-g4f.c', KIT / 'check-gpu-g4e.c', KIT / 'check-gpu-db-fixture.h', KIT / 'AmethystGpuRead.h', KIT / 'GpuPowerMode.h',
+        source_sha256={p.name: sha(p) for p in (PROBE, KIT / 'AmethystGpuPublish.cpp', cg.ADRENO / 'NativeAdrenoPublish.cpp', KIT / 'gpu-g7d3-imports.txt', KIT / 'AmethystGpuCx.h', KIT / 'AmethystGpuG3c.h', KIT / 'AmethystGpuG4a.h', KIT / 'AmethystGpuG4b.h', KIT / 'AmethystGpuG4c.h', KIT / 'AmethystGpuG4d.h', KIT / 'AmethystGpuG4e.h', KIT / 'AmethystGpuG4f.h', KIT / 'AmethystGpuG4fBwTable.h', KIT / 'AmethystGpuG5.h', KIT / 'AmethystGpuG5a.h', KIT / 'AmethystGpuG5b0.h', KIT / 'AmethystGpuG5b.h', KIT / 'AmethystGpuG5c.h', KIT / 'AmethystGpuG5d.h', KIT / 'AmethystGpuG5e.h', KIT / 'AmethystGpuG5f.h', KIT / 'check-gpu-g5f.c', KIT / 'AmethystGpuG6a.h', KIT / 'check-gpu-g6a.c', KIT / 'AmethystRtc.h', KIT / 'AmethystRtc.cpp', KIT / 'check-rtc.cpp', KIT / 'check-rtc.py', KIT / 'AmethystGpuG6b.h', KIT / 'check-gpu-g6b.c', KIT / 'AmethystGpuG6c.h', KIT / 'AmethystGpuG7d.h', KIT / 'AmethystGpuMetal.cpp', KIT / 'AmethystGpuAccelerator.cpp', KIT / 'gpu-g7e1-imports.txt', ACCEL_ABI, ACCEL_HEADER / 'OriginalAcceleratorABI.h', KIT / 'check-gpu-g6c.c', KIT / 'derive-g6-ring.py', KIT / 'chaincache.py', KIT / 'AmethystSmc.c', cg.GEN / 'ShengZapFirmware.h', cg.ADRENO / 'NativeAdrenoPwrup.cpp', KIT / 'check-gpu-g5e.c', cg.ADRENO / 'NativeAdrenoRing.cpp', cg.ADRENO / 'NativeAdrenoCpInit.cpp', KIT / 'AmethystGpuG5dTable.h', KIT / 'AmethystGpuG5dScreen.h', KIT / 'check-gpu-g5d.c', KIT / 'GpuPowerBoard.h', cg.ADRENO / 'NativeAdrenoA810HwInit.h', KIT / 'check-gpu-g5c.c', cg.GEN / 'ShengSqeFirmware.h', KIT / 'check-gpu-g5b.c', KIT / 'check-gpu-g5b0.c', KIT / 'check-gpu-g5a.c', KIT / 'check-gpu-g5.c', KIT / 'check-gpu-g4f.c', KIT / 'check-gpu-g4e.c', KIT / 'check-gpu-db-fixture.h', KIT / 'AmethystGpuRead.h', KIT / 'GpuPowerMode.h',
                                                 KIT / 'check-gpu-g3c.c', KIT / 'check-gpu-g4a.c', KIT / 'check-gpu-g4b.c', KIT / 'check-gpu-g4c.c', KIT / 'check-gpu-g4d.c', KIT / 'check-gpu-g4d-sha.cpp', KIT / 'check-gpu-cx.c', KIT / 'check-gpu-mode.c', KIT / 'check-gpu-chain.cpp', KIT / 'check-gpu-chain.py', cg.SOC / 'ShengGmu.c', cg.GEN / 'ShengGmuSource.h', cg.GEN / 'ShengGmuFirmware.h', Path(__file__))},
         chain=[l for l in chain.splitlines() if l.startswith(('PASS', 'TIMING'))],
         adreno_src=str(cg.ADRENO), adreno_sha256={f.name: sha(f) for f in sorted(cg.ADRENO.glob('*.[ch]*')) if f.is_file()},

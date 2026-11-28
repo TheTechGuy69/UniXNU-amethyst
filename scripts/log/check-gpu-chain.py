@@ -44,7 +44,8 @@ FAULTS = [('10', f) for f in ('stuck-reset', 'no-reply-1', 'no-reply-2', 'no-rep
                               'mhz0-quiet-console', 'mhz6-quiet-console', 'mhz9-quiet-console',
                               'mhz7-quiet-console', 'mhz6-default-wrong-pixel', 'mhz6-default-gmu-fault',
                               'hold-ok', 'hold-hot', 'hold-warm', 'hold-bad', 'hold-bad-two', 'hold-one-bad', 'hold-smmu', 'hold-gx', 'hold-notemp',
-                              'hold-level3', 'guards1', 'guards-absent', 'client-stuck', 'client-wrong', 'client-gx', 'hold-short', 'hold-too-short', 'service-publish', 'service-stuck', 'service-wrong')]
+                              'hold-level3', 'guards1', 'guards-absent', 'client-stuck', 'client-wrong', 'client-gx', 'hold-short', 'hold-too-short', 'service-publish', 'service-stuck', 'service-wrong',
+                              'accel-kext', 'accel-parent', 'accel-window', 'accel-attach', 'accel-open', 'accel-hang', 'accel-noticks')]
 MODES = ['absent', '0', '1', '2', '3', '4', '5', '6', '7', '8', '9', '10', '11', '12', '13', '14', '15', '16', '17', '18', '19', '20', '21', '22', '23']
 
 # (name, file, old, new): each must be found exactly once and must make some mode fail.
@@ -151,6 +152,19 @@ MUTANTS = [
     ('the service given a real clock', 'AmethystGpuCxProbe.cpp', 'gClock7f = {nullptr, g7eZero, g7fIdle};', 'gClock7f = {nullptr, g4fNow, g7fIdle};'),
     ("the service given the direct test's idle", 'AmethystGpuCxProbe.cpp', 'gClock7f = {nullptr, g7eZero, g7fIdle};', 'gClock7f = {nullptr, g7eZero, g7eIdle};'),
     ('the service verdict not reported', 'AmethystGpuCxProbe.cpp', 'if (verdict == 1 || amethyst_gpu_g7f.stop != AG7F_OK) verdict = ag7f_verdict(&amethyst_gpu_g7f);', 'if (0) verdict = ag7f_verdict(&amethyst_gpu_g7f);'),
+    # G7e-1 (PLAN-gpu-G7e.md section 4)
+    ('G7e-1: hangcheck ticks never counted', 'AmethystGpuCxProbe.cpp', '    if (gG7dHolding) __atomic_fetch_add(&gG7gTicks, 1u, __ATOMIC_RELAXED);', ''),
+    ('G7e-1: a hang not reported', 'AmethystGpuG7d.h', 'return !h->hangs && !h->restarts', 'return !h->restarts'),
+    ('G7e-1: too few ticks accepted', 'AmethystGpuG7d.h', '    if (!held_s || h->ticks < held_s) return -207;\n', ''),
+    ('G7e-1: a served open accepted', 'AmethystGpuG7d.h', '    if (p->served) return -206;\n', ''),
+    ("G7e-1: the plugin's open answered", 'AmethystGpuG7d.h', '{(void)type; return AG7G_UNSUPPORTED;}', '{return type == 0x4147u ? 0 : AG7G_UNSUPPORTED;}'),
+    ('G7e-1: MetalPluginName misspelt', 'AmethystGpuG7d.h', '{"MetalPluginName", "NativeAdrenoMetal"}', '{"MetalPluginName", "NativeAdrenoMetal.bundle"}'),
+    ('G7e-1: MetalPluginClassName missing', 'AmethystGpuG7d.h', '{"MetalPluginClassName", "NativeAdrenoMetalDevice"}', '{"MetalPluginClass", "NativeAdrenoMetalDevice"}'),
+    ('G7e-1: the grant as a wildcard (the v47 lesson)', 'AmethystGpuG7d.h', '{"NativeSandboxGrantProcess", "backboardd"}', '{"NativeSandboxGrantProcess", "*"}'),
+    ('G7e-1: the accelerator registered after the hold', 'AmethystGpuCxProbe.cpp',
+     'g7gAccel();   // G7e-1\n    }\n    const unsigned hold = g7dHold();\n', ';\n    }\n    const unsigned hold = g7dHold();\n    g7gAccel();\n'),
+    ('G7e-1: no row at the hold start', 'AmethystGpuCxProbe.cpp', '    if (amethyst_gpu_g7g.registered) g7gRows(0);', ''),
+    ('G7e-1: verdict not logged after a failed registration', 'AmethystGpuCxProbe.cpp', '    if (amethyst_gpu_g7g.ran) g7gEnd();', '    if (amethyst_gpu_g7g.registered) g7gEnd();'),
     ('the hold after a failed service test', 'AmethystGpuCxProbe.cpp', 'if (f || ag7f_verdict(&amethyst_gpu_g7f) != 1) {gG7fClosed = true; return f;}', 'if (f) {gG7fClosed = true; return f;}'),
     ('a stuck service job powers down', 'AmethystGpuCxProbe.cpp', 'return r.stop == AG7F_TIMEOUT || r.stop == AG7F_REFUSED', 'return r.stop == AG7F_REFUSED'),
     ('the service wait gap ignored', 'AmethystGpuG7d.h', 'now_ns - s->last_ns > AG7F_GAP_NS', '0'),

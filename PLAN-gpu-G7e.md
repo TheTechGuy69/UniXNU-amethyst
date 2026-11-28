@@ -99,3 +99,9 @@ G7D3 SVC R 4 4 B 32, G7D DONE CODE 1 after the 60 s hold, home. Log: clock set w
 opened 3 closed 3; rounds 4 4 burst 32 fences 41 42 74, wptr 68, TLBIVAL 12, TLBSYNC 12, refused 0 (same counts as 5e2b23e: the deferred unmap
 adds no invalidation on this path); hold 60 s, first 50.1/50.1 C, max 58.8/59.2 C (phone warm from gaming, owner ~53 C before boot);
 slumber done at 107 s; Home at 118.6 s; 0 crash reports. Driver pin 26c1da7 confirmed on hardware; G7e-1 next.
+
+## 9. G7e-1 built (2026-11-28): one logged image, NOT booted (REPORT-boot-m5-g7e1-2026-11-28.md)
+boot-m5-g7e1-2.img c2d8855c..., archive libAmethystGpuG7e1.a 964765859fdafa4d (40 objects, 283 imports). New: AmethystGpuAccelerator.cpp (opens
+refused), AmethystGpuMetal.cpp (load, window, register, rows, hang counters), the IOAcceleratorES bindings object (re-checked against the candidate
+on every build), gpu-g7e1-imports.txt (8 reviewed kernel imports). Ticks = g5eAcquire calls while gG7dHolding. Chain --no-cache PASS, 169 mutants.
+Command line 842 bytes (amethyst-gpu-hold dropped: 600 s default). Boot --offset, pull to logs/m5-gpu-g7e1, check g7e1.

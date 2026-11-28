@@ -252,3 +252,37 @@ expect = [
   "amethyst-home: Home press 1 of 5 requested",
 ]
 forbid = ["panic(", " STOP", "REFUSED first", "g6c FAILED", "learn amethyst-rtc-offset=", "G7D3 FAIL", "amethyst-gpu-hold=60 refused"]
+
+[g7e1]
+# G7e-1 (PLAN-gpu-G7e.md sections 3-4): G7e-0 + IOGPUFamily loaded, AGXAccelerator registered with the three properties after the rounds and
+# before the hold (every open refused), report rows and the hangcheck count during the 600 s hold (amethyst-gpu-hold dropped: default 600).
+builder = "scripts/log/build-gpu-g7e1.py"
+script = "~/unixnu/verify-g7e1/build-g7e1.sh"
+archive_log = "~/unixnu/verify-g7e1/archive-build.log"
+image = "~/unixnu/boot-m5-g7e1-2.img"
+logdir = "~/unixnu/logs/m5-gpu-g7e1"
+report = "~/unixnu/REPORT-boot-m5-g7e1-2026-11-28.md"
+milestone_name = "g7e1-accelerator"
+boot = "offset"
+expect = [
+  "(offset 1795839970 + counter ",
+  "(clock set)",
+  "g7d2 ok steps=",
+  "refused=0 info=1 code=1",
+  "g7d3 publish status 0 service 1 switching e00002d8; ok steps=",
+  "g7d3 rounds 4 4 burst 32 fences 41 42 74;",
+  "wptr=68 tlbival=12 tlbiasid=0 tlbsync=12 refused=0 code=1",
+  "g7e1 loading com.apple.iokit.IOGPUFamily next",
+  "g7e1 IOGPUFamily load returned 0",
+  "g7e1 metal: stage 5 status 0 kext 0 registered 1; registered; parent 136 bytes, class 136 bytes, properties 3",
+  "g7e accel t=0 s: property reads",
+  "g7e accel t=600 s: property reads",
+  "hangs=0 restarts=0 faults=0 submit_hangs=0 poisoned=0 (failed 0 guilty 0 kernel_vm 0 timeouts 0)",
+  "g7e1 verdict=1 (held 600 s, ticks ",
+  "g7d hold: GX stays on at 264000 kHz, reads only, up to 600 s,",
+  "g7d stop: time after 600 s,",
+  "g7d3 verdict=1",
+  "g7d verdict=1",
+  "amethyst-home: Home press 1 of 5 requested",
+]
+forbid = ["panic(", " STOP", "REFUSED first", "g6c FAILED", "learn amethyst-rtc-offset=", "G7D3 FAIL", "G7E FAIL", "g7e1 verdict=-", "amethyst-gpu-hold="]

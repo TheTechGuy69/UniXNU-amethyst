@@ -184,6 +184,16 @@ extern "C" void amethyst_gpu_g7f_rounds(ag7f_result *, int (*)(void)) __attribut
 ag7f_result amethyst_gpu_g7f;
 ag7f_idle gG7fIdle;
 volatile bool gG7fClosed;
+// G7e-1 (PLAN-gpu-G7e.md section 4): AmethystGpuMetal.cpp, in the G7e-1 archive only (weak: absent = G7d-3 unchanged). gG7gTicks: ring cache
+// acquires made while the probe holds (the probe waits on no fence then): the driver's hangcheck thread, every 500 ms.
+extern "C" int amethyst_gpu_g7g_load(void) __attribute__((weak));
+extern "C" void amethyst_gpu_g7g_register(ag7g_result *) __attribute__((weak));
+extern "C" void amethyst_gpu_g7g_report(ag7g_report *) __attribute__((weak));
+extern "C" void amethyst_gpu_g7g_hang(ag7g_hang *) __attribute__((weak));
+ag7g_result amethyst_gpu_g7g;
+ag7g_report amethyst_gpu_g7g_rep;
+ag7g_hang amethyst_gpu_g7g_hc;
+volatile unsigned gG7gTicks;
 IOMemoryMap *gTsensMap;
 uintptr_t gTsens;
 
@@ -1108,6 +1118,7 @@ int g5ePublish(void *, const volatile uint32_t *words, size_t bytes) {
     return g5eBarrier(nullptr);
 }
 int g5eAcquire(void *, volatile uint32_t *words, size_t bytes) {
+    if (gG7dHolding) __atomic_fetch_add(&gG7gTicks, 1u, __ATOMIC_RELAXED);   // G7e-1: a hangcheck tick (the hold itself waits on no fence)
     if (NativeAdrenoMaintainOwnedPages(const_cast<uint32_t *>(words), bytes, NativeAdrenoCleanInvalidate) != kIOReturnSuccess) return 1;
     return g5eBarrier(nullptr);
 }
@@ -1941,6 +1952,7 @@ void g7dFirstRead() {
         g5dShow("G7D NO TEMPERATURE", "NO HOLD");
     }
 }
+void g7gRows(unsigned t);   // G7e-1, below (needs gSubmit7)
 unsigned g7dHold() {   // G7d-2: after the client test passed (the frame is not drawn from G7d-2 on, owner decision 3)
     ag7d_state &s = amethyst_gpu_g7d;
     __atomic_store_n(&amethyst_gpu_read_verdict, 1, __ATOMIC_RELEASE);   // the bring-up passed: the Home press need not wait for the hold
@@ -1951,6 +1963,7 @@ unsigned g7dHold() {   // G7d-2: after the client test passed (the frame is not 
     s.ran = 1;
     if (g5eRead(AG5F_WIN_SMMU, 0x00048, &s.gfsr_before)) {s.stop = AG7D_IO; return AG4F_IO;}
     gG7dHolding = true;
+    if (amethyst_gpu_g7g.registered) g7gRows(0);   // G7e-1: the accelerator's readers during the hold
     while (!s.stop) {
         IOSleep(1000);
         ++s.seconds;
@@ -1969,6 +1982,7 @@ unsigned g7dHold() {   // G7d-2: after the client test passed (the frame is not 
             IOLog("AMETHYST GPU-CX: g7d t=%u s temps %s C %s C raw %08x %08x gx=%08x rbbm=%08x fsr=%08x gfsr=%08x\n", s.seconds, a, b, raw[0], raw[1], s.gx,
                   s.rbbm, s.fsr, s.gfsr);
         }
+        if (amethyst_gpu_g7g.registered && !s.stop && s.seconds < s.hold && !(s.seconds % AG7G_ROW_EVERY)) g7gRows(s.seconds);
         if (!(s.seconds % AG7D_SCREEN_EVERY)) {
             char line1[AG5S_COLS + 1], line2[AG5S_COLS + 1];
             snprintf(line1, sizeof line1, "G7D HOLD T+%u S", s.seconds);
@@ -2189,6 +2203,65 @@ unsigned g7fTest() {
     return r.stop == AG7F_TIMEOUT || r.stop == AG7F_REFUSED || r.stop == AG7F_GX || g.refused ? static_cast<unsigned>(AG4F_FAULT) : 0u;
 }
 
+// ---- G7e-1: the accelerator's report rows (memory only: no device access, allowed inside the hold). ----
+void g7gRows(unsigned t) {
+    ag7g_report &p = amethyst_gpu_g7g_rep;
+    ag7g_hang &h = amethyst_gpu_g7g_hc;
+    p = {};
+    amethyst_gpu_g7g_report(&p);
+    h = {};
+    amethyst_gpu_g7g_hang(&h);
+    h.ticks = __atomic_load_n(&gG7gTicks, __ATOMIC_RELAXED);
+    const NativeAdrenoSubmitStats st = gSubmit7.stats();
+    h.submit_hangs = st.hangs; h.poisoned = st.poisoned_jobs; h.timeouts = st.timeouts;
+    IOLog("AMETHYST GPU-CX: g7e accel t=%u s: property reads %u (last %.16s) MetalPluginName reads %u (%.16s); opens refused %u served %u\n", t,
+          p.property_reads, p.reader, p.name_reads, p.name_reader, p.refused, p.served);
+    for (unsigned i = 0; i < p.open_rows; ++i) IOLog("AMETHYST GPU-CX: g7e open %u: %.16s type %x refused\n", i + 1, p.opener[i], p.open_type[i]);
+    char askers[AG7G_ASKERS * 24 + 1] = "";
+    size_t at = 0;
+    for (unsigned i = 0; i < p.askers && at < sizeof askers; ++i) {
+        const int n = snprintf(askers + at, sizeof askers - at, " %.19s:%u", p.asker[i], p.asker_reads[i]);
+        if (n < 0) break;
+        at += static_cast<size_t>(n);
+    }
+    IOLog("AMETHYST GPU-CX: g7e askers %u:%s\n", p.askers, p.askers ? askers : " none");
+    IOLog("AMETHYST GPU-CX: g7e hangcheck ticks=%u hangs=%u restarts=%u faults=%u submit_hangs=%u poisoned=%u (failed %u guilty %u kernel_vm %u timeouts %u)\n",
+          h.ticks, h.hangs, h.restarts, h.faults, h.submit_hangs, h.poisoned, h.failed, h.guilty, h.kernel_vm, h.timeouts);
+}
+// ---- G7e-1: IOGPUFamily, then the accelerator (AmethystGpuMetal.cpp), after the rounds through the service and before the hold (decision 3).
+// A failure is logged and shown; the boot then goes on exactly as G7d-3 (the hold, the power-down; the stage verdict stays G7d-3's).
+void g7gAccel() {
+    ag7g_result &r = amethyst_gpu_g7g;
+    r = {};
+    r.ran = 1; r.stage = 1;
+    unsigned ok = 0, failed = 0;
+    AGV("AMETHYST GPU-CX: g7e1 loading com.apple.iokit.IOGPUFamily next\n");
+    g5Flush(ok, failed);   // a hang inside the load names itself
+    r.kext = amethyst_gpu_g7g_load();
+    AGV("AMETHYST GPU-CX: g7e1 IOGPUFamily load returned %x\n", static_cast<unsigned>(r.kext));
+    g5Flush(ok, failed);
+    if (r.kext) {r.stop = AG7G_KEXT; r.status = static_cast<uint32_t>(r.kext);}
+    else amethyst_gpu_g7g_register(&r);
+    AGV("AMETHYST GPU-CX: g7e1 metal: stage %u status %x kext %x registered %u; %s; parent %u bytes, class %u bytes, properties %u\n", r.stage, r.status,
+        static_cast<unsigned>(r.kext), r.registered, ag7g_stop_text[r.stop], r.parent_bytes, r.class_bytes, r.props);
+    g5Flush(ok, failed);
+    char line1[AG5S_COLS + 1], line2[AG5S_COLS + 1];
+    snprintf(line1, sizeof line1, "G7E1 %s STAGE %u", r.registered ? "ACCEL" : "FAIL", r.stage);
+    snprintf(line2, sizeof line2, "STATUS %X", r.status);
+    g5dShow(line1, line2);
+}
+void g7gEnd() {   // after the hold: the last rows and G7e-1's own verdict
+    g7gRows(amethyst_gpu_g7d.seconds);
+    const ag7g_report &p = amethyst_gpu_g7g_rep;
+    const ag7g_hang &h = amethyst_gpu_g7g_hc;
+    const int v = ag7g_verdict(&amethyst_gpu_g7g, &p, &h, amethyst_gpu_g7d.seconds);
+    AGV("AMETHYST GPU-CX: g7e1 verdict=%d (held %u s, ticks %u)\n", v, amethyst_gpu_g7d.seconds, h.ticks);
+    char line1[AG5S_COLS + 1], line2[AG5S_COLS + 1];
+    snprintf(line1, sizeof line1, "G7E %s CODE %d", v == 1 ? "OK" : "FAIL", v);
+    snprintf(line2, sizeof line2, "ACCEL R %u HC %u", p.property_reads, h.ticks);
+    g5dShow(line1, line2);
+}
+
 bool gWithContext;   // modes 15 to 19
 bool gWithSqe;       // modes 16 to 19
 bool gWithHwInit;    // modes 17 to 19
@@ -2218,8 +2291,10 @@ unsigned g5aHeld(void *) {
     if (amethyst_gpu_g7f_publish) {   // G7d-3: publish + the rounds through the service, then the hold; the service is closed before power-down
         const unsigned f = g7fTest();
         if (f || ag7f_verdict(&amethyst_gpu_g7f) != 1) {gG7fClosed = true; return f;}
+        if (amethyst_gpu_g7g_load && amethyst_gpu_g7g_register && amethyst_gpu_g7g_report && amethyst_gpu_g7g_hang) g7gAccel();   // G7e-1
     }
     const unsigned hold = g7dHold();
+    if (amethyst_gpu_g7g.ran) g7gEnd();
     gG7fClosed = amethyst_gpu_g7f_publish != nullptr;
     return hold;
 }

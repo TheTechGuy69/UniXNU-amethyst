@@ -1,0 +1,12 @@
+# G7e-1 (PLAN-gpu-G7e.md section 4): kernel imports added by AmethystGpuMetal.cpp and AmethystGpuAccelerator.cpp, reviewed 2026-11-28.
+# IOGPUFamily's load; the second OSMetaClass window (as AmethystDisplayOnlyProbe.cpp); the parent class lookup and its size;
+# the -fapple-kext qualified IORegistryEntry::copyProperty calls (through IORegistryEntry's vtable, as NativeAdrenoAccelerator.cpp).
+# Nothing here maps or writes device memory. The three IOAcceleratorES symbols are defined by the bindings object, not imported.
+_OSKextLoadKextWithIdentifier
+_g_kernel_kmod_info
+__ZN11OSMetaClass10preModLoadEPKc
+__ZN11OSMetaClass11postModLoadEPv
+__ZN11OSMetaClass20getMetaClassWithNameEPK8OSSymbol
+__ZNK11OSMetaClass12getClassSizeEv
+__ZN8OSSymbol11withCStringEPKc
+__ZTV15IORegistryEntry

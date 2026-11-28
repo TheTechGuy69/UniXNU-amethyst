@@ -32,7 +32,7 @@ def tree_diff(a, b):
     return out
 
 
-def main():
+def main(stage='g7e0'):   # G7e-1: build-gpu-g7e1.py calls main('g7e1'): the same tree checks, then the g7e1 stage
     if subprocess.run(['git', '-C', REPO, 'rev-parse', f'{REV}^{{commit}}'], capture_output=True, text=True).stdout.strip() != REV:
         raise SystemExit(f'{REPO}: no commit {REV}')
     with tempfile.TemporaryDirectory() as tmp:
@@ -44,8 +44,9 @@ def main():
     d = tree_diff(OLD, TREE)
     if d != EXPECTED_DIFF: raise SystemExit(f'5e2b23e -> 26c1da7 tree difference {sorted(d)}, expected {sorted(EXPECTED_DIFF)}')
     print(f'PASS tree: {TREE.name} = git archive {REV[:7]}; vs 5e2b23e only {sorted(d)}', flush=True)
-    env = dict(os.environ, AMETHYST_ADRENO_SRC=TREE.name, AMETHYST_GPU_STAGE='g7e0')
+    env = dict(os.environ, AMETHYST_ADRENO_SRC=TREE.name, AMETHYST_GPU_STAGE=stage)
     sys.exit(subprocess.run([sys.executable, KIT / 'build-gpu-g7d3.py'], env=env).returncode)
 
 
-main()
+if __name__ == '__main__':
+    main()

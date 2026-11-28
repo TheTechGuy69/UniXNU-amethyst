@@ -167,4 +167,54 @@ static inline int ag7f_idle_poll(struct ag7f_idle *s, uint64_t now_ns) {
     if (++s->polls > AG7E_POLLS || now_ns - s->start_ns >= AG7F_WAIT_NS) {++s->stops; return 1;}
     return 0;
 }
+// ---- G7e-1 (PLAN-gpu-G7e.md section 4): the accelerator Metal discovers. Only after G7d-3's rounds through the service passed, before the hold
+// (decision 3): IOGPUFamily loaded, AGXAccelerator (AmethystGpuAccelerator.cpp) constructed in a second OSMetaClass window, the three properties
+// (decision 4), attach(platform), registerService. Every open of it is refused (decision 2). The driver's hangcheck thread (every 500 ms) reaches
+// our ring cache acquire callback; the calls made while the probe holds (it waits on no fence then) are counted as hangcheck ticks.
+// Stages as upstream's "metal" row: 1 kext load attempted, 2 parent metaclass found (136 bytes), 3 own class registered, 4 object made, 5 published.
+#define AG7G_PARENT_BYTES 136u
+#define AG7G_PROPS 3u
+static const char *const ag7g_props[AG7G_PROPS][2] = {
+    {"MetalPluginName", "NativeAdrenoMetal"}, {"MetalPluginClassName", "NativeAdrenoMetalDevice"}, {"NativeSandboxGrantProcess", "backboardd"}};
+#define AG7G_UNSUPPORTED ((int)0xe00002c7)   // kIOReturnUnsupported
+// Decision 2: the answer to every open of the accelerator, whatever its type (the plugin's 0x4147 included). G7f replaces this.
+static inline int ag7g_open_answer(uint32_t type) {(void)type; return AG7G_UNSUPPORTED;}
+enum {AG7G_RUNNING, AG7G_OK, AG7G_KEXT, AG7G_PARENT, AG7G_WINDOW, AG7G_OBJECT, AG7G_ATTACH};
+static const char *const ag7g_stop_text[] = {"running", "registered", "kext load failed", "no parent class", "class window failed", "object", "attach failed"};
+struct ag7g_result {unsigned ran, stage, stop, registered, parent_bytes, class_bytes, props; int kext; uint32_t status;};
+#define AG7G_ROW_EVERY 60u   // a report row every 60 s of the hold, and at its start and end
+#define AG7G_OPENS 4u
+#define AG7G_ASKERS 12u
+struct ag7g_report {
+    unsigned property_reads, name_reads, served, refused, open_rows, askers;
+    char reader[17], name_reader[17];
+    char opener[AG7G_OPENS][17];
+    uint32_t open_type[AG7G_OPENS];
+    char asker[AG7G_ASKERS][20];
+    unsigned asker_reads[AG7G_ASKERS];
+};
+// The hangcheck count, so "0 hangs" is shown, not assumed. hangs/restarts/failed: native_adreno_recovery[0]/[1]/[2]; guilty/kernel_vm: [6]/[7];
+// faults: native_adreno_recovery_fault[0]; submit_*: NativeAdrenoSubmit::stats().
+struct ag7g_hang {unsigned ticks, hangs, restarts, failed, guilty, kernel_vm, faults, submit_hangs, poisoned, timeouts;};
+static inline int ag7g_hang_clean(const struct ag7g_hang *h) {
+    return !h->hangs && !h->restarts && !h->failed && !h->guilty && !h->kernel_vm && !h->faults && !h->submit_hangs && !h->poisoned && !h->timeouts;
+}
+// 1 PASS; -200 not run; -201 kext load; -202 parent class absent or not 136 bytes; -203 class window; -204 object (allocate, init, size,
+// properties); -205 attach; -206 an open was served; -207 too few hangcheck ticks (fewer than the held seconds, or no hold); -208 a hang, restart,
+// fault, timeout or poisoned job counted.
+static inline int ag7g_verdict(const struct ag7g_result *r, const struct ag7g_report *p, const struct ag7g_hang *h, unsigned held_s) {
+    if (!r->ran) return -200;
+    switch (r->stop) {
+    case AG7G_OK: break;
+    case AG7G_KEXT: return -201;
+    case AG7G_PARENT: return -202;
+    case AG7G_WINDOW: return -203;
+    case AG7G_ATTACH: return -205;
+    default: return -204;
+    }
+    if (!r->registered || r->stage != 5 || r->props != AG7G_PROPS) return -204;
+    if (p->served) return -206;
+    if (!held_s || h->ticks < held_s) return -207;
+    return ag7g_hang_clean(h) ? 1 : -208;
+}
 #endif

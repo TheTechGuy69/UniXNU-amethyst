@@ -106,6 +106,13 @@ static bool gQuietAbsent;                      // G7b: the default
 static int gGuardsArg = -1;                    // G7d-1: amethyst-gpu-guards; -1 absent
 static int gHoldArg = -1;                      // amethyst-gpu-hold; -1 absent
 static std::string gHoldFault;                 // G7d-1: what the simulated hardware does during the hold
+// G7e-1: what the accelerator stand-in does ("kext", "parent", "window", "attach": that step fails; "open": an open is served; "hang": the
+// driver counts a hang; "noticks": no hangcheck thread). gG7gReads etc.: the simulated readers and openers during the hold.
+static std::string gG7gFault;
+static unsigned gG7fPublished;                 // G7d-3: native_adreno_publish calls (stand-in below)
+static unsigned gG7gLoads, gG7gRegistered, gG7gReads, gG7gNameReads, gG7gOpens, gG7gServed, gG7gHangChecks, gG7gReports;
+static bool gG7gEndScreen;                      // the hold's last screen (G7D DONE/STOP) was on the framebuffer when G7e-1's end rows began
+static uint32_t gG7gOpenType[2];
 static unsigned gHoldSeconds;                  // IOSleep(1000) calls seen while holding
 static int gVerdictInHold = 99;                // amethyst_gpu_read_verdict at the first hold second (the Home press gate)
 static constexpr uint64_t TSENS = 0x0c229000ull;
@@ -519,6 +526,15 @@ void chain_sleep(unsigned ms) {
         if (gHoldFault == "one-bad" && t == 50) tsens_set(5, (1u << 21) | 0xfff);   // -0.1 C: implausible; sensor 4 still good
         if (gHoldFault == "smmu" && t == 20) poke(SMMU + 0x20058, reg(SMMU + 0x20058) | 2u);
         if (gHoldFault == "gx" && t == 20) poke(GMU + AG4F_PWR_CLK_STATUS, 3);
+        // G7e-1: the driver's hangcheck thread (NativeAdrenoPublish.cpp nativeAdrenoHangcheck: every 500 ms, hangCheck under its lock) runs from
+        // native_adreno_publish on; the readers and openers of the accelerator come once it is registered
+        if (gG7fPublished && gG7gFault != "noticks")
+            for (unsigned i = 0; i < 2; ++i) {bool hung = true; CHECK(gSubmit7.hangCheck(&hung) == kIOReturnSuccess && !hung); ++gG7gHangChecks;}
+        if (gG7gRegistered && t == 3) {gG7gReads += 7; gG7gNameReads += 3;}   // backboardd, SpringBoard, mediaserverd read it (V45)
+        if (gG7gRegistered && t == 4) {
+            const uint32_t types[2] = {1u, 0x4147u};   // the IOGPU library's type, the plugin's type
+            for (unsigned i = 0; i < 2; ++i) {gG7gOpenType[gG7gOpens] = types[i]; ++gG7gOpens; gG7gServed += ag7g_open_answer(types[i]) == 0 || gG7gFault == "open";}
+        }
     }
     if (amethyst_gpu_g6c_result.drawn && ms == 100 && !gG7dHold) {
         // after the GPU is powered down, and nothing of ours is logged or drawn between the draw and the end of the hold
@@ -819,7 +835,6 @@ static_assert(sizeof kStages / sizeof *kStages == AGC_MODE_MAX - AGC_MODE_POWER 
 // ---- G7d-3: the host's stand-in for AmethystGpuPublish.cpp (which needs the real IOKit: NativeAdrenoPublish.cpp's service and user client). The
 // stand-in checks what the probe hands to native_adreno_publish and runs the same rounds through the client core's dispatch() with the clock the
 // service keeps (externalMethod's path), CPU views as clientMemoryForType gives them, and releaseAll with that clock as clientClose does. ----
-static unsigned gG7fPublished;
 static NativeAdrenoRingClock gG7fClock;        // the clock the service keeps (native_adreno_publish copies it)
 extern "C" int amethyst_gpu_g7f_publish(NativeAdrenoVm *vm, NativeAdrenoSubmit *submit, NativeAdrenoRing *ring, const NativeAdrenoRingClock *clock,
                                         const NativeAdrenoTimer *timer, const NativeAdrenoAbiDeviceInfo *info, uint32_t in, uint32_t out, ag7f_result *r) {
@@ -917,12 +932,61 @@ extern "C" void amethyst_gpu_g7f_rounds(ag7f_result *r, int (*stopped)(void)) {
     }
 }
 
+// ---- G7e-1: the host's stand-in for AmethystGpuMetal.cpp (IOGPUFamily's load, the class window and registration need the real IOKit). It checks
+// when the probe calls it (after the rounds through the service passed, before the hold, with the fence on), the property table and the open
+// answer for every type; the probe's own code (order, rows, ticks, verdict, screen) runs as on the phone. ----
+extern "C" int amethyst_gpu_g7g_load(void) {
+    CHECK(amethyst_gpu_g7f.stop == AG7F_OK && ag7f_verdict(&amethyst_gpu_g7f) == 1 && !gG7dHolding && !amethyst_gpu_g7d.seconds && !gG7fClosed);
+    CHECK(gGuardsArg == 0 && amethyst_gpu_g7e_guard.enabled && !amethyst_gpu_g7e_guard.refused && gG7fPublished == 1 && !gG7gLoads);
+    CHECK(gLog.find("g7e1 loading com.apple.iokit.IOGPUFamily next") != std::string::npos && gLog.find("g7d hold: GX stays on") == std::string::npos);
+    ++gG7gLoads;
+    return gG7gFault == "kext" ? static_cast<int>(0xdc008016u) : 0;   // kOSKextReturnNotFound
+}
+extern "C" void amethyst_gpu_g7g_register(ag7g_result *r) {
+    CHECK(gG7gLoads == 1 && r->ran && r->stage == 1 && !r->kext && !r->registered);
+    static const char *const want[AG7G_PROPS][2] = {
+        {"MetalPluginName", "NativeAdrenoMetal"}, {"MetalPluginClassName", "NativeAdrenoMetalDevice"}, {"NativeSandboxGrantProcess", "backboardd"}};
+    for (unsigned i = 0; i < AG7G_PROPS; ++i) CHECK(!std::strcmp(ag7g_props[i][0], want[i][0]) && !std::strcmp(ag7g_props[i][1], want[i][1]));
+    for (uint32_t type = 0; type <= 0x10000u; ++type) CHECK(ag7g_open_answer(type) == AG7G_UNSUPPORTED);   // decision 2: every open refused
+    r->stage = 2;
+    r->parent_bytes = gG7gFault == "parent" ? 144u : AG7G_PARENT_BYTES;
+    if (r->parent_bytes != AG7G_PARENT_BYTES) {r->stop = AG7G_PARENT; r->status = kIOReturnNotFound; return;}
+    if (gG7gFault == "window") {r->stop = AG7G_WINDOW; r->status = kIOReturnNoResources; return;}
+    r->stage = 3; r->class_bytes = AG7G_PARENT_BYTES; r->props = AG7G_PROPS; r->stage = 4;
+    if (gG7gFault == "attach") {r->stop = AG7G_ATTACH; r->status = 0xe00002d9u; return;}   // kIOReturnNotAttached
+    r->registered = 1; r->stage = 5; r->stop = AG7G_OK;
+    ++gG7gRegistered;
+}
+extern "C" void amethyst_gpu_g7g_report(ag7g_report *p) {
+    ++gG7gReports;
+    if (!gG7dHolding && amethyst_gpu_g7d.stop && !gG7gEndScreen) {   // g7gEnd's first call: the hold's last screen is still up
+        const ag7d_state &s = amethyst_gpu_g7d;
+        const int v7 = ag7d_verdict(&s);
+        char l1[AG5S_COLS + 1], l2[AG5S_COLS + 1];
+        std::snprintf(l1, sizeof l1, "G7D %s CODE %d", v7 == 1 ? "DONE" : "STOP", v7);
+        std::snprintf(l2, sizeof l2, "MAX %d.%d C %d.%d C", s.max[0] / 10, s.max[0] % 10, s.max[1] / 10, s.max[1] % 10);
+        check_screen(l1, l2);
+        gG7gEndScreen = true;
+    }
+    p->property_reads = gG7gReads; p->name_reads = gG7gNameReads;
+    std::snprintf(p->reader, sizeof p->reader, "%s", gG7gReads ? "mediaserverd" : "");
+    std::snprintf(p->name_reader, sizeof p->name_reader, "%s", gG7gNameReads ? "mediaserverd" : "");
+    p->refused = gG7gOpens - gG7gServed; p->served = gG7gServed; p->open_rows = gG7gOpens;
+    for (unsigned i = 0; i < gG7gOpens; ++i) {std::snprintf(p->opener[i], sizeof p->opener[i], "backboardd"); p->open_type[i] = gG7gOpenType[i];}
+    p->askers = gG7gNameReads ? 3 : 0;
+    const char *names[3] = {"backboardd", "SpringBoard", "mediaserverd"};
+    for (unsigned i = 0; i < p->askers; ++i) {std::snprintf(p->asker[i], sizeof p->asker[i], "%s", names[i]); p->asker_reads[i] = 1;}
+}
+extern "C" void amethyst_gpu_g7g_hang(ag7g_hang *h) {
+    h->hangs = gG7gFault == "hang" ? 1u : 0u;   // native_adreno_recovery[0]
+}
+
 int main(int argc, char **argv) {
     CHECK(argc == 2 || argc == 3);
     gArg = argv[1];
     gMyMode = static_cast<unsigned>(std::strtoul(gArg, nullptr, 0));
     seed();
-    if (argc == 3 && !std::strcmp(gArg, "22") && (!std::strncmp(argv[2], "hold", 4) || !std::strncmp(argv[2], "guards", 6) || !std::strncmp(argv[2], "client", 6) || !std::strncmp(argv[2], "service", 7))) {
+    if (argc == 3 && !std::strcmp(gArg, "22") && (!std::strncmp(argv[2], "hold", 4) || !std::strncmp(argv[2], "guards", 6) || !std::strncmp(argv[2], "client", 6) || !std::strncmp(argv[2], "service", 7) || !std::strncmp(argv[2], "accel", 5))) {
         // G7d-2: with amethyst-gpu-guards=0 the client test replaces the frame, then the hold; anything else is G7c (the frame, the power-down)
         const std::string n = argv[2];
         gQuietArg = true; gQuietAbsent = true;                  // the image's defaults: quiet console, level 1
@@ -933,6 +997,7 @@ int main(int argc, char **argv) {
         if (gHoldFault == "too-short") gHoldArg = 5;                      // refused: the default 600 s
         gG7eFault = n.rfind("client-", 0) == 0 ? n.substr(7) : "";
         gG7fFault = n.rfind("service-", 0) == 0 ? n.substr(8) : "";   // G7d-3
+        gG7gFault = n.rfind("accel-", 0) == 0 ? n.substr(6) : "";     // G7e-1
         tsens_set(4, (1u << 21) | 521); tsens_set(5, (1u << 21) | 524);   // 52.1 C and 52.4 C, as Android read
         if (n == "hold-notemp") tsens_set(5, 524);                         // the first reading of one sensor is not valid
         // the fence itself: exactly these offsets
@@ -1037,13 +1102,40 @@ int main(int argc, char **argv) {
             CHECK(gLog.find(line) != std::string::npos && ag7d_verdict(&s) == v7);
             if (seconds >= 30) CHECK(gLog.find("g7d t=30 s temps 52.1 C 52.4 C raw 00200209 0020020c") != std::string::npos);
             char l1[AG5S_COLS + 1], l2[AG5S_COLS + 1];
-            std::snprintf(l1, sizeof l1, "G7D %s CODE %d", v7 == 1 ? "DONE" : "STOP", v7);
-            std::snprintf(l2, sizeof l2, "MAX %d.%d C %d.%d C", s.max[0] / 10, s.max[0] % 10, s.max[1] / 10, s.max[1] % 10);
+            const int v10 = gG7gFault == "kext" ? -201 : gG7gFault == "parent" ? -202 : gG7gFault == "window" ? -203 : gG7gFault == "attach" ? -205 :
+                            gG7gFault == "open" ? -206 : gG7gFault == "noticks" ? -207 : gG7gFault == "hang" ? -208 : 1;
+            const bool registered = v10 == 1 || v10 <= -206;
+            CHECK(gG7gEndScreen && gG7gLoads == 1 && gG7gRegistered == (registered ? 1u : 0u) && amethyst_gpu_g7g.ran && amethyst_gpu_g7g.registered == gG7gRegistered);
+            std::snprintf(line, sizeof line, "g7e1 verdict=%d (held %u s, ticks %u)\n", v10, seconds, gG7gFault == "noticks" ? 0u : 2u * seconds);
+            CHECK(gLog.find(line) != std::string::npos && gG7gHangChecks == (gG7gFault == "noticks" ? 0u : 2u * seconds) && gG7gTicks == gG7gHangChecks);
+            // order: the rounds, the load, the registration, the hold; the stage verdict stays G7d-3's (amethyst_gpu_read_verdict == want above)
+            CHECK(gLog.find("g7d3 rounds 4 4 burst 32") < gLog.find("g7e1 loading com.apple.iokit.IOGPUFamily next") &&
+                  gLog.find("g7e1 IOGPUFamily load returned") < gLog.find("g7e1 metal: stage") && gLog.find("g7e1 metal: stage") < gLog.find("g7d hold: GX stays on"));
+            std::snprintf(line, sizeof line, "g7e1 metal: stage %u ", registered ? 5u : gG7gFault == "kext" ? 1u : gG7gFault == "attach" ? 4u : 2u);
+            CHECK(gLog.find(line) != std::string::npos);
+            if (registered) {   // rows at the hold's start, every 60 s and at the end; two refused opens; the askers by name
+                const size_t rows = 2u + (seconds - 1u) / AG7G_ROW_EVERY;   // the start, each full minute inside the hold, the end
+                size_t found = 0;
+                for (size_t at = gLog.find("g7e accel t="); at != std::string::npos; at = gLog.find("g7e accel t=", at + 1)) ++found;
+                CHECK(found == rows && gG7gReports == rows);
+                CHECK(gLog.find("g7e accel t=0 s: property reads 0 (last ) MetalPluginName reads 0 (); opens refused 0 served 0") != std::string::npos);
+                std::snprintf(line, sizeof line, "g7e accel t=%u s: property reads 7 (last mediaserverd) MetalPluginName reads 3 (mediaserverd); opens refused %u served %u",
+                              seconds, gG7gFault == "open" ? 0u : 2u, gG7gFault == "open" ? 2u : 0u);
+                CHECK(gLog.find(line) != std::string::npos);
+                CHECK(gLog.find("g7e open 1: backboardd type 1 refused") != std::string::npos && gLog.find("g7e open 2: backboardd type 4147 refused") != std::string::npos);
+                CHECK(gLog.find("g7e askers 3: backboardd:1 SpringBoard:1 mediaserverd:1") != std::string::npos);
+                std::snprintf(line, sizeof line, "g7e hangcheck ticks=%u hangs=%u restarts=0 faults=0 submit_hangs=0 poisoned=0", gG7gTicks, gG7gFault == "hang" ? 1u : 0u);
+                CHECK(gLog.find(line) != std::string::npos);
+            } else CHECK(gLog.find("g7e accel t=0 s") == std::string::npos && !gG7gReads && !gG7gOpens);
+
+            std::snprintf(l1, sizeof l1, "G7E %s CODE %d", v10 == 1 ? "OK" : "FAIL", v10);
+            std::snprintf(l2, sizeof l2, "ACCEL R %u HC %u", registered ? 7u : 0u, gG7gTicks);
             check_screen(l1, l2);
             if (gHoldFault == "hot") CHECK(s.max[1] == 700);
             if (gHoldFault == "warm") CHECK(s.max[1] == 699);
             if (gHoldFault == "one-bad") CHECK(s.max[0] == 521 && s.last[1] == 524);
-        } else CHECK(!gHoldSeconds && (n != "hold-notemp" || gLog.find("g7d NO TEMPERATURE") != std::string::npos));
+        } else CHECK(!gHoldSeconds && (n != "hold-notemp" || gLog.find("g7d NO TEMPERATURE") != std::string::npos) && !gG7gLoads && !amethyst_gpu_g7g.ran &&
+                     gLog.find("g7e1") == std::string::npos);   // G7e-1 only after the rounds through the service passed
         // the proven ends: release + power-down (12 slumber stores), or G4f's clean stop after a stuck job, GX loss or a fault
         CHECK(gOobClear == 1 && amethyst_gpu_g5_guard.next == (clean ? 12u : 0u));
         CHECK(disableConsoleOutput == 0);
