@@ -142,3 +142,7 @@ gaming before boot). Missed the G7D2 OK line on screen. First GPU jobs from Nati
 
 ## 13. Display preset (owner approved, 2026-11-28): built, NOT booted (REPORT-boot-m5-g7d2p-2026-11-28.md)
 offline-legacy=1 replaces seven args; 842 bytes. Image boot-m5-g7d2p-2.img = G7d-2 + the preset only. Touch preset: not yet (owner).
+
+## 14. G7d-2p on hardware (2026-11-28, logs/m5-gpu-g7d2p): PASS. The display preset and the learned RTC offset work
+unixnu_build.py check g7d2p: PASS. Clock by offset + counter 18266 (floor 16965) = 09:30:36 UTC; client test as G7d-2; hold 600 s, max
+57.2/57.6 C; Home at 122 s; log 939 s, 0 write errors. Owner: "Unstamped --offset boot; UTC 09-30-36 BY OFFSET, matched real UTC; display normal, home at 122 s; G7D2 OK CODE 1, R 4 4 BURST 32/32; hold to G7D DONE CODE 1, MAX 57.2/57.6 C."
