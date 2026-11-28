@@ -18,7 +18,7 @@ So G7d trades run-time checks of our writes for review of NativeAdreno's writes.
 - Our archive (G7c) holds NativeAdreno's memory, VM, ring and context code, **not** publish or the user client.
 - Our chain ends by releasing GX and powering the GPU down. G7d must not do that.
 - **No temperature is read or logged anywhere.** GX has been on about 3 s per boot so far; G7d leaves it on for the whole boot.
-- Drivers are at 26c1da7, the revision the add-on (2026-11-19) was built against.
+- Drivers are at 26c1da7, the revision the add-on (2026-11-19) was built against. (correction 2026-11-28, PLAN-gpu-G7e.md section 2: that is the drivers/Adreno740 checkout; the GPU archive has always compiled NativeAdreno **5e2b23e** from .scratch/gpu-src, two commits before 26c1da7. G7e-0 moves the archive to 26c1da7.)
 - Trust bundles, checked on the host: owner-trust.bundle = one new module with **2 entries** (cdhash ac372c31.., c09bf0ba..) in front of the
   original two modules, byte-for-byte unchanged. Which add-on files the two hashes belong to is not yet checked.
 - The kernel already has the add-on mount hooks (native_gpu_addon*, sheng-gpu-addon=1); adt-add-gpuaddon.py and pack-log.py add the payload.

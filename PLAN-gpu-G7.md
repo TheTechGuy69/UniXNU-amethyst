@@ -18,7 +18,7 @@ G7a-G7c keep `sheng-gpu-power=22` and every per-write guard.
 
 ## 1. The Metal add-on
 **Have (PLAN-gpu.md section 1):** asteroids-metal.addon 2d9c3790.., owner-trust.bundle 9f3e6ef7.., built from unixnu bd4766ae with
-adreno740 26c1da7. drivers/Adreno740 is at 26c1da7 today, so no rebuild is needed while that holds. Never commit or upload either file.
+adreno740 26c1da7. drivers/Adreno740 is at 26c1da7 today, so no rebuild is needed while that holds. (correction 2026-11-28, PLAN-gpu-G7e.md section 2: that is the drivers/Adreno740 checkout; the GPU archive has always compiled NativeAdreno **5e2b23e** from .scratch/gpu-src, two commits before 26c1da7. G7e-0 moves the archive to 26c1da7.) Never commit or upload either file.
 
 **Gap (the large item):** upstream publishes the GPU through its own probe (GpuPowerProbe.cpp, modes 17-19). Our stages are a separate
 chain with a closed list for every store, and they end with a power-down. A user client submits arbitrary work, so per-store lists cannot
