@@ -190,3 +190,12 @@ file needs IOKit and is not host-run). New cases service-publish/-stuck/-wrong; 
 Archive libAmethystGpuG7d3.a 0e34de1b3430f708 (chain --no-cache: 163 fault runs, 158 mutants; 275 imports, reviewed list
 gpu-g7d3-imports.txt). Image ~/unixnu/boot-m5-g7d3-2.img sha256 91aaf389194246978fa17942ae0be2f47986d77065ec75f953d46f901221235f, 842-byte command
 line (= G7d-2p). Report: ~/unixnu/REPORT-boot-m5-g7d3-2026-11-28.md.
+
+## 18. G7d-3 on hardware (2026-11-28, logs/m5-gpu-g7d3): PASS
+unixnu_build.py check g7d3: PASS. Unstamped --offset boot: counter 28287 -> 12:17:37 UTC (owner: "UTC 12-17-37 BY OFFSET", correct).
+G7d-2's direct test as before (refused=0 code=1); publish status 0, service 1, switching e00002d8 (kIOReturnNotReady: no board context, as
+planned), 107 steps, 3 client cores opened and closed; through the service: rounds 4 4, burst 32, fences 41 42 74, waits 1 stopped 0;
+driver writes wptr 68, TLBIVAL 12, TLBIASID 0, TLBSYNC 12 (= twice G7d-2), refused 0. Hold 600 s at 264 MHz: first 43.4/43.8 C, max 55.2/55.2 C
+(iOS start), 41-42 C from 150 s; gx 0, rbbm 1, gfsr 0 at every row; power-down 12/12, service closed; g5f..g7d3 verdict 1. Home at 121 s.
+Log 708 s, 0 write errors, 0 crash reports. Owner screen: G7D2 OK CODE 1, G7D3 OK CODE 1, hold to DONE CODE 1.
+Not seen: no hangcheck statistic line is logged by this build (the thread runs silently; 0 hangs is not directly shown).
