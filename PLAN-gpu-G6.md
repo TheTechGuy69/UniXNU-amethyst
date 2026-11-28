@@ -184,3 +184,13 @@ steady (3.5 s). So the stamp already includes the delay: boot-stamped.py writes 
 exactly that. Calibrate from the screen's "UTC HH-MM-SS SET" against the PC, or from the logged counter and Android's offset.
 **G6c as built:** section 6 with hold 10 s; the hold follows the power-down directly, and this file logs and draws nothing from the write pointer to the
 end of the hold. Console not 1220x2712/4880/page aligned -> nothing mapped. After the hold the band is read once more (informative).
+
+## 15. G6c on hardware (2026-11-27, g6c-2, logs/m5-gpu-g6c): frame seen, read-back check FAILED (verdict -144)
+- **Owner saw** the white panel with the red, green and blue squares, and the clock was set.
+- **Log:** uptime 418 s, 0 write errors. Fence 7, rptr 330, no fault, slumber ok, the 4 sample pixels correct; g5f/g6a/g6b verdict 1.
+  **`g6c pixels bad=21858 first=0,856 value=00ffffff`**, `g6c FAILED ... code=-144`. 681657 pixels differed after the 10 s hold.
+- Section 6's PASS needs 0 wrong pixels, so G6c is **not** a pass. This build draws no `G6C .. CODE` screen line (only G6A and G6B do).
+- **Likely cause (inference, not proved):** the verbose console wrote into the mapped band: other threads printed between the draw's write pointer
+  and the read-back, and 00ffffff is not a colour the stage writes.
+- Clock: set to the stamp 1795792072 (15:07:52 UTC), counter 87092.
+- 3 crash reports: AegirPoster (assert building a Metal pipeline), KaleidoscopePoster twice (SIGSEGV at 0).
