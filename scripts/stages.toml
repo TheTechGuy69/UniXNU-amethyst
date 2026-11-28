@@ -224,3 +224,31 @@ expect = [
   "amethyst-home: Home press 1 of 5 requested",
 ]
 forbid = ["panic(", " STOP", "REFUSED first", "g6c FAILED", "learn amethyst-rtc-offset=", "G7D3 FAIL"]
+
+[g7e0]
+# G7e-0 (PLAN-gpu-G7e.md section 3): G7d-3 with the GPU archive built from NativeAdreno 26c1da7 (the add-on's pin) instead of 5e2b23e, and
+# amethyst-gpu-hold=60 on the command line (owner). Nothing else changed. Booted with --offset.
+builder = "scripts/log/build-gpu-g7e0.py"
+script = "~/unixnu/verify-g7e0/build-g7e0.sh"
+archive_log = "~/unixnu/verify-g7e0/archive-build.log"
+image = "~/unixnu/boot-m5-g7e0-2.img"
+logdir = "~/unixnu/logs/m5-gpu-g7e0"
+report = "~/unixnu/REPORT-boot-m5-g7e0-2026-11-28.md"
+milestone_name = "g7e0-driver-26c1da7"
+boot = "offset"
+expect = [
+  "(offset 1795839970 + counter ",
+  "(clock set)",
+  "g7d2 ok steps=",
+  "refused=0 info=1 code=1",
+  "g7d3 publish NativeAdrenoGpu, then two rounds",
+  "g7d3 publish status 0 service 1 switching e00002d8; ok steps=",
+  "g7d3 rounds 4 4 burst 32 fences 41 42 74;",
+  "wptr=68 tlbival=12 tlbiasid=0 tlbsync=12 refused=0 code=1",
+  "g7d hold: GX stays on at 264000 kHz, reads only, up to 60 s,",
+  "g7d stop: time after 60 s,",
+  "g7d3 verdict=1",
+  "g7d verdict=1",
+  "amethyst-home: Home press 1 of 5 requested",
+]
+forbid = ["panic(", " STOP", "REFUSED first", "g6c FAILED", "learn amethyst-rtc-offset=", "G7D3 FAIL", "amethyst-gpu-hold=60 refused"]

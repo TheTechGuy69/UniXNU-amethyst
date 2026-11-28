@@ -86,3 +86,9 @@ G7e-0 first so that a G7e-1 change in system behaviour is not mixed with a drive
    belongs to G7f, where a client will use it.
 Open for G7f (not decided here): per-process address spaces (TTBR0 writes through the fence), the driver clock (zero today, caps waits at 50 ms),
 the trust-cache check (owner-trust.bundle = original + exactly ac372c31, c09bf0ba), sheng-gpu-addon=1 sheng-gpu-irq=0 (~35 bytes of command line).
+
+## 7. G7e-0 built (2026-11-28): one logged image, NOT booted (REPORT-boot-m5-g7e0-2026-11-28.md)
+boot-m5-g7e0-2.img ce327b54..., archive libAmethystGpuG7e0.a 9456e867fd790535 from NativeAdreno 26c1da7 (.scratch/gpu-src/NativeAdreno-26c1da7,
+checked = git archive). compile-gpu.py takes AMETHYST_ADRENO_SRC, build-gpu-g7d3.py AMETHYST_GPU_STAGE (absent = G7d-3 unchanged); build-gpu-g7e0.py sets
+both. Object proof: UserClient changed; probe and publish only the client size 0x18e8 -> 0x18f8; 16 others path-only. Chain --no-cache PASS.
+Command line 863 bytes (+ amethyst-gpu-hold=60).

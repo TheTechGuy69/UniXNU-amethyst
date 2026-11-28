@@ -42,9 +42,13 @@ PROJECT = KIT.parents[2]
 spec = __import__('importlib.util').util.spec_from_file_location('compile_gpu', KIT / 'compile-gpu.py')
 cg = __import__('importlib.util').util.module_from_spec(spec); spec.loader.exec_module(cg)
 ct = cg.ct
-OUT = KIT / 'gpu-g7d3-build'
+# G7e-0: AMETHYST_GPU_STAGE=g7e0 (set by build-gpu-g7e0.py together with AMETHYST_ADRENO_SRC) = the same objects and checks into
+# gpu-g7e0-build/libAmethystGpuG7e0.a; absent = G7d-3.
+STAGE = __import__('os').environ.get('AMETHYST_GPU_STAGE', 'g7d3')
+if STAGE not in ('g7d3', 'g7e0'): raise SystemExit(f'unknown AMETHYST_GPU_STAGE {STAGE}')
+OUT = KIT / f'gpu-{STAGE}-build'
 OBJ = OUT / 'obj'
-ARCHIVE = OUT / 'libAmethystGpuG7d3.a'
+ARCHIVE = OUT / f'libAmethystGpu{STAGE.capitalize()}.a'
 PUBLISH_INIT = '__GLOBAL__sub_I_NativeAdrenoPublish.cpp'
 PROBE = KIT / 'AmethystGpuCxProbe.cpp'
 ADRENO_OBJS = ['NativeAdrenoSha256', 'NativeAdrenoMemory', 'NativeAdrenoSmmuMemory', 'NativeAdrenoVm', 'NativeAdrenoGmuMemory', 'NativeAdrenoSmmuContext',
@@ -240,8 +244,9 @@ def main():
         source_sha256={p.name: sha(p) for p in (PROBE, KIT / 'AmethystGpuPublish.cpp', cg.ADRENO / 'NativeAdrenoPublish.cpp', KIT / 'gpu-g7d3-imports.txt', KIT / 'AmethystGpuCx.h', KIT / 'AmethystGpuG3c.h', KIT / 'AmethystGpuG4a.h', KIT / 'AmethystGpuG4b.h', KIT / 'AmethystGpuG4c.h', KIT / 'AmethystGpuG4d.h', KIT / 'AmethystGpuG4e.h', KIT / 'AmethystGpuG4f.h', KIT / 'AmethystGpuG4fBwTable.h', KIT / 'AmethystGpuG5.h', KIT / 'AmethystGpuG5a.h', KIT / 'AmethystGpuG5b0.h', KIT / 'AmethystGpuG5b.h', KIT / 'AmethystGpuG5c.h', KIT / 'AmethystGpuG5d.h', KIT / 'AmethystGpuG5e.h', KIT / 'AmethystGpuG5f.h', KIT / 'check-gpu-g5f.c', KIT / 'AmethystGpuG6a.h', KIT / 'check-gpu-g6a.c', KIT / 'AmethystRtc.h', KIT / 'AmethystRtc.cpp', KIT / 'check-rtc.cpp', KIT / 'check-rtc.py', KIT / 'AmethystGpuG6b.h', KIT / 'check-gpu-g6b.c', KIT / 'AmethystGpuG6c.h', KIT / 'AmethystGpuG7d.h', KIT / 'check-gpu-g6c.c', KIT / 'derive-g6-ring.py', KIT / 'chaincache.py', KIT / 'AmethystSmc.c', cg.GEN / 'ShengZapFirmware.h', cg.ADRENO / 'NativeAdrenoPwrup.cpp', KIT / 'check-gpu-g5e.c', cg.ADRENO / 'NativeAdrenoRing.cpp', cg.ADRENO / 'NativeAdrenoCpInit.cpp', KIT / 'AmethystGpuG5dTable.h', KIT / 'AmethystGpuG5dScreen.h', KIT / 'check-gpu-g5d.c', KIT / 'GpuPowerBoard.h', cg.ADRENO / 'NativeAdrenoA810HwInit.h', KIT / 'check-gpu-g5c.c', cg.GEN / 'ShengSqeFirmware.h', KIT / 'check-gpu-g5b.c', KIT / 'check-gpu-g5b0.c', KIT / 'check-gpu-g5a.c', KIT / 'check-gpu-g5.c', KIT / 'check-gpu-g4f.c', KIT / 'check-gpu-g4e.c', KIT / 'check-gpu-db-fixture.h', KIT / 'AmethystGpuRead.h', KIT / 'GpuPowerMode.h',
                                                 KIT / 'check-gpu-g3c.c', KIT / 'check-gpu-g4a.c', KIT / 'check-gpu-g4b.c', KIT / 'check-gpu-g4c.c', KIT / 'check-gpu-g4d.c', KIT / 'check-gpu-g4d-sha.cpp', KIT / 'check-gpu-cx.c', KIT / 'check-gpu-mode.c', KIT / 'check-gpu-chain.cpp', KIT / 'check-gpu-chain.py', cg.SOC / 'ShengGmu.c', cg.GEN / 'ShengGmuSource.h', cg.GEN / 'ShengGmuFirmware.h', Path(__file__))},
         chain=[l for l in chain.splitlines() if l.startswith(('PASS', 'TIMING'))],
+        adreno_src=str(cg.ADRENO), adreno_sha256={f.name: sha(f) for f in sorted(cg.ADRENO.glob('*.[ch]*')) if f.is_file()},
         object_sha256={o.name: sha(o) for o in objs}, archive_sha256=sha(ARCHIVE), imports=sorted(external), globals=exported), indent=2) + '\n')
-    print(f'PASS build-gpu-g7d3: {ARCHIVE} {sha(ARCHIVE)[:16]}, {len(objs)} objects, {len(external)} imports')
+    print(f'PASS build-gpu-{STAGE} ({cg.ADRENO.name}): {ARCHIVE} {sha(ARCHIVE)[:16]}, {len(objs)} objects, {len(external)} imports')
 
 
 main()
