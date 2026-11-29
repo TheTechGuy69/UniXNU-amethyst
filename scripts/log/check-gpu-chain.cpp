@@ -171,6 +171,8 @@ extern "C" volatile uint32_t native_adreno_unstick[15];   // NativeAdrenoSubmit.
 static unsigned gTimerReads;
 static std::string gG7eFault;                  // G7d-2: what the simulated CP does with the client's jobs
 static unsigned gG7eSubmits, gG7eIbs;
+static bool gG7fLate;           // G7e-1b: during the rounds through the service the CP starts a job one poll late
+static uint32_t gG7fPending;     // the write pointer it has not run yet
 static std::string gG7fFault;                  // G7d-3: "publish": native_adreno_publish fails; "stuck"/"wrong": what the CP does with the service's jobs
 static uint32_t hw_read(uint64_t at) {
     if (at == GPU0 + 0x239c || at == GPU0 + 0x23a0) {++gTimerReads; return at == GPU0 + 0x239c ? 0x1000u + 19u * gTimerReads : 0u;}   // CP_ALWAYS_ON_COUNTER
@@ -279,6 +281,7 @@ void chain_write32(uintptr_t address, uint32_t value) {
         CHECK(at == GPU0 + AG7E_WPTR && gOobSet == 1 && !gOobClear && !(reg(GMU + AG4F_PWR_CLK_STATUS) & 3u));
         ++gG7eSubmits;
         hw_write(at, value);
+        if (gG7fLate) {gG7fPending = value; return;}   // G7e-1b: the service's jobs run while its first poll is already looking (as on the phone)
         cp_run(value);
         return;
     }
@@ -836,6 +839,10 @@ static_assert(sizeof kStages / sizeof *kStages == AGC_MODE_MAX - AGC_MODE_POWER 
 // stand-in checks what the probe hands to native_adreno_publish and runs the same rounds through the client core's dispatch() with the clock the
 // service keeps (externalMethod's path), CPU views as clientMemoryForType gives them, and releaseAll with that clock as clientClose does. ----
 static NativeAdrenoRingClock gG7fClock;        // the clock the service keeps (native_adreno_publish copies it)
+// G7e-1b: NativeAdrenoPublish.cpp's externalMethod splits every fence wait into zero-timeout polls with a pause (the clock's idle) between them,
+// and the core counts each poll that finds the fence unwritten as a timeout (G7e-1 on the phone: 3 before the hold). The stand-in does the same,
+// with the service's statistics (NativeAdrenoPublish.cpp is not built here), and the CP runs the service's jobs only once a poll has missed.
+extern "C" {volatile uint64_t native_adreno_wait_outer[4];}
 extern "C" int amethyst_gpu_g7f_publish(NativeAdrenoVm *vm, NativeAdrenoSubmit *submit, NativeAdrenoRing *ring, const NativeAdrenoRingClock *clock,
                                         const NativeAdrenoTimer *timer, const NativeAdrenoAbiDeviceInfo *info, uint32_t in, uint32_t out, ag7f_result *r) {
     r->ran = 1;
@@ -859,7 +866,24 @@ static int g7fRound(ag7f_result *r, int (*stopped)(void), unsigned which, bool b
     };
     auto call = [&](NativeAdrenoUserClient *uc, uint32_t method, const void *in, void *outp) {
         const size_t is = NativeAdrenoUserClient::inputSize(method), os = NativeAdrenoUserClient::outputSize(method);
-        return uc->dispatch(method, is ? in : nullptr, is, os ? outp : nullptr, os, &gG7fClock);
+        if (method != NativeAdrenoMethodWaitFence || !in || !gG7fClock.now_us) return uc->dispatch(method, is ? in : nullptr, is, os ? outp : nullptr, os, &gG7fClock);
+        NativeAdrenoAbiWaitFence poll{};   // NativeAdrenoPublish.cpp (26c1da7) externalMethod, method 6
+        std::memcpy(&poll, in, sizeof poll);
+        const uint64_t timeout_us = poll.timeout_ns / 1000, began = gG7fClock.now_us(gG7fClock.cookie);
+        poll.timeout_ns = 0;
+        uint64_t waited = 0;
+        IOReturn status;
+        for (;;) {
+            status = uc->dispatch(method, &poll, sizeof poll, os ? outp : nullptr, os, &gG7fClock);
+            waited = gG7fClock.now_us(gG7fClock.cookie) - began;
+            if (status != kIOReturnTimeout || waited >= timeout_us) break;
+            native_adreno_wait_outer[2] = native_adreno_wait_outer[2] + 1;
+            if (!gG7fClock.idle || gG7fClock.idle(gG7fClock.cookie)) break;
+            if (gG7fPending) {const uint32_t w = gG7fPending; gG7fPending = 0; cp_run(w);}   // the GPU ran meanwhile
+        }
+        native_adreno_wait_outer[0] = native_adreno_wait_outer[0] + 1; native_adreno_wait_outer[1] = native_adreno_wait_outer[1] + waited;
+        if (waited > native_adreno_wait_outer[3]) native_adreno_wait_outer[3] = waited;
+        return status;
     };
     NativeAdrenoUserClient *uc = new NativeAdrenoUserClient;   // newUserClient: the service opens the core on its VM, submit object, ring and timer
     if (!step(uc->open(NativeAdrenoAbiVersion, gGpuContext->vm(), &gSubmit7, gRing, gGpuContext->inputBits(), amethyst_gpu_g5b_result.oas)) ||
@@ -913,9 +937,12 @@ static int g7fRound(ag7f_result *r, int (*stopped)(void), unsigned which, bool b
 extern "C" void amethyst_gpu_g7f_rounds(ag7f_result *r, int (*stopped)(void)) {
     CHECK(stopped == g7fStopped && gG7fPublished == 1);
     r->matched[0] = r->matched[1] = r->burst = -1;
+    gG7fLate = true;
     r->matched[0] = g7fRound(r, stopped, 1, false);
     if (r->matched[0] >= 0) r->matched[1] = g7fRound(r, stopped, 2, false);
     if (r->matched[1] >= 0) r->burst = g7fRound(r, stopped, 3, true);
+    gG7fLate = false;
+    if (gG7fPending) {const uint32_t w = gG7fPending; gG7fPending = 0; cp_run(w);}   // a job no wait looked at (the CP runs it as before)
     r->opened = 1u + (r->matched[0] >= 0) + (r->matched[1] >= 0);                      // the service's counters: connections opened, closed
     r->closed = static_cast<unsigned>((r->matched[0] >= 0) + (r->matched[1] >= 0) + (r->burst >= 0));
     if (!r->stop) r->stop = r->matched[0] == 4 && r->matched[1] == 4 && r->burst == 32 ? AG7F_OK : AG7F_WORDS;
@@ -1078,7 +1105,10 @@ int main(int argc, char **argv) {
                     check_screen(l1, l2);
                     CHECK(!gHoldSeconds && !s.seconds);
                     if (gG7fFault == "publish") CHECK(f.stop == AG7F_PUBLISH && f.matched[0] == -1 && g.wptr == 34);
-                    if (gG7fFault == "stuck") CHECK(f.stop == AG7F_TIMEOUT && f.matched[0] == 4 && f.matched[1] == -1 && g.wptr == 36 && gSubmit7.stats().timeouts == 1 && f.opened == 2 && f.closed == 1);
+                    if (gG7fFault == "stuck") CHECK(f.stop == AG7F_TIMEOUT && f.matched[0] == 4 && f.matched[1] == -1 && g.wptr == 36 && f.opened == 2 && f.closed == 1 &&
+                                                    // G7e-1b: every poll of the stuck wait (and round 1's early one) is a timeout and a pause, as on the phone
+                                                    gSubmit7.stats().timeouts == native_adreno_wait_outer[2] && native_adreno_wait_outer[2] == gG7fIdle.polls &&
+                                                    gG7fIdle.polls > 1000u);
                     if (gG7fFault == "wrong") CHECK(f.stop == AG7F_WORDS && f.matched[1] == 3 && f.burst == 32 && f.closed == 3);
                 }
             }
@@ -1126,6 +1156,25 @@ int main(int argc, char **argv) {
                 CHECK(gLog.find("g7e askers 3: backboardd:1 SpringBoard:1 mediaserverd:1") != std::string::npos);
                 std::snprintf(line, sizeof line, "g7e hangcheck ticks=%u hangs=%u restarts=0 faults=0 submit_hangs=0 poisoned=0", gG7gTicks, gG7gFault == "hang" ? 1u : 0u);
                 CHECK(gLog.find(line) != std::string::npos);
+                // G7e-1b: the service's three waits each miss once (the CP runs the job after the first poll), so 3 timeouts before the hold, as the
+                // phone's G7e-1 boot showed, all early polls; none in the hold
+                CHECK(gLog.find("g7e1 before the hold: submit timeouts 3; fence waits ") < gLog.find("g7e1 loading com.apple.iokit.IOGPUFamily next"));
+                CHECK(gLog.find("service waits 3 pauses 3 waited 0 us longest 0 us\n") != std::string::npos);
+                CHECK(gLog.find("kernel_vm 0) timeouts 0 in the hold (before it 3, service pauses 3)\n") != std::string::npos);
+                CHECK(gLog.find("timeouts 0 in the hold") != std::string::npos && gLog.find(") timeouts ") == gLog.find(") timeouts 0 in the hold"));
+                const ag7g_hang &hc = amethyst_gpu_g7g_hc;
+                CHECK(hc.base_timeouts == 3 && hc.base_pauses == 3 && hc.timeouts == 3);
+                if (v10 == 1) {   // the rules themselves: a timeout in the hold, an unexplained one before it, and none at all
+                    const ag7g_report &rp = amethyst_gpu_g7g_rep;
+                    ag7g_hang t = hc; t.timeouts = t.base_timeouts + 1;
+                    CHECK(ag7g_verdict(&amethyst_gpu_g7g, &rp, &t, seconds) == -208);
+                    t = hc; t.base_pauses = t.base_timeouts - 1;
+                    CHECK(ag7g_verdict(&amethyst_gpu_g7g, &rp, &t, seconds) == -209);
+                    t = hc; t.base_timeouts = t.base_pauses = 4; t.timeouts = 4;
+                    CHECK(ag7g_verdict(&amethyst_gpu_g7g, &rp, &t, seconds) == 1);
+                    t = hc; t.timeouts = t.base_timeouts = t.base_pauses = 0;
+                    CHECK(ag7g_verdict(&amethyst_gpu_g7g, &rp, &t, seconds) == 1);
+                }
             } else CHECK(gLog.find("g7e accel t=0 s") == std::string::npos && !gG7gReads && !gG7gOpens);
 
             std::snprintf(l1, sizeof l1, "G7E %s CODE %d", v10 == 1 ? "OK" : "FAIL", v10);

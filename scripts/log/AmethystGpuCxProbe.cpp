@@ -194,6 +194,12 @@ ag7g_result amethyst_gpu_g7g;
 ag7g_report amethyst_gpu_g7g_rep;
 ag7g_hang amethyst_gpu_g7g_hc;
 volatile unsigned gG7gTicks;
+// G7e-1b: the driver's fence-wait counters (NativeAdrenoSubmit.cpp: [0] calls, [1] timeouts, [2] fence of the last timed-out wait, [3] the fence
+// the GPU had written then, [4] newest handed out, [5] newest completed) and the service's (NativeAdrenoPublish.cpp: [0] waits, [1] us waited,
+// [2] pauses between zero-timeout polls, [3] longest wait in us), and the submit counters as the hold starts (ag7g_hang base_*).
+extern "C" volatile uint32_t native_adreno_fence_wait[8];
+extern "C" volatile uint64_t native_adreno_wait_outer[4];
+unsigned gG7gBaseTimeouts, gG7gBasePauses;
 IOMemoryMap *gTsensMap;
 uintptr_t gTsens;
 
@@ -2214,6 +2220,7 @@ void g7gRows(unsigned t) {
     h.ticks = __atomic_load_n(&gG7gTicks, __ATOMIC_RELAXED);
     const NativeAdrenoSubmitStats st = gSubmit7.stats();
     h.submit_hangs = st.hangs; h.poisoned = st.poisoned_jobs; h.timeouts = st.timeouts;
+    h.base_timeouts = gG7gBaseTimeouts; h.base_pauses = gG7gBasePauses;
     IOLog("AMETHYST GPU-CX: g7e accel t=%u s: property reads %u (last %.16s) MetalPluginName reads %u (%.16s); opens refused %u served %u\n", t,
           p.property_reads, p.reader, p.name_reads, p.name_reader, p.refused, p.served);
     for (unsigned i = 0; i < p.open_rows; ++i) IOLog("AMETHYST GPU-CX: g7e open %u: %.16s type %x refused\n", i + 1, p.opener[i], p.open_type[i]);
@@ -2225,15 +2232,28 @@ void g7gRows(unsigned t) {
         at += static_cast<size_t>(n);
     }
     IOLog("AMETHYST GPU-CX: g7e askers %u:%s\n", p.askers, p.askers ? askers : " none");
-    IOLog("AMETHYST GPU-CX: g7e hangcheck ticks=%u hangs=%u restarts=%u faults=%u submit_hangs=%u poisoned=%u (failed %u guilty %u kernel_vm %u timeouts %u)\n",
-          h.ticks, h.hangs, h.restarts, h.faults, h.submit_hangs, h.poisoned, h.failed, h.guilty, h.kernel_vm, h.timeouts);
+    IOLog("AMETHYST GPU-CX: g7e hangcheck ticks=%u hangs=%u restarts=%u faults=%u submit_hangs=%u poisoned=%u (failed %u guilty %u kernel_vm %u) "
+          "timeouts %u in the hold (before it %u, service pauses %u)\n", h.ticks, h.hangs, h.restarts, h.faults, h.submit_hangs, h.poisoned, h.failed,
+          h.guilty, h.kernel_vm, h.timeouts - h.base_timeouts, h.base_timeouts, h.base_pauses);
 }
 // ---- G7e-1: IOGPUFamily, then the accelerator (AmethystGpuMetal.cpp), after the rounds through the service and before the hold (decision 3).
 // A failure is logged and shown; the boot then goes on exactly as G7d-3 (the hold, the power-down; the stage verdict stays G7d-3's).
+// G7e-1b: the counters after G7d-3's rounds, before the accelerator and the hold (nothing submits in between: every open is refused).
+void g7gBase() {
+    const NativeAdrenoSubmitStats st = gSubmit7.stats();
+    gG7gBaseTimeouts = st.timeouts;
+    gG7gBasePauses = static_cast<unsigned>(native_adreno_wait_outer[2]);
+    IOLog("AMETHYST GPU-CX: g7e1 before the hold: submit timeouts %u; fence waits %u timed out %u (last fence %u, written %u; newest %u, completed %u); "
+          "service waits %llu pauses %llu waited %llu us longest %llu us\n", st.timeouts, native_adreno_fence_wait[0], native_adreno_fence_wait[1],
+          native_adreno_fence_wait[2], native_adreno_fence_wait[3], native_adreno_fence_wait[4], native_adreno_fence_wait[5],
+          static_cast<unsigned long long>(native_adreno_wait_outer[0]), static_cast<unsigned long long>(native_adreno_wait_outer[2]),
+          static_cast<unsigned long long>(native_adreno_wait_outer[1]), static_cast<unsigned long long>(native_adreno_wait_outer[3]));
+}
 void g7gAccel() {
     ag7g_result &r = amethyst_gpu_g7g;
     r = {};
     r.ran = 1; r.stage = 1;
+    g7gBase();
     unsigned ok = 0, failed = 0;
     AGV("AMETHYST GPU-CX: g7e1 loading com.apple.iokit.IOGPUFamily next\n");
     g5Flush(ok, failed);   // a hang inside the load names itself

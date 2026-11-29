@@ -47,8 +47,10 @@ ct = cg.ct
 STAGE = __import__('os').environ.get('AMETHYST_GPU_STAGE', 'g7d3')
 # G7e-1: AMETHYST_GPU_STAGE=g7e1 (build-gpu-g7e1.py) adds AmethystGpuMetal.o, AmethystGpuAccelerator.late.o and the IOAcceleratorES bindings
 # object (PLAN-gpu-G7e.md section 4); every G7d-3 check stays.
-if STAGE not in ('g7d3', 'g7e0', 'g7e1'): raise SystemExit(f'unknown AMETHYST_GPU_STAGE {STAGE}')
-G7E1 = STAGE == 'g7e1'
+# G7e-1b: AMETHYST_GPU_STAGE=g7e1b (build-gpu-g7e1b.py) = G7e-1's objects and checks from the G7e-1b sources (the hold judged by what it adds; the
+# timeouts before it checked against the service's pauses) into gpu-g7e1b-build/libAmethystGpuG7e1b.a, so G7e-1's archive stays as it was booted.
+if STAGE not in ('g7d3', 'g7e0', 'g7e1', 'g7e1b'): raise SystemExit(f'unknown AMETHYST_GPU_STAGE {STAGE}')
+G7E1 = STAGE in ('g7e1', 'g7e1b')
 ACCEL_INIT = '__GLOBAL__sub_I_AmethystGpuAccelerator.cpp'
 ACCEL_ABI = PROJECT / 'UniXNU/scripts/data/ioaccelerator-base-abi.json'   # the audited original base (UniXNU audit-target-accelerator-base.py)
 ACCEL_HEADER = PROJECT / 'UniXNU/drivers/AdrenoMetal'                      # OriginalAcceleratorABI.h

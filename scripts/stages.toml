@@ -286,3 +286,40 @@ expect = [
   "amethyst-home: Home press 1 of 5 requested",
 ]
 forbid = ["panic(", " STOP", "REFUSED first", "g6c FAILED", "learn amethyst-rtc-offset=", "G7D3 FAIL", "G7E FAIL", "g7e1 verdict=-", "amethyst-gpu-hold="]
+
+[g7e1b]
+# G7e-1b (PLAN-gpu-G7e.md section 4b): G7e-1 with -208 fixed. The submit counters are taken as the hold starts (after G7d-3's rounds); the hold
+# must add no timeout (-208, as before for hangs, restarts, faults, poisoned jobs), and every timeout before it must be one of the service's
+# zero-timeout polls (as many as its pauses, -209). Logged: the driver's fence-wait and the service's wait counters before the hold.
+builder = "scripts/log/build-gpu-g7e1b.py"
+script = "~/unixnu/verify-g7e1b/build-g7e1b.sh"
+archive_log = "~/unixnu/verify-g7e1b/archive-build.log"
+build_log = "~/unixnu/log-m5-g7e1b-build.log"
+image = "~/unixnu/boot-m5-g7e1b.img"
+logdir = "~/unixnu/logs/m5-gpu-g7e1b"
+report = "~/unixnu/REPORT-boot-m5-g7e1b-2026-11-29.md"
+milestone_name = "g7e1b-accelerator"
+boot = "offset"
+expect = [
+  "(offset 1795839970 + counter ",
+  "(clock set)",
+  "g7d2 ok steps=",
+  "refused=0 info=1 code=1",
+  "g7d3 publish status 0 service 1 switching e00002d8; ok steps=",
+  "g7d3 rounds 4 4 burst 32 fences 41 42 74;",
+  "wptr=68 tlbival=12 tlbiasid=0 tlbsync=12 refused=0 code=1",
+  "g7e1 before the hold: submit timeouts ",
+  "g7e1 loading com.apple.iokit.IOGPUFamily next",
+  "g7e1 IOGPUFamily load returned 0",
+  "g7e1 metal: stage 5 status 0 kext 0 registered 1; registered; parent 136 bytes, class 136 bytes, properties 3",
+  "g7e accel t=0 s: property reads",
+  "g7e accel t=600 s: property reads",
+  "hangs=0 restarts=0 faults=0 submit_hangs=0 poisoned=0 (failed 0 guilty 0 kernel_vm 0) timeouts 0 in the hold (before it ",
+  "g7e1 verdict=1 (held 600 s, ticks ",
+  "g7d hold: GX stays on at 264000 kHz, reads only, up to 600 s,",
+  "g7d stop: time after 600 s,",
+  "g7d3 verdict=1",
+  "g7d verdict=1",
+  "amethyst-home: Home press 1 of 5 requested",
+]
+forbid = ["panic(", " STOP", "REFUSED first", "g6c FAILED", "learn amethyst-rtc-offset=", "G7D3 FAIL", "G7E FAIL", "g7e1 verdict=-", "amethyst-gpu-hold="]

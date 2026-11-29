@@ -105,3 +105,20 @@ boot-m5-g7e1-2.img c2d8855c..., archive libAmethystGpuG7e1.a 964765859fdafa4d (4
 refused), AmethystGpuMetal.cpp (load, window, register, rows, hang counters), the IOAcceleratorES bindings object (re-checked against the candidate
 on every build), gpu-g7e1-imports.txt (8 reviewed kernel imports). Ticks = g5eAcquire calls while gG7dHolding. Chain --no-cache PASS, 169 mutants.
 Command line 842 bytes (amethyst-gpu-hold dropped: 600 s default). Boot --offset, pull to logs/m5-gpu-g7e1, check g7e1.
+
+## 10. G7e-1 booted FAIL -208 (2026-11-28, logs/m5-gpu-g7e1, --offset); section 4b: G7e-1b (owner approved 2026-11-29)
+Everything G7e-1 set out to show passed: IOGPUFamily loaded, AGXAccelerator registered (stage 5, 3 properties), 1199 hangcheck ticks in 600 s,
+0 hangs/restarts/faults/poisoned, every open refused (backboardd type 1, once), 77 property reads, MetalPluginName asked by 12 processes;
+G7d-3 verdict 1. The only failed rule: `timeouts 3`, already at t=0 and unchanged through the hold. NativeAdrenoSubmit's timeout count runs from
+attach; NativeAdrenoPublish.cpp's externalMethod splits each fence wait into zero-timeout polls, and the core counts each poll that finds its fence
+unwritten. G7d-3's rounds made three waits (fences 41, 42, 74). The chain test missed it: its stand-in service called the core once with 50 ms and
+its CP ran a job at the write-pointer store, so no poll ever missed.
+
+4b. G7e-1b (all four fixes, one logged image):
+1. The submit counters are taken as the hold starts (g7gBase, after the rounds, before the accelerator); the hold must add no timeout (-208).
+2. `g7e1 before the hold:` logs the driver's fence-wait counters (calls, timed out, last fence and what was written, newest, completed) and the
+   service's (waits, pauses, us waited, longest). Every timeout before the hold must be an early poll: as many as the service's pauses (-209).
+   Row format: `(failed 0 guilty 0 kernel_vm 0) timeouts N in the hold (before it B, service pauses P)`.
+3. Chain test: the stand-in service polls as externalMethod does and the CP runs the service's jobs only after a poll missed; the chain now shows
+   3 timeouts before the hold, 3 pauses, 0 in it, verdict 1 (the phone's numbers); the rule's -208 / -209 / 1 cases checked directly; 6 mutants.
+4. stages.toml `[g7e1b]` (G7e-1's table stays as the record of its FAIL).

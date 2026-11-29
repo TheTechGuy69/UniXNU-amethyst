@@ -165,6 +165,13 @@ MUTANTS = [
      'g7gAccel();   // G7e-1\n    }\n    const unsigned hold = g7dHold();\n', ';\n    }\n    const unsigned hold = g7dHold();\n    g7gAccel();\n'),
     ('G7e-1: no row at the hold start', 'AmethystGpuCxProbe.cpp', '    if (amethyst_gpu_g7g.registered) g7gRows(0);', ''),
     ('G7e-1: verdict not logged after a failed registration', 'AmethystGpuCxProbe.cpp', '    if (amethyst_gpu_g7g.ran) g7gEnd();', '    if (amethyst_gpu_g7g.registered) g7gEnd();'),
+    # G7e-1b: the timeouts before the hold (the service's early polls) apart from those in it
+    ('G7e-1b: a timeout in the hold accepted', 'AmethystGpuG7d.h', '           h->timeouts == h->base_timeouts;', '           1;'),
+    ('G7e-1b: unexplained timeouts before the hold accepted', 'AmethystGpuG7d.h', 'return ag7g_base_explained(h) ? 1 : -209;', 'return 1;'),
+    ('G7e-1b: every timeout counted as in the hold (G7e-1)', 'AmethystGpuG7d.h', '           h->timeouts == h->base_timeouts;', '           !h->timeouts;'),
+    ('G7e-1b: no base taken', 'AmethystGpuCxProbe.cpp', '    g7gBase();\n', ''),
+    ('G7e-1b: the service pauses not read', 'AmethystGpuCxProbe.cpp', 'gG7gBasePauses = static_cast<unsigned>(native_adreno_wait_outer[2]);', 'gG7gBasePauses = 0;'),
+    ('G7e-1b: the base not handed to the verdict', 'AmethystGpuCxProbe.cpp', '    h.base_timeouts = gG7gBaseTimeouts; h.base_pauses = gG7gBasePauses;\n', ''),
     ('the hold after a failed service test', 'AmethystGpuCxProbe.cpp', 'if (f || ag7f_verdict(&amethyst_gpu_g7f) != 1) {gG7fClosed = true; return f;}', 'if (f) {gG7fClosed = true; return f;}'),
     ('a stuck service job powers down', 'AmethystGpuCxProbe.cpp', 'return r.stop == AG7F_TIMEOUT || r.stop == AG7F_REFUSED', 'return r.stop == AG7F_REFUSED'),
     ('the service wait gap ignored', 'AmethystGpuG7d.h', 'now_ns - s->last_ns > AG7F_GAP_NS', '0'),

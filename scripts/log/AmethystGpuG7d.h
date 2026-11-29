@@ -195,13 +195,21 @@ struct ag7g_report {
 };
 // The hangcheck count, so "0 hangs" is shown, not assumed. hangs/restarts/failed: native_adreno_recovery[0]/[1]/[2]; guilty/kernel_vm: [6]/[7];
 // faults: native_adreno_recovery_fault[0]; submit_*: NativeAdrenoSubmit::stats().
-struct ag7g_hang {unsigned ticks, hangs, restarts, failed, guilty, kernel_vm, faults, submit_hangs, poisoned, timeouts;};
+// G7e-1b: timeouts is NativeAdrenoSubmit's count since attach. base_timeouts / base_pauses: that count and the service's pauses between
+// zero-timeout polls (native_adreno_wait_outer[2], NativeAdrenoPublish.cpp externalMethod) as the hold starts, after G7d-3's rounds. The service
+// splits each fence wait into zero-timeout polls and the core counts every poll that finds its fence not yet written as a timeout (G7e-1's
+// boot: 3 before the hold, 0 in it, verdict -208); each such poll of a wait that went on is followed by one pause. So before the hold the two
+// must be equal (every timeout an early poll, -209 otherwise), and the hold must add none (-208).
+struct ag7g_hang {unsigned ticks, hangs, restarts, failed, guilty, kernel_vm, faults, submit_hangs, poisoned, timeouts, base_timeouts, base_pauses;};
 static inline int ag7g_hang_clean(const struct ag7g_hang *h) {
-    return !h->hangs && !h->restarts && !h->failed && !h->guilty && !h->kernel_vm && !h->faults && !h->submit_hangs && !h->poisoned && !h->timeouts;
+    return !h->hangs && !h->restarts && !h->failed && !h->guilty && !h->kernel_vm && !h->faults && !h->submit_hangs && !h->poisoned &&
+           h->timeouts == h->base_timeouts;
 }
+static inline int ag7g_base_explained(const struct ag7g_hang *h) {return h->base_timeouts == h->base_pauses;}
 // 1 PASS; -200 not run; -201 kext load; -202 parent class absent or not 136 bytes; -203 class window; -204 object (allocate, init, size,
 // properties); -205 attach; -206 an open was served; -207 too few hangcheck ticks (fewer than the held seconds, or no hold); -208 a hang, restart,
-// fault, timeout or poisoned job counted.
+// fault or poisoned job counted, or a timeout counted during the hold; -209 (G7e-1b) timeouts before the hold that are not the service's early
+// polls (base_timeouts != base_pauses).
 static inline int ag7g_verdict(const struct ag7g_result *r, const struct ag7g_report *p, const struct ag7g_hang *h, unsigned held_s) {
     if (!r->ran) return -200;
     switch (r->stop) {
@@ -215,6 +223,7 @@ static inline int ag7g_verdict(const struct ag7g_result *r, const struct ag7g_re
     if (!r->registered || r->stage != 5 || r->props != AG7G_PROPS) return -204;
     if (p->served) return -206;
     if (!held_s || h->ticks < held_s) return -207;
-    return ag7g_hang_clean(h) ? 1 : -208;
+    if (!ag7g_hang_clean(h)) return -208;
+    return ag7g_base_explained(h) ? 1 : -209;
 }
 #endif
