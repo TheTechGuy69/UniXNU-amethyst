@@ -122,3 +122,9 @@ its CP ran a job at the write-pointer store, so no poll ever missed.
 3. Chain test: the stand-in service polls as externalMethod does and the CP runs the service's jobs only after a poll missed; the chain now shows
    3 timeouts before the hold, 3 pauses, 0 in it, verdict 1 (the phone's numbers); the rule's -208 / -209 / 1 cases checked directly; 6 mutants.
 4. stages.toml `[g7e1b]` (G7e-1's table stays as the record of its FAIL).
+
+## 11. G7e-1b booted PASS (2026-11-29, logs/m5-gpu-g7e1b, --offset; UTC 09:00:14 correct)
+Before the hold: submit timeouts 3 = service pauses 3 (3 waits; fence waits 11, timed out 3, last fence 74 written 73), so G7e-1's -208 was the
+service's early polls. Accelerator stage 5 status 0; hold 600 s, hangcheck 1199 ticks, 0 hangs/restarts/faults/poisoned, timeouts 0 in the hold;
+max 54.8 C. 58 property reads, MetalPluginName asked by 9 processes; one open (backboardd type 1) refused, none served. g7e1 verdict 1, G7d-3 1.
+Screen: G7E OK CODE 1, ACCEL R 58 HC 1199. Home press 1 at 135 s.
