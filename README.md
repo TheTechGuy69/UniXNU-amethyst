@@ -15,21 +15,22 @@ iPadOS 17.7.11 running on the Xiaomi Redmi Note 14 Pro+ 5G (`amethyst`, SM7635),
 | Branch | `log-routea` (development) |
 | Maintainer | [TheTechGuy69](https://github.com/TheTechGuy69) |
 
-## Status (2026-11-28)
+## Status (2026-12-02)
 
 | Area | Status | Notes |
 |---|---|---|
-| Boot to SpringBoard | ✅ | home screen in about 1:20 |
+| Boot to SpringBoard | ✅ | home screen in about 2 min |
 | Display | ✅ CPU | CPU presentation, write-combined framebuffer |
 | Touch | ✅ | Goodix, single finger; keyboard, Control Center, Spotlight work |
 | SMP | ✅ | 8/8 cores |
-| GPU (Adreno 810) | 🟡 in progress | first GPU-drawn frame works; Metal hand-off next |
+| GPU (Adreno 810) | 🟡 in progress | NativeAdreno published, Metal add-on installed, backboardd's first GPU jobs ran (G7f-1, partial) |
 | Date/time | ✅ | set at boot from the PMIC RTC counter + a saved offset (or a PC stamp); refused safely if the counter resets |
 | Time zone | 🟡 | defaults to US/Pacific; local time zone comes with the next seed |
 | Icons / blur | ❌ | need the GPU (CoreImage/Metal) |
 | Shut down / reboot | ❌ | hangs at "shutting down"; force reboot for now |
 | Persistence | ❌ | Data lives in RAM |
-| Wi-Fi / BT / cellular / audio / camera | ❌ | not started |
+| Wi-Fi | 🔜 soon | chip identified (WCN6750), see below |
+| BT / cellular / audio / camera | ❌ | not started |
 
 ## GPU bring-up
 
@@ -43,10 +44,24 @@ iPadOS 17.7.11 running on the Xiaomi Redmi Note 14 Pro+ 5G (`amethyst`, SM7635),
 | G7a | log levels, **offset clock** (time without a PC stamp) ✅ |
 | G7b–G7c | GPU clock **264 → 510 → 763 MHz** (draw wait 16 → 7 → 5 polls) ✅ |
 | G7d-1 | GPU stays on at 264 MHz for 10 min, GPU temperature read (tsens), 70 °C safety stop ✅ |
-| G7d-2–G7f | in-kernel test client, NativeAdreno hand-off, Metal discovery, Metal add-on 🔜 |
-| G8 | GPU-accelerated iPadOS UI (smooth, icons, blur) 🎯 |
+| G7d-2 | in-kernel test client: **first GPU jobs from NativeAdreno** (rounds 4/4, burst 32/32) ✅ |
+| G7d-3 | NativeAdreno **published** as an IOKit service, same jobs through the service ✅ |
+| G7e | driver revision matched to the Metal add-on; **IOGPUFamily accelerator registered**, iOS apps discover the GPU ✅ |
+| G7f-0 | **Metal add-on installed**, its trust hashes accepted ✅ |
+| G7f-1 | **backboardd's first GPU jobs** (page-table switching on, firmware ignores unsafe table changes); one stuck job, backboardd falls back after a respawn 🟡 partial |
+| G7f-1b–G7f-2 | stall diagnostics, the fix, then GPU access for all apps 🔜 |
+| G8 | GPU presenter: GPU-accelerated iPadOS UI (smooth, icons, blur) 🎯 |
 
-Every hardware stage runs behind its own boot argument, a store guard, bounded waits and a host-side chain test before it ever touches the phone. Each passing stage is kept as a `milestone/*` tag.
+Every hardware stage runs behind its own boot argument, a store guard, bounded waits and a host-side chain test (fault runs + mutants) before it ever touches the phone. Each passing stage is kept as a `milestone/*` tag.
+
+## Wi-Fi (planned)
+
+| Item | Status | Notes |
+|---|---|---|
+| Wi-Fi chip identified | ✅ | WCN6750 (`icnss2 17110040.qcom,wcn6750`), firmware on the WPSS DSP (`qca6750/wpss.mdt`) |
+| Reference driver | ✅ found | [HakiOS](https://github.com/oosexgang/hakios-xnu-kernel) has a WCN6750 XNU driver (Darwin 26/27) |
+| Host study | 🔜 soon | map board resources from the Android DTB, compare XNU APIs with iPadOS 17 |
+| DSP bring-up / scan / connect | ❌ | after GPU (G8) and persistence |
 
 ## Safety
 
