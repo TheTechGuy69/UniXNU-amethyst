@@ -138,3 +138,31 @@ every stall recovered), 0 fence refusals, picture correct (owner), max temperatu
   reason, no 0x8badf00d line: cause not in the log (inference: blocked on the stuck job, then killed without a corpse).
 - The new backboardd (pid 244) read MetalPluginName but made no open at all (forwarded flat after 120 s): GPU unused for the rest of the boot.
   Picture as before (CPU copy) per owner. Verdict 1 at 600 s, max 56.4/56.8 C, 0 hangs/faults, 1 crash report (SiriSearchFeedback, unrelated).
+
+## 12. Plan: G7f-1b (respawn and stuck job) and G7f-2 (all clients). PROPOSED, nothing built
+What G7f-1 could not tell: which job stuck and why (no stall snapshot logged), why backboardd[51] died (no crash report or exit reason),
+why backboardd[244] never opened (the plugin writes its own report lines into the driver; we never log them).
+
+**G7f-1b = G7f-1 + diagnostics, no behaviour change** (one boot, stamped or --offset):
+- Every 10 s while live, and once on any stall/fence-timeout change: the driver's stall snapshot (native_adreno_unstick[15], native_adreno_stall_mem:
+  FSR/FAR + the BR/BV IB words), the ring log of the last 4 submissions (native_adreno_ring_log), fence written vs. newest.
+- The plugin's own report: native_adreno_metal_diag (report, report2, attach/check fields, grants, foreign/busy counts), native_adreno_metal_rows
+  (48 text rows the plugin streams), native_adreno_open_log (last 8 opens: name, type, MACF, resolver, attach); per-name client records.
+- Connection opens/closes (native_adreno_publish_stats) and live VMs every row; the first backboardd exit seen by our exit-reason hook logged with
+  the GPU state at that moment.
+- Same verdict as G7f-1 plus: -230 a stuck job (submitted > completed for 10 s), so the check no longer passes this case.
+Expect: the stuck job's IB and fault words, the plugin's last line before the hang, and the second instance's reason for not opening.
+
+**G7f-1c = the fix**, chosen from what G7f-1b shows (cannot be designed before): e.g. a missing cache flush/IB size rule in the driver, the
+stall stage 3 decision (GBIF halt now refused), the plugin's re-open after a respawn, or the service's polling (45199 CPU wakeups in 72 s).
+
+**G7f-2 = all clients**: after G7f-1c shows backboardd compositing for the whole hold with 0 stuck jobs and survives a respawn. Drop the
+backboardd-only filter; the plugin's NativeAdrenoMetal.clients list decides who loads it (as V52: SpringBoard, Preferences, Spotlight...).
+PASS: every listed client served, 0 stuck jobs, 0 faults, the crash list no longer than G7f-1's, max temperature logged.
+
+## 13. Decisions for the owner (recommendation first)
+1. **G7f-1b diagnostics-only** (one boot, no behaviour change) before any fix. Alt: try blind fixes (stage 3 allowed + re-open) in one boot.
+2. **Stuck job = fail:** add -230 so the check catches what G7f-1 passed. Alt: keep the G7f-1 verdict, log only.
+3. **Boot mode:** --offset (tests the newly learned offset and the restart check). Alt: stamped again.
+4. **G7f-2 entry rule:** only after a full 600 s of backboardd compositing with 0 stuck jobs and a survived respawn. Alt: G7f-2 right after G7f-1c.
+5. **Milestones:** tag G7f-1b only if it adds information (diagnostic boots get a folder but no push). Alt: every passing boot pushed, as now.
