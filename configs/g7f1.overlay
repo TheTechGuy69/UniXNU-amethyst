@@ -1,0 +1,4 @@
+# G7f-1 overlay (after bootlog, union, display, touch): as g7e1b.overlay with the GPU archive swapped for libAmethystGpuG7f1.a
+# (scripts/log/build-gpu-g7f1.py). Never link it with any earlier libAmethystGpu*.a.
+CONFIG_XNU_OWNER_DATA_VOLUME_UUID="F701E8CC-EEE0-4117-9715-0FB629AE7C92"
+CONFIG_XNU_EXTRA_LD_ARCHIVES="@HOME@/unixnu/UniXNU-amethyst/scripts/log/BootLog.o @HOME@/unixnu/UniXNU-amethyst/scripts/log/BootLogStandins.o @HOME@/unixnu/UniXNU-amethyst/scripts/log/AmethystCpuIdle.o @HOME@/unixnu/UniXNU-amethyst/scripts/log/BootLogMonitor.o @HOME@/unixnu/UniXNU-amethyst/scripts/log/BootLogStubsGenerated.o @HOME@/unixnu/UniXNU-amethyst/scripts/log/BootCrashExport.o -Wl,-force_load,@HOME@/unixnu/UniXNU-amethyst/scripts/log/touch-build/libAmethystTouch.a -Wl,-force_load,@HOME@/unixnu/UniXNU-amethyst/scripts/log/gpu-g7f1-build/libAmethystGpuG7f1.a"

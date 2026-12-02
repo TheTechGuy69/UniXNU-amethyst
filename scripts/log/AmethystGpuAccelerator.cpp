@@ -15,10 +15,16 @@ extern "C" {
 }
 
 extern "C" void native_adreno_note_property_read(const char *);
+extern "C" IOReturn native_adreno_new_user_client(IOService *, task_t, void *, UInt32, OSDictionary *, IOUserClient **, unsigned);
 extern "C" void proc_selfname(char *, int);
 extern "C" {
 // Opens seen: [0] how many, [1] answered with success (stays 0: decision 2); the first AG7G_OPENS openers and types.
 volatile uint32_t amethyst_accel_opens[2];
+// G7f-1 (PLAN-gpu-G7f.md section 8 item 3): set by the probe (amethyst_gpu_g7i_forward) only after the handover and the self-test passed. Then
+// backboardd's opens (exact name) go to native_adreno_new_user_client, as upstream's NativeAdrenoAccelerator does; everyone else stays refused.
+// amethyst_accel_forwarded: [0] forwarded calls, [1] of them the driver refused (the plugin's progress markers are such refusals).
+volatile uint32_t amethyst_accel_forward;
+volatile uint32_t amethyst_accel_forwarded[2];
 char amethyst_accel_opener[AG7G_OPENS][17];
 uint32_t amethyst_accel_open_type[AG7G_OPENS];
 }
@@ -33,12 +39,21 @@ public:
 };
 OSDefineMetaClassAndStructors(AGXAccelerator, IOAcceleratorES)
 
-IOReturn AGXAccelerator::newUserClient(task_t, void *, UInt32 type, OSDictionary *, IOUserClient **handler)
+IOReturn AGXAccelerator::newUserClient(task_t owningTask, void *securityID, UInt32 type, OSDictionary *properties, IOUserClient **handler)
 {
     if (handler) *handler = nullptr;
     // Unlocked: a lost count is harmless; a row is claimed by its index.
     const uint32_t n = __atomic_fetch_add(&amethyst_accel_opens[0], 1u, __ATOMIC_RELAXED);
     if (n < AG7G_OPENS) {proc_selfname(amethyst_accel_opener[n], 17); amethyst_accel_open_type[n] = type;}
+    char name[17] = {};
+    proc_selfname(name, sizeof name);
+    if (__atomic_load_n(&amethyst_accel_forward, __ATOMIC_ACQUIRE) && !strcmp(name, "backboardd")) {   // G7f-1
+        __atomic_fetch_add(&amethyst_accel_forwarded[0], 1u, __ATOMIC_RELAXED);
+        const IOReturn forwarded = native_adreno_new_user_client(this, owningTask, securityID, type, properties, handler, 0);
+        if (forwarded == kIOReturnSuccess) __atomic_fetch_add(&amethyst_accel_opens[1], 1u, __ATOMIC_RELAXED);
+        else __atomic_fetch_add(&amethyst_accel_forwarded[1], 1u, __ATOMIC_RELAXED);
+        return forwarded;
+    }
     const IOReturn answer = static_cast<IOReturn>(ag7g_open_answer(type));
     if (answer == kIOReturnSuccess) __atomic_fetch_add(&amethyst_accel_opens[1], 1u, __ATOMIC_RELAXED);
     return answer;

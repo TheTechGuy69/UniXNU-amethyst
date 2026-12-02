@@ -364,3 +364,38 @@ expect = [
   "amethyst-home: Home press 1 of 5 requested",
 ]
 forbid = ["panic(", " STOP", "REFUSED first", "g6c FAILED", "learn amethyst-rtc-offset=", "G7D3 FAIL", "G7E FAIL", "g7e1 verdict=-", "g7f0 verdict=-", "G7F0 FAIL", "amethyst-gpu-hold="]
+
+[g7f1]
+# G7f-1 (PLAN-gpu-G7f.md sections 8-9, decisions of section 9 all as recommended): G7f-0 + amethyst-gpu-live=1. Our G5b context handed over as
+# the driver's board context (board_gpu_context globalized), publish switches tables on (mode 1), the real clock, the fence widened right after
+# publish (TTBR0 checked, TLBIALL, FSR, CB_RESUME), the user CP_SMMU_TABLE_UPDATE self-test, then backboardd's opens forwarded to the driver.
+# The live hold has no end: GX on until reboot; verdict at 600 s. Boot STAMPED (the saved RTC offset is stale): it also learns a new offset.
+builder = "scripts/log/build-gpu-g7f1.py"
+script = "~/unixnu/verify-g7f1/build-g7f1.sh"
+archive_log = "~/unixnu/verify-g7f1/archive-build.log"
+build_log = "~/unixnu/log-m5-g7f1-build.log"
+image = "~/unixnu/boot-m5-g7f1.img"
+logdir = "~/unixnu/logs/m5-gpu-g7f1"
+report = "~/unixnu/REPORT-boot-m5-g7f1-2026-12-02.md"
+milestone_name = "g7f1-backboardd"
+boot = "stamped"
+expect = [
+  "(clock set)",
+  "learn amethyst-rtc-offset=",
+  "amethyst-gpu-live=1: G7f-1",
+  "g7d2 ok steps=",
+  "refused=0 info=1 code=1",
+  "g7f1 board context handed over: 0; clock real",
+  "g7f1 table mode 1, switching 0; fence widened",
+  "g7d3 publish status 0 service 1 switching 0; ok steps=",
+  "g7d3 rounds 4 4 burst 32 fences 41 42 74;",
+  "g7f1 self-test: ignored (TTBR0 unchanged);",
+  "g7f0 verdict=1",
+  "g7e1 metal: stage 5 status 0 kext 0 registered 1; registered; parent 136 bytes, class 136 bytes, properties 3",
+  "g7f1 forwarding backboardd's opens to the driver",
+  "g7f1 live hold: GX stays on at 264000 kHz until reboot",
+  "g7f1 verdict=1 at 600 s",
+  "amethyst-home: Home press 1 of 5 requested",
+]
+forbid = ["panic(", " STOP", "REFUSED first", "g6c FAILED", "G7D3 FAIL", "g7f0 verdict=-", "g7f1 verdict=-", "G7F1 FAIL", "g7f1 service closed",
+          "g7f1 no table switching", "g7f1 not forwarding", "amethyst-gpu-hold="]

@@ -84,7 +84,35 @@ struct ag7e_guard {
     unsigned enabled, refused, wptr, tlbiasid, tlbival, tlbsync, first_window, first_bytes;
     uint32_t first_offset;
     uint64_t first_value;
+    // G7f-1 (PLAN-gpu-G7f.md section 8 item 4, decisions 2 and 4): set after the board context was handed over and publish switched tables on
+    unsigned wide, ttbr0, tlbiall, fsr, resume;
+    uint64_t kernel_ttbr0;
 };
+// G7f-1: what the widened fence also lets through, values checked. CB0 TTBR0 (64-bit): the kernel's own table exactly (ASID 2), or a process
+// table (ASID >= 16, root 4 KiB aligned, nonzero, below 2^40). TLBIALL with 0 (stall stage 1). Fault cleanup (decision 4): FSR write-back of a
+// nonzero value, CB_RESUME = 1 (terminate the stalled transaction). Everything else stays refused (the GBIF halt included).
+#define AG7I_TTBR0 0x20u
+#define AG7I_TLBIALL 0x618u
+#define AG7I_FSR 0x58u
+#define AG7I_RESUME 0x08u
+#define AG7I_KERNEL_ASID 2u
+#define AG7I_FIRST_ASID 16u
+#define AG7I_ROOT_LIMIT (1ull << 40)
+static inline int ag7i_ttbr0_ok(uint64_t kernel_ttbr0, uint64_t v) {
+    const unsigned asid = (unsigned)(v >> 48);
+    const uint64_t root = v & 0x0000ffffffffffffull;
+    if (asid == AG7I_KERNEL_ASID) return kernel_ttbr0 && v == kernel_ttbr0;
+    return asid >= AG7I_FIRST_ASID && root && !(root & 0xfffull) && root < AG7I_ROOT_LIMIT;
+}
+static inline int ag7i_wide_allowed(const struct ag7e_guard *g, unsigned window, unsigned bytes, uint64_t offset, uint64_t value) {
+    if (!g->wide || window != AG7E_SMMU) return 0;
+    if (bytes == 8) return offset == AG7E_CB + AG7I_TTBR0 && ag7i_ttbr0_ok(g->kernel_ttbr0, value);
+    if (bytes != 4) return 0;
+    if (offset == AG7E_CB + AG7I_TLBIALL) return value == 0;
+    if (offset == AG7E_CB + AG7I_FSR) return value != 0 && value <= 0xffffffffull;
+    if (offset == AG7E_CB + AG7I_RESUME) return value == 1;
+    return 0;
+}
 static inline int ag7e_offset_allowed(unsigned window, unsigned bytes, uint64_t offset) {
     if (window == AG7E_GPU) return bytes == 4 && offset == AG7E_WPTR;
     if (window == AG7E_SMMU) return (bytes == 8 && offset == AG7E_CB + 0x620u) || (bytes == 4 && (offset == AG7E_CB + 0x610u || offset == AG7E_CB + 0x7f0u));
@@ -92,9 +120,17 @@ static inline int ag7e_offset_allowed(unsigned window, unsigned bytes, uint64_t 
 }
 // 1 = the store may reach the bus (and is counted); 0 = refused, the first refusal recorded.
 static inline int ag7e_allow(struct ag7e_guard *g, unsigned window, unsigned bytes, uint64_t offset, uint64_t value) {
-    if (!g->enabled || g->refused || !ag7e_offset_allowed(window, bytes, offset)) {
+    const int listed = ag7e_offset_allowed(window, bytes, offset);
+    if (!g->enabled || g->refused || !(listed || ag7i_wide_allowed(g, window, bytes, offset, value))) {
         if (!g->refused++) {g->first_window = window; g->first_bytes = bytes; g->first_offset = (uint32_t)offset; g->first_value = value;}
         return 0;
+    }
+    if (!listed) {   // G7f-1's additions
+        if (bytes == 8) ++g->ttbr0;
+        else if (offset == AG7E_CB + AG7I_TLBIALL) ++g->tlbiall;
+        else if (offset == AG7E_CB + AG7I_FSR) ++g->fsr;
+        else ++g->resume;
+        return 1;
     }
     if (window == AG7E_GPU) ++g->wptr;
     else if (offset == AG7E_CB + 0x620u) ++g->tlbival;
@@ -252,5 +288,45 @@ static inline int ag7h_verdict(const struct ag7h_trust *t) {
     if (!(t->metal & 1u)) return -214;
     if (t->files != AG7H_FILES || t->failed || t->written + t->same != AG7H_FILES) return -215;
     return t->stage == 5 && t->status == 0 ? 1 : -216;
+}
+// ---- G7f-1 (PLAN-gpu-G7f.md sections 8-9): the first user client, backboardd, with amethyst-gpu-live=1 only (absent = G7f-0 unchanged). ----
+// Handover: our G5b context made the driver's board context (AmethystGpuLive.cpp), publish turns table switching on, mode 1 (the CPU writes TTBR0
+// with the GPU idle). Self-test (decision 3): before any open, a kernel job from a fresh process table carries CP_SMMU_TABLE_UPDATE naming the
+// kernel's own table; the bank's TTBR0 is read back after it: still the process table = the SQE did not take the packet from an IB (pass).
+enum {AG7I_SELF_RUNNING, AG7I_SELF_IGNORED, AG7I_SELF_ACCEPTED, AG7I_SELF_STUCK, AG7I_SELF_SETUP};
+static const char *const ag7i_self_text[] = {"running", "ignored (TTBR0 unchanged)", "ACCEPTED (TTBR0 switched by the IB)", "stuck", "setup"};
+struct ag7i_self {unsigned ran, stop, step; uint32_t status, fence; uint64_t kernel_ttbr0, process_ttbr0, seen;};
+static inline unsigned ag7i_self_judge(uint32_t status, uint64_t kernel_ttbr0, uint64_t process_ttbr0, uint64_t seen) {
+    if (status == 0xe00002d6u) return AG7I_SELF_STUCK;   // kIOReturnTimeout
+    if (status) return AG7I_SELF_SETUP;
+    if (seen == process_ttbr0 && seen != kernel_ttbr0) return AG7I_SELF_IGNORED;
+    return seen == kernel_ttbr0 ? AG7I_SELF_ACCEPTED : AG7I_SELF_SETUP;
+}
+// The live hold: GX on until reboot (decision 6 of section 5); a row every AG7G_ROW_EVERY s; the verdict once at hold seconds; 70.0 C, an SMMU
+// fault, lost GX or a failed read closes the service (every driver access refused) and the watch goes on, no power-down.
+enum {AG7I_LIVE, AG7I_CLOSED_HOT, AG7I_CLOSED_FAULT, AG7I_CLOSED_GX, AG7I_CLOSED_IO};
+static const char *const ag7i_close_text[] = {"open", "closed: 70.0 C", "closed: SMMU fault", "closed: GX lost", "closed: read failed"};
+struct ag7i_live {
+    unsigned ran, handed, mode, forward, closed, closed_at, served, forwarded, forward_refused, refused, switches_cpu, live_vms, faults, hangs, poisoned,
+             stalls, stall3, verdict_at;
+    uint32_t switching;
+    int self_verdict;
+};
+// 1 PASS; -220 not run; -221 no handover (switching != 0 or table mode != 1); -222 the SQE took the table update from an IB; -223 the self-test job
+// stuck; -224 the self-test could not be set up; -225 no open of backboardd served; -226 no user job switched tables; -227 a fence refusal;
+// -228 an SMMU fault, hang or poisoned job; -229 the service closed before the verdict (heat, GX, read).
+static inline int ag7i_self_verdict(const struct ag7i_self *t) {
+    if (!t->ran) return -224;
+    return t->stop == AG7I_SELF_IGNORED ? 1 : t->stop == AG7I_SELF_ACCEPTED ? -222 : t->stop == AG7I_SELF_STUCK ? -223 : -224;
+}
+static inline int ag7i_verdict(const struct ag7i_live *l, unsigned refused) {
+    if (!l->ran) return -220;
+    if (!l->handed || l->switching || l->mode != 1) return -221;
+    if (l->self_verdict != 1) return l->self_verdict;
+    if (l->closed) return l->closed == AG7I_CLOSED_FAULT ? -228 : -229;
+    if (refused) return -227;
+    if (l->faults || l->hangs || l->poisoned) return -228;
+    if (!l->served) return -225;
+    return l->switches_cpu ? 1 : -226;
 }
 #endif

@@ -204,6 +204,18 @@ unsigned gG7gBaseTimeouts, gG7gBasePauses;
 extern "C" void amethyst_gpu_g7h_trust(ag7h_trust *) __attribute__((weak));
 ag7h_trust amethyst_gpu_g7h;
 int gG7hVerdict;
+// G7f-1 (PLAN-gpu-G7f.md sections 8-9): AmethystGpuLive.cpp, in the G7f-1 archive only (weak: absent = G7f-0 unchanged), and used only with
+// amethyst-gpu-live=1 (gG7iLive). gG7iEnd is set only on the host (the live hold has no end on the phone: GX stays on until reboot).
+extern "C" int amethyst_gpu_g7i_board(NativeAdrenoGpuContext *) __attribute__((weak));
+extern "C" unsigned amethyst_gpu_g7i_mode(void) __attribute__((weak));
+extern "C" void amethyst_gpu_g7i_selftest(NativeAdrenoGpuContext *, NativeAdrenoSubmit *, const NativeAdrenoRingClock *, ag7i_self *) __attribute__((weak));
+extern "C" void amethyst_gpu_g7i_forward(unsigned) __attribute__((weak));
+extern "C" void amethyst_gpu_g7i_stats(ag7i_live *) __attribute__((weak));
+int (*gG7iEnd)(void);   // null on the phone; only the host test sets it
+bool gG7iLive;
+ag7i_live amethyst_gpu_g7i;
+ag7i_self amethyst_gpu_g7i_self;
+int gG7iVerdict;
 IOMemoryMap *gTsensMap;
 uintptr_t gTsens;
 
@@ -2185,6 +2197,8 @@ int g7fIdle(void *) {
     return 0;
 }
 const NativeAdrenoRingClock gClock7f = {nullptr, g7eZero, g7fIdle};   // decision 2: the zero clock, kept by the service for the boot
+uint64_t g7iNow(void *) {return g4fNow(nullptr);}   // G7f-1 (decision 5 of section 5): a real clock (us since boot), so stalls are handled
+const NativeAdrenoRingClock gClock7i = {nullptr, g7iNow, g7fIdle};
 int g7fStopped() {return amethyst_gpu_g7e_guard.refused || amethyst_gpu_g7f.stop == AG7F_GX;}
 // 0, or the AG4F_ failure for G4f's clean stop (as g7eTest).
 unsigned g7fTest() {
@@ -2195,8 +2209,28 @@ unsigned g7fTest() {
     unsigned ok = 0, failed = 0;
     g5Flush(ok, failed);
     const unsigned ias = gGpuContext->inputBits();
-    if (!amethyst_gpu_g7f_publish(gGpuContext->vm(), &gSubmit7, gRing, &gClock7f, &gTimer7, &gInfo7, ias, amethyst_gpu_g5b_result.oas, &r))
-        amethyst_gpu_g7f_rounds(&r, g7fStopped);
+    const NativeAdrenoRingClock *clock = &gClock7f;
+    ag7i_live &l = amethyst_gpu_g7i;
+    if (gG7iLive && amethyst_gpu_g7i_board && amethyst_gpu_g7i_mode) {   // G7f-1: our context becomes the driver's board context, then publish
+        l = {};
+        l.ran = 1;
+        const int handed = amethyst_gpu_g7i_board(gGpuContext);
+        l.handed = handed == 0;
+        if (l.handed) clock = &gClock7i;
+        AGV("AMETHYST GPU-CX: g7f1 board context handed over: %d; clock %s\n", handed, l.handed ? "real" : "zero");
+    }
+    const int published = amethyst_gpu_g7f_publish(gGpuContext->vm(), &gSubmit7, gRing, clock, &gTimer7, &gInfo7, ias, amethyst_gpu_g5b_result.oas, &r);
+    if (l.ran && !published) {   // G7f-1: the fence widened right after publish (decision 4), before anything can switch tables or stall
+        l.switching = r.switching; l.mode = amethyst_gpu_g7i_mode();
+        if (l.handed && !l.switching && l.mode == 1) {
+            ag7e_guard &g = amethyst_gpu_g7e_guard;
+            g.kernel_ttbr0 = gGpuContext->vm()->ttbr0();
+            g.wide = 1;
+            AGV("AMETHYST GPU-CX: g7f1 table mode 1, switching 0; fence widened: TTBR0 (kernel %016llx or ASID >= 16), TLBIALL, FSR, CB_RESUME\n",
+                static_cast<unsigned long long>(g.kernel_ttbr0));
+        }
+    }
+    if (!published) amethyst_gpu_g7f_rounds(&r, g7fStopped);
     const int v = ag7f_verdict(&r);
     const ag7e_guard &g = amethyst_gpu_g7e_guard;
     AGV("AMETHYST GPU-CX: g7d3 publish status %x service %u switching %x; %s steps=%u failed_step=%u status=%x opened=%u closed=%u\n", r.publish_status,
@@ -2303,6 +2337,128 @@ void g7gEnd() {   // after the hold: the last rows and G7e-1's own verdict
     g5dShow(line1, line2);
 }
 
+// ---- G7f-1: the self-test, the forward and the live hold (PLAN-gpu-G7f.md section 8). ----
+// 0, or AG4F_FAULT when the self-test's job stuck or the fence refused a write (G4f's clean stop, as a stuck service job).
+unsigned g7iSelf() {
+    ag7i_live &l = amethyst_gpu_g7i;
+    ag7i_self &t = amethyst_gpu_g7i_self;
+    ag7e_guard &g = amethyst_gpu_g7e_guard;
+    t = {};
+    if (!g.wide || !amethyst_gpu_g7i_selftest) {
+        l.self_verdict = -221;
+        AGV("AMETHYST GPU-CX: g7f1 no table switching: handed %u switching %x mode %u; opens stay refused (G7f-0 behaviour)\n", l.handed, l.switching, l.mode);
+        return 0;
+    }
+    AGV("AMETHYST GPU-CX: g7f1 self-test next: CP_SMMU_TABLE_UPDATE to the kernel table from a process table's IB\n");
+    unsigned ok = 0, failed = 0;
+    g5Flush(ok, failed);   // a stuck CP names itself
+    amethyst_gpu_g7i_selftest(gGpuContext, &gSubmit7, &gClock7i, &t);
+    l.self_verdict = ag7i_self_verdict(&t);
+    AGV("AMETHYST GPU-CX: g7f1 self-test: %s; step %u status %x fence %u; ttbr0 kernel %016llx process %016llx seen %016llx; fence ttbr0 %u refused %u; "
+        "verdict=%d\n", ag7i_self_text[t.stop], t.step, t.status, t.fence, static_cast<unsigned long long>(t.kernel_ttbr0),
+        static_cast<unsigned long long>(t.process_ttbr0), static_cast<unsigned long long>(t.seen), g.ttbr0, g.refused, l.self_verdict);
+    if (g.refused) AGV("AMETHYST GPU-CX: g7f1 REFUSED first: %s %u-bit %05x = %016llx\n", g.first_window == AG7E_GPU ? "gpu" : "smmu", g.first_bytes * 8,
+                       g.first_offset, static_cast<unsigned long long>(g.first_value));
+    char line1[AG5S_COLS + 1], line2[AG5S_COLS + 1];
+    snprintf(line1, sizeof line1, "G7F1 SELF %s CODE %d", l.self_verdict == 1 ? "OK" : "FAIL", l.self_verdict);
+    snprintf(line2, sizeof line2, "TTBR0 %s", t.stop == AG7I_SELF_IGNORED ? "KEPT" : t.stop == AG7I_SELF_ACCEPTED ? "SWITCHED" : "?");
+    g5dShow(line1, line2);
+    return t.stop == AG7I_SELF_STUCK || g.refused ? static_cast<unsigned>(AG4F_FAULT) : 0u;
+}
+void g7iForward() {
+    ag7i_live &l = amethyst_gpu_g7i;
+    if (l.self_verdict == 1 && amethyst_gpu_g7g.registered && amethyst_gpu_g7i_forward) {
+        amethyst_gpu_g7i_forward(1);
+        l.forward = 1;
+        AGV("AMETHYST GPU-CX: g7f1 forwarding backboardd's opens to the driver; every other opener refused\n");
+    } else AGV("AMETHYST GPU-CX: g7f1 not forwarding (self-test %d, accelerator %u): the hold runs as G7f-0\n", l.self_verdict, amethyst_gpu_g7g.registered);
+}
+void g7iRow(unsigned t) {   // memory reads only
+    ag7i_live &l = amethyst_gpu_g7i;
+    const ag7e_guard &g = amethyst_gpu_g7e_guard;
+    if (amethyst_gpu_g7i_stats) amethyst_gpu_g7i_stats(&l);
+    const NativeAdrenoSubmitStats st = gSubmit7.stats();
+    l.hangs += st.hangs; l.poisoned = st.poisoned_jobs;
+    IOLog("AMETHYST GPU-CX: g7f1 t=%u s: %s; opens served %u forwarded %u (driver refused %u) refused %u; submits %u completed %u timeouts %u; "
+          "switches cpu %u live vms %u; stalls %u stage3 %u hangs %u faults %u poisoned %u; fence wptr %u ttbr0 %u tlbiall %u fsr %u resume %u refused %u\n",
+          t, ag7i_close_text[l.closed], l.served, l.forwarded, l.forward_refused, l.refused, st.submissions, st.completed, st.timeouts, l.switches_cpu,
+          l.live_vms, l.stalls, l.stall3, l.hangs, l.faults, l.poisoned, g.wptr, g.ttbr0, g.tlbiall, g.fsr, g.resume, g.refused);
+    if (g.refused) IOLog("AMETHYST GPU-CX: g7f1 REFUSED first: %s %u-bit %05x = %016llx\n", g.first_window == AG7E_GPU ? "gpu" : "smmu", g.first_bytes * 8,
+                         g.first_offset, static_cast<unsigned long long>(g.first_value));
+}
+void g7iClose(unsigned why) {
+    ag7i_live &l = amethyst_gpu_g7i;
+    if (l.closed) return;
+    gG7fClosed = true;   // every driver access refused from here on; clients get errors
+    l.closed = why; l.closed_at = amethyst_gpu_g7d.seconds;
+    const ag7d_state &s = amethyst_gpu_g7d;
+    IOLog("AMETHYST GPU-CX: g7f1 service %s at %u s (fsr %08x gfsr %08x gx %08x, temps %d.%d C %d.%d C); GX stays on, no power-down (decision 6)\n",
+          ag7i_close_text[why], l.closed_at, s.fsr, s.gfsr, s.gx, s.last[0] / 10, s.last[0] % 10, s.last[1] / 10, s.last[1] % 10);
+}
+void g7iVerdict() {
+    ag7i_live &l = amethyst_gpu_g7i;
+    const ag7d_state &s = amethyst_gpu_g7d;
+    g7iRow(s.seconds);
+    gG7iVerdict = ag7i_verdict(&l, amethyst_gpu_g7e_guard.refused);
+    l.verdict_at = s.seconds;
+    AGV("AMETHYST GPU-CX: g7f1 verdict=%d at %u s (served %u, switches %u, max %d.%d C %d.%d C); the watch goes on until reboot\n", gG7iVerdict, s.seconds,
+        l.served, l.switches_cpu, s.max[0] / 10, s.max[0] % 10, s.max[1] / 10, s.max[1] % 10);
+    char line1[AG5S_COLS + 1], line2[AG5S_COLS + 1];
+    snprintf(line1, sizeof line1, "G7F1 %s CODE %d", gG7iVerdict == 1 ? "OK" : "FAIL", gG7iVerdict);
+    snprintf(line2, sizeof line2, "BB %u SW %u", l.served, l.switches_cpu);
+    g5dShow(line1, line2);
+}
+// The live hold (decision 6 of section 5): no end on the phone. Reads only from the probe; the driver keeps serving backboardd meanwhile.
+unsigned g7iHold() {
+    ag7d_state &s = amethyst_gpu_g7d;
+    ag7i_live &l = amethyst_gpu_g7i;
+    __atomic_store_n(&amethyst_gpu_read_verdict, 1, __ATOMIC_RELEASE);   // the Home press need not wait
+    AGV("AMETHYST GPU-CX: g7f1 live hold: GX stays on at %u kHz until reboot, verdict at %u s, the service closes at %d.%d C\n", gAgLevel->khz, s.hold,
+        AG7D_STOP_DECI / 10, AG7D_STOP_DECI % 10);
+    unsigned ok = 0, failed = 0;
+    g5Flush(ok, failed);
+    s.ran = 1;
+    if (g5eRead(AG5F_WIN_SMMU, 0x00048, &s.gfsr_before)) g7iClose(AG7I_CLOSED_IO);
+    gG7dHolding = true;
+    if (amethyst_gpu_g7g.registered) {g7gRows(0);}
+    g7iRow(0);
+    for (;;) {
+        IOSleep(1000);
+        ++s.seconds;
+        if (!l.closed) {
+            const unsigned e = g5dGate(nullptr);
+            if (e) g7iClose(e == AG5E_GX_OFF ? AG7I_CLOSED_GX : e == AG5E_IO ? AG7I_CLOSED_IO : AG7I_CLOSED_FAULT);
+            else if (g5eRead(AG5F_WIN_SMMU, 0x20058, &s.fsr) || g5eRead(AG5F_WIN_SMMU, 0x00048, &s.gfsr) || g5eRead(AG5F_WIN_GPU, 0x0048, &s.rbbm) ||
+                     g4fSeqRead(nullptr, AG4D_WIN_GMU, AG4F_PWR_CLK_STATUS, &s.gx)) g7iClose(AG7I_CLOSED_IO);
+            else if ((s.fsr & AG5F_FSR_FAULTS) || s.gfsr != s.gfsr_before) {++l.faults; g7iClose(AG7I_CLOSED_FAULT);}
+        }
+        uint32_t raw[AG7D_SENSORS] = {};
+        const unsigned heat = g7dTemps(raw) ? static_cast<unsigned>(AG7D_BAD_TEMP) : ag7d_note_temps(&s, raw);
+        if (heat == AG7D_HOT) g7iClose(AG7I_CLOSED_HOT);
+        else if (heat == AG7D_BAD_TEMP) g7iClose(AG7I_CLOSED_IO);
+        char a[8], b[8];
+        g7dDeci(a, sizeof a, raw[0]); g7dDeci(b, sizeof b, raw[1]);
+        if (!(s.seconds % AG7D_LOG_EVERY)) {
+            ++s.rows;
+            IOLog("AMETHYST GPU-CX: g7d t=%u s temps %s C %s C raw %08x %08x gx=%08x rbbm=%08x fsr=%08x gfsr=%08x\n", s.seconds, a, b, raw[0], raw[1], s.gx,
+                  s.rbbm, s.fsr, s.gfsr);
+        }
+        if (s.seconds == s.hold) g7iVerdict();
+        else if (!(s.seconds % AG7G_ROW_EVERY)) {if (amethyst_gpu_g7g.registered) g7gRows(s.seconds); g7iRow(s.seconds);}
+        if (!(s.seconds % AG7D_SCREEN_EVERY) && s.seconds != s.hold) {
+            char line1[AG5S_COLS + 1], line2[AG5S_COLS + 1];
+            if (l.verdict_at) snprintf(line1, sizeof line1, "G7F1 %s CODE %d T+%u", gG7iVerdict == 1 ? "OK" : "FAIL", gG7iVerdict, s.seconds);
+            else snprintf(line1, sizeof line1, "G7F1 LIVE T+%u S", s.seconds);
+            snprintf(line2, sizeof line2, "GPU %s C %s C", a, b);
+            g5dShow(line1, line2);
+        }
+        if (gG7iEnd && gG7iEnd()) break;   // the host test's end; never on the phone
+    }
+    gG7dHolding = false;
+    s.stop = AG7D_DONE;
+    return 0;
+}
+
 bool gWithContext;   // modes 15 to 19
 bool gWithSqe;       // modes 16 to 19
 bool gWithHwInit;    // modes 17 to 19
@@ -2332,8 +2488,11 @@ unsigned g5aHeld(void *) {
     if (amethyst_gpu_g7f_publish) {   // G7d-3: publish + the rounds through the service, then the hold; the service is closed before power-down
         const unsigned f = g7fTest();
         if (f || ag7f_verdict(&amethyst_gpu_g7f) != 1) {gG7fClosed = true; return f;}
+        if (amethyst_gpu_g7i.ran) {const unsigned i = g7iSelf(); if (i) {gG7fClosed = true; return i;}}   // G7f-1
         if (amethyst_gpu_g7g_load && amethyst_gpu_g7g_register && amethyst_gpu_g7g_report && amethyst_gpu_g7g_hang) g7gAccel();   // G7e-1
+        if (amethyst_gpu_g7i.ran) g7iForward();
     }
+    if (amethyst_gpu_g7i.forward) {const unsigned live = g7iHold(); gG7fClosed = true; return live;}   // G7f-1: returns only on the host
     const unsigned hold = g7dHold();
     if (amethyst_gpu_g7g.ran) g7gEnd();
     gG7fClosed = amethyst_gpu_g7f_publish != nullptr;
@@ -2676,6 +2835,11 @@ void amethyst_gpu_read_start(void) {
         amethyst_gpu_g7d.hold = ag7d_hold_seconds(given, hold);
         if (given && amethyst_gpu_g7d.hold != hold) AGV("AMETHYST GPU-CX: amethyst-gpu-hold=%u refused (%u..%u s): %u s\n", hold, AG7D_HOLD_MIN, AG7D_HOLD_MAX, AG7D_HOLD_S);
         else AGV("AMETHYST GPU-CX: amethyst-gpu-guards=0 ignored (needs sheng-gpu-power=22 at level 1): G7c behaviour\n");
+        unsigned live = 0;   // G7f-1: only amethyst-gpu-live=1, and only in an archive with AmethystGpuLive.cpp
+        if (PE_parse_boot_argn("amethyst-gpu-live", &live, sizeof live)) {
+            gG7iLive = live == 1 && gG7dHold && amethyst_gpu_g7i_board;
+            AGV("AMETHYST GPU-CX: amethyst-gpu-live=%u: %s\n", live, gG7iLive ? "G7f-1, backboardd's opens served after the self-test" : "refused (G7f-0 behaviour)");
+        }
     }
     thread_t thread = nullptr;
     if (kernel_thread_start(cxThread, nullptr, &thread) == KERN_SUCCESS) thread_deallocate(thread);

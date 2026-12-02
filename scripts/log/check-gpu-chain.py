@@ -46,7 +46,9 @@ FAULTS = [('10', f) for f in ('stuck-reset', 'no-reply-1', 'no-reply-2', 'no-rep
                               'hold-ok', 'hold-hot', 'hold-warm', 'hold-bad', 'hold-bad-two', 'hold-one-bad', 'hold-smmu', 'hold-gx', 'hold-notemp',
                               'hold-level3', 'guards1', 'guards-absent', 'client-stuck', 'client-wrong', 'client-gx', 'hold-short', 'hold-too-short', 'service-publish', 'service-stuck', 'service-wrong',
                               'accel-kext', 'accel-parent', 'accel-window', 'accel-attach', 'accel-open', 'accel-hang', 'accel-noticks',
-                              'trust-apple', 'trust-absent', 'trust-vulkan', 'trust-metal', 'trust-files', 'trust-failed', 'trust-mount')]
+                              'trust-apple', 'trust-absent', 'trust-vulkan', 'trust-metal', 'trust-files', 'trust-failed', 'trust-mount',
+                              'live-ok', 'live-off', 'live-handover', 'live-switching', 'live-accepted', 'live-stuck', 'live-noserve', 'live-noswitch',
+                              'live-refused', 'live-hot', 'live-smmu')]
 MODES = ['absent', '0', '1', '2', '3', '4', '5', '6', '7', '8', '9', '10', '11', '12', '13', '14', '15', '16', '17', '18', '19', '20', '21', '22', '23']
 
 # (name, file, old, new): each must be found exactly once and must make some mode fail.
@@ -163,7 +165,7 @@ MUTANTS = [
     ('G7e-1: MetalPluginClassName missing', 'AmethystGpuG7d.h', '{"MetalPluginClassName", "NativeAdrenoMetalDevice"}', '{"MetalPluginClass", "NativeAdrenoMetalDevice"}'),
     ('G7e-1: the grant as a wildcard (the v47 lesson)', 'AmethystGpuG7d.h', '{"NativeSandboxGrantProcess", "backboardd"}', '{"NativeSandboxGrantProcess", "*"}'),
     ('G7e-1: the accelerator registered after the hold', 'AmethystGpuCxProbe.cpp',
-     'g7gAccel();   // G7e-1\n    }\n    const unsigned hold = g7dHold();\n', ';\n    }\n    const unsigned hold = g7dHold();\n    g7gAccel();\n'),
+     'g7gAccel();   // G7e-1\n        if (amethyst_gpu_g7i.ran) g7iForward();\n    }\n    if (amethyst_gpu_g7i.forward) {const unsigned live = g7iHold(); gG7fClosed = true; return live;}   // G7f-1: returns only on the host\n    const unsigned hold = g7dHold();\n', ';\n        if (amethyst_gpu_g7i.ran) g7iForward();\n    }\n    if (amethyst_gpu_g7i.forward) {const unsigned live = g7iHold(); gG7fClosed = true; return live;}   // G7f-1: returns only on the host\n    const unsigned hold = g7dHold();\n    g7gAccel();\n'),
     ('G7e-1: no row at the hold start', 'AmethystGpuCxProbe.cpp', '    if (amethyst_gpu_g7g.registered) g7gRows(0);', ''),
     ('G7e-1: verdict not logged after a failed registration', 'AmethystGpuCxProbe.cpp', '    if (amethyst_gpu_g7g.ran) g7gEnd();', '    if (amethyst_gpu_g7g.registered) g7gEnd();'),
     # G7e-1b: the timeouts before the hold (the service's early polls) apart from those in it
@@ -173,6 +175,32 @@ MUTANTS = [
     ('G7e-1b: no base taken', 'AmethystGpuCxProbe.cpp', '    g7gBase();\n', ''),
     ('G7e-1b: the service pauses not read', 'AmethystGpuCxProbe.cpp', 'gG7gBasePauses = static_cast<unsigned>(native_adreno_wait_outer[2]);', 'gG7gBasePauses = 0;'),
     ('G7e-1b: the base not handed to the verdict', 'AmethystGpuCxProbe.cpp', '    h.base_timeouts = gG7gBaseTimeouts; h.base_pauses = gG7gBasePauses;\n', ''),
+    # G7f-1: the live path (PLAN-gpu-G7f.md sections 8-9)
+    ('G7f-1: the board context never handed over', 'AmethystGpuCxProbe.cpp', '        const int handed = amethyst_gpu_g7i_board(gGpuContext);\n', '        const int handed = -1;\n'),
+    ('G7f-1: the zero clock kept after the handover', 'AmethystGpuCxProbe.cpp', '        if (l.handed) clock = &gClock7i;\n', ''),
+    ('G7f-1: the fence widened without switching', 'AmethystGpuCxProbe.cpp', 'if (l.handed && !l.switching && l.mode == 1) {', 'if (l.handed) {'),
+    ('G7f-1: the fence widened after the rounds', 'AmethystGpuCxProbe.cpp', '    if (l.ran && !published) {', '    if (!published) amethyst_gpu_g7f_rounds(&r, g7fStopped);\n    if (l.ran && !published) {'),
+    ('G7f-1: the kernel table not recorded', 'AmethystGpuCxProbe.cpp', '            g.kernel_ttbr0 = gGpuContext->vm()->ttbr0();\n', ''),
+    ('G7f-1: any TTBR0 value passes', 'AmethystGpuG7d.h', '    if (bytes == 8) return offset == AG7E_CB + AG7I_TTBR0 && ag7i_ttbr0_ok(g->kernel_ttbr0, value);', '    if (bytes == 8) return offset == AG7E_CB + AG7I_TTBR0;'),
+    ('G7f-1: another kernel table passes', 'AmethystGpuG7d.h', '    if (asid == AG7I_KERNEL_ASID) return kernel_ttbr0 && v == kernel_ttbr0;', '    if (asid == AG7I_KERNEL_ASID) return 1;'),
+    ('G7f-1: process roots above 2^40 pass', 'AmethystGpuG7d.h', ' && root < AG7I_ROOT_LIMIT;', ';'),
+    ('G7f-1: low ASIDs pass', 'AmethystGpuG7d.h', 'return asid >= AG7I_FIRST_ASID && root', 'return root'),
+    ('G7f-1: TLBIALL with any value', 'AmethystGpuG7d.h', '    if (offset == AG7E_CB + AG7I_TLBIALL) return value == 0;', '    if (offset == AG7E_CB + AG7I_TLBIALL) return 1;'),
+    ('G7f-1: CB_RESUME with any value', 'AmethystGpuG7d.h', '    if (offset == AG7E_CB + AG7I_RESUME) return value == 1;', '    if (offset == AG7E_CB + AG7I_RESUME) return 1;'),
+    ('G7f-1: the widened fence without wide', 'AmethystGpuG7d.h', '    if (!g->wide || window != AG7E_SMMU) return 0;', '    if (window != AG7E_SMMU) return 0;'),
+    ('G7f-1: the self-test skipped', 'AmethystGpuCxProbe.cpp', '        if (amethyst_gpu_g7i.ran) {const unsigned i = g7iSelf(); if (i) {gG7fClosed = true; return i;}}   // G7f-1\n', ''),
+    ('G7f-1: an accepted table update judged ignored', 'AmethystGpuG7d.h', '    if (seen == process_ttbr0 && seen != kernel_ttbr0) return AG7I_SELF_IGNORED;', '    if (!status) return AG7I_SELF_IGNORED;'),
+    ('G7f-1: a stuck self-test goes on', 'AmethystGpuCxProbe.cpp', '    return t.stop == AG7I_SELF_STUCK || g.refused ? static_cast<unsigned>(AG4F_FAULT) : 0u;', '    return 0u;'),
+    ('G7f-1: forwarding after a failed self-test', 'AmethystGpuCxProbe.cpp', '    if (l.self_verdict == 1 && amethyst_gpu_g7g.registered && amethyst_gpu_g7i_forward) {', '    if (amethyst_gpu_g7g.registered && amethyst_gpu_g7i_forward) {'),
+    ('G7f-1: the live hold ends at the verdict', 'AmethystGpuCxProbe.cpp', '        if (s.seconds == s.hold) g7iVerdict();\n', '        if (s.seconds == s.hold) {g7iVerdict(); break;}\n'),
+    ('G7f-1: heat does not close the service', 'AmethystGpuCxProbe.cpp', '        if (heat == AG7D_HOT) g7iClose(AG7I_CLOSED_HOT);\n', '        if (0) g7iClose(AG7I_CLOSED_HOT);\n'),
+    ('G7f-1: an SMMU fault ignored in the live hold', 'AmethystGpuCxProbe.cpp', '            else if ((s.fsr & AG5F_FSR_FAULTS) || s.gfsr != s.gfsr_before) {++l.faults; g7iClose(AG7I_CLOSED_FAULT);}\n', ''),
+    ('G7f-1: closing leaves the driver open', 'AmethystGpuCxProbe.cpp', '    gG7fClosed = true;   // every driver access refused from here on; clients get errors\n', ''),
+    ('G7f-1: a fence refusal passes', 'AmethystGpuG7d.h', '    if (refused) return -227;\n', ''),
+    ('G7f-1: no served open passes', 'AmethystGpuG7d.h', '    if (!l->served) return -225;\n', ''),
+    ('G7f-1: no table switch passes', 'AmethystGpuG7d.h', '    return l->switches_cpu ? 1 : -226;', '    return 1;'),
+    ('G7f-1: a closed service passes', 'AmethystGpuG7d.h', '    if (l->closed) return l->closed == AG7I_CLOSED_FAULT ? -228 : -229;\n', ''),
+    ('G7f-1: live with any value', 'AmethystGpuCxProbe.cpp', 'gG7iLive = live == 1 && gG7dHold && amethyst_gpu_g7i_board;', 'gG7iLive = gG7dHold && amethyst_gpu_g7i_board;'),
     # G7f-0: the trust and add-on rules (PLAN-gpu-G7f.md section 3)
     ('G7f-0: the trust read never made', 'AmethystGpuCxProbe.cpp', '    if (amethyst_gpu_g7h_trust) g7hTrust();\n', ''),
     ('G7f-0: the Apple control not required', 'AmethystGpuG7d.h', '    if (!(t->apple & 1u)) return -211;\n', ''),

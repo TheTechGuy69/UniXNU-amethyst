@@ -1,0 +1,4 @@
+# G7f-1 (PLAN-gpu-G7f.md section 8): kernel imports added by the accelerator's backboardd forward (AmethystGpuAccelerator.cpp: the opener's name
+# compared) and AmethystGpuLive.cpp, reviewed 2026-12-02. Everything else they use (the driver's context, submit object, counters, the
+# globalized board context) is defined inside the archive.
+_strcmp

@@ -119,3 +119,22 @@ every stall recovered), 0 fence refusals, picture correct (owner), max temperatu
    the next table operation fails its bank proof and poisons the service).
 5. **RTC:** G7f-1 boots stamped and re-learns; the host restart check (boot-stamped.py) stays. Alt: also a kernel fallback to the stamp when both
    offset and stamp are given (code change in this image).
+
+## 10. G7f-1 decisions (2026-12-02): all five as recommended. Built (one logged image, NOT booted)
+- boot-m5-g7f1.img b1ec2163, archive c1bc824e; chain 25 / 188 / 209 --no-cache; args 896 bytes (+ amethyst-gpu-live=1). REPORT-boot-m5-g7f1-2026-12-02.md.
+- Gate: amethyst-gpu-live=1 (absent or other = G7f-0 exactly; the old 177 chain runs unchanged). AmethystGpuLive.cpp (handover, self-test,
+  forward, counters); the accelerator forwards only exact "backboardd" once forwarding is on. Self-test failure modes: accepted -222 (no
+  forward, G7f-0 hold), stuck -223 (clean stop, no hold), setup -224. Live verdict -225..-229 (AmethystGpuG7d.h).
+- The stall stage 3 GBIF halt stays refused: a stall over 200 ms closes the fence for the boot (-227).
+
+## 11. G7f-1 booted (2026-12-02, logs/m5-gpu-g7f1, STAMPED): check g7f1 PASS; partial in substance
+- Clock: stamp 1796217501 = 2026-12-02 13:18:21 UTC, date and time right (owner). New offset learned: 1796089852-0000127649.
+- Handover 0, switching 0, mode 1; self-test ignored (TTBR0 kept 001000098eb99000, kernel 000200096bc57000): the SQE does not take
+  CP_SMMU_TABLE_UPDATE from an IB on this firmware. Fence: ttbr0 3, tlbiall 1, refused 0.
+- backboardd (pid 51): 3 opens served (of 10053 forwarded calls; 10050 refused by the driver = progress markers and type-1 IOGPU opens),
+  70 user jobs between ~60 and ~120 s, 1 never completed (submits 139 completed 138), one stall stage 1 (TLBIALL + write pointer), no stage 3,
+  13182 zero-timeout polls; backboardd[51] flagged for 45199 CPU wakeups in ~72 s. No GPU work after ~120 s.
+- 144.7 s Home press; 148.5 s backboardd AND SpringBoard respawned (runningboardd "backboardd respawn"). No backboardd crash report, no exit
+  reason, no 0x8badf00d line: cause not in the log (inference: blocked on the stuck job, then killed without a corpse).
+- The new backboardd (pid 244) read MetalPluginName but made no open at all (forwarded flat after 120 s): GPU unused for the rest of the boot.
+  Picture as before (CPU copy) per owner. Verdict 1 at 600 s, max 56.4/56.8 C, 0 hangs/faults, 1 crash report (SiriSearchFeedback, unrelated).
