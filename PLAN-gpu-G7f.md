@@ -88,3 +88,34 @@ The display stays the CPU copy (slow). The GPU presenter and 120 Hz are G8.
   RTC is not known (PMIC power loss / a forced reset; rtc-learn.py notes 7366 after a forced reboot). Fix: boot-stamped.py --offset raises the
   floor in the copy to now - offset - 300 s, so a restarted RTC is refused (-158, clock not set) instead of setting a wrong time (checked on
   the G7f-0, G7e-1b and G7d-3 numbers: refused / set / set). The saved offset is stale: next boot stamped, then rtc-learn.py LOG --save.
+
+## 8. G7f-0b study done (REPORT-g7f0b-study-2026-12-02.md); G7f-1 plan (backboardd). PROPOSED, nothing built
+Study result: no stop. publish's "board context" is a file-static only NativeAdrenoGpuContextBringup sets; our G5b context (guarded io) is
+handed over by globalizing that one symbol at archive time. Table mode is 1 here (no SCM aperture call), so the ring never sends a table
+update; the new writes are CB0 TTBR0, TLBIALL and fault cleanup (study section 3).
+
+G7f-1 = G7f-0 +
+1. Handover: NativeAdrenoGpuContext.o with `__ZL17board_gpu_context` globalized (checked: only that binding changes); the publish glue sets
+   it to gGpuContext before native_adreno_publish. Expect `switching 0`, table mode 1.
+2. User-IB table-update self-test (study section 4) before the first open; a changed TTBR0 = stop, opens stay refused (own verdict).
+3. AGXAccelerator::newUserClient forwards to native_adreno_new_user_client when proc_selfname is exactly "backboardd"; every other opener refused
+   and counted as now.
+4. Fence after publish (decision 4 of section 5): + CB0 TTBR0 (64-bit; ASID 2 = exactly the kernel root recorded at publish, ASID >= 16 =
+   4 KiB-aligned root below 2^40), + TLBIALL, + fault cleanup per decision 4 below. GBIF halt refused and logged. Every refusal logged.
+5. Real clock for the service (mach_absolute_time, us), waits as the driver's; stalls kicked (section 5 decision 5).
+6. GPU on until reboot; 70.0 C closes the service (every store refused, clients get errors), no power-down while connected (decision 6).
+7. Log every 60 s: opens served/refused, live VMs, table switches [0..7], submits, fences, stalls/kicks, hangs, SMMU faults (FSR/FAR),
+   fence refusals, temperatures; per-job TTBR0 read-back mismatches.
+8. Boot STAMPED (the saved RTC offset is stale, section 7), then rtc-learn.py --save. Command line unchanged (876 bytes).
+PASS: switching 0 mode 1; self-test TTBR0 unchanged; backboardd opens (served >= 1), composites on the GPU, 0 SMMU faults, 0 hangs (or
+every stall recovered), 0 fence refusals, picture correct (owner), max temperature logged. Expect slow (CPU copy display, ~5-6 fps as V50).
+
+## 9. Decisions for G7f-1 (recommendation first)
+1. **Handover:** globalize the static symbol in the pinned object (source unchanged, checked). Alt: a setter commit in drivers/Adreno740 (new pin).
+2. **Table mode:** 1 (CPU writes TTBR0, GPU idle). Alt: mode 2 (needs the SCM aperture call we do not make, plus checkCpSwitch): later stage.
+3. **User CP_SMMU_TABLE_UPDATE:** the on-device self-test with the kernel's own table + per-job read-back. Alt: first a host disassembly of
+   gen80300_sqe.fw (mesa afuc; download + build, gen8 support unknown), no device test.
+4. **Fault cleanup writes (FSR write-back, CB_RESUME TnR):** allow, so a fault ends cleanly and is logged. Alt: refuse (a fault stays latched,
+   the next table operation fails its bank proof and poisons the service).
+5. **RTC:** G7f-1 boots stamped and re-learns; the host restart check (boot-stamped.py) stays. Alt: also a kernel fallback to the stamp when both
+   offset and stamp are given (code change in this image).
