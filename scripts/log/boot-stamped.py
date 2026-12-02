@@ -14,6 +14,13 @@ Unstamped boots with the learned RTC offset (2026-11-28): --offset fills the ima
 fixed width) with ~/unixnu/rtc-offset.txt (written by rtc-learn.py from a stamped boot's log) and leaves amethyst-epoch at zero, so the kernel sets
 the clock from offset + the RTC counter. An image without that placeholder is refused.
 
+Restart check (2026-12-02, G7f-0 booted with the clock 2 d 21 h slow): the RTC restarted after the offset was learned and had counted 115836 s,
+past the learned floor 16965, so the kernel took offset + counter as the time. The floor alone only catches a restart until the new counter
+climbs past it. --offset therefore raises the floor in the copy to the counter an RTC that did NOT restart must show at least: now - offset -
+RESTART_SLACK (the kernel reads the counter about 40 s after fastboot boot, so a running RTC is always above it). A restarted RTC reads less
+(it counts from the restart, which is after the learn), the kernel refuses it (-158, clock not set, "the RTC restarted") instead of setting
+a wrong time; then boot once stamped (boot-stamped.py IMAGE), pull, rtc-learn.py LOG --save. Works with every image that has the placeholder.
+
 Usage: boot-stamped.py IMAGE [--lead S] [--boot-delay S]   phone in fastboot: stamp start + delay, wait for start (now + lead), boot
        boot-stamped.py IMAGE --stamp-only EPOCH --out FILE      write the copy only (no fastboot call at all)
        boot-stamped.py IMAGE --offset [--out FILE]               fill the learned offset; boot it (phone in fastboot), or with --out only write it"""
@@ -28,6 +35,7 @@ OUTDIR = Path.home() / 'unixnu/stamped'
 
 OFFSET_KEY = b'amethyst-rtc-offset='
 OFFSET_PLACEHOLDER = OFFSET_KEY + b'0000000000-0000000000'
+RESTART_SLACK = 300   # seconds of RTC drift / host clock error tolerated before a running RTC would be taken for a restarted one
 SAVED_OFFSET = Path(__import__('os').environ.get('RTC_OFFSET_FILE', Path.home() / 'unixnu/rtc-offset.txt'))   # the variable is for tests
 
 
@@ -47,6 +55,17 @@ def learned_offset():
             not line[len(OFFSET_KEY) + 11:].isdigit():
         raise SystemExit(f'boot-stamped: {SAVED_OFFSET} does not hold amethyst-rtc-offset=OOOOOOOOOO-FFFFFFFFFF')
     return line
+
+
+def raise_floor(value, now):
+    """The saved OOOOOOOOOO-FFFFFFFFFF with the floor raised to now - offset - RESTART_SLACK (never lowered): see the restart check above."""
+    head = len(OFFSET_KEY)
+    offset, floor = int(value[head:head + 10]), int(value[head + 11:])
+    least = int(now) - offset - RESTART_SLACK
+    if least >= 2**32:
+        raise SystemExit('boot-stamped: the saved offset is too old for a ten-digit floor; boot stamped and run rtc-learn.py --save')
+    new = max(floor, least)
+    return OFFSET_KEY + b'%010d-%010d' % (offset, new), floor, new
 
 
 def fill(image, placeholder, value):
@@ -95,7 +114,7 @@ def main():
     ap.add_argument('--offset', action='store_true', help='unstamped boot with the learned RTC offset (rtc-learn.py)')
     opt = ap.parse_args()
     if opt.offset:
-        value = learned_offset()
+        value, saved_floor, floor = raise_floor(learned_offset(), time.time())
         data = fill(opt.image, OFFSET_PLACEHOLDER, value)
         out = opt.out or OUTDIR / (opt.image.stem + '.offset.img')
         if opt.out and opt.out.exists():
@@ -104,7 +123,7 @@ def main():
             raise SystemExit('boot-stamped: no phone in fastboot (adb reboot bootloader first); nothing written')
         OUTDIR.mkdir(exist_ok=True)
         out.write_bytes(data)
-        print(f'filled {value.decode()} into {out}', flush=True)
+        print(f'filled {value.decode()} into {out} (floor {saved_floor} raised to {floor}: a counter below it = the RTC restarted)', flush=True)
         if opt.out:
             return
         sys.exit(subprocess.run(['fastboot', 'boot', str(out)]).returncode)

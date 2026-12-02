@@ -59,7 +59,10 @@ PY
 cd "$UNIXNU"
 if [ "${SKIP_KERNEL:-0}" = 1 ]; then echo "reusing $A/kernel/kernel.macho $(sha256sum "$A/kernel/kernel.macho" | cut -c1-16)"; else ./unixnu build kernel -D "$DEV" -j "${JOBS:-8}"; fi
 DATA_ARGS=(); [ -z "${DATA_RAMDISK:-}" ] || DATA_ARGS=(--data-ramdisk "$DATA_RAMDISK")
-./unixnu payload -D "$DEV" "${DATA_ARGS[@]}" --unique-chip-id "${UNIXNU_UNIQUE_CHIP_ID:?}" --owner-trust-cache "$UNIXNU/build/original-static-system-trust/original-static-system.bundle"
+# G7f-0: OWNER_TRUST=<bundle> replaces the original trust bundle (only after scripts/log/check-owner-trust.py passed for it); GPU_ADDON=<NGPUADD2 file>
+# adds the add-on (Payloads/kernel.macho.gpuaddon + the ADT GpuAddon node; the kernel installs it only with sheng-gpu-addon=1). Both unset = as before.
+ADDON_ARGS=(); [ -z "${GPU_ADDON:-}" ] || ADDON_ARGS=(--gpu-addon "$GPU_ADDON")
+./unixnu payload -D "$DEV" "${DATA_ARGS[@]}" "${ADDON_ARGS[@]}" --unique-chip-id "${UNIXNU_UNIQUE_CHIP_ID:?}" --owner-trust-cache "${OWNER_TRUST:-$UNIXNU/build/original-static-system-trust/original-static-system.bundle}"
 ./unixnu bootimg -D "$DEV" --uefi "${UEFI:-$DEV/../uefi-amethyst}" ${FD:+--fd "$FD"} --dtb "$DEV/live.dtb"
 OUT_IMG=${OUT_IMG:-$HOME/unixnu/boot-ownerroot.img}; [ ! -e "$OUT_IMG" ] || { echo "refusing to overwrite $OUT_IMG" >&2; exit 1; }
 [ "${SKIP_KERNEL:-0}" = 1 ] || cp "$A/.config" "${OUT_IMG%.img}.config"

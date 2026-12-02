@@ -1007,13 +1007,32 @@ extern "C" void amethyst_gpu_g7g_report(ag7g_report *p) {
 extern "C" void amethyst_gpu_g7g_hang(ag7g_hang *h) {
     h->hangs = gG7gFault == "hang" ? 1u : 0u;   // native_adreno_recovery[0]
 }
+// ---- G7f-0: the host's stand-in for AmethystGpuTrust.cpp (the kernel's trust cache lookup and add-on counters). Called once, by the probe,
+// after the rounds and before IOGPUFamily's load; gG7hFault selects what the kernel reports. ----
+static std::string gG7hFault;
+static unsigned gG7hCalls;
+extern "C" void amethyst_gpu_g7h_trust(ag7h_trust *t) {
+    CHECK(amethyst_gpu_g7f.stop == AG7F_OK && !gG7dHolding && !gG7gLoads && !gG7hCalls && t->ran == 0);
+    CHECK(gLog.find("g7e1 before the hold: submit timeouts") != std::string::npos);
+    ++gG7hCalls;
+    t->ran = 1;
+    t->apple = gG7hFault == "apple" ? 0u : 0x20001u;
+    t->vulkan = gG7hFault == "vulkan" ? 0u : 0x20001u;
+    t->metal = gG7hFault == "metal" ? 0u : 0x20001u;
+    t->absent = gG7hFault == "absent" ? 0x20001u : 0u;
+    // "files": one file neither written nor equal (the sum rule); "failed": a write failure counted (the failure rule)
+    t->files = AG7H_FILES; t->written = gG7hFault == "files" ? 5 : AG7H_FILES; t->same = 0; t->failed = gG7hFault == "failed" ? 1 : 0;
+    t->error = gG7hFault == "failed" ? 28 : 0;
+    t->stage = gG7hFault == "mount" ? 3 : 5; t->status = gG7hFault == "mount" ? 1 : 0;
+    t->stage2 = 1; t->status2 = 2; t->stage3 = 1; t->status3 = 2;   // no daemons or wallpaper in this add-on
+}
 
 int main(int argc, char **argv) {
     CHECK(argc == 2 || argc == 3);
     gArg = argv[1];
     gMyMode = static_cast<unsigned>(std::strtoul(gArg, nullptr, 0));
     seed();
-    if (argc == 3 && !std::strcmp(gArg, "22") && (!std::strncmp(argv[2], "hold", 4) || !std::strncmp(argv[2], "guards", 6) || !std::strncmp(argv[2], "client", 6) || !std::strncmp(argv[2], "service", 7) || !std::strncmp(argv[2], "accel", 5))) {
+    if (argc == 3 && !std::strcmp(gArg, "22") && (!std::strncmp(argv[2], "hold", 4) || !std::strncmp(argv[2], "guards", 6) || !std::strncmp(argv[2], "client", 6) || !std::strncmp(argv[2], "service", 7) || !std::strncmp(argv[2], "accel", 5) || !std::strncmp(argv[2], "trust", 5))) {
         // G7d-2: with amethyst-gpu-guards=0 the client test replaces the frame, then the hold; anything else is G7c (the frame, the power-down)
         const std::string n = argv[2];
         gQuietArg = true; gQuietAbsent = true;                  // the image's defaults: quiet console, level 1
@@ -1025,6 +1044,7 @@ int main(int argc, char **argv) {
         gG7eFault = n.rfind("client-", 0) == 0 ? n.substr(7) : "";
         gG7fFault = n.rfind("service-", 0) == 0 ? n.substr(8) : "";   // G7d-3
         gG7gFault = n.rfind("accel-", 0) == 0 ? n.substr(6) : "";     // G7e-1
+        gG7hFault = n.rfind("trust-", 0) == 0 ? n.substr(6) : "";     // G7f-0
         tsens_set(4, (1u << 21) | 521); tsens_set(5, (1u << 21) | 524);   // 52.1 C and 52.4 C, as Android read
         if (n == "hold-notemp") tsens_set(5, 524);                         // the first reading of one sensor is not valid
         // the fence itself: exactly these offsets
@@ -1177,7 +1197,17 @@ int main(int argc, char **argv) {
                 }
             } else CHECK(gLog.find("g7e accel t=0 s") == std::string::npos && !gG7gReads && !gG7gOpens);
 
-            std::snprintf(l1, sizeof l1, "G7E %s CODE %d", v10 == 1 ? "OK" : "FAIL", v10);
+            // G7f-0: the trust line once, after the base and before the load, with its verdict on the end screen
+            const int v11 = gG7hFault == "apple" ? -211 : gG7hFault == "absent" ? -212 : gG7hFault == "vulkan" ? -213 : gG7hFault == "metal" ? -214 :
+                            gG7hFault == "files" || gG7hFault == "failed" ? -215 : gG7hFault == "mount" ? -216 : 1;
+            CHECK(gG7hCalls == 1 && amethyst_gpu_g7h.ran && ag7h_verdict(&amethyst_gpu_g7h) == v11);
+            std::snprintf(line, sizeof line, "g7f0 verdict=%d\n", v11);
+            CHECK(gLog.find(line) != std::string::npos);
+            CHECK(gLog.find("g7e1 before the hold: submit timeouts") < gLog.find("g7f0 trust: apple ") &&
+                  gLog.find("g7f0 trust: apple ") < gLog.find("g7e1 loading com.apple.iokit.IOGPUFamily next"));
+            if (v11 == 1) CHECK(gLog.find("g7f0 trust: apple 20001 vulkan 20001 metal 20001 absent 0; addon files 6 written 6 same 0 failed 0 error 0; "
+                                          "mounts extensions 5/0 daemons 1/2 wallpaper 1/2\n") != std::string::npos);
+            std::snprintf(l1, sizeof l1, "G7E %s CODE %d T %d", v10 == 1 && v11 == 1 ? "OK" : "FAIL", v10, v11);
             std::snprintf(l2, sizeof l2, "ACCEL R %u HC %u", registered ? 7u : 0u, gG7gTicks);
             check_screen(l1, l2);
             if (gHoldFault == "hot") CHECK(s.max[1] == 700);

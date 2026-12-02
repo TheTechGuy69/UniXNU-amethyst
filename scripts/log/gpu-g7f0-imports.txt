@@ -1,0 +1,15 @@
+# G7f-0 (PLAN-gpu-G7f.md section 3): kernel imports added by AmethystGpuTrust.cpp, reviewed 2026-11-29. The static trust cache lookup
+# (pmap_lookup_in_static_trust_cache -> query_trust_cache type 1; read only, returns 0 or (type << 16) | (flags << 8) | 1) and the
+# kernel's add-on counters (kern_exec.c, zzy-native-gpu-addon-mount.patch). Nothing here maps or writes anything.
+_pmap_lookup_in_static_trust_cache
+_native_gpu_addon_files
+_native_gpu_addon_written
+_native_gpu_addon_same
+_native_gpu_addon_failed
+_native_gpu_addon_error
+_native_gpu_addon_stage
+_native_gpu_addon_status
+_native_gpu_addon2_stage
+_native_gpu_addon2_status
+_native_gpu_addon3_stage
+_native_gpu_addon3_status

@@ -323,3 +323,44 @@ expect = [
   "amethyst-home: Home press 1 of 5 requested",
 ]
 forbid = ["panic(", " STOP", "REFUSED first", "g6c FAILED", "learn amethyst-rtc-offset=", "G7D3 FAIL", "G7E FAIL", "g7e1 verdict=-", "amethyst-gpu-hold="]
+
+[g7f0]
+# G7f-0 (PLAN-gpu-G7f.md sections 2-3): G7e-1b + the Metal add-on (2d9c3790) and owner-trust.bundle (9f3e6ef7 = original 7416ca4f + exactly
+# ac372c31 libvulkan_freedreno.dylib, c09bf0ba NativeAdrenoMetal; check-owner-trust.py at pack time) + sheng-gpu-addon=1 sheng-gpu-irq=0.
+# Read only at boot: both hashes found by the kernel's static trust cache lookup, the Apple control found, the absent control not; the add-on
+# installed whole (6 files) and the extensions mount done. Every accelerator open still refused.
+builder = "scripts/log/build-gpu-g7f0.py"
+script = "~/unixnu/verify-g7f0/build-g7f0.sh"
+archive_log = "~/unixnu/verify-g7f0/archive-build.log"
+build_log = "~/unixnu/log-m5-g7f0-build.log"
+image = "~/unixnu/boot-m5-g7f0.img"
+logdir = "~/unixnu/logs/m5-gpu-g7f0"
+report = "~/unixnu/REPORT-boot-m5-g7f0-2026-12-02.md"
+milestone_name = "g7f0-addon-trust"
+boot = "offset"
+expect = [
+  "(offset 1795839970 + counter ",
+  "(clock set)",
+  "g7d2 ok steps=",
+  "refused=0 info=1 code=1",
+  "g7d3 publish status 0 service 1 switching e00002d8; ok steps=",
+  "g7d3 rounds 4 4 burst 32 fences 41 42 74;",
+  "wptr=68 tlbival=12 tlbiasid=0 tlbsync=12 refused=0 code=1",
+  "g7e1 before the hold: submit timeouts ",
+  "absent 0; addon files 6 ",
+  "failed 0 error 0; mounts extensions 5/0 ",
+  "g7f0 verdict=1",
+  "g7e1 loading com.apple.iokit.IOGPUFamily next",
+  "g7e1 IOGPUFamily load returned 0",
+  "g7e1 metal: stage 5 status 0 kext 0 registered 1; registered; parent 136 bytes, class 136 bytes, properties 3",
+  "g7e accel t=0 s: property reads",
+  "g7e accel t=600 s: property reads",
+  "hangs=0 restarts=0 faults=0 submit_hangs=0 poisoned=0 (failed 0 guilty 0 kernel_vm 0) timeouts 0 in the hold (before it ",
+  "g7e1 verdict=1 (held 600 s, ticks ",
+  "g7d hold: GX stays on at 264000 kHz, reads only, up to 600 s,",
+  "g7d stop: time after 600 s,",
+  "g7d3 verdict=1",
+  "g7d verdict=1",
+  "amethyst-home: Home press 1 of 5 requested",
+]
+forbid = ["panic(", " STOP", "REFUSED first", "g6c FAILED", "learn amethyst-rtc-offset=", "G7D3 FAIL", "G7E FAIL", "g7e1 verdict=-", "g7f0 verdict=-", "G7F0 FAIL", "amethyst-gpu-hold="]

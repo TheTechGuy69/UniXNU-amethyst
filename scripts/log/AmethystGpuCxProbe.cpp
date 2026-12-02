@@ -200,6 +200,10 @@ volatile unsigned gG7gTicks;
 extern "C" volatile uint32_t native_adreno_fence_wait[8];
 extern "C" volatile uint64_t native_adreno_wait_outer[4];
 unsigned gG7gBaseTimeouts, gG7gBasePauses;
+// G7f-0 (PLAN-gpu-G7f.md section 3): AmethystGpuTrust.cpp, in the G7f-0 archive only (weak: absent = G7e-1b unchanged). Read only.
+extern "C" void amethyst_gpu_g7h_trust(ag7h_trust *) __attribute__((weak));
+ag7h_trust amethyst_gpu_g7h;
+int gG7hVerdict;
 IOMemoryMap *gTsensMap;
 uintptr_t gTsens;
 
@@ -2249,11 +2253,27 @@ void g7gBase() {
           static_cast<unsigned long long>(native_adreno_wait_outer[0]), static_cast<unsigned long long>(native_adreno_wait_outer[2]),
           static_cast<unsigned long long>(native_adreno_wait_outer[1]), static_cast<unsigned long long>(native_adreno_wait_outer[3]));
 }
+// G7f-0: the add-on and its trust, logged once before the accelerator (the kernel installed and mounted the add-on before launchd's first exec).
+void g7hTrust() {
+    ag7h_trust &t = amethyst_gpu_g7h;
+    t = {};
+    amethyst_gpu_g7h_trust(&t);
+    gG7hVerdict = ag7h_verdict(&t);
+    IOLog("AMETHYST GPU-CX: g7f0 trust: apple %x vulkan %x metal %x absent %x; addon files %d written %d same %d failed %d error %d; "
+          "mounts extensions %d/%d daemons %d/%d wallpaper %d/%d\n", t.apple, t.vulkan, t.metal, t.absent, t.files, t.written, t.same, t.failed,
+          t.error, t.stage, t.status, t.stage2, t.status2, t.stage3, t.status3);
+    AGV("AMETHYST GPU-CX: g7f0 verdict=%d\n", gG7hVerdict);
+    char line1[AG5S_COLS + 1], line2[AG5S_COLS + 1];
+    snprintf(line1, sizeof line1, "G7F0 %s CODE %d", gG7hVerdict == 1 ? "TRUST OK" : "FAIL", gG7hVerdict);
+    snprintf(line2, sizeof line2, "ADDON %d W %d S %d", t.files, t.written, t.same);
+    g5dShow(line1, line2);
+}
 void g7gAccel() {
     ag7g_result &r = amethyst_gpu_g7g;
     r = {};
     r.ran = 1; r.stage = 1;
     g7gBase();
+    if (amethyst_gpu_g7h_trust) g7hTrust();
     unsigned ok = 0, failed = 0;
     AGV("AMETHYST GPU-CX: g7e1 loading com.apple.iokit.IOGPUFamily next\n");
     g5Flush(ok, failed);   // a hang inside the load names itself
@@ -2277,7 +2297,8 @@ void g7gEnd() {   // after the hold: the last rows and G7e-1's own verdict
     const int v = ag7g_verdict(&amethyst_gpu_g7g, &p, &h, amethyst_gpu_g7d.seconds);
     AGV("AMETHYST GPU-CX: g7e1 verdict=%d (held %u s, ticks %u)\n", v, amethyst_gpu_g7d.seconds, h.ticks);
     char line1[AG5S_COLS + 1], line2[AG5S_COLS + 1];
-    snprintf(line1, sizeof line1, "G7E %s CODE %d", v == 1 ? "OK" : "FAIL", v);
+    if (amethyst_gpu_g7h.ran) snprintf(line1, sizeof line1, "G7E %s CODE %d T %d", v == 1 && gG7hVerdict == 1 ? "OK" : "FAIL", v, gG7hVerdict);   // G7f-0
+    else snprintf(line1, sizeof line1, "G7E %s CODE %d", v == 1 ? "OK" : "FAIL", v);
     snprintf(line2, sizeof line2, "ACCEL R %u HC %u", p.property_reads, h.ticks);
     g5dShow(line1, line2);
 }

@@ -58,3 +58,33 @@ The display stays the CPU copy (slow). The GPU presenter and 120 Hz are G8.
    while connections exist. Alternative: at 70.0 C request a reboot.
 7. **Stale /private/var/ngpu:** G7f-0 logs what the install found and replaced; a host read of the kernel's install code first, and if it does
    not overwrite, the image clears the folder before install. Alternative: the owner wipes it from Android before each add-on change.
+
+## 6. Owner decisions (2026-11-29): all seven as recommended. G7f-0 built (one logged image, NOT booted)
+- Pack-time check: scripts/log/check-owner-trust.py (pins add-on 2d9c3790, owner 9f3e6ef7, original 7416ca4f; recomputes both CodeDirectory
+  hashes from the add-on; owner = 1 new module of exactly those two + the original 2 modules byte-for-byte, 2554 Apple entries). Run by
+  build-gpu-g7f0.py and again by build-g7f0.sh before packing.
+- Boot (read only, AmethystGpuTrust.cpp, G7f-0 archive only): pmap_lookup_in_static_trust_cache for both hashes, an Apple control (original
+  module 1, entry 0) and an absent control; the kernel's add-on counters and mounts. Verdict g7f0 (-210..-216), end screen `G7E OK CODE 1 T 1`.
+- Image: build-routea.sh GPU_ADDON / OWNER_TRUST (unset = unchanged); boot args = G7e-1b + sheng-gpu-addon=1 sheng-gpu-irq=0 (nothing in this
+  image reads sheng-gpu-irq; kept as planned).
+- Decision 7 on the host: the kernel's install (zzy-native-gpu-addon-mount.patch) rewrites every add-on file whose content or mode differs and
+  creates missing folders; it deletes nothing. Data here is the RAM seed (sheng-data-persist=0) and the seed holds no /private/var/ngpu (0
+  occurrences), so every boot installs fresh: expect written 6, same 0. Revisit if Data becomes persistent.
+- CA keys (before G7f-1): the seed seed-skipsetup.packed holds 4 property lists with the three keys (mobile and root backboardd and
+  .GlobalPreferences, as its manifest lists), all 12 values false (host scan of the raw APFS data, heuristic: paths not readable on Linux).
+- Built 2026-12-02: boot-m5-g7f0.img a9ec10cf, archive cb9a0057 (41 objects, 295 imports), chain --no-cache 25 values / 177 fault runs / 184
+  mutants; args 876 bytes. Seed CA keys re-read from seed-skipsetup.packed 7796d4fc: 4 property lists, 12 values false, no other copies.
+
+## 7. G7f-0 booted (2026-12-02, logs/m5-gpu-g7f0, --offset): PASS (check g7f0)
+- Trust: apple 20001 vulkan 20001 metal 20001 absent 0 (both add-on hashes found as type 2, owner module); 3 external trust cache modules loaded;
+  0 "not in trust cache" lines. Add-on: files 6 written 6 same 0 failed 0 error 0; mounts extensions 5/0, daemons 1/2, wallpaper 1/2. g7f0 verdict=1.
+- Accelerator: 78 property reads, MetalPluginName 6; opens refused 278 served 0 (G7e-1b: 1). The jump means clients now get past plugin
+  discovery and try to open (inference: no log line names the plugin loading). Hold 600 s, 1199 ticks, 0 hangs/faults, 0 timeouts in the hold
+  (3 before = 3 service pauses), max 53.6/54.0 C. Home at 129.9 s. 0 crash reports. Owner: end screen G7E OK CODE 1 T 1 R 78 HC 1199, home.
+- Clock WRONG: shown UTC 12-36-46 (log: offset 1795839970 + counter 115836 = 2026-11-29 12:36:46) at real 2026-12-02 ~10:01:43 UTC, i.e.
+  2 d 21 h 25 m slow (not 2 h 35 m ahead: the date was also wrong). Cause: the PMIC RTC counter restarted about 2026-12-01 01:50 UTC (115836 s
+  before the boot; G7e-1b on 11-29 read 102844 and was right to ~90 s), the second restart seen (the first: between G7c and G7d-2 on 11-28).
+  The kernel's floor check (counter < learned floor 16965 -> -158) missed it because the new counter had passed the floor. What resets the
+  RTC is not known (PMIC power loss / a forced reset; rtc-learn.py notes 7366 after a forced reboot). Fix: boot-stamped.py --offset raises the
+  floor in the copy to now - offset - 300 s, so a restarted RTC is refused (-158, clock not set) instead of setting a wrong time (checked on
+  the G7f-0, G7e-1b and G7d-3 numbers: refused / set / set). The saved offset is stale: next boot stamped, then rtc-learn.py LOG --save.

@@ -45,7 +45,8 @@ FAULTS = [('10', f) for f in ('stuck-reset', 'no-reply-1', 'no-reply-2', 'no-rep
                               'mhz7-quiet-console', 'mhz6-default-wrong-pixel', 'mhz6-default-gmu-fault',
                               'hold-ok', 'hold-hot', 'hold-warm', 'hold-bad', 'hold-bad-two', 'hold-one-bad', 'hold-smmu', 'hold-gx', 'hold-notemp',
                               'hold-level3', 'guards1', 'guards-absent', 'client-stuck', 'client-wrong', 'client-gx', 'hold-short', 'hold-too-short', 'service-publish', 'service-stuck', 'service-wrong',
-                              'accel-kext', 'accel-parent', 'accel-window', 'accel-attach', 'accel-open', 'accel-hang', 'accel-noticks')]
+                              'accel-kext', 'accel-parent', 'accel-window', 'accel-attach', 'accel-open', 'accel-hang', 'accel-noticks',
+                              'trust-apple', 'trust-absent', 'trust-vulkan', 'trust-metal', 'trust-files', 'trust-failed', 'trust-mount')]
 MODES = ['absent', '0', '1', '2', '3', '4', '5', '6', '7', '8', '9', '10', '11', '12', '13', '14', '15', '16', '17', '18', '19', '20', '21', '22', '23']
 
 # (name, file, old, new): each must be found exactly once and must make some mode fail.
@@ -172,6 +173,16 @@ MUTANTS = [
     ('G7e-1b: no base taken', 'AmethystGpuCxProbe.cpp', '    g7gBase();\n', ''),
     ('G7e-1b: the service pauses not read', 'AmethystGpuCxProbe.cpp', 'gG7gBasePauses = static_cast<unsigned>(native_adreno_wait_outer[2]);', 'gG7gBasePauses = 0;'),
     ('G7e-1b: the base not handed to the verdict', 'AmethystGpuCxProbe.cpp', '    h.base_timeouts = gG7gBaseTimeouts; h.base_pauses = gG7gBasePauses;\n', ''),
+    # G7f-0: the trust and add-on rules (PLAN-gpu-G7f.md section 3)
+    ('G7f-0: the trust read never made', 'AmethystGpuCxProbe.cpp', '    if (amethyst_gpu_g7h_trust) g7hTrust();\n', ''),
+    ('G7f-0: the Apple control not required', 'AmethystGpuG7d.h', '    if (!(t->apple & 1u)) return -211;\n', ''),
+    ('G7f-0: the absent control not checked', 'AmethystGpuG7d.h', '    if (t->absent) return -212;\n', ''),
+    ("G7f-0: the Vulkan library's hash not required", 'AmethystGpuG7d.h', '    if (!(t->vulkan & 1u)) return -213;\n', ''),
+    ("G7f-0: the plugin's hash not required", 'AmethystGpuG7d.h', '    if (!(t->metal & 1u)) return -214;\n', ''),
+    ('G7f-0: a failed file write accepted', 'AmethystGpuG7d.h', 't->files != AG7H_FILES || t->failed ||', 't->files != AG7H_FILES ||'),
+    ('G7f-0: a missing file accepted', 'AmethystGpuG7d.h', ' || t->written + t->same != AG7H_FILES) return -215;', ') return -215;'),
+    ('G7f-0: the mount not required', 'AmethystGpuG7d.h', 'return t->stage == 5 && t->status == 0 ? 1 : -216;', 'return 1;'),
+    ('G7f-0: the trust verdict left off the end screen', 'AmethystGpuCxProbe.cpp', 'v == 1 && gG7hVerdict == 1 ? "OK" : "FAIL"', 'v == 1 ? "OK" : "FAIL"'),
     ('the hold after a failed service test', 'AmethystGpuCxProbe.cpp', 'if (f || ag7f_verdict(&amethyst_gpu_g7f) != 1) {gG7fClosed = true; return f;}', 'if (f) {gG7fClosed = true; return f;}'),
     ('a stuck service job powers down', 'AmethystGpuCxProbe.cpp', 'return r.stop == AG7F_TIMEOUT || r.stop == AG7F_REFUSED', 'return r.stop == AG7F_REFUSED'),
     ('the service wait gap ignored', 'AmethystGpuG7d.h', 'now_ns - s->last_ns > AG7F_GAP_NS', '0'),

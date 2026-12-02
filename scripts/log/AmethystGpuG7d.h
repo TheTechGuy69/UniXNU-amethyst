@@ -226,4 +226,31 @@ static inline int ag7g_verdict(const struct ag7g_result *r, const struct ag7g_re
     if (!ag7g_hang_clean(h)) return -208;
     return ag7g_base_explained(h) ? 1 : -209;
 }
+// ---- G7f-0 (PLAN-gpu-G7f.md section 3): the add-on delivered and its two CDHashes in the static trust cache, read only at boot. The lookup is
+// the kernel's own pmap_lookup_in_static_trust_cache (query_trust_cache, static type): 0 when absent, else (type << 16) | (flags << 8) | 1.
+// Controls: the first entry of Apple's original module must be found (the lookup works), a hash in no module must not be. Install counters and
+// the extensions mount from the kernel's add-on code (kern_exec.c native_gpu_addon_*). Checked on the host by check-owner-trust.py.
+#define AG7H_VULKAN {0xac, 0x37, 0x2c, 0x31, 0xe5, 0x2c, 0xbb, 0x08, 0x00, 0xef, 0xbe, 0x74, 0x11, 0x81, 0x63, 0x73, 0x6b, 0xb5, 0x86, 0x03}   // NativeAdrenoMetal.bundle/libvulkan_freedreno.dylib
+#define AG7H_METAL {0xc0, 0x9b, 0xf0, 0xba, 0x4a, 0xaa, 0x74, 0xa8, 0x2b, 0xd4, 0x8e, 0xbb, 0xaf, 0xb7, 0x69, 0x6f, 0xf2, 0xfa, 0xc3, 0x80}    // NativeAdrenoMetal.bundle/NativeAdrenoMetal
+#define AG7H_APPLE {0x00, 0x1a, 0x98, 0x18, 0xb5, 0x74, 0xc0, 0xc8, 0xc7, 0x2c, 0xea, 0xad, 0xad, 0x0c, 0xdb, 0x45, 0xf0, 0x9a, 0x5d, 0xe9}    // original static module 1, entry 0
+#define AG7H_ABSENT {0x4c, 0x69, 0xaa, 0x19, 0x5a, 0x0c, 0x93, 0x23, 0xfd, 0x91, 0xe3, 0x72, 0x64, 0x61, 0x19, 0xfa, 0x8e, 0x72, 0x6d, 0x91}   // sha256("amethyst G7f-0 absent control")[:20]
+#define AG7H_FILES 6
+struct ag7h_trust {
+    unsigned ran;
+    uint32_t apple, vulkan, metal, absent;                      // lookup results
+    int files, written, same, failed, error;                    // native_gpu_addon_files .. _error
+    int stage, status, stage2, status2, stage3, status3;        // extensions, daemons, wallpaper mounts (5 = mounted)
+};
+// 1 PASS; -210 not run; -211 the Apple control not found (the lookup does not see the static cache); -212 the absent control found; -213 the
+// Vulkan library's hash missing; -214 the plugin's hash missing; -215 the add-on not installed whole (files, failures, written + same);
+// -216 the extensions mount not done (stage 5, status 0). The daemons and wallpaper mounts are logged only (this add-on has neither).
+static inline int ag7h_verdict(const struct ag7h_trust *t) {
+    if (!t->ran) return -210;
+    if (!(t->apple & 1u)) return -211;
+    if (t->absent) return -212;
+    if (!(t->vulkan & 1u)) return -213;
+    if (!(t->metal & 1u)) return -214;
+    if (t->files != AG7H_FILES || t->failed || t->written + t->same != AG7H_FILES) return -215;
+    return t->stage == 5 && t->status == 0 ? 1 : -216;
+}
 #endif
