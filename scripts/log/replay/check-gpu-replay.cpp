@@ -168,6 +168,7 @@ struct Conn {   // AGXDeviceUserClient
     bool live_ = false, kernel_ = false; NativeAdrenoUserClient *core_ = nullptr; NativeAdrenoProcessVm *space_ = nullptr; unsigned row_ = 4; char name_[20]{};
     bool mount(bool kernel);
     IOReturn clientClose();
+    IOReturn teardown(uint32_t timeout_us, uint32_t *step);   // G7f-1d: with the lock held; 0 when the connection is gone
     IOReturn newUserClient();   // the tail of native_adreno_new_user_client: the refusal and the client row
 };
 bool Conn::mount(bool kernel) {
@@ -231,28 +232,65 @@ IOReturn Conn::newUserClient() {   // from "limit/cap" on: no cap by default (bo
     lockUnlock();
     return kIOReturnSuccess;
 }
-IOReturn Conn::clientClose() {
+// G7f-1d (NativeAdreno e373257): the teardown factored out of clientClose; a failed one is kept on gPending (the original retains the object) and the
+// hangcheck tick retries it with a 1 ms bound. teardown_stats = native_adreno_teardown.
+static uint32_t teardown_stats[8];
+static constexpr unsigned PendingMax = 16;
+static Conn *gPending[PendingMax];
+static uint64_t gPendingSince[PendingMax];
+IOReturn Conn::teardown(uint32_t timeout_us, uint32_t *step) {
+    *step = 0;
+    if (!live_) return kIOReturnSuccess;
+    const uint64_t peak = core_->windowPeak();
+    *step = 1; IOReturn status = core_->releaseAll(&g.clock, timeout_us);
+    if (!status && space_) {*step = 2; status = g.submit->forgetVm(space_->vm(), &g.clock, timeout_us);}
+    if (!status && space_) {*step = 3; status = g.context->destroyVm(space_); if (!status) space_ = nullptr;}
+    if (status) return status;
+    live_ = false;
+    if (kernel_) g.kernel_client = false;
+    if (row_ < 4) g.rows[row_] = false;
+    row_ = 4;
+    ++g.closed;
+    if (ClientRecord *record = clientRecord(name_)) {
+        record->closes = record->closes + 1; record->slot = 0xff;
+        if (peak >> 20 > record->peak_mib) record->peak_mib = uint32_t(peak >> 20);
+    }
+    return kIOReturnSuccess;
+}
+IOReturn Conn::clientClose() {   // dropViews and the mailbox hand-back are not modelled (no views or mailbox in the replay)
     lockLock();
-    IOReturn status = kIOReturnSuccess;
-    if (live_) {
-        const uint64_t peak = core_->windowPeak();
-        status = core_->releaseAll(&g.clock, 2000000);
-        if (!status && space_) status = g.submit->forgetVm(space_->vm(), &g.clock, 2000000);
-        if (!status && space_) {status = g.context->destroyVm(space_); if (!status) space_ = nullptr;}
-        if (!status) {
-            live_ = false;
-            if (kernel_) g.kernel_client = false;
-            if (row_ < 4) g.rows[row_] = false;
-            row_ = 4;
-            ++g.closed;
-            if (ClientRecord *record = clientRecord(name_)) {
-                record->closes = record->closes + 1; record->slot = 0xff;
-                if (peak >> 20 > record->peak_mib) record->peak_mib = uint32_t(peak >> 20);
-            }
+    uint32_t step = 0;
+    const IOReturn status = teardown(2000000, &step);
+    if (status) {
+        teardown_stats[0] = teardown_stats[0] + 1; teardown_stats[1] = uint32_t(status); teardown_stats[2] = step;
+        bool queued = false;
+        for (unsigned i = 0; i < PendingMax && !queued; ++i) if (gPending[i] == this) queued = true;
+        for (unsigned i = 0; i < PendingMax && !queued; ++i) if (!gPending[i]) {
+            gPending[i] = this; gPendingSince[i] = g.clock.now_us ? g.clock.now_us(g.clock.cookie) : 0; queued = true;
+            teardown_stats[4] = teardown_stats[4] + 1;
         }
     }
     lockUnlock();
     return status;
+}
+static unsigned reap() {   // nativeAdrenoReap, with the lock held; the finished connections' terminate/release are not modelled
+    unsigned n = 0;
+    const uint64_t now = g.clock.now_us ? g.clock.now_us(g.clock.cookie) : 0;
+    uint32_t oldest = 0;
+    for (unsigned i = 0; i < PendingMax; ++i) {
+        if (!gPending[i]) continue;
+        uint32_t step = 0;
+        teardown_stats[5] = teardown_stats[5] + 1;
+        const IOReturn status = gPending[i]->teardown(1000, &step);
+        const uint32_t age = now > gPendingSince[i] ? uint32_t((now - gPendingSince[i]) / 1000000) : 0;
+        if (age > teardown_stats[7]) teardown_stats[7] = age;
+        if (status) {teardown_stats[1] = uint32_t(status); teardown_stats[2] = step; if (age > oldest) oldest = age; continue;}
+        gPending[i] = nullptr; ++n;
+        teardown_stats[3] = teardown_stats[3] + 1;
+        if (teardown_stats[4]) teardown_stats[4] = teardown_stats[4] - 1;
+    }
+    teardown_stats[6] = oldest;
+    return n;
 }
 // one hangcheck tick (after its IOSleep(500)): the body of nativeAdrenoHangcheck's loop without the restart branch (g.restart is null: no board hook on
 // the phone's service before G7f-1c). Returns the hang flag; the counters it would raise are the caller's.
@@ -260,6 +298,7 @@ static IOReturn hangTick(bool *hung) {
     lockLock();
     *hung = false;
     IOReturn r = g.submit ? g.submit->hangCheck(hung) : kIOReturnNotReady;
+    (void)reap();   // G7f-1d: nativeAdrenoReapUnlock (failed teardowns tried again), before the unlock
     lockUnlock();
     return r;
 }
@@ -441,6 +480,7 @@ int main(int argc, char **argv) {
         const uint64_t t0 = gNow;
         const IOReturn rc = c->conn.clientClose();
         reporth("CLOSE_STATUS", real(rc)); report("CLOSE_ELAPSED_US", gNow - t0); report("LOCK_HOLD_MAX_US", g.hold_max);
+        report("TEARDOWN_FAILED", teardown_stats[0]); report("TEARDOWN_PENDING", teardown_stats[4]); report("TEARDOWN_STEP", teardown_stats[2]);
         report("STALL_KICKS", native_adreno_unstick[0]); report("STALL_DRAINS", native_adreno_unstick[4]);
         printState("AFTER_CLOSE", c);
         return 0;

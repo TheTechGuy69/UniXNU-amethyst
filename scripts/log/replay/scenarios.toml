@@ -8,8 +8,8 @@
 # by line. A changed original fails the runner "stand-in out of date"; re-read the stand-in, then update the hash here.
 [standin]
 mount = "c408bc34986b542532c3cb728bfc662ed124fbfe1ce73ca17458345fd7dc70a3"
-client_close = "5d9760b192fc8e121b4468effd1d45cfb60de4e1069960513481aec3dba7bab2"
-hangcheck = "4e613ab9a1e701633ead1a18b6db694011b17666cb9041262572989bba544d08"
+client_close = "b23d77229e2fed1695b11991cb6b6680c1270b4fe793c29f81134401995fd713"
+hangcheck = "cecec5f8fd91fe994d106fb23bf6dde50ec5ee377e623b784dc649344d1aeabe"
 new_user_client = "fef7905b4fdca511056329e7cb7ae19ca46f7011b2530ab8f9d945de73d4e495"
 
 [replay]
