@@ -48,7 +48,7 @@ FAULTS = [('10', f) for f in ('stuck-reset', 'no-reply-1', 'no-reply-2', 'no-rep
                               'accel-kext', 'accel-parent', 'accel-window', 'accel-attach', 'accel-open', 'accel-hang', 'accel-noticks',
                               'trust-apple', 'trust-absent', 'trust-vulkan', 'trust-metal', 'trust-files', 'trust-failed', 'trust-mount',
                               'live-ok', 'live-off', 'live-handover', 'live-switching', 'live-accepted', 'live-stuck', 'live-noserve', 'live-noswitch',
-                              'live-refused', 'live-hot', 'live-smmu', 'live-stuckjob', 'live-ok300')]
+                              'live-refused', 'live-hot', 'live-smmu', 'live-stuckjob', 'live-ok300', 'live-poisoned')]
 MODES = ['absent', '0', '1', '2', '3', '4', '5', '6', '7', '8', '9', '10', '11', '12', '13', '14', '15', '16', '17', '18', '19', '20', '21', '22', '23']
 
 # (name, file, old, new): each must be found exactly once and must make some mode fail.
@@ -203,6 +203,14 @@ MUTANTS = [
     ('G7f-1: live with any value', 'AmethystGpuCxProbe.cpp', 'gG7iLive = live == 1 && gG7dHold && amethyst_gpu_g7i_board;', 'gG7iLive = gG7dHold && amethyst_gpu_g7i_board;'),
     # G7f-1b: the stuck job and the diagnostics (PLAN-gpu-G7f.md sections 12-13)
     ('G7f-1b: a stuck job passes', 'AmethystGpuG7d.h', '    if (l->stuck) return -230;\n', ''),
+    # G7f-1c-a: a dead ring, the diagnostic reads and the declined drain (PLAN-gpu-G7f.md section 18)
+    ('G7f-1c-a: a dead ring passes', 'AmethystGpuG7d.h', '    if (l->ring_dead) return -233;\n', ''),
+    ('G7f-1c-a: no dump when the ring dies', 'AmethystGpuCxProbe.cpp', '        if (amethyst_gpu_g7i_diag) amethyst_gpu_g7i_diag(l.dead_at, 3);\n', ''),
+    ('G7f-1c-a: diagnostic reads never allowed', 'AmethystGpuCxProbe.cpp', '        gG7jDiagReads = true;\n', ''),
+    ('G7f-1c-a: diagnostic reads without the forward', 'AmethystGpuCxProbe.cpp', '!(gG7jDiagReads && window == AG5F_WIN_GPU', '!(window == AG5F_WIN_GPU'),
+    ('G7f-1c-a: diagnostic reads in every window', 'AmethystGpuCxProbe.cpp', '!(gG7jDiagReads && window == AG5F_WIN_GPU && ag7j', '!(gG7jDiagReads && ag7j'),
+    ('G7f-1c-a: the GBIF halt reaches the guard', 'AmethystGpuCxProbe.cpp', '    if (offset == 0x3c45u * 4u) {++gG7jDrainsDeclined; return 1;}', ''),
+    ('G7f-1c-a: the ring death logged every second', 'AmethystGpuCxProbe.cpp', '    if (l.ring_dead && !l.dead_at) {', '    if (l.ring_dead) {'),
     ('G7f-1b: the stuck count never resets', 'AmethystGpuCxProbe.cpp', 'l.submits > l.completed && l.completed == gG7iLastCompleted ? l.stuck_s + 1 : 0;', 'l.submits > l.completed ? l.stuck_s + 1 : 0;'),
     ('G7f-1b: outstanding work ignored', 'AmethystGpuCxProbe.cpp', 'l.submits > l.completed && l.completed == gG7iLastCompleted ? l.stuck_s + 1 : 0;', 'l.completed == gG7iLastCompleted ? l.stuck_s + 1 : 0;'),
     ('G7f-1b: no dump at a stuck job', 'AmethystGpuCxProbe.cpp', '        if (amethyst_gpu_g7i_diag) amethyst_gpu_g7i_diag(l.stuck_at, 1);\n', ''),

@@ -309,14 +309,16 @@ static const char *const ag7i_close_text[] = {"open", "closed: 70.0 C", "closed:
 struct ag7i_live {
     unsigned ran, handed, mode, forward, closed, closed_at, served, forwarded, forward_refused, refused, switches_cpu, live_vms, faults, hangs, poisoned,
              stalls, stall3, verdict_at,
-             submits, completed, stuck_s, stuck, stuck_at;   // G7f-1b: a job submitted and not completed, completions unchanged for AG7I_STUCK_S
+             submits, completed, stuck_s, stuck, stuck_at,   // G7f-1b: a job submitted and not completed, completions unchanged for AG7I_STUCK_S
+             ring_dead, dead_at;   // G7f-1c-a: the driver's ring or submit object poisoned (native_adreno_health [0]/[1]), and when first seen
     uint32_t switching;
     int self_verdict;
 };
 // 1 PASS; -220 not run; -221 no handover (switching != 0 or table mode != 1); -222 the SQE took the table update from an IB; -223 the self-test job
 // stuck; -224 the self-test could not be set up; -225 no open of backboardd served; -226 no user job switched tables; -227 a fence refusal;
 // -228 an SMMU fault, hang or poisoned job; -229 the service closed before the verdict (heat, GX, read); -230 (G7f-1b) a stuck job: submitted >
-// completed with no completion for AG7I_STUCK_S seconds (G7f-1 passed one stuck from ~120 s; decision 2 of section 13).
+// completed with no completion for AG7I_STUCK_S seconds (G7f-1 passed one stuck from ~120 s; decision 2 of section 13); -233 (G7f-1c-a) the
+// driver's ring or submit object poisoned: every later wait fails (G7f-1/G7f-1b: a refused snapshot read did this; PLAN-gpu-G7f.md section 15).
 #define AG7I_STUCK_S 10u
 #define AG7I_DIAG_EVERY 10u   // G7f-1b: the driver's diagnostics at most every 10 s, printed only when they changed
 static inline int ag7i_self_verdict(const struct ag7i_self *t) {
@@ -328,6 +330,7 @@ static inline int ag7i_verdict(const struct ag7i_live *l, unsigned refused) {
     if (!l->handed || l->switching || l->mode != 1) return -221;
     if (l->self_verdict != 1) return l->self_verdict;
     if (l->closed) return l->closed == AG7I_CLOSED_FAULT ? -228 : -229;
+    if (l->ring_dead) return -233;
     if (refused) return -227;
     if (l->faults || l->hangs || l->poisoned) return -228;
     if (l->stuck) return -230;

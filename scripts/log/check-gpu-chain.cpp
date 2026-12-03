@@ -107,7 +107,7 @@ static int gGuardsArg = -1;                    // G7d-1: amethyst-gpu-guards; -1
 static int gHoldArg = -1;                      // amethyst-gpu-hold; -1 absent
 static int gLiveArg = -1;                      // G7f-1: amethyst-gpu-live; -1 absent
 static std::string gG7iFault;                  // G7f-1: what the stand-ins of AmethystGpuLive.cpp report ("" = all well)
-static unsigned gG7iBoards, gG7iSelfs, gG7iForwards, gG7iDiags, gG7iDiagStuck, gG7iDiagEnd;
+static unsigned gG7iBoards, gG7iSelfs, gG7iForwards, gG7iDiags, gG7iDiagStuck, gG7iDiagEnd, gG7iDiagDead;
 static constexpr uint64_t G7I_PROCESS_TTBR0 = (16ull << 48) | 0x81234000ull;
 static std::string gHoldFault;                 // G7d-1: what the simulated hardware does during the hold
 // G7e-1: what the accelerator stand-in does ("kext", "parent", "window", "attach": that step fails; "open": an open is served; "hang": the
@@ -533,7 +533,7 @@ void chain_sleep(unsigned ms) {
         if (gHoldFault == "one-bad" && t == 50) tsens_set(5, (1u << 21) | 0xfff);   // -0.1 C: implausible; sensor 4 still good
         if (gHoldFault == "smmu" && t == 20) poke(SMMU + 0x20058, reg(SMMU + 0x20058) | 2u);
         if (gHoldFault == "gx" && t == 20) poke(GMU + AG4F_PWR_CLK_STATUS, 3);
-        if (gG7iFault == "refused" && t == 120) CHECK(g7eStore(0xf114, 1) == 1);
+        if (gG7iFault == "refused" && t == 120) CHECK(g7eStore(0x00e0, 1) == 1);   // RBBM_INT_CLEAR: refused (G7f-1c-a declines the GBIF halt instead)
         if ((gG7iFault == "hot" && t == 102) || (gG7iFault == "smmu" && t == 22))   // closed the second after: the driver's writes no longer reach the bus
             CHECK(gG7fClosed && amethyst_gpu_g7i.closed && g7eStore(AG7E_WPTR, 1) == 1 && g5bwWrite64(nullptr, AG7E_CB + AG7I_TTBR0, G7I_PROCESS_TTBR0) == 1);   // G7f-1: the driver's stall stage 3 (the GBIF halt): refused
         // G7e-1: the driver's hangcheck thread (NativeAdrenoPublish.cpp nativeAdrenoHangcheck: every 500 ms, hangCheck under its lock) runs from
@@ -1039,7 +1039,7 @@ extern "C" void amethyst_gpu_g7h_trust(ag7h_trust *t) {
 
 // ---- G7f-1: the host's stand-ins for AmethystGpuLive.cpp (the driver's board context, the CP and the accelerator's clients need the phone).
 // gG7iFault: "handover" (the board context refused), "switching" (publish leaves switching off), "accepted" / "stuck" (the self-test's CP),
-// "noserve" (backboardd never opens), "noswitch" (opens, but no job switches tables), "refused" (the driver's GBIF halt at 120 s). ----
+// "noserve" (backboardd never opens), "noswitch" (opens, but no job switches tables), "refused" (a driver write outside the guard at 120 s; was the GBIF halt until G7f-1c-a). ----
 extern "C" int amethyst_gpu_g7i_board(NativeAdrenoGpuContext *c) {
     CHECK(gLiveArg == 1 && c == gGpuContext && !gG7fPublished && !gG7iBoards && amethyst_gpu_g7e.stop == AG7E_OK && amethyst_gpu_g7i.ran && !amethyst_gpu_g7i.handed);
     ++gG7iBoards;
@@ -1077,15 +1077,17 @@ extern "C" void amethyst_gpu_g7i_stats(ag7i_live *l) {
     l->served = open ? 2 : 0; l->forwarded = open ? 6 : 0; l->forward_refused = open ? 4 : 0; l->refused = 1;
     l->switches_cpu = open && gG7iFault != "noswitch" ? 3 * t : 0; l->live_vms = open ? 1 : 0;
     l->faults = 0; l->hangs = 0; l->stalls = open ? 2 : 0; l->stall3 = gG7iFault == "refused" && t >= 120 ? 1 : 0;
-    if (gG7dHolding && open) {   // G7f-1b: backboardd's jobs; "stuckjob": one never completes from 30 s on
+    if (gG7dHolding && open) {   // G7f-1b: backboardd's jobs; "stuckjob": one never completes from 30 s on; "poisoned" (G7f-1c-a): the ring dies at 30 s
         l->submits = 69 + 2 * t;
-        l->completed = gG7iFault == "stuckjob" && t >= 30 ? 69 + 2 * 30 - 1 : l->submits;
+        l->completed = (gG7iFault == "stuckjob" || gG7iFault == "poisoned") && t >= 30 ? 69 + 2 * 30 - 1 : l->submits;
     }
+    l->ring_dead = gG7dHolding && gG7iFault == "poisoned" && t >= 30 ? 1u : 0u;
 }
 extern "C" void amethyst_gpu_g7i_diag(unsigned t, unsigned why) {   // G7f-1b: the driver's records need the phone; when and why it is called
-    CHECK(gG7iForwards == 1 && gG7dHolding && why <= 2 && (why == 1 || t % AG7I_DIAG_EVERY == 0));
+    CHECK(gG7iForwards == 1 && gG7dHolding && why <= 3 && (why == 1 || why == 3 || t % AG7I_DIAG_EVERY == 0));
     ++gG7iDiags;
-    if (why == 1) {CHECK(t == 40 && gG7iFault == "stuckjob" && !gG7iDiagStuck); ++gG7iDiagStuck;}
+    if (why == 1) {CHECK(t == 40 && (gG7iFault == "stuckjob" || gG7iFault == "poisoned") && !gG7iDiagStuck); ++gG7iDiagStuck;}
+    if (why == 3) {CHECK(t == 30 && gG7iFault == "poisoned" && !gG7iDiagDead); ++gG7iDiagDead;}
     if (why == 2) {CHECK(t == amethyst_gpu_g7d.hold && !gG7iDiagEnd); ++gG7iDiagEnd;}
 }
 static int g7iHostEnd(void) {CHECK(gG7iForwards == 1); return gHoldSeconds >= 660;}   // the phone's hold has no end
@@ -1164,14 +1166,17 @@ int main(int argc, char **argv) {
         if (stuck) {   // G4f's clean stop before the accelerator and the hold: the service closed, nothing forwarded
             CHECK(!gHoldSeconds && !gG7gLoads && gG7fClosed && gLog.find("g7d hold") == std::string::npos && gLog.find("g7f1 live hold") == std::string::npos);
         } else if (!forward) {   // G7f-0 exactly: opens refused, the 600 s hold, its verdicts, the power-down
+            {uint32_t v = 0; CHECK(!gG7jDiagReads && g5eRead(AG5F_WIN_GPU, 0x0210u * 4u, &v) == 1);}   // G7f-1c-a: no diagnostic reads without the forward
             CHECK(gHoldSeconds == 600 && gLog.find("g7f1 not forwarding") != std::string::npos == on && gLog.find("g7f1 live hold") == std::string::npos);
             CHECK(gLog.find("g7e1 verdict=1 (held 600 s") != std::string::npos && gLog.find("g7d verdict=1") != std::string::npos && gLog.find("g7f0 verdict=1") != std::string::npos);
         } else {
             const int v = gG7iFault == "noserve" ? -225 : gG7iFault == "noswitch" ? -226 : gG7iFault == "refused" ? -227 : gG7iFault == "smmu" ? -228 :
-                          gG7iFault == "hot" ? -229 : gG7iFault == "stuckjob" ? -230 : 1;
+                          gG7iFault == "hot" ? -229 : gG7iFault == "stuckjob" ? -230 : gG7iFault == "poisoned" ? -233 : 1;
             const unsigned window = gG7iFault == "ok300" ? 300u : 600u;
-            CHECK(gG7iDiags == 660 / AG7I_DIAG_EVERY + 1 + (gG7iFault == "stuckjob" ? 1u : 0u) && gG7iDiagEnd == 1 && gG7iDiagStuck == (gG7iFault == "stuckjob" ? 1u : 0u));
-            CHECK((gLog.find("g7f1 stuck job at 40 s: submitted ") != std::string::npos) == (gG7iFault == "stuckjob") && amethyst_gpu_g7i.stuck == (gG7iFault == "stuckjob" ? 1u : 0u));
+            const bool stuckjob = gG7iFault == "stuckjob" || gG7iFault == "poisoned", dead = gG7iFault == "poisoned";
+            CHECK(gG7iDiags == 660 / AG7I_DIAG_EVERY + 1 + (stuckjob ? 1u : 0u) + (dead ? 1u : 0u) && gG7iDiagEnd == 1 && gG7iDiagStuck == (stuckjob ? 1u : 0u));
+            CHECK(gG7iDiagDead == (dead ? 1u : 0u) && (gLog.find("g7f1c ring dead at 30 s: submitted ") != std::string::npos) == dead);
+            CHECK((gLog.find("g7f1 stuck job at 40 s: submitted ") != std::string::npos) == stuckjob && amethyst_gpu_g7i.stuck == (stuckjob ? 1u : 0u));
             CHECK(gHoldSeconds == 660 && gVerdictInHold == 1 && gLog.find("g7f1 forwarding backboardd's opens") != std::string::npos);
             CHECK(gLog.find("g7f1 live hold: GX stays on") != std::string::npos && gLog.find("g7d hold: GX stays on") == std::string::npos);
             CHECK(gLog.find("g7f0 verdict=1") < gLog.find("g7f1 forwarding") && gLog.find("g7e1 metal: stage 5") < gLog.find("g7f1 forwarding"));
@@ -1181,9 +1186,16 @@ int main(int argc, char **argv) {
             CHECK(gLog.find("g7f1 t=60 s: open; opens served 2 forwarded 6 (driver refused 4) refused 1;") != std::string::npos || gG7iFault == "noserve" ||
                   gG7iFault == "smmu");
             CHECK(gLog.find("g7f1 t=660 s:") != std::string::npos && gLog.find("g7e1 verdict=") == std::string::npos);   // the hold went on past the verdict
+            if (gG7iFault == "ok" || gG7iFault == "ok300") {   // G7f-1c-a: the driver's diagnostic reads in the live hold only; the GBIF halt declined, not refused
+                uint32_t v = 0;
+                CHECK(gG7jDiagReads && g5eRead(AG5F_WIN_GPU, 0x0210u * 4u, &v) == 0 && g5eRead(AG5F_WIN_GPU, 0x094au * 4u, &v) == 0 && g5eRead(AG5F_WIN_GPU, 0x0a74u * 4u, &v) == 0);
+                CHECK(g5eRead(AG5F_WIN_GPU, 0x0214u * 4u, &v) == 1 && g5eRead(AG5F_WIN_GMU, 0x0210u * 4u, &v) == 1);
+                const unsigned refused = amethyst_gpu_g7e_guard.refused, declined = gG7jDrainsDeclined;
+                CHECK(g7eStore(0x3c45u * 4u, 1) == 1 && amethyst_gpu_g7e_guard.refused == refused && gG7jDrainsDeclined == declined + 1);
+            }
             if (gG7iFault == "hot") CHECK(gLog.find("g7f1 service closed: 70.0 C at 100 s") != std::string::npos && l.closed == AG7I_CLOSED_HOT && gG7fClosed);
             if (gG7iFault == "smmu") CHECK(gLog.find("g7f1 service closed: SMMU fault at 20 s") != std::string::npos && l.closed == AG7I_CLOSED_FAULT);
-            if (gG7iFault == "refused") CHECK(g.refused == 1 && g.first_offset == 0xf114 && gLog.find("g7f1 REFUSED first: gpu 32-bit 0f114") != std::string::npos);
+            if (gG7iFault == "refused") CHECK(g.refused == 1 && g.first_offset == 0x00e0 && gLog.find("g7f1 REFUSED first: gpu 32-bit 000e0") != std::string::npos);
             if (gG7iFault != "hot" && gG7iFault != "smmu") CHECK(!l.closed && gLog.find("g7f1 service closed") == std::string::npos);
             CHECK(gLog.find("g6c pixels") == std::string::npos);
         }

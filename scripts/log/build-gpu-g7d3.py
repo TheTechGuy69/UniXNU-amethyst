@@ -55,10 +55,12 @@ STAGE = __import__('os').environ.get('AMETHYST_GPU_STAGE', 'g7d3')
 # made global (llvm-objcopy; only that symbol's binding changes, checked) + the accelerator's backboardd forward, into gpu-g7f1-build.
 # G7f-1b: AMETHYST_GPU_STAGE=g7f1b (build-gpu-g7f1b.py) = G7f-1's objects and checks from the G7f-1b sources (the diagnostics dump, the stuck-job
 # verdict) into gpu-g7f1b-build/libAmethystGpuG7f1b.a, so G7f-1's archive stays as it was booted.
-if STAGE not in ('g7d3', 'g7e0', 'g7e1', 'g7e1b', 'g7f0', 'g7f1', 'g7f1b'): raise SystemExit(f'unknown AMETHYST_GPU_STAGE {STAGE}')
-G7E1 = STAGE in ('g7e1', 'g7e1b', 'g7f0', 'g7f1', 'g7f1b')
-G7F0 = STAGE in ('g7f0', 'g7f1', 'g7f1b')
-G7F1 = STAGE in ('g7f1', 'g7f1b')
+# G7f-1c-a: AMETHYST_GPU_STAGE=g7f1ca (build-gpu-g7f1ca.py, with AMETHYST_ADRENO_SRC = the NativeAdreno pin that no longer poisons the ring on a
+# refused snapshot read and counts a hang after 2 s) = G7f-1b's objects and checks from the G7f-1c-a sources into gpu-g7f1ca-build/libAmethystGpuG7f1ca.a.
+if STAGE not in ('g7d3', 'g7e0', 'g7e1', 'g7e1b', 'g7f0', 'g7f1', 'g7f1b', 'g7f1ca'): raise SystemExit(f'unknown AMETHYST_GPU_STAGE {STAGE}')
+G7E1 = STAGE in ('g7e1', 'g7e1b', 'g7f0', 'g7f1', 'g7f1b', 'g7f1ca')
+G7F0 = STAGE in ('g7f0', 'g7f1', 'g7f1b', 'g7f1ca')
+G7F1 = STAGE in ('g7f1', 'g7f1b', 'g7f1ca')
 BOARD_CONTEXT = '__ZL17board_gpu_context'
 ACCEL_INIT = '__GLOBAL__sub_I_AmethystGpuAccelerator.cpp'
 ACCEL_ABI = PROJECT / 'UniXNU/scripts/data/ioaccelerator-base-abi.json'   # the audited original base (UniXNU audit-target-accelerator-base.py)

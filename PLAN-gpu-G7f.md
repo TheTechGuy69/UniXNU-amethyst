@@ -215,3 +215,75 @@ teardown 2-3 h; chain + build ~1 h. About 12-18 h of work, two sessions, then on
 4. **Pass rule for G7f-1c:** recovered stuck jobs allowed (count logged, at most 3); G7f-2 still needs 0 stuck jobs in 600 s (decision 13.4 stays).
    Alt: 0 stuck jobs for G7f-1c too (it fails whenever the hang comes back).
 5. **Boot mode:** --offset, 600 s. Alt: stamped.
+
+## 18. G7f-1c decisions (owner, 2026-12-03) and G7f-1c-a
+Decisions: 1 soft reset (CP/RBBM, GMU stays up); 2 split: **G7f-1c-a** = fixed stall snapshot + open-failure logging + hang-check fix (300 s
+diagnostic boot), then **G7f-1c-b** = the reset, designed after we see the GPU state at a hang (the cause may be fixable without one); 3 a hang =
+2 s with no progress; 4 up to 3 recovered hangs allowed in G7f-1c, 0 for G7f-2; 5 --offset.
+
+**Root cause found while building G7f-1c-a (host-checked, not yet seen on hardware):** amethyst's GPU read list (AmethystGpuG5e.h
+ag5f_read_listed) holds 8 offsets. NativeAdrenoRing::stallState reads 22 registers from RBBM_STATUS (0x0210) on, none listed; the first read is
+refused and stallState called poison(). So 50 ms into any long job (stage 1 of the stall handler takes the snapshot), the ring was poisoned:
+every later wait returned "poisoned" (job 85 never seen to complete), hangCheck returned NotReady (0 hangs), the dead client's teardown failed
+and mount() refused the next backboardd (core open checks submit->poisoned()). One cause for G7f-1 and G7f-1b alike; fence 91 may never have hung.
+
+G7f-1c-a (one logged image, 300 s, --offset; no GPU reset):
+- NativeAdreno (new local commit, pinned as .scratch/gpu-src/NativeAdreno-<rev7>; diff vs 26c1da7 exactly Publish.cpp, Ring.cpp, Submit.cpp,
+  Submit.h, tests/XnuMemoryFixture.h, tests/test_submit.cpp): stallState returns kIOReturnNotReadable on a refused read (no poison); drainBus
+  returns kIOReturnNotPermitted when its first GBIF write is refused (nothing halted, no poison); native_adreno_snapshot[4] (taken, refused,
+  register, drains declined); hangCheck = 4 checks in a row (2 s) with the fence unchanged, work pending and the CP state not moving;
+  native_adreno_health(out[8]) (unlocked scalars: ring/submit poisoned, fences, outstanding, hangcheck count, hangs, restart hook).
+- Board: ag7j_diag_read_listed (the 24 status registers stallState/progressState read), allowed only once the live hold forwards backboardd;
+  the GBIF halt (0x3c45) declined in g7eStore before the guard (never on the bus, not a refusal: G7f-1b's stage 3 would otherwise end in -227);
+  "g7f1c health" line in every dump; "g7f1c ring dead at N s" + a dump (why 3) once; verdict -233 = ring or submit poisoned.
+- Host: test_submit (refused snapshot and drain leave ring and submit alive, the job completes; hangcheck needs 4 still checks); chain fault
+  live-poisoned (-233), read-gate and decline checks, 7 new mutants; the live-refused fault now uses RBBM_INT_CLEAR (the GBIF halt is declined).
+- Expect: "g7f1c health: ring poisoned 0 submit poisoned 0" in every dump. If long jobs were the whole story: no stuck job, verdict 1 at 300 s,
+  a respawned backboardd (if any) served again. If the GPU really hangs: hangcheck counts it after ~2 s (verdict -228), and the dump shows the
+  CP snapshot (stall/stall_mem non-zero, snapshots >= 1, refused 0). A declined drain is counted, not a failure.
+Built 2026-12-03: boot-m5-g7f1ca.img 986afc08 (read-only), archive 47b433d4 (42 objects, 295 imports, none new), NativeAdreno 52d3532 (local
+commit, pinned), chain --no-cache 25/191/223, args 918 bytes. Not booted. Main repo changes and the submodule pointer not committed yet.
+Known: tests/test_submit.cpp's existing recovery case (restart replay) fails on this Linux host on 26c1da7 too; everything before it passes.
+
+## 19. G7f-1c-a booted (2026-12-03, logs/m5-gpu-g7f1ca, --offset): end screen G7F1 OK CODE 1, BB 27; check FAIL (log lost, not behaviour)
+Owner: clock right (UTC 10-00-06); backboardd resprings on and off, rendering glitches between.
+- **Check FAIL only because the msgbuf wrapped:** 1 MiB kept 366-494 s (memorystatus/jetsam spam). Every expect line before 366 s is gone,
+  the verdict line too (end screen = 1). Slots hold no kernel messages.
+- **GPU (surviving dumps t=320..350 s):** ring/submit never poisoned; fences 2225 -> 2479 all completed, outstanding 0; hangs 0, restart hook 0;
+  64 stalls, all ended at stage 1 (unstick[9]=64), stage 3 0, drains declined 0; snapshots 64, refused 0; mount failures 0.
+- **The stall snapshot (fence 2188):** RBBM_STATUS..3 = 0 (idle), INT0 0, CP_HW_FAULT 0, RPTR 0x12aa, WPTR 0x12f5, IB1 base 0, registers from
+  0x092a on read 0xdeafbead; SMMU FSR 0x400 (format bits only, no fault). The CP sits idle with work in the ring: it never took the write
+  pointer; the stage-1 re-kick ends it. **No GPU hang.** Each costs >= 50 ms (frame-gpu: 14 frames 64-128 ms, 7 frames 128-256 ms).
+- **Every respring = Turnip writing through NULL after a failed allocation:** 7 backboardd reports, all SIGSEGV in libvulkan_freedreno
+  (UUIDs match the unstripped copies): tu_init_hw, tu_emit_subpass_begin, write_fence_cs (autotune), tu_cmd_render each store to cs->cur right
+  after tu_cs_reserve_space returned x0 = -2 (VK_ERROR_OUT_OF_DEVICE_MEMORY); tu_bo_init_new_explicit_iova reads a NULL device at +0x1b20. Two threads
+  (metal2vulkan-scheduler, native-metal-encode).
+- **Why allocations fail: memory.** 19 jetsam events (killing daemons, never backboardd); wired 3974 -> 4138 MiB of ~5 GiB, free 7-16 MiB,
+  backboardd resident 390-453 MiB. backboardd connections opened 18 closed 10 (8 live; the live one sits in shared row 4, so row 0 is still held by
+  a dead instance): dead instances' teardowns fail and their wired BOs stay. Teardown status is not logged; candidates: releaseAll's zombies_
+  (deferred frees, 26c1da7) or a 2 s wait timeout. Exactly when the first allocation failed is in the lost part of the log.
+- Glitches, likely in this order: frames recorded into a command buffer whose allocation failed (partial/garbage before the crash, then the
+  respring blank); the 64 write-pointer stalls (frozen frames, 50-250 ms); the plugin's linear-texture-over-host-pages path (W row: A8Unorm 119x29
+  over a buffer with unaligned rows; no-copy ranges remapped 19 of 137: possible stale content). Not formats: nothing points to a swap.
+
+## 20. Plan: G7f-1d (keep the log, free dead clients, account memory, shorter stalls). PROPOSED, nothing built
+1. Log that survives: a [gpu] line in every 2 s slot round (health, fences, stalls, snapshots, connections live/closed, teardown failures, BO
+   bytes, wired MiB, alloc failures), and the verdict line copied into the slot; the msgbuf stays as it is.
+2. Teardown of dead clients: log clientClose's status and step; a reaper (the hangcheck thread, every 1 s) retries a failed teardown once the
+   client's fences have passed and its deferred frees drained; counts leaked connections and bytes. New verdict -234: a dead client's connection
+   still live 10 s after its process exited.
+3. Memory accounting: driver counters for BO bytes per client (system vs pool), allocation failures (size, step, status), and the deferred-free
+   backlog; wired MiB from the VM stats, every slot.
+4. Write-pointer stalls: re-kick WPTR after 4 ms without progress (register write only); TLBI + kick stays at 50 ms. Expect the hitches to drop.
+5. Not in G7f-1d: the Turnip NULL writes after a failed tu_cs_reserve_space (user space: rebuild of asteroids-metal.addon in the device repo and new
+   cdhashes in owner-trust.bundle). If memory is no longer exhausted, they stop on their own; the add-on fix is a later stage.
+Expect: no leaked connections, wired flat, no jetsam storm, no resprings; hitches rare. Time: log line 2-3 h, reaper + teardown logging 3-4 h,
+memory counters 2 h, early kick 1 h, chain + build ~1 h: about 9-11 h, one session, then one boot.
+
+## 21. Decisions for the owner (recommendation first)
+1. **Scope:** kernel only (items 1-4); the add-on fix later if crashes remain. Alt: add the Turnip fix (check every tu_cs_reserve_space result) now.
+2. **Dead-client policy:** reaper retries until the teardown succeeds (nothing forced). Alt: once the GPU is idle, force-free the dead client's BOs.
+3. **Early kick:** 4 ms. Alt: 10 ms; or keep 50 ms and only count.
+4. **Window:** 300 s diagnostic. Alt: 600 s pass boot.
+5. **G7f-1c-a record:** commit as booted "verdict 1 on screen, check FAIL: log wrapped", no milestone. Alt: re-boot G7f-1c-a once with the
+   slot line added before moving on.

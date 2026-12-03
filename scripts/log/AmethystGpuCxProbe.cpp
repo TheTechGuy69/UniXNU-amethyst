@@ -1078,8 +1078,9 @@ bool g5eGate() {
     if (e && !amethyst_gpu_g5e_result.stop) amethyst_gpu_g5e_result.stop = e;
     return !amethyst_gpu_g5e_result.stop;
 }
+volatile bool gG7jDiagReads;   // G7f-1c-a: the driver's snapshot and hangcheck registers readable (set as the live hold forwards backboardd)
 __attribute__((noinline)) int g5eRead(unsigned window, uint32_t offset, uint32_t *out) {
-    if (!ag5f_read_listed(window, offset)) return 1;
+    if (!ag5f_read_listed(window, offset) && !(gG7jDiagReads && window == AG5F_WIN_GPU && ag7j_diag_read_listed(offset))) return 1;
     uintptr_t va = 0;
     if (window == AG5F_WIN_GPU) va = gG4dVa[AG4D_WIN_GPU];
     else if (window == AG5F_WIN_GMU) va = gG4dVa[AG4D_WIN_GMU];
@@ -2051,7 +2052,9 @@ int g7eTimerRead(void *, uint32_t reg, uint32_t *value) {
     return 0;
 }
 const NativeAdrenoTimeIo gTimerIo7 = {nullptr, g7eTimerRead};
+volatile unsigned gG7jDrainsDeclined;   // G7f-1c-a: the stall handler's GBIF halt (stage 3), declined before the guard: never on the bus, not a refusal
 __attribute__((noinline)) int g7eStore(uint32_t offset, uint32_t value) {   // the driver's ring writes: the write pointer only
+    if (offset == 0x3c45u * 4u) {++gG7jDrainsDeclined; return 1;}   // GBIF_HALT, first: the driver counts a declined drain (native_adreno_snapshot[3])
     if (gG7fClosed || !gG4dVa[AG4D_WIN_GPU] || (offset & 3u) || offset > kG4dBytes[AG4D_WIN_GPU] - 4u || g5dGate(nullptr)) return 1;
     if (!ag7e_allow(&amethyst_gpu_g7e_guard, AG7E_GPU, 4, offset, value)) return 1;   // never reaches the bus when refused
     AG_MMIO_WRITE32(gG4dVa[AG4D_WIN_GPU] + offset, value);
@@ -2371,6 +2374,7 @@ void g7iForward() {
     if (l.self_verdict == 1 && amethyst_gpu_g7g.registered && amethyst_gpu_g7i_forward) {
         amethyst_gpu_g7i_forward(1);
         l.forward = 1;
+        gG7jDiagReads = true;
         AGV("AMETHYST GPU-CX: g7f1 forwarding backboardd's opens to the driver; every other opener refused\n");
     } else AGV("AMETHYST GPU-CX: g7f1 not forwarding (self-test %d, accelerator %u): the hold runs as G7f-0\n", l.self_verdict, amethyst_gpu_g7g.registered);
 }
@@ -2400,6 +2404,11 @@ void g7iTrack() {
         l.stuck = 1; l.stuck_at = amethyst_gpu_g7d.seconds;
         IOLog("AMETHYST GPU-CX: g7f1 stuck job at %u s: submitted %u completed %u, no completion for %u s\n", l.stuck_at, l.submits, l.completed, l.stuck_s);
         if (amethyst_gpu_g7i_diag) amethyst_gpu_g7i_diag(l.stuck_at, 1);
+    }
+    if (l.ring_dead && !l.dead_at) {   // G7f-1c-a: once, with the driver's state at that moment
+        l.dead_at = amethyst_gpu_g7d.seconds;
+        IOLog("AMETHYST GPU-CX: g7f1c ring dead at %u s: submitted %u completed %u; every later wait fails\n", l.dead_at, l.submits, l.completed);
+        if (amethyst_gpu_g7i_diag) amethyst_gpu_g7i_diag(l.dead_at, 3);
     }
 }
 void g7iClose(unsigned why) {

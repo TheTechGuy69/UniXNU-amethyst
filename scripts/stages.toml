@@ -431,3 +431,38 @@ expect = [
 ]
 forbid = ["panic(", " STOP", "REFUSED first", "g6c FAILED", "G7D3 FAIL", "g7f0 verdict=-", "g7f1 verdict=-", "G7F1 FAIL", "g7f1 service closed",
           "g7f1 no table switching", "g7f1 not forwarding", "amethyst-gpu-hold=300 refused", "learn amethyst-rtc-offset=", "below the learned floor"]
+
+[g7f1ca]
+# G7f-1c-a (PLAN-gpu-G7f.md sections 15-18, owner decisions 2026-12-03): G7f-1b + the NativeAdreno pin that never poisons the ring on a refused
+# snapshot read or bus drain and counts a hang after 2 s without progress; the board's diagnostic read list (live hold only) so the snapshot is
+# taken; the GBIF halt declined before the guard; the health line (ring/submit poisoned, fences, hangcheck, snapshots, mount failure) in every
+# dump; verdict -233 for a dead ring. No GPU reset (G7f-1c-b). Diagnostic window: amethyst-gpu-hold=300. Boot --offset.
+builder = "scripts/log/build-gpu-g7f1ca.py"
+script = "~/unixnu/verify-g7f1ca/build-g7f1ca.sh"
+archive_log = "~/unixnu/verify-g7f1ca/archive-build.log"
+build_log = "~/unixnu/log-m5-g7f1ca-build.log"
+image = "~/unixnu/boot-m5-g7f1ca.img"
+logdir = "~/unixnu/logs/m5-gpu-g7f1ca"
+report = "~/unixnu/REPORT-boot-m5-g7f1ca-2026-12-03.md"
+milestone_name = "g7f1ca-ring-alive"
+boot = "offset"
+expect = [
+  "(offset 1796089852 + counter ",
+  "(clock set)",
+  "amethyst-gpu-live=1: G7f-1",
+  "g7f1 board context handed over: 0; clock real",
+  "g7d3 publish status 0 service 1 switching 0; ok steps=",
+  "g7d3 rounds 4 4 burst 32 fences 41 42 74;",
+  "g7f1 self-test: ignored (TTBR0 unchanged);",
+  "g7f0 verdict=1",
+  "g7f1 forwarding backboardd's opens to the driver",
+  "g7f1 live hold: GX stays on at 264000 kHz until reboot, verdict at 300 s",
+  "g7f1b dump t=0 s",
+  "g7f1c health: ring poisoned 0 submit poisoned 0;",
+  "g7f1b dump t=300 s (window end)",
+  "g7f1 verdict=1 at 300 s",
+  "amethyst-home: Home press 1 of 5 requested",
+]
+forbid = ["panic(", " STOP", "REFUSED first", "g6c FAILED", "G7D3 FAIL", "g7f0 verdict=-", "g7f1 verdict=-", "G7F1 FAIL", "g7f1 service closed",
+          "g7f1 no table switching", "g7f1 not forwarding", "amethyst-gpu-hold=300 refused", "learn amethyst-rtc-offset=", "below the learned floor",
+          "g7f1c ring dead", "ring poisoned 1", "submit poisoned 1", "g7f1 stuck job"]

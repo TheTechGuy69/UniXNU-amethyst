@@ -32,6 +32,9 @@ extern volatile uint32_t native_adreno_table_switches[8];
 extern volatile uint32_t native_adreno_recovery[8];
 extern volatile uint32_t native_adreno_recovery_fault[5];
 extern volatile uint32_t native_adreno_unstick[15];
+extern volatile uint32_t native_adreno_snapshot[4];      // G7f-1c-a: [0] snapshots taken, [1] refused, [2] the refused register, [3] drains declined
+extern volatile uint32_t native_adreno_mount_fail[4];    // NativeAdrenoPublish.cpp: [0] 1 no process VM (or the kernel open), 2 the core open with a VM, 3 the queue scope; [1] status; [3] count
+void native_adreno_health(uint32_t out[8]);               // G7f-1c-a, NativeAdrenoPublish.cpp
 extern volatile uint32_t native_adreno_stall[24];
 extern volatile uint32_t native_adreno_stall_mem[59];
 extern volatile uint32_t native_adreno_ring_log[4][116];
@@ -94,9 +97,12 @@ void amethyst_gpu_g7i_stats(ag7i_live *l) {
     l->hangs = native_adreno_recovery[0];
     l->stalls = native_adreno_unstick[0];
     l->stall3 = native_adreno_unstick[4];
+    uint32_t h[8];
+    native_adreno_health(h);
+    l->ring_dead = h[0] || h[1];
 }
 
-// G7f-1b: one dump when anything changed. why: 0 periodic (every 10 s), 1 a stuck job, 2 the end of the verdict window.
+// G7f-1b: one dump when anything changed. why: 0 periodic (every 10 s), 1 a stuck job, 2 the end of the verdict window, 3 (G7f-1c-a) the ring dead.
 static uint64_t g7iMix(uint64_t h, uint32_t v) {return (h ^ v) * 1099511628211ull;}
 static void g7iWords(const char *what, const volatile uint32_t *w, unsigned n) {
     for (unsigned i = 0; i < n; i += 12) {
@@ -118,15 +124,23 @@ void amethyst_gpu_g7i_diag(unsigned t, unsigned why) {
     const uint32_t counters[] = {native_adreno_ring_log_count, native_adreno_open_log_count, native_adreno_metal_rows_seq, d.opens, d.busy, d.bad, d.closes,
                                  d.reports, d.calls, d.last_status, d.inflight, d.marks_total, d.grants, opened, closed};
     for (uint32_t v : counters) h = g7iMix(h, v);
+    uint32_t health[8];
+    native_adreno_health(health);
+    for (uint32_t v : health) h = g7iMix(h, v);
+    for (unsigned i = 0; i < 4; ++i) h = g7iMix(g7iMix(h, native_adreno_snapshot[i]), native_adreno_mount_fail[i]);
     for (unsigned i = 0; i < sizeof d.report; ++i) h = g7iMix(h, static_cast<uint8_t>(d.report[i]) | static_cast<uint8_t>(d.report2[i]) << 8);
     if (h == last && why == 0) return;
     last = h;
     IOLog("AMETHYST GPU-CX: g7f1b dump t=%u s (%s): connections opened %u closed %u; diag opens %u busy %u bad %u closes %u reports %u calls %u last selector %u "
-          "status %x inflight %u marks %u grants %u foreign %u (type %x) attach %u macf %x res %x type %x\n", t, why == 1 ? "stuck job" : why == 2 ? "window end" : "changed",
+          "status %x inflight %u marks %u grants %u foreign %u (type %x) attach %u macf %x res %x type %x\n", t, why == 1 ? "stuck job" : why == 2 ? "window end" : why == 3 ? "ring dead" : "changed",
           opened, closed, d.opens, d.busy, d.bad, d.closes, d.reports, d.calls, d.last_selector, d.last_status, d.inflight, d.marks_total, d.grants,
           d.foreign_opens, d.foreign_type, d.attach_status, d.chk_macf, d.chk_res, d.chk_type);
     IOLog("AMETHYST GPU-CX: g7f1b openers %.17s %.17s %.17s; starters %.17s %.17s %.17s; report \"%.64s\"; report2 \"%.64s\"\n", d.opener[0], d.opener[1],
           d.opener[2], d.starter[0], d.starter[1], d.starter[2], d.report, d.report2);
+    IOLog("AMETHYST GPU-CX: g7f1c health: ring poisoned %u submit poisoned %u; fences last %u completed %u outstanding %u; hangcheck still %u hangs %u "
+          "restart hook %u; snapshots %u refused %u (reg %03x) drains declined %u; mount fail %u status %x count %u\n", health[0], health[1], health[2],
+          health[3], health[4], health[5], health[6], health[7], native_adreno_snapshot[0], native_adreno_snapshot[1], native_adreno_snapshot[2],
+          native_adreno_snapshot[3], native_adreno_mount_fail[0], native_adreno_mount_fail[1], native_adreno_mount_fail[3]);
     g7iWords("unstick", native_adreno_unstick, 15);
     g7iWords("stall", native_adreno_stall, 24);
     g7iWords("stall_mem", native_adreno_stall_mem, 59);

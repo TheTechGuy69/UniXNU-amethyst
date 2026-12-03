@@ -86,6 +86,16 @@ static inline int ag5f_write_allowed(struct ag5f_guard *g, uint32_t offset, uint
 enum {AG5F_WIN_GPU, AG5F_WIN_GMU, AG5F_WIN_SMMU};
 #define AG5F_FENCE_STATUS 0x57c4cu         // GMU: AHB fence status, bit 0
 #define AG5F_CX_BUSY 0x57c30u              // GMU: GPU CX busy status
+// G7f-1c-a (PLAN-gpu-G7f.md section 18): the registers NativeAdrenoRing::stallState and ::progressState read, as byte offsets in the GPU window:
+// RBBM_STATUS..STATUS3, RBBM_INT_0_STATUS, CP_HW_FAULT, CP_STATUS_1, CP_PROTECT_STATUS, CP_RB_RPTR/WPTR, CP_IB1/IB2 base and remaining,
+// CP_ROQ_AVAIL_IB1/IB2, the BV thread's IB and status registers. Status reads only (no read clears or advances anything); allowed only once the
+// live hold forwards backboardd (gG7jDiagReads). Without them the snapshot is refused and, since G7f-1c-a, no longer poisons the ring.
+static inline int ag7j_diag_read_listed(uint32_t offset) {
+    static const uint32_t regs[] = {0x0210u, 0x0211u, 0x0212u, 0x0213u, 0x0201u, 0x0821u, 0x0825u, 0x0824u, 0x0806u, 0x0807u, 0x0928u, 0x0929u,
+                                    0x092au, 0x092bu, 0x092cu, 0x092du, 0x0949u, 0x094au, 0x0a66u, 0x0a6du, 0x0a70u, 0x0a71u, 0x0a72u, 0x0a74u};
+    for (unsigned i = 0; i < sizeof regs / 4; ++i) if (regs[i] * 4u == offset) return 1;
+    return 0;
+}
 static inline int ag5f_read_listed(unsigned window, uint32_t offset) {
     static const uint32_t gpu[] = {0x2018u, 0x2058u, 0x205cu, 0x0048u, 0x01a8u, 0x22d4u, 0x22ccu, 0x22dcu};
     static const uint32_t smmu[] = {0x00048u, 0x20058u, 0x20060u, 0x20064u, 0x20068u};
