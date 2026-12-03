@@ -531,3 +531,14 @@ Notes:
 - **Copying files to the host:** none of these commands do it. If the mdt parser test should use the real `wpss.b00` headers, that is a separate, explicit owner step:
   - `adb exec-out su -c 'head -c 65536 /vendor/firmware_mnt/image/qca6750/wpss.b00' > wpss.b00.head`
   - The file stays outside git; only its hash is recorded.
+
+## 12. W0 owner decisions (2026-12-03): all three as recommended
+1. **R8 PMIC rail read allowed, read protocol only.**
+   - Allowed: the SPMI observer EXT_READL command (one channel-command store per register, `AmethystSpmiRead.h`), serialized with the buttons' channel.
+   - Never: a PMIC write command, a regulator-enable store or any other SPMI command.
+   - Targets: S1B, S2B, S3B and S1J status/enable registers. Their APIDs are found by a read-only APID map scan, and an unknown APID is skipped and logged.
+   - Host proof: the only store the W0 objects make is the observer read command, to an APID from that list.
+   - W0's `stores=0` row becomes `mmio_stores=0 spmi_read_cmds=<n>`.
+2. Image base: the G7f-2 PASS image + `amethyst-wifi=1` only (not stacked on G8).
+3. One logged image (no -1/-2 pair).
+Build gate: W0 is not built until G7f-2 passes on hardware.

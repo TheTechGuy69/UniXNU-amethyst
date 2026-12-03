@@ -157,3 +157,15 @@ The G7f-1b command line was 918 bytes. The sum is ~966 plus whatever G7f-1c/G7f-
 - **About 17-26 h of work over 3-4 sessions.**
 - **At least 3 boots** (G8b, G8c, G8d). Realistically **5-6**: V51 shows the first presenter boot can fail visibly, and G8c depends on the binding check.
 - Not counted: G7f-1c (12-18 h, one boot) and G7f-2 (one boot or more), which come first.
+
+## 10. Owner decisions (2026-12-03): all nine as recommended
+1. Split G8a (host) / G8b (presenter, 60 Hz) / G8c (120 Hz) / G8d (brightness), one change per boot.
+2. Vsync/refresh: bind uke's 21H461 addresses only on an exact byte and call-graph match in our kernelcache f18b4df8; otherwise skip G8c.
+3. Fallback: CPU copy per failed frame; 3 presenter failures in a boot switch the presenter off for that boot (logged).
+4. Retire on completion (our fork); no `sheng-early-retire`.
+5. Brightness: DCS 0x51 only, levels clamped 8..4095; never display-off/sleep-in (level 0 -> 8).
+6. Scanout mapped into backboardd (client memory 0x5343), as upstream.
+7. G8b adds the read-only DSI0 timing read (panel's real refresh rate).
+8. Drop `amethyst-gpu-hold` in G8 pass boots if the command line runs short.
+9. --offset, 600 s, milestone + push request after each PASS (G8b, G8c, G8d).
+Build gate: nothing is built until G7f-2 passes on hardware.
