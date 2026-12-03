@@ -1,4 +1,4 @@
-# PLAN-wifi: WCN6750 Wi-Fi on amethyst (iPadOS 17.7.11, xnu-10063.141.1). PLAN ONLY, nothing built (2026-12-02)
+# PLAN-wifi: WCN6750 Wi-Fi on amethyst (iPadOS 17.7.11, xnu-10063.141.1). PLAN ONLY, nothing built (2026-12-02; owner decisions and W0 code plan 2026-12-03, sections 9-11)
 
 This is a host-only study. No phone commands were run and no image was built. No vendor firmware is on this host or in git.
 
@@ -217,7 +217,7 @@ Rules that hold for every stage:
 - Two images per stage: `-1` without log, `-2` logged.
 - `unixnu_build.py` stages and `stages.toml` expect/forbid lines, as for G7.
 
-### W0: read-only survey (no writes at all)
+### W0: read-only survey (no writes at all). Superseded in detail by section 10 (no IPCC, GIC or PMIC reads; PMIC = option R8)
 - **Reads:**
   - SMEM header and partition table (items 478/479/480/616/617 present?), the SMP2P 617 item (WPSS state from a previous boot);
   - IPCC client 24 enable/status;
@@ -318,7 +318,7 @@ Rules that hold for every stage:
   - cooperative stop and restart (W1s);
   - Bluetooth (same chip, the BT node is missing from the overlay).
 
-## 6. Decisions for you
+## 6. Decisions for you (answered 2026-12-03: section 9)
 
 1. **Live base tree.** May I give you the commands (section 7) to pull `/sys/firmware/fdt` and `/proc/device-tree/reserved-memory` once? Without it, the WPSS node, the reserved memory (MSA at 0xa6400000) and the supplies rest on downstream and mainline only.
 2. **Firmware source.** Recommended: (a) read in place from the modem partition, read-only, the asteroids way. The alternative is (b) embedding from `~/unixnu/wifi-fw` (outside git) in local images only. (a) adds a UFS read path (no writes, proof required).
@@ -329,7 +329,7 @@ Rules that hold for every stage:
 7. **Stop policy.** W1 leaves the DSP running until reboot and never stops it on failure (recommended, because of the reset hazard). A cooperative stop comes later as W1s.
 8. **Security scope.** WPA2-PSK only for W4 (WPA3/SAE later or never). And the MAC: from `wlan_mac.bin`, or derived like Ath12k (chip ID), or a boot arg like HakiOS?
 
-## 7. Owner-run commands for W0 preparation (Android, root; review before running)
+## 7. Owner-run commands for W0 preparation (Android, root; review before running). SUPERSEDED by section 11
 
 This plan runs none of these; they are listed only for decision 1 and the firmware list:
 
@@ -350,3 +350,184 @@ These stay outside git. Only file names and hashes go into the plan's pins, neve
 - The 21H461 kernelcache was not examined (not on this host).
 - Ath12k's `package/WifiNet.cpp` was not read (not in the public checkout).
 - The 17 payload sizes listed in 3.2 were not measured.
+
+## 9. Owner decisions (2026-12-03)
+| # | Decision | Effect on the plan |
+|---|---|---|
+| 1 | **Yes**: give the owner the live-DT commands | Section 11 has them, for review. The owner runs them, I run none |
+| 2 | **Firmware read in place from the modem partition, read-only** | asteroids' `modem:NAME` path over our `native_ufs_part_find` / `native_ufs_part_read` (section 10). No vendor file in any image, milestone or git |
+| 3 | **asteroids for W0-W2; HakiOS as reference only** | W0-W2 code is ported from asteroids bbf26b0 (BSD-2-Clause-Patent, provenance headers). No HakiOS code is copied |
+| 4 | **Own small WLFW handshake first** | W2 writes its own bounded QMI/WLFW exchange; ath11k's qmi.c is not used in W2 |
+| 5 | **Polling first** | W3 polls the CE rings at 1 ms; no GIC/MSI routing until a later stage |
+| 6 | **No PMIC writes yet; decide after W0** | W0 reports rail state where it can (section 10.3, R8 option); no stage writes the PMIC without a new approval |
+| 7 | **Never force-stop the DSP** | W1+ never calls PAS shutdown or sets the stop bit on failure or timeout; the DSP runs until reboot. A cooperative stop (W1s) needs its own plan |
+| 8 | **WPA2-PSK only; MAC from `wlan_mac.bin`** | W4 refuses SAE/802.1X. The MAC file's location decides how W2/W4 read it (section 10.5) |
+
+**Build gate:** W0 is not built until G7f-2 passes on hardware (owner, 2026-12-03).
+
+## 10. W0 code-level plan: read-only survey (nothing built)
+### 10.1 Shape
+- **New objects** (touch archive, in-kernel, no kext):
+
+| Object | Source | Content |
+|---|---|---|
+| `AmethystWifiW0.cpp` | new | the probe thread |
+| `AmethystWifiFirmware.c` | asteroids `AdspFirmware.c` | the modem part only (lines 23-120, 123-126, 155-158, 175-182, about 110 lines); the `vn_rdwr` branch is dropped |
+| `FatVolume.c/.h` | asteroids, 278 lines | unchanged |
+| `QcomMdt.c/.h` | asteroids | `qcom_mdt_split`, `_split_read`, `_parse`, `_span` only; `qcom_mdt_metadata` stays out until W1 |
+| `QcomSmemRead.c` | asteroids `QcomSmem.c` | `qcom_smem_partition`, `walk_uncached`, `qcom_smem_find` only; **no** `qcom_smem_alloc` / `qcom_smem_write32` |
+| `QcomSmp2pRead.c` | asteroids `QcomSmp2p.c:70-90` | `check_in`, `find_in`, `in_value` |
+| `QcomCmdDb.c` | asteroids `QcomRpmh.c:12-60` | `qcom_cmd_db_find` and `qcom_rpmh_level_index` |
+
+- **Gate:** `amethyst-wifi=1` (+16 bytes). Absent or 0: the probe returns before anything else.
+- **Start:** a weak `amethyst_wifi_probe` is called from the BootLog round hub (`AmethystTouchSnapshot.cpp`, as `sheng_gpu_power_probe` at :232), after the home screen.
+  - It runs once, in its own thread (`kernel_thread_start`, named `amethyst-wifi-w0`), and exits.
+- **Mapping:** every window is mapped through the touch snapshot's `mapReadOnly` (`kIOMapReadOnly`, AmethystTouchSnapshot.cpp:68-73), so a stray store faults instead of writing. No write helper is compiled into these objects.
+- **Waits:**
+  - UFS not ready: retry with pauses {1,2,4,8,16,30,30,30} s (asteroids AdspProbe.cpp:535-555), then -311.
+  - SMEM reads that return `QcomSmemCorrupt` (a remote allocation in progress): retry 3 times, 10 ms apart, then log the item as corrupt (not fatal).
+- **Concurrency:** `hostRead4k` takes `gHost.lock` (drivers/ShengUfs/RootCommands.h:269), so W0 reads interleave with root I/O. Each read holds the lock for one command of at most 128 KiB.
+
+### 10.2 Reads (R = read only; every base is one the UEFI map or an earlier stage already maps)
+| # | Block | Window | What is read |
+|---|---|---|---|
+| R1 | SMEM (DDR carveout) | 0x81D00000 + 0x200000 | TOC (`$TOC`, version, count); the APPS-WPSS private partition (host pair 0/13) and the global partition; items 478, 479, 480, 616, 617: present, size; SMP2P item 617 (WPSS → APPS): header, entry names, `slave-kernel` value (fatal/ready/handover/stop-ack bits, i.e. what a previous boot or the bootloader left). **No TCSR mutex access** (asteroids `lockSmem` is not linked) |
+| R2 | cmd-db (DDR carveout) | 0x81C60000 + 0x20000 (word copy into a static buffer, as asteroids `readCmdDb`) | `cx.lvl`, `mx.lvl`, `xo.lvl` (and `lcx.lvl`, `lmx.lvl` as the control asteroids used): RPMh address and level tables; the supply names `smpb1`, `smpb2`, `smpb3`, `smpj1`: present or not and their addresses (names of 8 characters or fewer, the cmd-db id rule) |
+| R3 | AOSS QMP message RAM | 0x0C300000 + 0x1000 | magic `LIAM`, version, the channel-up words at +0x0c/+0x14/+0x24/+0x2c (asteroids AdspProbe.cpp:226-229). The QMP send engine is not linked |
+| R4 | apps SMMU | 0x15000000 + 0xd0000 (touch snapshot `surveySmmu`, :104-136) | ID0-2 geometry; every SMR matching stream 0x1400 / 0x1401 (mask 1) and its S2CR; that bank's SCTLR, CBAR, CBA2R, TTBR0 (a stale stream from the bootloader, the hazard in HakiOS wifi.c:3363); the number of free SMRs (for W3) |
+| R5 | TLMM | 0x0F100000 + 0x1000 per GPIO | GPIO 44 (WL_EN), 45 (SW_CTRL), 53 (BT_EN): config word +0 and in/out +4 |
+| R6 | modem partition (UFS, read only) | `native_ufs_part_find("modem_a")`, then `modem_b` | LUN, first LBA, blocks; FAT mount (FAT16/32; FAT12 → -305); a listing of `image/` names matching `wpss*`, `qca6750`, `bdwlan*`, `regdb*`, `board-2*`, `*wlan_mac*` (names and sizes only) |
+| R7 | WPSS firmware (the files R6 found) | FAT reads into a 64 KiB header buffer plus a 128 KiB streaming buffer | `wpss.b00` (or `.mdt`): `qcom_mdt_split` + `qcom_mdt_parse`: class, phnum, per segment {offset, filesz, memsz, paddr, flags}, hash segment index, relocatable bit, `qcom_mdt_span`. Every `wpss.bNN` opened and its size checked against its program header. **SHA-256** of every file, streamed (no 25 MiB buffer), compared with the pins generated from the owner's list (section 11) |
+
+Not read in W0 (each with its reason):
+- **SPMI/PMIC regulator state.** Every read needs one observer-channel command store. Our buttons already do that read on every boot (`AmethystSpmiRead.h`, AmethystButtons.cpp:58), but it is still a store. Offered as option R8 (decision W0-1).
+- **IPCC registers.** asteroids reads only RECV_ID, inside its interrupt handler. The client-block layout is not verified from a source on this host, and W0 does not need it.
+- **GIC distributor.** Its base on this tree is not verified, and interrupts are not used until a later stage.
+- **WPSS Q6 registers at 0x08A00000.** Its clock state is unknown, and an unclocked read can hang the CPU.
+- **The RSC TCS block.** It is a write block.
+
+### 10.3 Log (`[wifi]` rows through BootLog; one line each, written once at the end)
+```
+[wifi] w0 start mode=1 t=<s>
+[wifi] smem toc=v1 n=<k> part apps-wpss=<ok|missing> global=<ok> items 478=<size|-> 479=.. 480=.. 616=.. 617=..
+[wifi] smp2p617 entries=<n> slave-kernel=<hex> (fatal=<b> ready=<b> handover=<b> stopack=<b>)
+[wifi] cmddb cx=<addr>/<levels> mx=<addr>/<levels> xo=<addr> lcx=.. lmx=.. smpb1=<addr|-> smpb2=.. smpb3=.. smpj1=..
+[wifi] aoss magic=<hex> ver=<n> up=<hex4>
+[wifi] smmu id0=<hex> smr0x1400=<slot|-> s2cr=<hex> cb=<n> sctlr=<hex> ttbr0=<hex> free_smr=<n>
+[wifi] tlmm g44=<cfg>/<io> g45=.. g53=..
+[wifi] modem part=modem_<a|b> lun=<n> first=<lba> blocks=<n> fat=<16|32> files=<n>
+[wifi] fw <name> size=<n> sha=<8 hex> pin=<ok|MISMATCH|unpinned>     (one per file)
+[wifi] mdt class=32 phnum=<n> hash=<idx> span=<hex> region=0x1900000 reloc=<b> lo=<hex> hi=<hex>
+[wifi] w0 verdict=<code> reads=<n> stores=0 t=<ms>
+```
+
+### 10.4 Verdicts
+| Code | Meaning |
+|---|---|
+| 1 | PASS |
+| -301 | a window failed to map |
+| -302 | SMEM TOC or partition invalid |
+| -303 | cmd-db magic bad or `cx.lvl` / `mx.lvl` missing |
+| -304 | no modem partition |
+| -305 | FAT mount failed |
+| -306 | `wpss.b00` (or `.mdt`) missing |
+| -307 | mdt parse failed |
+| -308 | a `bNN` file is shorter than its program header |
+| -309 | SHA-256 mismatch against the pin |
+| -310 | span larger than 0x1900000 |
+| -311 | UFS not ready after the retries |
+
+Rows R1-R5 are informational: their content (for example "item 616 missing") is a finding, not a failure.
+
+### 10.5 What W0 decides for later stages
+- **Supply state at handoff:** WL_EN, plus the rail state if R8 is allowed. This is decision 6's input.
+- **The bootloader's SMMU state for 0x1400** (W3's write list), and whether SMEM item 616 already exists (W1 must not allocate it twice).
+- **Where `wlan_mac.bin` and the board data live:**
+  - If on the modem FAT, W2/W4 read them in place.
+  - If on `/vendor` (erofs) or `/mnt/vendor/persist` (ext4), our FAT reader cannot reach them. W2 then needs either a read-only reader for that filesystem or a pinned copy (a decision for then, not now).
+
+### 10.6 Host proofs (before any W0 image)
+- `check-wifi-w0.c`:
+  - `FatVolume` on synthetic FAT16/FAT32 images (long and 8.3 names, cluster-chain loops, out-of-range clusters);
+  - `QcomMdt` on the real `wpss.b00` headers (once the owner's pull exists) and mutants (bad magic, phnum 65, wrong phentsize, filesz > memsz, no hash flag, short piece);
+  - SMEM on a synthetic TOC/partition with a corrupt canary;
+  - cmd-db on a synthetic table; the verdict mapping.
+- Symbol proof:
+  - the W0 objects import only `native_ufs_part_find` / `native_ufs_part_read` from the UFS driver (no `native_ufs_store_*`, `native_ufs_log_*`, `hostWrite4k`);
+  - none of `lockSmem`, `qcom_smem_alloc`, `qcom_smem_write32`, the QMP send or any IPCC write.
+- Disassembly proof:
+  - every MMIO base comes from a `kIOMapReadOnly` mapping;
+  - no store instruction uses a mapped window as its base (the verify-g3c strictdiff/skel tools).
+- `stages.toml` expect/forbid lines for W0; a chain row for the `amethyst-wifi` gate.
+
+### 10.7 W0 image and PASS
+- **Image:** the G7f-2 PASS image plus `amethyst-wifi=1`, one logged image. The plan's "-1/-2 pair" is dropped for a read-only stage; the owner can ask for it.
+- **Boot:** --offset; the 300 s diagnostic window (owner rule for diagnostic boots).
+- **PASS:**
+  - every row present;
+  - verdict 1, `stores=0`;
+  - the modem partition found and the mdt parsed with all pieces present;
+  - every SHA-256 equal to the owner's list;
+  - span within 0x1900000;
+  - home screen as in G7f-2, the G7f-2 rows unchanged, 0 panics.
+- **Estimate:**
+
+| Work | Time |
+|---|---|
+| Ports | 4-6 h |
+| Probe and rows | 3-4 h |
+| Host tests and proofs | 3-4 h |
+| Build | ~1 h |
+
+  About 11-15 h of work, 1 boot, plus 1 likely retry if the partition or path differs from the listing.
+
+### 10.8 W0 decisions for you (recommendation first)
+1. **PMIC rail read (R8):** allow the SPMI observer read for S1B/S2B/S3B/S1J. It is one observer-channel command store per register, the same path the buttons use every boot, serialized with the buttons' channel. This gives decision 6 real data. Alt: keep W0 at zero stores and infer the rails from WL_EN and the DSP's later behaviour.
+2. **Image base:** the G7f-2 PASS image plus `amethyst-wifi=1` only, not stacked on G8: the command line has room, and one change per boot. Alt: on top of the newest G8 image.
+3. **One logged image** for W0. Alt: the -1 (no log) and -2 pair as in section 5's rule.
+
+## 11. Live-DT and firmware commands for the owner (Android, root; review before running)
+All of these only read. None mounts, remounts, writes a partition or changes a property. The outputs stay under `~/unixnu/inspect/wifi-w0/`, outside git.
+- The device tree, `dmesg` and the MAC file can contain device identifiers (serial number, MAC address). They are kept local; only file names, sizes and hashes go into the plan.
+- `wlan_mac.bin` is listed and hashed, never copied.
+
+```
+mkdir -p ~/unixnu/inspect/wifi-w0 && cd ~/unixnu/inspect/wifi-w0
+
+# 1. Build and slot (for the record)
+adb shell getprop ro.build.fingerprint            > build.txt
+adb shell getprop ro.boot.slot_suffix            >> build.txt
+
+# 2. Live device tree (decision 1) and the kernel's view of reserved memory
+adb exec-out su -c 'cat /sys/firmware/fdt'        > amethyst-live-fdt.dtb
+adb shell su -c 'ls -lR /proc/device-tree/reserved-memory' > reserved-memory.txt
+adb shell su -c 'cat /proc/iomem'                 > iomem.txt
+
+# 3. Where the firmware lives: partition link, mount, filesystem type
+adb shell su -c 'ls -l /dev/block/by-name/ | grep -i -E "modem|persist|bluetooth"' > partitions.txt
+adb shell su -c 'mount | grep -i -E "firmware_mnt|persist|/vendor "'               > mounts.txt
+
+# 4. Wi-Fi firmware, board data, regdb, MAC file: names and sizes
+adb shell su -c 'ls -lR /vendor/firmware_mnt/image | grep -i -E "wpss|qca6750|bdwlan|regdb|board-2|wlan_mac|^/"' > fw-list.txt
+adb shell su -c 'find /vendor/firmware /vendor/firmware_mnt /mnt/vendor/persist -iname "*wlan_mac*" -o -iname "bdwlan*" -o -iname "regdb*" -o -iname "board-2*" 2>/dev/null' > fw-find.txt
+
+# 5. Hashes (the pins W0 checks against)
+adb shell su -c 'sha256sum /vendor/firmware_mnt/image/wpss.* /vendor/firmware_mnt/image/qca6750/* 2>/dev/null' > fw-sha256.txt
+adb shell su -c 'for f in $(find /vendor/firmware /vendor/firmware_mnt /mnt/vendor/persist -iname "*wlan_mac*" -o -iname "bdwlan*" -o -iname "regdb*" 2>/dev/null); do sha256sum "$f"; done' >> fw-sha256.txt
+
+# 6. How Android runs WPSS (state only)
+adb shell su -c 'for r in /sys/class/remoteproc/*; do echo "$r $(cat $r/name) $(cat $r/state) $(cat $r/firmware 2>/dev/null)"; done' > remoteproc.txt
+adb shell su -c 'grep -i -E "wpss|wlan|icnss|smp2p" /proc/interrupts' > interrupts.txt
+adb shell su -c 'dmesg | grep -i -E "wpss|icnss|qca6750|wlfw|cnss|remoteproc"' > dmesg-wifi.txt
+
+# Host only (no phone): decompile and check what came back
+sha256sum amethyst-live-fdt.dtb > amethyst-live-fdt.sha256
+dtc -I dtb -O dts -o amethyst-live-fdt.dts amethyst-live-fdt.dtb 2>dtc-warnings.txt
+grep -n -i -E "wpss|icnss|qcom,smp2p|ipcc|wlan_msa|wpss_mem|aoss|smmu.*15000000" amethyst-live-fdt.dts | head -80
+```
+Notes:
+- **`adb exec-out` for the DTB:** it keeps the binary intact, where `adb shell` can mangle line endings.
+- **Firmware path:** if `fw-list.txt` shows the files under `image/qca6750/` instead of `image/`, W0's FAT path takes that directory. The listing decides; no guess goes into the code.
+- **Copying files to the host:** none of these commands do it. If the mdt parser test should use the real `wpss.b00` headers, that is a separate, explicit owner step:
+  - `adb exec-out su -c 'head -c 65536 /vendor/firmware_mnt/image/qca6750/wpss.b00' > wpss.b00.head`
+  - The file stays outside git; only its hash is recorded.
