@@ -1,42 +1,64 @@
-# PLAN-wifi: WCN6750 Wi-Fi on amethyst (iPadOS 17.7.11, xnu-10063.141.1). PLAN ONLY, nothing built (2026-12-02; owner decisions and W0 code plan 2026-12-03, sections 9-11)
+# PLAN-wifi: WCN6750 Wi-Fi on amethyst (iPadOS 17.7.11, xnu-10063.141.1). PLAN ONLY, nothing built (2026-12-02; owner decisions and W0 code plan 2026-12-03, sections 9-12; REWRITTEN 2026-12-03 around the working asteroids Wi-Fi path, sections 0, 5, 13-18)
 
 This is a host-only study. No phone commands were run and no image was built. No vendor firmware is on this host or in git.
 
-Subagents: 3 Sonnet agents, read-only research only, each in its own worktree under `~/unixnu/.scratch/wifi-wt/`:
-- **A**: HakiOS code, docs and licence.
-- **B**: the amethyst DTB mapped against downstream volcano and mainline milos.
-- **C**: the XNU 12377 vs 10063 API diff and what iPadOS 17 wifid expects.
+**What changed on 2026-12-03 (rewrite):** filipnavara/UniXNU-asteroids (Nothing Phone 3a, SM7635, the same WCN6750/WPSS) has Wi-Fi working: boot wifi91 (2026-11-13) joined WPA2 from Settings and loaded web pages. W0-W5 now port that path instead of building our own WLFW handshake with HakiOS as a reference. Sections 1 (HakiOS) and 6 are kept as history. Sections 9-12 (owner decisions, W0 code plan, owner commands) still hold, except where section 17 asks to change them.
 
-The agents could not write files, so their reports came back as text; the facts below are taken from them. I read the key sources myself: the HakiOS file layout and NOTICE, the UEFI memory map, PLAN-gpu-G5 PAS, and asteroids `AdspProbe.cpp` / `Qcom*`.
+Subagents:
+- **2026-12-02:** 3 Sonnet agents (A HakiOS, B DTB, C XNU API), read-only.
+- **2026-12-03 rewrite:** 1 Sonnet agent, read-only, in its own worktree (`.scratch/wifi2/wt-agent`). It covered the licence and provenance of each asteroids Wi-Fi file, the OS dependence (17 vs 27), the boot args, the userland interface and the bring-up timeline.
+- I did the board comparison myself (asteroids code against amethyst's overlay, the UEFI map and Xiaomi's Volcano DT), and I read the key asteroids files myself.
 
 Read-only source pins (all in `~/unixnu/.scratch/`, outside every repo):
 
 | Source | Pin | Local path |
 |---|---|---|
-| HakiOS | oosexgang/hakios-xnu-kernel d07af09 (2026-12-01) | `wifi-src/hakios-xnu-kernel` |
-| Ath12kWifi | UniXNU/Ath12kWifi 61c3fac (2026-11-28) | `wifi-src/Ath12kWifi` |
-| Downstream DT | NullDebris android_kernel_nothing_sm7635-devicetrees d02a4c84 | `wifi-wt/b-dtb/.scratch-b/nothing-dt` |
+| **asteroids Wi-Fi (new base)** | **filipnavara/UniXNU-asteroids 73838fd (2026-12-02); wifi91 evidence at c6feecc (2026-11-13)** | `wifi2/fn-asteroids` (agent copy `wifi2/wt-agent`) |
+| Ath12kWifi (upstream of drivers/Ath11kWifi) | UniXNU/Ath12kWifi 61c3fac (Ath11kWifi forked at 5f7f5a8) | `wifi-src/Ath12kWifi`, `wifi2/agent-clones/Ath12kWifi` |
+| **Xiaomi Volcano DT** | **MiCode/kernel_devicetree 4a44b8da (`qcom/volcano.dtsi`, `volcano-pmic-overlay.dtsi`, `volcano-reserved-memory.dtsi`)** | `wifi2/micode-dt` (blobless, no checkout) |
+| HakiOS (reference only) | oosexgang/hakios-xnu-kernel d07af09 (2026-12-01) | `wifi-src/hakios-xnu-kernel` |
+| Downstream DT (Nothing) | NullDebris android_kernel_nothing_sm7635-devicetrees d02a4c84 | `wifi-wt/b-dtb/.scratch-b/nothing-dt` |
 | Mainline Linux | 693c2e04 (milos.dtsi, ath11k) | `wifi-wt/b-dtb/.scratch-b/linux` |
 | xnu-12377 | xnu-12377.121.6, sparse | `wifi-wt/c-api/.scratch-c/x12377` |
-| asteroids | rootstockos/UniXNU-asteroids bbf26b0 | `asteroids-src` (already here from G0) |
+| asteroids (older, Qcom stack) | rootstockos/UniXNU-asteroids bbf26b0 | `asteroids-src` |
 
-## 0. Summary
+## 0. Summary (rewritten 2026-12-03)
 
-1. **Best base: asteroids, not HakiOS.** asteroids targets the same SoC (SM7635, Nothing Phone 3a). It already starts a remote DSP (the ADSP) through TrustZone PAS, using its own SCM, MDT, SMEM, SMP2P, IPCC, GLINK, QRTR, AOSS-QMP and RPMh code. This ran on hardware: audio played, the mic recorded (porting.toml T38-T97). Its licence is BSD-2-Clause-Patent and it reads firmware in place from the modem partition (`AdspFirmware.c`, read only). WPSS is the same pattern with PAS id 6. Files: `package/Qcom*.{c,h}` (about 1450 lines), `AdspProbe.cpp` (698), `ShengQrtr.c`, `FatVolume.c`, `AdspFirmware.c`.
-2. **HakiOS supplies the Wi-Fi half: the WLFW exchange, ath11k on a LinuxKPI shim, a WPA2 supplicant and apple80211 ioctls.** It was seen working on one phone only, redwood (POCO X5 Pro, an SC7280-family SoC), never on SM7635. Seen there: WPSS boot, WLFW, scan, WPA2-PSK join, DHCP and HTTPS at 15 Mbit/s. Its licence is **ambiguous** (section 1.3).
-3. **Board resources (section 2).** The amethyst overlay's icnss2 node equals downstream volcano-qca6750.dtsi in every value checked:
-   - WLAN stream IDs 0x1400/0x1401 on the apps SMMU (the one touch and UFS already use; not the GPU SMMU);
-   - 32 MSI SPIs 768-799;
-   - MSI doorbell at 0x17110040.
-   The base SoC tree (remoteproc, IPCC, smp2p, reserved memory) is not on this host. It comes from downstream and mainline, and needs the owner's live `/sys/firmware/fdt` to confirm.
-4. **XNU API (section 3).** For in-kernel code, 12377 and 10063 differ only by a missing header (`vm/vm_kern_xnu.h`, one-line shim). Every ifnet, mbuf, bpf, kern_event, lock, thread and IOService call has the same signature and layout.
-   - iPadOS 17's wifid uses the same SIOCSA80211/SIOCGA80211 ioctl fallback that HakiOS serves.
-   - wifid's launchd job needs `/arm-io/wlan` in the ADT (`_LimitLoadToDeviceTree = ["wlan","marconi-wifi"]`).
-   - The 21H461 association request is **856 bytes**, the scan request **5520**. HakiOS's minimum-size checks accept both.
-5. **Firmware through TrustZone (section 4): yes in principle.** It works like the zap: PAS init_image / mem_setup / auth_and_reset, with id 6 and region 0x9bb00000 + 25 MiB. That region is inside UEFI's PIL_Reserved, outside XNU's window. The files must be the phone's own: TZ checks the OEM signature, as it did for the zap. Unlike the zap, a WPSS start needs CX/MX votes, an AOSS "load_state" message and an SMP2P handover. A forced stop can reset the phone (HakiOS wifi.c:89-113, 3067-3075).
-6. **Stages W0-W5 (section 5).** Each stage sits behind a new boot arg `amethyst-wifi=<stage>` (absent = 0 = nothing runs). Each one waits for your approval. Section 6 lists 8 decisions for you.
+1. **New base: the asteroids Wi-Fi path, ported whole.** It works on hardware with the same SoC, radio and WPSS firmware layout. The stack:
+   - `WpssProbe.cpp`: PAS id 6, SMP2P, GLINK, QRTR;
+   - `AsteroidsWifi.cpp`: the board glue (supplies, sleep clock, SMMU, DMA window, interrupts);
+   - `drivers/Ath11kWifi`: Linux ath11k, mac80211 and cfg80211 on a LinuxKPI-style runtime;
+   - sheng's `WifiNet.cpp`: en0 and the Apple80211 ioctls;
+   - wpa_supplicant 2.12 with a `-Dsheng` backend;
+   - a `/arm-io/wlan` node, and the MAC in `/chosen/mac-address-wifi0` and `/arm-io/wlan local-mac-address`.
 
-## 1. HakiOS: what it is, what was seen, licence
+   That is about 2,700 lines of board code plus the 271-file driver.
+2. **The board is the same where it matters (section 14).** Xiaomi's Volcano tree has the same values as asteroids for:
+   - the WPSS node (PAS, SPI 579, SMP2P, GLINK, IPCRTR intents);
+   - the carveouts (wpss 0x9bb00000, MSA 0xa6400000, mpss 0x8ac00000);
+   - the icnss2 supplies (S1B, S2B, S3B, and S1J = pm3001a switched by **PMR735B GPIO1**);
+   - the **32 kHz sleep clock on PMK8550 GPIO5 func1**;
+   - the SMMU SIDs 0x1400/1, the MSI doorbell and SPIs 0x300-0x31f.
+
+   Two facts are still unconfirmed for amethyst: WL_EN = TLMM 44 (it is only on Nothing's BT node), and the bootloader's state for the WLAN SMR and the PMIC GPIOs. W0 reads all of them.
+3. **It has only ever run on iOS/iPadOS 27, never on our 17.7.11 (section 13.2).** Most of the kernel side is OS-neutral C/C++ on old KPIs. Four things are 27-only and must be redone for 21H461:
+   - WifiNet's ASSOCIATE parser accepts only 592/656 bytes, and 21H461 sends **856**;
+   - the other 27 struct layouts (assoc event, scan result, link event) need measuring on 17;
+   - the wpa_supplicant build (`ios27` only), its launchd job and the `/usr/libexec` overlay patch (xnu-12377 only);
+   - the 17 board builder never links the module.
+4. **Licence (section 15): mostly permissive, with one real issue.** The board files are BSD-2-Clause-Patent (sheng and asteroids), and wpa_supplicant is BSD-3-Clause. But the driver compiles **GPL-2.0 Linux mac80211, cfg80211, QMI and crypto code** (fetched at build time, never committed) into the kernelcache. `drivers/Ath11kWifi` itself has no licence header or file, and its upstream Ath12kWifi has none either. Decision N2.
+5. **New hardware writes on amethyst (section 14.3).** These go beyond the old plan:
+   - two PMIC GPIOs over SPMI **write** commands (the sleep clock, S1J);
+   - TLMM 44;
+   - RPMh VRM votes for S1B/S2B/S3B;
+   - ARC CX/MX proxy votes, AOSS QMP and SMEM allocation;
+   - re-pointing the bootloader's 0x1401 stream at the shared pass-through bank;
+   - 16 GIC SPIs.
+
+   Each one needs approval (N3, N4). asteroids calls PAS shutdown when the DSP is not ready; our port removes that (decision 7).
+6. **Estimate (section 5.7):** about 60-95 h of work and 9-19 boots over W0-W5, after G7f-2 passes. asteroids needed about 2.5 days and about 90 boot iterations, dead ends included. We skip their dead ends but add the iPadOS 17 userland work.
+
+## 1. HakiOS: what it is, what was seen, licence (history: design reference only since the 2026-12-03 rewrite)
 
 ### 1.1 Shape
 In-kernel BSD code (bsd/dev/board), not a kext:
@@ -145,7 +167,7 @@ Verified from the root DMG via 7z and the dyld cache (agent C):
 
 | Request | Size on 21H461 | Notes |
 |---|---|---|
-| ASSOCIATE (20) | **856** | layout up to the key at +72 = HakiOS's; HakiOS needs ≥ 0x88. Darwin 16 used 592, 24A446 656. Ath12k WifiNet may check exactly 592/656 (unverified) |
+| ASSOCIATE (20) | **856** | layout up to the key at +72 = HakiOS's; HakiOS needs ≥ 0x88. Darwin 16 used 592, 24A446 656. WifiNet (sheng, used by asteroids) accepts exactly 592/656 (verified 2026-12-03, WifiNet.cpp:522) |
 | SCAN_REQ (10) | **5520** | HakiOS needs ≥ 5456 |
 | CHANNELS (27/254) | 4824 | identical |
 | CHANNELS_INFO (207) | 10016 | identical |
@@ -206,119 +228,133 @@ How the zap and WPSS compare:
 
 Either way, the kernel checks each file against a pinned sha256 before calling TZ.
 
-## 5. Stages
+## 5. Stages (rewritten 2026-12-03: port the asteroids path)
 
-Rules that hold for every stage:
-- `amethyst-wifi=N` runs stage N and every stage before it; absent or 0 means no code runs.
-- The probe starts late, after home screen, in its own thread, as the GPU probes do.
-- Every wait has a fixed count and a clock bound.
-- No storage writes; no rail, pin or clock writes unless the stage says so.
-- Logs go to `[wifi]` rows through BootLog.
-- Two images per stage: `-1` without log, `-2` logged.
-- `unixnu_build.py` stages and `stages.toml` expect/forbid lines, as for G7.
+Rules that hold for every stage (unchanged):
+- **Gate:** `amethyst-wifi=N` runs stage N and every stage before it. Absent or 0 means no code runs. asteroids' own `wifi=`/`wifi-*` args are kept *inside* the port, but are honoured only when `amethyst-wifi` is set. Each stage pins the asteroids defaults it needs (section 13.3).
+- **Thread:** the probe starts late, after the home screen, in its own thread, as the GPU probes do.
+- **Waits:** every wait has a fixed count and a clock bound.
+- **Writes:** no storage writes. No rail, pin, clock or SMMU writes unless the stage lists them and you approved the list.
+- **Log:** `[wifi]` rows through BootLog. asteroids' `native_wpss_stats` / `native_wlan_stats` arrays and its log ring are exported into those rows.
+- **Build:** `unixnu_build.py` stages and `stages.toml` expect/forbid lines, as for G7. One logged image per stage (owner rule from W0).
+- **Never force-stop the DSP (decision 7).** asteroids calls PAS shutdown in three places: WpssProbe.cpp:432 (no ready within 5 s, or the fatal bit set) and AdspProbe.cpp:723 and :727 (inside `pasBoot`, after a failed segment load or a refused auth_and_reset). Our port removes all three, and a host symbol proof shows that no PAS-shutdown SCM is reachable. This is the old plan's rule: TZ refuses, log, reboot.
+- **Source rule:** port the files at the 73838fd pin with a provenance line ("from filipnavara/UniXNU-asteroids 73838fd <path>, changes: ..."). The driver is a pinned submodule, not a copy (N2). Diffs stay minimal so upstream fixes can be merged.
 
-### W0: read-only survey (no writes at all). Superseded in detail by section 10 (no IPCC, GIC or PMIC reads; PMIC = option R8)
-- **Reads:**
-  - SMEM header and partition table (items 478/479/480/616/617 present?), the SMP2P 617 item (WPSS state from a previous boot);
-  - IPCC client 24 enable/status;
-  - AOSS QMP header;
-  - RPMh cmd-db entries cx.lvl, mx.lvl, xo.lvl;
-  - apps SMMU SMRs, for any SMR matching 0x1400 and its S2CR;
-  - TLMM gpio44/45/53 config and in/out;
-  - PMIC S1B/S2B/S3B and S1J enable state over SPMI (read only, if that path exists; else skip);
-  - GIC SPI 768-799 and 579 enable state.
-- **Firmware:** the files in place (decision 2a: lookup and directory listing only), or the embedded copy. Check the sha256 and parse the mdt (segments, total size against 25 MiB, hash segment present).
-- **Host:** `check-wifi-w0` covers the mdt parser with the real headers, the mutants and the reads list. Disassembly proves 0 stores to MMIO.
-- **Owner first:** pulls the live base tree once (decision 1) and lists the firmware directory. Commands are in section 7; the owner runs them.
-- **PASS:** every read returns, the mdt parses, all segments are found, the sha256 matches the pin, and the home screen comes up as before.
-- **Risk:** low (reads of mapped regions). A read of an unclocked block can hang: the list holds only blocks the UEFI map already maps, and IPCC/AOSS are already read by asteroids on the same SoC.
+### W0: read-only survey and host port (no MMIO writes; SPMI read commands only, decision W0-1)
+- **Kernel (section 10, with these changes):**
+  - R1-R7 as planned. The sources are the same Qcom files, now taken from 73838fd, where `QcomSmem`, `QcomSmp2p`, `QcomMdt` and `FatVolume` match bbf26b0 or are newer.
+  - **R5 adds** the TLMM 44 decode of asteroids' `wlanEnable()` (config bit 9, in/out bit 1), without the write.
+  - **R8 gets two more targets** (needs your OK, N3a): PMK8550 GPIO5 (ppid 0x0bc) and PMR735B GPIO1 (ppid 0x588), registers 0x08/0x40/0x41/0x42/0x44/0x46. This is the read half of asteroids' `pmicGpio()`, which already reads and logs these six registers (its `wifi-sleepclk=2` mode).
+  - **R4** already reads the SMR/S2CR of 0x1400/0x1401. W0 also records which bank the UFS/touch pass-through uses (touch 2a's `AmethystTouchRoute.h` plan) and whether 0x1401 sits in a bootloader bank (asteroids found bank 70).
+  - **R6** also lists `image/qca6750/` for `bdwlan*`, `regdb*` and `board-2*` (asteroids' `listFirmware`).
+- **Host, new in W0:**
+  1. Compile asteroids' WpssProbe, AsteroidsWifi and WifiNet, plus the Ath11kWifi runtime and the fetched Linux sources, against **xnu-10063** headers. This is a compile-only check (no image): list every missing KPI or header.
+  2. Measure the 21H461 Apple80211 layouts that WifiNet hard-codes for 27: assoc request (856; layout to +72 known), `assoc_event` (27: 540), `scan_result` (27: 1164), `link_event` (27: 32), `channels_list` (4824, already equal). Use the dyld-cache tools in `wifi-wt/c-api/.scratch-c/tools`.
+  3. Run Ath11kWifi's own host tests (`tests/*.c`: supplicant, crypto, cfg80211 control, runtime, stack_sim) on this host.
+- **PASS:** as section 10.7, plus the compile report and the layout table.
+- **Estimate:** 10-14 h, 1 boot.
 
-### W1: DSP up (first writes: PAS and power)
-- **Port:** asteroids `Qcom{Scm,Mdt,Smem,Smp2p,Qmp,Rpmh}` into a new `AmethystWpss` probe (`AdspProbe.cpp` shape, PAS id 6).
-- **Order:**
-  1. RPMh votes CX and MX (TURBO) and XO;
-  2. AOSS load_state wpss on;
-  3. SMEM: allocate item 616 (SMP2P out, entries master-kernel and wlan);
-  4. init_image, then mem_setup, then copy the segments, then auth_and_reset;
-  5. wait ≤ 5 s for slave-kernel ready (bit 1) and handover (bit 2) through the IPCC SMP2P doorbell (polled at 1 ms if the interrupt is not routed);
-  6. drop the proxy votes after handover.
-- **Leave it running:** no stop at the end. A cooperative stop is a separate, later sub-stage (W1s), never on a timeout.
-- **Writes, all guarded and listed with addresses in the stage report:** RPMh TCS, AOSS message RAM, SMEM item 616 (allocated through the SMEM lock), IPCC send/clear, the PIL region (TZ-owned after mem_setup), the SCM calls.
+### W1: WPSS up and WLFW visible (asteroids `wifi=2`)
+- **Port:** `WpssProbe.cpp`, plus a WPSS-only version of asteroids' remote thread.
+  - asteroids runs the WPSS on its ADSP thread (`AsteroidsRemote.h`): IPCC, AOSS mailbox, RPMh TCS 1 and the SMEM mutex have one owner.
+  - We do not start the ADSP, so W1 adds an `amethyst-remote` thread that owns those four, with the same `R::` interface (allocItem, qmp, voteRails, pasBoot, enableDoorbell, waitUntil, wakeWpss).
+- **Order (asteroids, unchanged except the stop):**
+  1. sleep clock (PMIC write, N3);
+  2. WL_EN TLMM 44 high (N3);
+  3. SMEM item 616 and the SMP2P entries master-kernel, wlan, wlan_soc_wake and wlan_ep_power_save;
+  4. IPCC doorbells on client 24, signals 0 and 2;
+  5. AOSS `load_state wpss on`;
+  6. ARC cx.lvl and mx.lvl at 384 (TURBO);
+  7. PAS from `modem:qca6750/wpss`, then `modem:wpss` (read in place, decision 2);
+  8. ready within 5 s;
+  9. GLINK items 478/479, channel IPCRTR, QRTR hello, service list.
+- **Writes (listed with addresses in the stage report):**
+  - 2 PMIC GPIOs (8 register writes over SPMI);
+  - TLMM 44;
+  - SMEM items 616/478/479 under the TCSR mutex (0x1f43000);
+  - IPCC;
+  - the AOSS message RAM;
+  - RSC TCS 1 (ARC);
+  - SCM PAS 6;
+  - the PIL region.
 - **PASS:**
   - all SCM results 0;
-  - ready and handover seen, with times;
-  - the WPSS watchdog SPI 579 stays quiet for 600 s;
-  - no fatal bit, no SMMU fault;
-  - home screen, and normal shutdown via the owner.
-- **Stop rules:**
-  - TZ refuses: log, no further call, no shutdown call, reboot.
-  - No ready in 5 s: leave everything, log `w1 STOP: DSP STATE UNKNOWN`, reboot. **Never** PAS shutdown without stop-ack (the HakiOS reset hazard).
-- **Risk: medium-high.**
-  - A hung SMC hangs one CPU (Power + Volume Down).
-  - A wrong vote leaves rails off (the DSP then never reports ready).
-  - A wrong SMEM write can disturb other subsystems' items: allocate only through the SMEM lock, item 616 only.
+  - ready with its time (asteroids: about 50-60 ms);
+  - IPCRTR up;
+  - WLFW service 69 announced with its instance;
+  - no fatal bit, SPI 579 quiet for 300 s;
+  - home screen as in G7f-2.
+- **STOP:** no ready → log `DSP STATE UNKNOWN`, leave everything, no shutdown.
+- **TCS rule:** touch uses TCS 2 once at boot; W1 uses TCS 1. W2's VRM votes use TCS 2 only after touch power-up has finished (the W2 probe checks touch's done flag).
+- **Estimate:** 10-14 h, 1-3 boots.
 
-### W2: firmware handshake (GLINK, QRTR, WLFW)
-- **Transport:** GLINK over SMEM (items 478-480, IPCC client 24 signal 0), channel IPCRTR, then QRTR (asteroids `QcomGlink`, `QcomQrtr`, `ShengQrtr.c`), then QMI WLFW service 0x45 (instance 0x03).
-- **WLFW exchange** (ath11k qmi.c order):
-  - host capability, indication register;
-  - firmware capability: chip id, board id, firmware version, radio register window;
-  - BDF download (board data from the phone);
-  - regdb download;
-  - wlan_cfg (CE/SVC pipe tables) with the shadow registers;
-  - wlan_mode mission.
-  - No M3 on WCN6750.
-- **The MSA region:** ath11k WCN6750 uses the fixed 12 MiB at 0xa6400000 (TZ/firmware side, `use_tz`); our kernel only has to keep it unmapped.
-- **Choice of WLFW code (decision 4):** the ath11k qmi.c path (fetched, BSD) or a small own WLFW. HakiOS shows both.
+### W2: module up, firmware ready, kernel self-test scan (asteroids `wifi=5 wifi-net=0 wifi-irq=0`)
+- **Port:** `AsteroidsWifi.cpp`, plus `drivers/Ath11kWifi` as a submodule at the pinned commit, with Linux v7.0.14 (458c6079), wpa_supplicant 2.12 (pinned sha256) and FreeBSD 15.1 headers fetched at build time by its `fetch-sources.py`.
+- **Steps:**
+  - **Supplies:** RPMh VRM smpb3 968 mV, smpb1 1856 mV, smpb2 1256 mV (mode 7, voltage, enable; TCS 2). S1J by PMR735B GPIO1 high (N3).
+  - **DMA window:** 48 MiB at 0x8ac00000, inside `mpss_mem` (0x8ac00000 + 230 MiB, Xiaomi volcano-reserved-memory.dtsi:115). It is below 4 GiB because ath11k gives this chip a 32-bit mask. asteroids lost receive buffers with a window above 4 GiB. We never start the modem, and nothing of ours uses that range (the zap is at 0x9ea9a000).
+  - **SMMU:** 0x1400 and 0x1401 to the shared pass-through bank (asteroids `SmmuBypass.h`, the same idea as touch 2a). If W0 shows 0x1401 in a bootloader bank, re-point that exact SMR's S2CR and clear its stale fault (N4).
+  - **ath11k start:** QMI WLFW (ath11k's qmi.c), BDF `bdwlan.b<board id>` from `modem:image/qca6750/`, regdb, calibration, mission mode, then CE rings with 1 ms polling (decision 5). Then the board's self-test scan, with the networks written to the log.
+- **This replaces decision 4** (own WLFW): ath11k's QMI is the code that worked on this chip (N1).
 - **PASS:**
-  - the capability reply logged (chip id family 0xb on redwood; ours to be recorded);
+  - module start 0;
+  - firmware version and board id logged;
   - BDF and regdb accepted;
-  - calibration done;
-  - "ready" indication;
-  - mission mode accepted;
-  - no SMMU fault, the DSP alive for 600 s.
-- **Risk: medium.** Protocol only, but cold-boot calibration drives the RF front end (supplies must be right: W0 shows whether the bootloader left S1B/S2B/S3B/S1J on).
-
-### W3: scan
-- **apps SMMU context for SIDs 0x1400/0x1401:**
-  - a free SMR + S2CR + context bank, as touch 2a did for its SE;
-  - a page table over the IOVA pool 0xb0000000 + 256 MiB;
-  - the doorbell window 0xc0000000 mapped to 0x17110040.
-- **Driver:** ath11k (core, hal, ce, htc, wmi, dp) on the LinuxKPI shim; CE rings; MSI on SPI 768-795 (or 1 ms polling first, decision 5).
-- **Scan path:** WMI start-scan, results into the log. Then the apple80211 ioctl handler with GET 11 / SET 10, the ADT `/arm-io/wlan` node, `/chosen/mac-address-wifi0`, and BoardWLAN registry objects, so Settings lists networks.
-- **PASS:**
-  - kernel scan sees ≥ 1 access point with SSID, BSSID, channel and RSSI;
-  - wifid starts (launchd honours `_LimitLoadToDeviceTree`);
-  - Settings shows the Wi-Fi switch on and lists networks;
+  - at least 1 network in the self-test scan;
   - 0 SMMU faults;
-  - no panic.
-- **Risk: medium.** The new SMMU context is a new hardware write: you approve its write list before the build, as for touch 2a and G3c. A wrong SID or a stale stream can fault or corrupt memory (wifi.c:3363).
+  - no firmware assert for 300 s;
+  - home screen.
+- **Risk: medium.** This is the first stage where the WCN's RF front end runs. A missing sleep clock shows as scan asserts (asteroids wifi78), and a missing supply as `whal_wmac_transition_to_fw_ctrl`.
+- **Estimate:** 14-22 h, 2-5 boots.
 
-### W4: connect (WPA2-PSK)
-- **Join:** SET 20 ASSOCIATE (856 bytes on 21H461), then the in-kernel supplicant (4-way, group key; HakiOS `lx_wpa.c` design), keys to the firmware, link up (event 4), ASSOCIATE_RESULT (21).
-- **PASS:** joins your WPA2 network from Settings; link up; RSSI and bars (LQM 39); stays associated 600 s; rejoins after Wi-Fi off/on.
-- **Known gaps:**
-  - WPA3/SAE is not supported (use WPA2 or a WPA2/WPA3 mixed AP);
-  - the password may not be stored (Ath12k saw keychain error -25291);
-  - HakiOS saw empty wifid scans after a Control Center off/on.
+### W3: en0, wifid and Settings list networks (iPadOS 17 userland, part 1)
+- **Port:** `WifiNet.cpp` (sheng's, unchanged where possible), with a 21H461 layout set added beside the 592/656 ones:
+  - ASSOCIATE 856;
+  - the event, scan-result and link-event sizes from W0's measurements.
+- **Device tree:** the `/arm-io/wlan` node (`compatible "qcom,wcn6750"`, `unixnu,adt-name "wlan"`), so that launchd honours `com.apple.wifid.plist _LimitLoadToDeviceTree`.
+- **MAC:** `/chosen/mac-address-wifi0` and `/arm-io/wlan local-mac-address`, set from the firmware-reported MAC. Decision 8 asked for `wlan_mac.bin`; asteroids derives the MAC from `/chosen/unique-chip-id` when the firmware gives none (N6).
+- **Interrupts:** turn on here or in W5 (`wifi-irq=1`): 16 vectors as SPIs 0x300+v via `armcpu_spi_attach`, plus a 20 ms backstop poll. First count our ArmCpu SPI slots (asteroids: 24, of which Wi-Fi takes 16).
+- **PASS:** wifid starts; Settings shows the Wi-Fi row and lists networks; no 102 answer to the requests the list needs; 0 SMMU faults.
+- **Estimate:** 12-20 h, 2-4 boots.
 
-### W5: DHCP and internet
-- **What it adds:** en0 data path, ifnet input/output with chained receive; configd DHCP.
+### W4: join WPA2-PSK (iPadOS 17 userland, part 2)
+- **Supplicant:** wpa_supplicant 2.12 with the `-Dsheng` backend (kernel control socket `org.unixnu.wifi.control`), built for **iOS 17 arm64e**. asteroids' `build-wifi-userspace.py` accepts `ios27` only, so a 17 target is added. It goes into the add-on's `wifi-bin/`.
+- **Launchd:** its launchd job is merged into the 17 launchd cache.
+- **Kernel patch:** a 10063 version of `xnu-12377/zzzzzzzzzc-board-wifi-supplicant-mount.patch` (`/private/var/ngpu/wifi-bin` over `/usr/libexec`).
+- **Add-on:** the new executable needs a trust-cache entry, so the add-on is rebuilt (N5).
+- **First join:** with `wifi-aj=1` and a `join.txt` from `UNIXNU_WIFI_JOIN` (never committed, never logged). Then from Settings.
+- **Security scope:** WPA2-PSK only (decision 8).
+- **PASS:** association; 4-way and group key done; link up; Settings shows the network joined; associated for 300 s.
+- **Known from asteroids:** group frames needed the IV rebuilt from the descriptor's PN words (their ath11k patch 2a0c6f8, already in the driver).
+- **Estimate:** 12-20 h, 2-4 boots.
+
+### W5: DHCP, internet, interrupts on, soak
+- **Data path:** iOS's own DHCP on en0 and traffic both ways (asteroids wifi87-89), with interrupts on if W3 left them off.
 - **PASS:**
-  - DHCP lease within 30 s of join;
-  - DNS and Safari load an HTTPS page;
-  - a speed test logged;
-  - 600 s without a panic;
-  - no SMMU fault;
-  - temperature recorded.
-- **Later (not in this plan):**
-  - throughput (Ath12k: receive chains, no extra copy);
-  - power save;
-  - 40/80 MHz;
-  - cooperative stop and restart (W1s);
-  - Bluetooth (same chip, the BT node is missing from the overlay).
+  - DHCP lease within 30 s;
+  - Safari loads an HTTPS page;
+  - network time sets the clock;
+  - 600 s without a panic or SMMU fault;
+  - temperature logged;
+  - the remembered network rejoins after a reboot without `wifi-aj`.
+- **Estimate:** 4-8 h, 1-2 boots.
 
-## 6. Decisions for you (answered 2026-12-03: section 9)
+### 5.7 Totals
+| Stage | Work | Boots |
+|---|---|---|
+| W0 | 10-14 h | 1 |
+| W1 | 10-14 h | 1-3 |
+| W2 | 14-22 h | 2-5 |
+| W3 | 12-20 h | 2-4 |
+| W4 | 12-20 h | 2-4 |
+| W5 | 4-8 h | 1-2 |
+| **Total** | **62-98 h** | **9-19** |
+
+This is shorter than writing our own WLFW, ath11k glue and supplicant: the kernel half exists and is proven on this SoC. The iPadOS 17 userland (W3-W4) is the new and least certain part. The build gate is unchanged: nothing is built until G7f-2 passes, and later G8 work is not stacked onto these images.
+
+Later, outside this plan: cooperative stop (W1s), power save beyond IMPS, Bluetooth (asteroids has QcaBluetooth for the same chip; iOS 27 only there).
+
+## 6. Decisions for you (answered 2026-12-03: section 9; decisions 3, 4, 6 and 8 revisited in section 17)
 
 1. **Live base tree.** May I give you the commands (section 7) to pull `/sys/firmware/fdt` and `/proc/device-tree/reserved-memory` once? Without it, the WPSS node, the reserved memory (MSA at 0xa6400000) and the supplies rest on downstream and mainline only.
 2. **Firmware source.** Recommended: (a) read in place from the modem partition, read-only, the asteroids way. The alternative is (b) embedding from `~/unixnu/wifi-fw` (outside git) in local images only. (a) adds a UFS read path (no writes, proof required).
@@ -365,7 +401,7 @@ These stay outside git. Only file names and hashes go into the plan's pins, neve
 
 **Build gate:** W0 is not built until G7f-2 passes on hardware (owner, 2026-12-03).
 
-## 10. W0 code-level plan: read-only survey (nothing built)
+## 10. W0 code-level plan: read-only survey (nothing built; sources now from filipnavara/UniXNU-asteroids 73838fd, additions in section 5 W0)
 ### 10.1 Shape
 - **New objects** (touch archive, in-kernel, no kext):
 
@@ -542,3 +578,158 @@ Notes:
 2. Image base: the G7f-2 PASS image + `amethyst-wifi=1` only (not stacked on G8).
 3. One logged image (no -1/-2 pair).
 Build gate: W0 is not built until G7f-2 passes on hardware.
+
+## 13. The asteroids Wi-Fi code (filipnavara/UniXNU-asteroids 73838fd): what we reuse
+### 13.1 Reuse map
+| Part | Files (lines) | Reuse | Board-specific in it |
+|---|---|---|---|
+| WPSS start | `package/WpssProbe.cpp` (532) | as-is, except: the three PAS-shutdown calls removed; asteroids' ADSP thread replaced by our remote thread | none beyond SoC values (identical, section 14) |
+| Remote-thread interface | `AsteroidsRemote.h` (43), the `R::` code inside `AdspProbe.cpp` | rewrite as a WPSS-only thread with the same interface (no audio) | IPCC 0x405000, AOSS 0xc300000, TCSR mutex 0x1f43000, RSC 0x17a20000 (SoC, identical) |
+| Qcom stack | `QcomScm.h`, `QcomMdt`, `QcomSmem`, `QcomSmp2p`, `QcomQmp`, `QcomRpmh`, `QcomGlink`, `QcomQrtr`, `ShengQrtr.c`, `FatVolume` | as-is (already chosen in decision 3; our `scripts/log/QcomRpmh.c` is the same file) | none |
+| Board glue | `AsteroidsWifi.cpp` (1047) | port; keep its structure and args | PMIC ppids 0x0bc/0x588 (same PMICs on amethyst), DMA window 0x8ac00000, SMMU 0x15000000 + SIDs, MSI SPIs 0x300 (all equal on amethyst), the join test |
+| SMMU bypass | `SmmuBypass.h` (84, sheng) | as-is, checked against touch 2a's `AmethystTouchRoute.h` | none |
+| WCN power votes, SMMU lock | `WcnPower.h`, `AppsSmmuLock.h` (sheng) | as-is | none |
+| Firmware files | `AsteroidsWifiFiles.c` (Data-volume fallback), `modem:` reader in `AdspFirmware.c` | port; `modem:` is our decision 2 | the paths `/private/var/firmware/ath11k/WCN6750/hw1.0`, `image/qca6750/` |
+| Network side | `WifiNet.cpp` (1015, sheng's, "unchanged") | port, and **add 21H461 layouts** (W3) | none; iOS-version layouts |
+| Driver | `drivers/Ath11kWifi` (271 files; fork of UniXNU/Ath12kWifi 5f7f5a8) | pinned submodule (N2), not copied | none; the WCN6750 hw params are in ath11k |
+| Build | `scripts/build-ath11k-wifi.py`, `build-wifi-userspace.py` (sheng), `build-native-legacy-display-27.py:587-600` | adapt to our `unixnu_build.py`; add an `ios17` target | the archive list |
+| Device tree | `dts/asteroids.dts:15-24` `wlan` node | copy into our dts | none |
+| Not taken | QcaBluetooth, the audio/ADSP probe, qcacld (removed upstream), the vendor-audit switches | — | — |
+
+### 13.2 iPadOS 27 only vs what works on 17.7.11 21H461
+Facts from the agent's read and mine:
+- **Default profile:** asteroids' board default is 17.7.11 21H461, as ours is. But `wifi=5`, the Wi-Fi archive and the userland exist only under `os_overrides` for ios-27.0.1 and ipados-27.0.1 (board.toml:457, 496-502, 601, 632-638).
+- **The 17 builder:** it links `WpssProbe.o` only (wifi=1..4 modes, no stated test) and a weak empty `asteroids_wifi_probe` (`LegacyDisplayStubs.c:167`).
+- **wifi91:** the record names no OS, but the network area exists only for 27, so it was a 27 build. **Wi-Fi was never run on 17.7.11.**
+
+| Piece | 17.7.11 status | Work for us |
+|---|---|---|
+| WpssProbe, Qcom stack, AsteroidsWifi, Ath11kWifi runtime | OS-neutral C/C++; KPIs (ifnet_*, mbuf_*, bpf_attach, kev_post_msg, kernel_thread_start, IOKit) have the same signatures in 10063 (section 3.1) | W0 compile check against 10063 headers |
+| WifiNet Apple80211 | ASSOCIATE accepts 592/656 only (`copy_association`, WifiNet.cpp:522); 21H461 sends 856. assoc_event27 540, scan_result 1164 and link_event 32 are 27 layouts. SCAN_REQ has no size check (reads 0x80 bytes) | W0 measures, W3 adds a 21H461 layout set |
+| WifiNet classes | defines its own IO80211Interface / IONetworkInterface / IONetworkStackUserClient; no user client (ioctl path), as iPadOS 17 wifid falls back to (section 3.2) | none expected |
+| wpa_supplicant userland | `build-wifi-userspace.py` accepts `ios27` only; launchd-cache merge | W4: ios17 target, 17 launchd cache |
+| `/usr/libexec` overlay | `patches/xnu-12377/zzzzzzzzzc` only, not in the 10063 series | W4: 10063 port of the patch |
+| `/arm-io/wlan`, MAC in /chosen | OS-neutral; 17's wifid has the same `_LimitLoadToDeviceTree` (section 3.2) | W3 |
+
+### 13.3 asteroids boot args the port keeps (defaults as in their source)
+| Arg | Default | Our use |
+|---|---|---|
+| `wifi` | 0 | set from `amethyst-wifi` (W1 = 2, W2+ = 5) |
+| `wifi-irq` | 1 | 0 until W3/W5 (decision 5) |
+| `wifi-irq-poll` | 20 ms | kept |
+| `wifi-sleepclk` | 1 (2 = read only) | W0 reads only; W1+ 1 |
+| `wifi-wlen` | 1 | W1+ |
+| `wifi-power` | supply mask | all, from W2 |
+| `wifi-dma`, `wifi-dma-pa` | 48 MiB at 0x8ac00000 | kept |
+| `wifi-pdc` | 1 (CPR voltage to the AOP WLAN PDC over QMP) | kept |
+| `wifi-idle-ps` | 1 (IMPS) | kept |
+| `wifi-scan` | 1 | kept (the W2 self-test) |
+| `wifi-net` | 1 | 0 in W2, 1 from W3 |
+| `wifi-aj` | 0 | 1 only in the W4 test image |
+| `wifi-fw`, `wifi-bdf`, `wifi-debug`, `wifi-wmi-mem`, `wifi-awake`, `log-wifi` | — | defaults |
+
+## 14. Board comparison: amethyst vs asteroids, every Wi-Fi resource
+Key to the sources:
+- **XM** = Xiaomi Volcano DT (MiCode 4a44b8da, the SoC tree amethyst's DTBO applies to);
+- **OVL** = amethyst `live.dtb` (the DTBO; byte-identical in content to `uefi-amethyst/Resources/DTBs/amethyst.dtb`);
+- **UEFI** = amethyst MemoryMapLib;
+- **AST** = asteroids code at 73838fd.
+
+### 14.1 Same on both
+| Resource | asteroids (AST) | amethyst | Source for amethyst |
+|---|---|---|---|
+| WPSS PAS | id 6, `qcom,volcano-wpss-pas`, `qca6750/wpss.mdt`, xo RPMH_CXO | same node | XM volcano.dtsi:1228-1290 |
+| WPSS carveout | 0x9bb00000 + 0x1900000 | same | XM volcano-reserved-memory.dtsi:130; UEFI PIL_Reserved 0x8AC00000 + 0x14700000 covers it |
+| Proxy votes | cx.lvl, mx.lvl at 384 (TURBO); AOSS `load_state wpss` | `cx-uV-uA`/`mx-uV-uA` TURBO; `qcom,signal-aop` | XM :1236-1242 |
+| WPSS interrupts | wdog SPI 579; smp2p in bits 0/1/2/3/7; out master-kernel bit 0 | same | XM :1244-1259 |
+| GLINK | edge wpss, pid 13, IPCC client 24 signal 0, IPCRTR intents 0x800×5, 0x2000×3, 0x4400×2 | same | XM :1260-1290 |
+| SMP2P WLAN entries | out wlan, wlan_soc_wake, wlan_ep_power_save; in wlan, wlan_soc_wake | same three out-states and two in-maps | OVL icnss2 (10432-10465) |
+| WLAN MSA | 0xa6400000 + 0xc00000 (firmware side) | same | XM :175; OVL `qcom,wlan-msa-fixed-region` |
+| DMA window home | mpss_mem 0x8ac00000 + 0xe600000 | same | XM :115; inside UEFI PIL_Reserved; DarwinBoot gives XNU only DRAM above 4 GiB on both |
+| icnss2 supplies | S3B 968-1040 mV, S1B 1856-2040, S2B 1256-1408, S1J 2.2 V | same values (0xec540/0xfde80, 0x1c5200/0x1f20c0, 0x132a40/0x157c00, 0x2191c0) | OVL 10466-10476 |
+| S1J switch | pm3001a S1J, regulator-fixed, `gpio = <&pmr735b_gpios 1 0>`, default output-low | same | XM volcano.dtsi:3006-3016, volcano-pmic-overlay.dtsi `s1j_enable_default` |
+| **Sleep clock** | **PMK8550 GPIO5 func1**, output, input off, no pull, power source 0 (`alt_sleep_clk_default`); UEFI leaves it off | **same pinctrl in the base tree** (volcano.dtsi includes volcano-pmic-overlay.dtsi at :2896) | XM volcano-pmic-overlay.dtsi:66-79 |
+| PMICs present | PMK8550 (SID 0), PMR735B (SID 5) | PMK8550 and PMR735B are in the base tree; amethyst adds PM7550BA (SID 7, OVL) and uses PMXR2230 GPIOs for keys | XM volcano-pmic-overlay.dtsi:7-10; OVL fixups |
+| Apps SMMU | 0x15000000, SIDs 0x1400/0x1401 (mask 1), fastmap, non-fatal | same | OVL 10477-10495 |
+| MSI | doorbell 0x17110040; SPI 0x300-0x31f rising | same | OVL |
+| RPMh / cmd-db | RSC 0x17a20000 TCS +0xd00; cmd-db 0x81c60000 | same (touch already uses them) | `AmethystTouchPower.h` |
+| SMEM, IPCC, AOSS | 0x81D00000, 0x405000, 0xc300000 | same | UEFI; section 2 |
+
+### 14.2 Not confirmed for amethyst (W0 reads them)
+- **WL_EN = TLMM 44** (also SW_CTRL 45, BT_EN 53). The pin is only on Nothing's BT node, and neither the Xiaomi overlay nor MiCode 4a44b8da has a WCN6750 BT node. asteroids found the firmware asserts with WL_EN low. W0 R5 reads the pin state; the owner's live DT (section 11) may name the pin.
+- **The bootloader's state of PMK8550 GPIO5 and PMR735B GPIO1** (W0 R8, N3a).
+- **The bootloader's SMR/S2CR for 0x1400/0x1401.** asteroids found 0x1401 in bootloader bank 70, where an SError followed a context-register write, so they re-pointed it instead (W0 R4).
+- **The live mpss_mem and reserved-memory** (MiCode is the source tree, not the flashed build; section 11 pulls the live tree).
+- **The firmware file names** on amethyst's modem partition (`wpss.*`, `bdwlan.*`, `regdb.bin`; W0 R6).
+- **Gunyah behaviour:** asteroids found Gunyah answers SMMU accesses made with post-indexed loads with an SError. `SmmuBypass.h` uses plain LDR/STR only; our host proof checks the object code for that.
+
+### 14.3 Hardware writes the port makes (every one listed with addresses in its stage report, approved before build)
+| Write | Where | Stage | New for amethyst? |
+|---|---|---|---|
+| PMK8550 GPIO5: 0x40=1, 0x41=0, 0x42=5, 0x44=2, 0x46=0x80 | SPMI channel write, ppid 0x0bc | W1 | **yes**, first SPMI write command (N3) |
+| PMR735B GPIO1: 0x40=1, 0x44=0x80, 0x46=0x80 | SPMI channel write, ppid 0x588 | W2 | **yes** (N3) |
+| TLMM 44: io=2, then cfg=1<<9 | 0xf100000 + 44×0x1000 | W1 | new pin (touch writes TLMM 0-3, 87) |
+| RPMh VRM smpb3/1/2 (mode, mV, enable) | RSC TCS 2 | W2 | same mechanism as touch's ldob13/23 |
+| RPMh ARC cx.lvl/mx.lvl | RSC TCS 1 | W1 | new resources |
+| AOSS QMP: load_state wpss on, WLAN PDC CPR voltage | 0xc300000 message RAM | W1/W2 | **yes** |
+| SMEM items 616, 478, 479 | under TCSR mutex 3 (0x1f43000) | W1 | **yes** (first SMEM allocation) |
+| IPCC send/clear client 24 | 0x405000 | W1 | **yes** |
+| SCM PAS 6 init/mem_setup/auth_and_reset | SMC | W1 | same route as the zap (PAS 13) |
+| Apps SMMU S2CR for 0x1400/0x1401 → pass-through bank (+ an existing SMR's S2CR if 0x1401 is in a bootloader bank, and its FSR write-1-to-clear) | 0x15000000 | W2 | touch 2a did the first kind; the re-point is **new** (N4) |
+| GIC SPI 0x300+v, 16 vectors | `armcpu_spi_attach` | W3/W5 | same KPI as GPU G7 |
+
+## 15. Licences
+| Part | Licence | Notes |
+|---|---|---|
+| asteroids repo, `package/*` Wi-Fi files (WpssProbe, AsteroidsWifi, AsteroidsWifiFiles, Qcom*) | BSD-2-Clause-Patent (SPDX in each file; LICENSE "UniXNU contributors", "rootstockos contributors") | as ours |
+| sheng files: WifiNet.cpp (ht94911/UniXNU-sheng 0215f34), SmmuBypass.h, WcnPower.h, AppsSmmuLock.h, QcomRpmh, WifiFirmware.* | BSD-2-Clause-Patent (SPDX) | |
+| ShengPlatformPower.cpp | MIT | already in our package |
+| `scripts/build-ath11k-wifi.py`, `build-wifi-userspace.py` | no SPDX; "sheng's ..., adapted"; covered by the repo LICENSE | |
+| `drivers/Ath11kWifi` (fork of UniXNU/Ath12kWifi 5f7f5a8) | **no licence file or header** in `src/nw_*.c` and `shim/*`; upstream Ath12kWifi has none either. In asteroids it sits in-tree under the repo's BSD-2-Clause-Patent LICENSE (inference: covered by it). 4 files are tagged GPL-2.0/-only: `shim/include/linux/math.h`, `tools/prepare-cfg80211-native.py`, `tools/prepare-cfg80211-events.py`, `tools/pin-headers.sh`; the two prepare tools write GPL-2.0-only headers into generated C | N2 |
+| Linux v7.0.14 (458c6079), fetched at build | ath11k: BSD-3-Clause-Clear. **mac80211 (36 files), cfg80211 (12), QMI (2), crypto (7), deps: GPL-2.0** | compiled and linked into the kernelcache (`sources.txt`); no licence gate in `fetch-sources.py` (pins and sha256 only) |
+| wpa_supplicant 2.12 (sha256 08e23937...) | BSD-3-Clause | user space, in the add-on |
+| FreeBSD 15.1 linuxkpi / net80211 headers (95719d8a) | BSD-2-Clause | |
+| Their ath12k patches in `tools/patches/` | upstream Linux commits (GPL-2.0, as Linux) | applied to the fetched copies |
+
+**What it means for us:**
+- **Git:** never commit any Linux source, generated cfg80211 C or wpa_supplicant source; they stay fetched and pinned, as asteroids does.
+- **Images:** they carry GPL-2.0 object code linked with XNU (APSL-2.0). They already stay local (milestones, trust bundle), and this makes that a hard rule for Wi-Fi images.
+- **The driver:** referenced as a pinned submodule, not copied into our BSD repo, until its licence is stated (N2).
+
+## 16. README credits to add (Credits section, when W2 or later lands)
+- **filipnavara/UniXNU-asteroids** (Filip Navara and contributors): the WCN6750 Wi-Fi port (WpssProbe, AsteroidsWifi, `drivers/Ath11kWifi`, build scripts), the board findings we reuse (sleep clock, WL_EN, DMA window below 4 GiB, SMMU stream re-point, group-frame IV fix), and the Qcom SCM/MDT/SMEM/SMP2P/QMP/GLINK/QRTR stack (with rootstockos/UniXNU-asteroids).
+- **sheng (ht94911/UniXNU-sheng):** WifiNet.cpp (en0, Apple80211), the WifiProbe model, SmmuBypass, WcnPower, QcomRpmh, the Wi-Fi build and userland scripts.
+- **UniXNU/Ath12kWifi:** the runtime that Ath11kWifi forks.
+- **Linux** ath11k, mac80211, cfg80211 and QMI (fetched at build: BSD-3-Clause-Clear and GPL-2.0); **wpa_supplicant/hostap** (Jouni Malinen and contributors, BSD-3-Clause); **FreeBSD** linuxkpi/net80211 headers.
+- **Luca Weiss:** the WCN sleep-clock finding (Fairphone 6, same SoC), credited in asteroids' source.
+- **Xiaomi (MiCode/kernel_devicetree):** the Volcano device tree used for the board map.
+- HakiOS stays credited as a design reference only if any of its ideas end up in our code; nothing is copied (decision 3).
+
+## 17. Decisions for you (2026-12-03 rewrite; recommendation first)
+- **N1. Base.** Port the asteroids path whole: WpssProbe, AsteroidsWifi, Ath11kWifi with ath11k's own QMI WLFW, WifiNet, wpa_supplicant.
+  - This **replaces decision 4** (own WLFW) and widens decision 3 (asteroids for all stages, not only W0-W2).
+  - Alt: keep the old plan (own WLFW, HakiOS-style supplicant), which is far more new code.
+- **N2. Licence handling.** Reference `drivers/Ath11kWifi` as a submodule pinned to filipnavara's commit (not copied). Fetch Linux, wpa_supplicant and FreeBSD at build time as they do, never in git. Keep Wi-Fi images local only. Ask filipnavara (issue or PR comment, by you) for an SPDX line for `drivers/Ath11kWifi`.
+  - Alt: copy it now under their repo LICENSE.
+  - Alt: drop the GPL mac80211/cfg80211 for HakiOS-style replacements (weeks of work).
+- **N3. PMIC writes** (decision 6 asked for this approval after W0).
+  - (a) Now: add PMK8550 GPIO5 and PMR735B GPIO1 to W0's R8 read list.
+  - (b) After W0: allow the 8 SPMI register writes in section 14.3 (sleep clock in W1, S1J in W2), exactly the asteroids values, read back and logged.
+  - Both are proven necessary on this SoC: without the sleep clock the firmware asserts in scans, and without S1J the first vdev fails.
+- **N4. SMMU re-point.** If W0 shows 0x1401 in a bootloader bank, allow W2 to point that exact SMR's S2CR at the shared pass-through bank and clear the old bank's FSR (asteroids' fix). The write list is shown to you before the W2 build.
+  - Alt: stop W2 there and plan separately.
+- **N5. Userland for 17.** Build wpa_supplicant 2.12 (`-Dsheng`) for iOS 17 arm64e into the add-on's `wifi-bin/`, with a launchd-cache job and a 10063 port of the `/usr/libexec` overlay patch. This means an add-on rebuild with a new trust-cache entry.
+  - Alt: an in-kernel WPA2 4-way (HakiOS design, no new executable), which is new code.
+- **N6. MAC.** Use the firmware-reported MAC; if none, derive it from `/chosen/unique-chip-id` as asteroids does (stable per device). Read `wlan_mac.bin` only if W0 finds it on the modem FAT. This **amends decision 8**.
+- **N7. Firmware fallback.** Keep decision 2 (read in place from `modem`). Allow asteroids' Data-volume fallback (`/private/var/firmware/ath11k/WCN6750/hw1.0`) only for files the modem partition lacks (for example `regdb.bin`), placed by you, never in git.
+  - Alt: no fallback; W2 stops if a file is missing.
+
+Unchanged: decisions 1, 2, 5, 7, W0-1..3, and the build gate (nothing is built until G7f-2 passes).
+
+## 18. What I did not do (rewrite)
+- No build, no chain run, no phone command, no image.
+- Nothing pushed. The GPU/G7f and engine work trees were not touched; only `PLAN-wifi.md` is committed.
+- No compile check of the asteroids code against 10063 (that is W0 host work).
+- The 21H461 Apple80211 layouts are not measured.
+- asteroids' `logs/wifi91` was not read (not in git).
+- The amethyst live DT is still not pulled (section 11 commands, yours to run).
