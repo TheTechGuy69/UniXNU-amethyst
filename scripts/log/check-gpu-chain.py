@@ -48,7 +48,7 @@ FAULTS = [('10', f) for f in ('stuck-reset', 'no-reply-1', 'no-reply-2', 'no-rep
                               'accel-kext', 'accel-parent', 'accel-window', 'accel-attach', 'accel-open', 'accel-hang', 'accel-noticks',
                               'trust-apple', 'trust-absent', 'trust-vulkan', 'trust-metal', 'trust-files', 'trust-failed', 'trust-mount',
                               'live-ok', 'live-off', 'live-handover', 'live-switching', 'live-accepted', 'live-stuck', 'live-noserve', 'live-noswitch',
-                              'live-refused', 'live-hot', 'live-smmu', 'live-stuckjob', 'live-ok300', 'live-poisoned')]
+                              'live-refused', 'live-hot', 'live-smmu', 'live-stuckjob', 'live-ok300', 'live-poisoned', 'live-leak', 'live-wsync')]
 MODES = ['absent', '0', '1', '2', '3', '4', '5', '6', '7', '8', '9', '10', '11', '12', '13', '14', '15', '16', '17', '18', '19', '20', '21', '22', '23']
 
 # (name, file, old, new): each must be found exactly once and must make some mode fail.
@@ -203,6 +203,14 @@ MUTANTS = [
     ('G7f-1: live with any value', 'AmethystGpuCxProbe.cpp', 'gG7iLive = live == 1 && gG7dHold && amethyst_gpu_g7i_board;', 'gG7iLive = gG7dHold && amethyst_gpu_g7i_board;'),
     # G7f-1b: the stuck job and the diagnostics (PLAN-gpu-G7f.md sections 12-13)
     ('G7f-1b: a stuck job passes', 'AmethystGpuG7d.h', '    if (l->stuck) return -230;\n', ''),
+    # G7f-1d: the dead-client verdict, the slot rows and the write pointer read-back (PLAN-gpu-G7f.md section 22)
+    ('G7f-1d: a leaked connection passes', 'AmethystGpuG7d.h', '    if (l->leak_s >= AG7I_LEAK_S) return -234;\n', ''),
+    ('G7f-1d: the leak logged every second', 'AmethystGpuCxProbe.cpp', '    if (l.leak_s >= AG7I_LEAK_S && !l.leak_at) {', '    if (l.leak_s >= AG7I_LEAK_S) {'),
+    ('G7f-1d: no slot rows', 'AmethystGpuCxProbe.cpp', '    if (amethyst_gpu_g7i_slot) amethyst_gpu_g7i_slot(', '    if (false) amethyst_gpu_g7i_slot('),
+    ('G7f-1d: the slot rows without the verdict', 'AmethystGpuCxProbe.cpp', 'amethyst_gpu_g7d.seconds, gG7iVerdict, gG7kWptrSync', 'amethyst_gpu_g7d.seconds, 0, gG7kWptrSync'),
+    ('G7f-1d: the read-back always on', 'AmethystGpuCxProbe.cpp', '            gG7kWptrSync = wsync == 1 && gG7iLive;', '            gG7kWptrSync = true;'),
+    ('G7f-1d: the read-back without the forward', 'AmethystGpuCxProbe.cpp', '            gG7kWptrSync = wsync == 1 && gG7iLive;', '            gG7kWptrSync = wsync == 1;'),
+    ('G7f-1d: the read-back never counted', 'AmethystGpuCxProbe.cpp', '        ++gG7kSync[0];\n', ''),
     # G7f-1c-a: a dead ring, the diagnostic reads and the declined drain (PLAN-gpu-G7f.md section 18)
     ('G7f-1c-a: a dead ring passes', 'AmethystGpuG7d.h', '    if (l->ring_dead) return -233;\n', ''),
     ('G7f-1c-a: no dump when the ring dies', 'AmethystGpuCxProbe.cpp', '        if (amethyst_gpu_g7i_diag) amethyst_gpu_g7i_diag(l.dead_at, 3);\n', ''),

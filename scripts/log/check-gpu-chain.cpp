@@ -106,6 +106,8 @@ static bool gQuietAbsent;                      // G7b: the default
 static int gGuardsArg = -1;                    // G7d-1: amethyst-gpu-guards; -1 absent
 static int gHoldArg = -1;                      // amethyst-gpu-hold; -1 absent
 static int gLiveArg = -1;                      // G7f-1: amethyst-gpu-live; -1 absent
+static int gWsyncArg = -1;                     // G7f-1d: amethyst-gpu-wptr-sync; -1 absent
+static unsigned gG7kSlots, gG7kSlotsVerdict, gG7kSlotsSync, gG7iDiagLeak;   // G7f-1d: slot rows written, with the verdict in them, with the sync counters
 static std::string gG7iFault;                  // G7f-1: what the stand-ins of AmethystGpuLive.cpp report ("" = all well)
 static unsigned gG7iBoards, gG7iSelfs, gG7iForwards, gG7iDiags, gG7iDiagStuck, gG7iDiagEnd, gG7iDiagDead;
 static constexpr uint64_t G7I_PROCESS_TTBR0 = (16ull << 48) | 0x81234000ull;
@@ -744,6 +746,7 @@ int PE_parse_boot_argn(const char *name, void *out, int bytes) {
     if (!std::strcmp(name, "amethyst-gpu-quiet")) {if (gQuietAbsent || bytes != 4) return 0; const uint32_t v = gQuietArg; std::memcpy(out, &v, 4); return 1;}
     if (!std::strcmp(name, "amethyst-gpu-hold")) {if (gHoldArg < 0 || bytes != 4) return 0; std::memcpy(out, &gHoldArg, 4); return 1;}
     if (!std::strcmp(name, "amethyst-gpu-live")) {if (gLiveArg < 0 || bytes != 4) return 0; std::memcpy(out, &gLiveArg, 4); return 1;}
+    if (!std::strcmp(name, "amethyst-gpu-wptr-sync")) {if (gWsyncArg < 0 || bytes != 4) return 0; std::memcpy(out, &gWsyncArg, 4); return 1;}
     if (!std::strcmp(name, "amethyst-gpu-guards")) {if (gGuardsArg < 0 || bytes != 4) return 0; std::memcpy(out, &gGuardsArg, 4); return 1;}
     if (!std::strcmp(name, "amethyst-gpu-level")) {if (gMhzArg < 0 || bytes != 4) return 0; std::memcpy(out, &gMhzArg, 4); return 1;}
     if (std::strcmp(name, "sheng-gpu-power") || !std::strcmp(gArg, "absent") || bytes != 4) return 0;
@@ -1082,9 +1085,20 @@ extern "C" void amethyst_gpu_g7i_stats(ag7i_live *l) {
         l->completed = (gG7iFault == "stuckjob" || gG7iFault == "poisoned") && t >= 30 ? 69 + 2 * 30 - 1 : l->submits;
     }
     l->ring_dead = gG7dHolding && gG7iFault == "poisoned" && t >= 30 ? 1u : 0u;
+    // G7f-1d "leak": a dead backboardd's teardown fails from 50 s on and the retries never finish it (pending 1, longest 0 s at 50, 10 s at 60)
+    const bool leak = gG7dHolding && gG7iFault == "leak" && t >= 50;
+    l->pending = leak ? 1u : 0u; l->leak_s = leak ? t - 50 : 0u;
+}
+extern "C" void amethyst_gpu_g7i_slot(const ag7i_live *l, unsigned t, int verdict, const volatile unsigned *sync) {   // G7f-1d: the rows need the phone
+    CHECK(l == &amethyst_gpu_g7i && gG7dHolding && t == gHoldSeconds && verdict == gG7iVerdict && (verdict == 0) == !l->verdict_at);
+    CHECK((sync != nullptr) == (gWsyncArg == 1));
+    ++gG7kSlots;
+    if (verdict) ++gG7kSlotsVerdict;
+    if (sync && sync[0]) ++gG7kSlotsSync;
 }
 extern "C" void amethyst_gpu_g7i_diag(unsigned t, unsigned why) {   // G7f-1b: the driver's records need the phone; when and why it is called
-    CHECK(gG7iForwards == 1 && gG7dHolding && why <= 3 && (why == 1 || why == 3 || t % AG7I_DIAG_EVERY == 0));
+    CHECK(gG7iForwards == 1 && gG7dHolding && why <= 4 && (why == 1 || why >= 3 || t % AG7I_DIAG_EVERY == 0));
+    if (why == 4) {CHECK(t == 60 && gG7iFault == "leak" && !gG7iDiagLeak); ++gG7iDiagLeak;}
     ++gG7iDiags;
     if (why == 1) {CHECK(t == 40 && (gG7iFault == "stuckjob" || gG7iFault == "poisoned") && !gG7iDiagStuck); ++gG7iDiagStuck;}
     if (why == 3) {CHECK(t == 30 && gG7iFault == "poisoned" && !gG7iDiagDead); ++gG7iDiagDead;}
@@ -1104,6 +1118,7 @@ int main(int argc, char **argv) {
         gQuietArg = true; gQuietAbsent = true; gGuardsArg = 0;
         gLiveArg = n == "live-off" ? 0 : 1;
         if (n == "live-ok300") gHoldArg = 300;   // the diagnostic window (amethyst-gpu-hold=300)
+        if (n == "live-wsync" || n == "live-ok300" || n == "live-off") gWsyncArg = n == "live-ok300" ? 0 : 1;   // live-off: =1 refused without the forward   // G7f-1d: =1 reads WPTR back; =0 refused (plain stores)
         gG7iEnd = g7iHostEnd;
         gG7iFault = n.rfind("live-", 0) == 0 ? n.substr(5) : "";
         if (gG7iFault == "hot") gHoldFault = "hot";
@@ -1167,14 +1182,24 @@ int main(int argc, char **argv) {
             CHECK(!gHoldSeconds && !gG7gLoads && gG7fClosed && gLog.find("g7d hold") == std::string::npos && gLog.find("g7f1 live hold") == std::string::npos);
         } else if (!forward) {   // G7f-0 exactly: opens refused, the 600 s hold, its verdicts, the power-down
             {uint32_t v = 0; CHECK(!gG7jDiagReads && g5eRead(AG5F_WIN_GPU, 0x0210u * 4u, &v) == 1);}   // G7f-1c-a: no diagnostic reads without the forward
+            if (!on) CHECK(!gG7kWptrSync && !gG7kSync[0] && gLog.find("amethyst-gpu-wptr-sync=1: refused (plain stores)") != std::string::npos);   // G7f-1d
             CHECK(gHoldSeconds == 600 && gLog.find("g7f1 not forwarding") != std::string::npos == on && gLog.find("g7f1 live hold") == std::string::npos);
             CHECK(gLog.find("g7e1 verdict=1 (held 600 s") != std::string::npos && gLog.find("g7d verdict=1") != std::string::npos && gLog.find("g7f0 verdict=1") != std::string::npos);
         } else {
             const int v = gG7iFault == "noserve" ? -225 : gG7iFault == "noswitch" ? -226 : gG7iFault == "refused" ? -227 : gG7iFault == "smmu" ? -228 :
-                          gG7iFault == "hot" ? -229 : gG7iFault == "stuckjob" ? -230 : gG7iFault == "poisoned" ? -233 : 1;
+                          gG7iFault == "hot" ? -229 : gG7iFault == "stuckjob" ? -230 : gG7iFault == "poisoned" ? -233 : gG7iFault == "leak" ? -234 : 1;
             const unsigned window = gG7iFault == "ok300" ? 300u : 600u;
             const bool stuckjob = gG7iFault == "stuckjob" || gG7iFault == "poisoned", dead = gG7iFault == "poisoned";
-            CHECK(gG7iDiags == 660 / AG7I_DIAG_EVERY + 1 + (stuckjob ? 1u : 0u) + (dead ? 1u : 0u) && gG7iDiagEnd == 1 && gG7iDiagStuck == (stuckjob ? 1u : 0u));
+            const bool leak = gG7iFault == "leak", wsync = gG7iFault == "wsync";
+            CHECK(gG7iDiags == 660 / AG7I_DIAG_EVERY + 1 + (stuckjob ? 1u : 0u) + (dead ? 1u : 0u) + (leak ? 1u : 0u) && gG7iDiagEnd == 1 && gG7iDiagStuck == (stuckjob ? 1u : 0u));
+            CHECK(gG7iDiagLeak == (leak ? 1u : 0u) && (gLog.find("g7f1d dead client leak at 60 s: a connection still live 10 s after its close (1 pending)") != std::string::npos) == leak);
+            CHECK(gLog.find("g7f1d dead client leak") == gLog.rfind("g7f1d dead client leak"));
+            // G7f-1d item 1: the slot rows every second of the hold, the verdict in them from the verdict on
+            CHECK(gG7kSlots == 660 && gG7kSlotsVerdict == 660 - window);
+            // G7f-1d (a): the write pointer read back only with amethyst-gpu-wptr-sync=1 (the host's register reads back what was written)
+            CHECK(gG7kWptrSync == wsync && (gG7kSync[0] > 0) == wsync && !gG7kSync[1] && (gG7kSlotsSync > 0) == wsync);
+            if (gG7iFault == "ok300") CHECK(gLog.find("amethyst-gpu-wptr-sync=0: refused (plain stores)") != std::string::npos);
+            if (wsync) CHECK(gLog.find("amethyst-gpu-wptr-sync=1: write pointer stores read back") != std::string::npos);
             CHECK(gG7iDiagDead == (dead ? 1u : 0u) && (gLog.find("g7f1c ring dead at 30 s: submitted ") != std::string::npos) == dead);
             CHECK((gLog.find("g7f1 stuck job at 40 s: submitted ") != std::string::npos) == stuckjob && amethyst_gpu_g7i.stuck == (stuckjob ? 1u : 0u));
             CHECK(gHoldSeconds == 660 && gVerdictInHold == 1 && gLog.find("g7f1 forwarding backboardd's opens") != std::string::npos);

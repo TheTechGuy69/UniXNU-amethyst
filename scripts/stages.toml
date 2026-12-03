@@ -466,3 +466,44 @@ expect = [
 forbid = ["panic(", " STOP", "REFUSED first", "g6c FAILED", "G7D3 FAIL", "g7f0 verdict=-", "g7f1 verdict=-", "G7F1 FAIL", "g7f1 service closed",
           "g7f1 no table switching", "g7f1 not forwarding", "amethyst-gpu-hold=300 refused", "learn amethyst-rtc-offset=", "below the learned floor",
           "g7f1c ring dead", "ring poisoned 1", "submit poisoned 1", "g7f1 stuck job"]
+
+[g7f1d]
+# G7f-1d (PLAN-gpu-G7f.md sections 20-22, owner decisions 2026-12-03): G7f-1c-a + the NativeAdreno pin e373257: the write pointer given again
+# after 4 ms without progress (register write only; TLBI + kick stays at 50 ms) after reading what CP_RB_WPTR holds; failed teardowns of dead
+# clients retried every 500 ms (nothing forced); BO allocation counters. Board: two [gpu] rows in every 2 s slot round (health, fences, stalls,
+# kicks, connections, teardown, BO, wired/free MiB, verdict); verdict -234 for a connection still live 10 s after its close; amethyst-gpu-wptr-sync
+# (=1 reads WPTR back after the store; this image boots with it off, the compare is a second boot). Window amethyst-gpu-hold=300. Boot --offset.
+builder = "scripts/log/build-gpu-g7f1d.py"
+script = "~/unixnu/verify-g7f1d/build-g7f1d.sh"
+archive_log = "~/unixnu/verify-g7f1d/archive-build.log"
+build_log = "~/unixnu/log-m5-g7f1d-build.log"
+image = "~/unixnu/boot-m5-g7f1d.img"
+logdir = "~/unixnu/logs/m5-gpu-g7f1d"
+report = "~/unixnu/REPORT-boot-m5-g7f1d-2026-12-03.md"
+milestone_name = "g7f1d-wptr-kick"
+boot = "offset"
+expect = [
+  "(offset 1796089852 + counter ",
+  "(clock set)",
+  "amethyst-gpu-live=1: G7f-1",
+  "g7f1 board context handed over: 0; clock real",
+  "g7d3 publish status 0 service 1 switching 0; ok steps=",
+  "g7d3 rounds 4 4 burst 32 fences 41 42 74;",
+  "g7f1 self-test: ignored (TTBR0 unchanged);",
+  "g7f0 verdict=1",
+  "g7f1 forwarding backboardd's opens to the driver",
+  "g7f1 live hold: GX stays on at 264000 kHz until reboot, verdict at 300 s",
+  "g7f1b dump t=0 s",
+  "g7f1c health: ring poisoned 0 submit poisoned 0;",
+  "g7f1d wptr: early kicks ",
+  "g7f1d clients: teardown failed ",
+  "g7f1b dump t=300 s (window end)",
+  "g7f1 verdict=1 at 300 s",
+  "amethyst-home: Home press 1 of 5 requested",
+]
+forbid = ["panic(", " STOP", "REFUSED first", "g6c FAILED", "G7D3 FAIL", "g7f0 verdict=-", "g7f1 verdict=-", "G7F1 FAIL", "g7f1 service closed",
+          "g7f1 no table switching", "g7f1 not forwarding", "amethyst-gpu-hold=300 refused", "learn amethyst-rtc-offset=", "below the learned floor",
+          "g7f1c ring dead", "ring poisoned 1", "submit poisoned 1", "g7f1 stuck job",
+          "g7f1d dead client leak"]
+slot_expect = ["W0 [gpu] t", " v1 p00 ", "W1 [gpu] t", " wired"]
+slot_forbid = [" v-2"]

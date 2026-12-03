@@ -237,6 +237,21 @@ def cmd_check(a):
         hit = line in text
         ok &= not hit
         rows.append((line, "present-forbidden" if hit else "absent (good)"))
+    # G7f-1d: slot_expect / slot_forbid are matched against slots.txt next to the msgbuf (the 2 s slot rounds keep them when the msgbuf wraps)
+    if st.get("slot_expect") or st.get("slot_forbid"):
+        slots = os.path.join(os.path.dirname(msgbuf), "slots.txt")
+        stext = open(slots, encoding="utf-8", errors="ignore").read() if os.path.isfile(slots) else ""
+        if not stext:
+            ok = False
+            rows.append(("slots.txt", "MISSING"))
+        for line in st.get("slot_expect", []):
+            hit = line in stext
+            ok &= hit
+            rows.append(("slots: " + line, "found" if hit else "MISSING"))
+        for line in st.get("slot_forbid", []):
+            hit = line in stext
+            ok &= not hit
+            rows.append(("slots: " + line, "present-forbidden" if hit else "absent (good)"))
     print(f"stage {a.stage}, log {tilde(msgbuf)}")
     w = min(max(len(r[0]) for r in rows) if rows else 10, 90)
     for line, res in rows:

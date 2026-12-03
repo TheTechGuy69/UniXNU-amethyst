@@ -1,0 +1,4 @@
+# G7f-1d additions (AmethystGpuLive.cpp): the slot rows the boot log copies every 2 s, and the kernel's page counters for wired/free MiB.
+_boot_progress_ext_wide
+_vm_page_wire_count
+_vm_page_free_count

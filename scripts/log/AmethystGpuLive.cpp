@@ -35,6 +35,12 @@ extern volatile uint32_t native_adreno_unstick[15];
 extern volatile uint32_t native_adreno_snapshot[4];      // G7f-1c-a: [0] snapshots taken, [1] refused, [2] the refused register, [3] drains declined
 extern volatile uint32_t native_adreno_mount_fail[4];    // NativeAdrenoPublish.cpp: [0] 1 no process VM (or the kernel open), 2 the core open with a VM, 3 the queue scope; [1] status; [3] count
 void native_adreno_health(uint32_t out[8]);               // G7f-1c-a, NativeAdrenoPublish.cpp
+extern volatile uint32_t native_adreno_wptr_diag[10];    // G7f-1d (NativeAdrenoSubmit.cpp): the early re-kick and what WPTR held
+extern volatile uint32_t native_adreno_teardown[8];      // G7f-1d (NativeAdrenoPublish.cpp): failed teardowns and their retries
+extern volatile uint32_t native_adreno_bo_alloc[7];      // G7f-1d (NativeAdrenoUserClient.cpp): BO allocations
+extern volatile uint32_t native_adreno_deferred_frees[6];
+extern unsigned int vm_page_wire_count, vm_page_free_count;   // the kernel's page counters (16 KiB pages)
+extern char boot_progress_ext_wide[2][112];              // BootLog: copied into every 2 s slot round (survives a wrapped msgbuf)
 extern volatile uint32_t native_adreno_stall[24];
 extern volatile uint32_t native_adreno_stall_mem[59];
 extern volatile uint32_t native_adreno_ring_log[4][116];
@@ -100,6 +106,25 @@ void amethyst_gpu_g7i_stats(ag7i_live *l) {
     uint32_t h[8];
     native_adreno_health(h);
     l->ring_dead = h[0] || h[1];
+    l->pending = native_adreno_teardown[4];
+    l->leak_s = native_adreno_teardown[7];   // G7f-1d: the longest any dead client's connection stayed live
+}
+// G7f-1d item 1: two rows the boot log copies into every 2 s slot round, so the state survives a wrapped msgbuf. Memory reads only.
+static unsigned g7kMiB(unsigned pages) {return static_cast<unsigned>((static_cast<uint64_t>(pages) * 16384u) >> 20);}
+void amethyst_gpu_g7i_slot(const ag7i_live *l, unsigned t, int verdict, const volatile unsigned *sync) {
+    uint32_t h[8];
+    native_adreno_health(h);
+    const volatile uint32_t *w = native_adreno_wptr_diag, *td = native_adreno_teardown, *bo = native_adreno_bo_alloc;
+    uint32_t closed = 0;
+    const uint32_t opened = native_adreno_publish_stats(&closed);
+    snprintf(boot_progress_ext_wide[0], sizeof boot_progress_ext_wide[0],
+             "[gpu] t%u v%d p%u%u f%u/%u o%u st%u s3%u hg%u sn%u/%u ek%u ok%u lost%u nr%u off%u s1%u ws%u/%u",
+             t, verdict, h[0], h[1], h[2], h[3], h[4], l->stalls, l->stall3, l->hangs, native_adreno_snapshot[0], native_adreno_snapshot[1],
+             w[0], w[1], w[2], w[3], w[8], w[9], sync ? sync[0] : 0, sync ? sync[1] : 0);
+    snprintf(boot_progress_ext_wide[1], sizeof boot_progress_ext_wide[1],
+             "[gpu] t%u v%d c%u/%u pd%u old%u max%u tf%u/%x/%u bo%u/%u %uM fl%x %uK df%u wired%uM free%uM",
+             t, verdict, opened, closed, td[4], td[6], td[7], td[0], td[1], td[2], bo[0], bo[1], bo[6], bo[2], bo[3],
+             native_adreno_deferred_frees[3], g7kMiB(vm_page_wire_count), g7kMiB(vm_page_free_count));
 }
 
 // G7f-1b: one dump when anything changed. why: 0 periodic (every 10 s), 1 a stuck job, 2 the end of the verdict window, 3 (G7f-1c-a) the ring dead.
@@ -128,11 +153,13 @@ void amethyst_gpu_g7i_diag(unsigned t, unsigned why) {
     native_adreno_health(health);
     for (uint32_t v : health) h = g7iMix(h, v);
     for (unsigned i = 0; i < 4; ++i) h = g7iMix(g7iMix(h, native_adreno_snapshot[i]), native_adreno_mount_fail[i]);
+    for (unsigned i = 0; i < 8; ++i) h = g7iMix(g7iMix(h, native_adreno_wptr_diag[i]), native_adreno_teardown[i]);
+    for (unsigned i = 0; i < 7; ++i) h = g7iMix(h, native_adreno_bo_alloc[i]);
     for (unsigned i = 0; i < sizeof d.report; ++i) h = g7iMix(h, static_cast<uint8_t>(d.report[i]) | static_cast<uint8_t>(d.report2[i]) << 8);
     if (h == last && why == 0) return;
     last = h;
     IOLog("AMETHYST GPU-CX: g7f1b dump t=%u s (%s): connections opened %u closed %u; diag opens %u busy %u bad %u closes %u reports %u calls %u last selector %u "
-          "status %x inflight %u marks %u grants %u foreign %u (type %x) attach %u macf %x res %x type %x\n", t, why == 1 ? "stuck job" : why == 2 ? "window end" : why == 3 ? "ring dead" : "changed",
+          "status %x inflight %u marks %u grants %u foreign %u (type %x) attach %u macf %x res %x type %x\n", t, why == 1 ? "stuck job" : why == 2 ? "window end" : why == 3 ? "ring dead" : why == 4 ? "client leak" : "changed",
           opened, closed, d.opens, d.busy, d.bad, d.closes, d.reports, d.calls, d.last_selector, d.last_status, d.inflight, d.marks_total, d.grants,
           d.foreign_opens, d.foreign_type, d.attach_status, d.chk_macf, d.chk_res, d.chk_type);
     IOLog("AMETHYST GPU-CX: g7f1b openers %.17s %.17s %.17s; starters %.17s %.17s %.17s; report \"%.64s\"; report2 \"%.64s\"\n", d.opener[0], d.opener[1],
@@ -141,6 +168,16 @@ void amethyst_gpu_g7i_diag(unsigned t, unsigned why) {
           "restart hook %u; snapshots %u refused %u (reg %03x) drains declined %u; mount fail %u status %x count %u\n", health[0], health[1], health[2],
           health[3], health[4], health[5], health[6], health[7], native_adreno_snapshot[0], native_adreno_snapshot[1], native_adreno_snapshot[2],
           native_adreno_snapshot[3], native_adreno_mount_fail[0], native_adreno_mount_fail[1], native_adreno_mount_fail[3]);
+    IOLog("AMETHYST GPU-CX: g7f1d wptr: early kicks %u landed %u lost %u unreadable %u clock off %u cleared before 50 ms %u stage1 after kick %u; "
+          "last wptr %x driver %x fence status %x\n", native_adreno_wptr_diag[0], native_adreno_wptr_diag[1], native_adreno_wptr_diag[2],
+          native_adreno_wptr_diag[3], native_adreno_wptr_diag[8], native_adreno_wptr_diag[4], native_adreno_wptr_diag[9], native_adreno_wptr_diag[5],
+          native_adreno_wptr_diag[6], native_adreno_wptr_diag[7]);
+    IOLog("AMETHYST GPU-CX: g7f1d clients: teardown failed %u (last %x step %u) finished by retry %u pending %u retries %u oldest %u s longest %u s; "
+          "bo made %u failed %u (last %x %u KiB) pool full %u system failed %u made %u MiB; deferred frees %u; wired %u MiB free %u MiB\n",
+          native_adreno_teardown[0], native_adreno_teardown[1], native_adreno_teardown[2], native_adreno_teardown[3], native_adreno_teardown[4],
+          native_adreno_teardown[5], native_adreno_teardown[6], native_adreno_teardown[7], native_adreno_bo_alloc[0], native_adreno_bo_alloc[1],
+          native_adreno_bo_alloc[2], native_adreno_bo_alloc[3], native_adreno_bo_alloc[4], native_adreno_bo_alloc[5], native_adreno_bo_alloc[6],
+          native_adreno_deferred_frees[3], g7kMiB(vm_page_wire_count), g7kMiB(vm_page_free_count));
     g7iWords("unstick", native_adreno_unstick, 15);
     g7iWords("stall", native_adreno_stall, 24);
     g7iWords("stall_mem", native_adreno_stall_mem, 59);

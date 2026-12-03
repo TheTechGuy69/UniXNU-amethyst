@@ -310,7 +310,8 @@ struct ag7i_live {
     unsigned ran, handed, mode, forward, closed, closed_at, served, forwarded, forward_refused, refused, switches_cpu, live_vms, faults, hangs, poisoned,
              stalls, stall3, verdict_at,
              submits, completed, stuck_s, stuck, stuck_at,   // G7f-1b: a job submitted and not completed, completions unchanged for AG7I_STUCK_S
-             ring_dead, dead_at;   // G7f-1c-a: the driver's ring or submit object poisoned (native_adreno_health [0]/[1]), and when first seen
+             ring_dead, dead_at,   // G7f-1c-a: the driver's ring or submit object poisoned (native_adreno_health [0]/[1]), and when first seen
+             pending, leak_s, leak_at;   // G7f-1d: dead clients' connections whose teardown failed (retried), the longest pending (s), when -234 was first seen
     uint32_t switching;
     int self_verdict;
 };
@@ -318,8 +319,10 @@ struct ag7i_live {
 // stuck; -224 the self-test could not be set up; -225 no open of backboardd served; -226 no user job switched tables; -227 a fence refusal;
 // -228 an SMMU fault, hang or poisoned job; -229 the service closed before the verdict (heat, GX, read); -230 (G7f-1b) a stuck job: submitted >
 // completed with no completion for AG7I_STUCK_S seconds (G7f-1 passed one stuck from ~120 s; decision 2 of section 13); -233 (G7f-1c-a) the
-// driver's ring or submit object poisoned: every later wait fails (G7f-1/G7f-1b: a refused snapshot read did this; PLAN-gpu-G7f.md section 15).
+// driver's ring or submit object poisoned: every later wait fails (G7f-1/G7f-1b: a refused snapshot read did this; PLAN-gpu-G7f.md section 15);
+// -234 (G7f-1d) a dead client's connection still live AG7I_LEAK_S after its close (the teardown retries did not finish it; section 22).
 #define AG7I_STUCK_S 10u
+#define AG7I_LEAK_S 10u
 #define AG7I_DIAG_EVERY 10u   // G7f-1b: the driver's diagnostics at most every 10 s, printed only when they changed
 static inline int ag7i_self_verdict(const struct ag7i_self *t) {
     if (!t->ran) return -224;
@@ -334,6 +337,7 @@ static inline int ag7i_verdict(const struct ag7i_live *l, unsigned refused) {
     if (refused) return -227;
     if (l->faults || l->hangs || l->poisoned) return -228;
     if (l->stuck) return -230;
+    if (l->leak_s >= AG7I_LEAK_S) return -234;
     if (!l->served) return -225;
     return l->switches_cpu ? 1 : -226;
 }

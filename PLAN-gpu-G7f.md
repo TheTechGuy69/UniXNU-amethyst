@@ -287,3 +287,63 @@ memory counters 2 h, early kick 1 h, chain + build ~1 h: about 9-11 h, one sessi
 4. **Window:** 300 s diagnostic. Alt: 600 s pass boot.
 5. **G7f-1c-a record:** commit as booted "verdict 1 on screen, check FAIL: log wrapped", no milestone. Alt: re-boot G7f-1c-a once with the
    slot line added before moving on.
+
+## 22. G7f-1d decisions (owner, 2026-12-03) and what was built
+- **Decisions:** all 5 recommendations of §21 accepted.
+  1. Kernel only.
+  2. The reaper retries, nothing forced.
+  3. The early kick is at 4 ms.
+  4. The window is 300 s.
+  5. G7f-1c-a was committed (0759216) with no milestone.
+- **Owner additions:**
+  - (a) Investigate the missed WPTR write, log it, and put a safe fix behind its own boot arg.
+  - (b) Plan the 12 GB DRAM map as its own stage: ~/unixnu/PLAN-dram-map-D-2026-12-03.md.
+
+### (a) Why the CP misses the WPTR write: what the code shows
+- **Ordering is already correct.** The ring is a cacheable kernel mapping, and each step is followed by `dsb sy`:
+  1. `g5ePublish` cleans the whole ring to memory (DC clean of the owned pages).
+  2. The kit's `io_.barrier`, then the WPTR store.
+  3. `g7eStore` ends with another `dsb sy`.
+  - A missing DSB before the WPTR write is therefore not the gap.
+- **The register windows are mapped `kIOMapInhibitCache`** (Device memory), not write-combined. Only BO payloads, the framebuffer and the zap region are write-combined.
+- **What G7f-1c-a's snapshot showed:**
+  - The WPTR register held the new value (0x12f5), RPTR was 0x12aa, and RBBM_STATUS was 0.
+  - Registers from 0x092a on read 0xdeafbead.
+  - So the write landed, and the CP did not act on it. The 0xdeafbead reads mean part of GX was clock-gated or collapsed, which is consistent with IFPC or a CP that went idle and missed the wake.
+- **A remaining hardware cause:** a Device-nGnRE write can be acknowledged early by the interconnect, before the register block sees it.
+- **The safe fix, behind `amethyst-gpu-wptr-sync=1`** (only with the live forward; the default is off):
+  1. A `dsb sy` before the store.
+  2. The store, then `dsb sy`.
+  3. A read-back of WPTR. The read cannot complete before the write has arrived.
+  4. If the read-back differs, one more write.
+  - Counters: gG7kSync [0] synced writes, [1] read-backs that differed, [2] second writes, [3] the last read-back.
+- **Logged in every boot (driver `native_adreno_wptr_diag[10]`).** At the 4 ms early kick, before the kick, the driver reads:
+  - CP_RB_WPTR versus the driver's value: landed or lost;
+  - the AHB fence status;
+  - CP_IB1_REM_SIZE: 0xdeafbead means the CP clock is off.
+  - It also counts stalls that cleared before 50 ms and stage-1 runs after an early kick.
+  - All of this is reads on the G7f-1c-a diagnostic list only, and a refused read never poisons.
+
+### Built
+- **NativeAdreno e373257** (branch amethyst-gpu, local only). The diff against 52d3532 is Publish, Ring(.h), Submit(.h), UserClient and test_submit.
+  - **Early re-kick at NativeAdrenoEarlyKickUs = 4 ms:** a register write only, preceded by `wptrEvidence()`.
+  - **Teardown:** clientClose's teardown is factored out. A failed one is kept (retained) on a list of 16, and the hangcheck thread retries it every 500 ms. That is twice as often as planned; the retry is cheap, with a 1 ms wait.
+    - The retry runs releaseAll, which waits for the client's fences and reaps deferred frees, then forgetVm, then destroyVm.
+    - native_adreno_teardown[8]: failures, last status and step, finished by retry, pending, retries, oldest and longest pending (s).
+  - **BO counters**, native_adreno_bo_alloc[7]: made, failed, last status and KiB, pool full, system failures, MiB made.
+  - **Not built:**
+    - per-client live BO bytes (the per-client peak MiB stays in the client records);
+    - leaked bytes per connection (pending count and age only).
+- **Board:**
+  - **Two slot rows**, `boot_progress_ext_wide` W0 and W1, written every second and copied by every 2 s slot round:
+    - W0: verdict, poison, fences, outstanding, stalls/stage3/hangs, snapshots, early kicks (landed/lost/unreadable/clock off/stage1), sync counters.
+    - W1: verdict, connections opened/closed, pending/oldest/longest, teardown failures, BO made/failed/MiB, last failure, deferred frees, wired and free MiB.
+  - **New dump lines:** `g7f1d wptr:` and `g7f1d clients:`.
+  - **Verdict -234:** a connection still live AG7I_LEAK_S = 10 s after its close. It is logged once, with a dump.
+  - **`amethyst-gpu-wptr-sync`** as above.
+- **Check:** `unixnu_build.py check` now also matches the `slot_expect` / `slot_forbid` lines against slots.txt, so the verdict survives a wrapped msgbuf.
+- **Chain:**
+  - New live faults: `live-leak` (verdict -234 at 60 s) and `live-wsync` (read-back counted, no mismatch).
+  - `live-off` now runs with wsync=1, which is refused.
+  - 7 new mutants caught. "The read-back on every register" was dropped as an equivalent mutant: the guard passes only WPTR.
+- **The image boots with the sync off.** The compare boot is the same archive with `amethyst-gpu-wptr-sync=1` added to the command line, which needs a second image (command line only, about 10 minutes) when the owner asks.

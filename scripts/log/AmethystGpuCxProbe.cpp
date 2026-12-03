@@ -211,6 +211,7 @@ extern "C" unsigned amethyst_gpu_g7i_mode(void) __attribute__((weak));
 extern "C" void amethyst_gpu_g7i_selftest(NativeAdrenoGpuContext *, NativeAdrenoSubmit *, const NativeAdrenoRingClock *, ag7i_self *) __attribute__((weak));
 extern "C" void amethyst_gpu_g7i_forward(unsigned) __attribute__((weak));
 extern "C" void amethyst_gpu_g7i_stats(ag7i_live *) __attribute__((weak));
+extern "C" void amethyst_gpu_g7i_slot(const ag7i_live *, unsigned, int, const volatile unsigned *) __attribute__((weak));   // G7f-1d
 extern "C" void amethyst_gpu_g7i_diag(unsigned, unsigned) __attribute__((weak));   // G7f-1b
 int (*gG7iEnd)(void);   // null on the phone; only the host test sets it
 bool gG7iLive;
@@ -2053,12 +2054,31 @@ int g7eTimerRead(void *, uint32_t reg, uint32_t *value) {
 }
 const NativeAdrenoTimeIo gTimerIo7 = {nullptr, g7eTimerRead};
 volatile unsigned gG7jDrainsDeclined;   // G7f-1c-a: the stall handler's GBIF halt (stage 3), declined before the guard: never on the bus, not a refusal
+// G7f-1d (PLAN-gpu-G7f.md section 22): amethyst-gpu-wptr-sync=1. The ring is cleaned and a dsb sy precedes every write pointer store already
+// (g5ePublish, the kit's barrier), and the register windows are mapped Device (kIOMapInhibitCache), so ordering is not the gap; a Device-nGnRE
+// write may be acknowledged early by the interconnect, so this mode adds a dsb before the store and reads WPTR back after it (the read cannot
+// complete before the write reached the register block); a read-back that differs gives the value once more. Off: G7f-1c-a behaviour.
+volatile bool gG7kWptrSync;
+volatile unsigned gG7kSync[4];   // [0] synced writes, [1] read-backs that differed, [2] second writes, [3] the last read-back
 __attribute__((noinline)) int g7eStore(uint32_t offset, uint32_t value) {   // the driver's ring writes: the write pointer only
     if (offset == 0x3c45u * 4u) {++gG7jDrainsDeclined; return 1;}   // GBIF_HALT, first: the driver counts a declined drain (native_adreno_snapshot[3])
     if (gG7fClosed || !gG4dVa[AG4D_WIN_GPU] || (offset & 3u) || offset > kG4dBytes[AG4D_WIN_GPU] - 4u || g5dGate(nullptr)) return 1;
     if (!ag7e_allow(&amethyst_gpu_g7e_guard, AG7E_GPU, 4, offset, value)) return 1;   // never reaches the bus when refused
+    const bool sync = gG7kWptrSync && offset == AG5F_WPTR;   // ag7e_allow passes only WPTR in the GPU window; kept as a second fence
+    if (sync) __asm__ volatile("dsb sy" ::: "memory");
     AG_MMIO_WRITE32(gG4dVa[AG4D_WIN_GPU] + offset, value);
     __asm__ volatile("dsb sy" ::: "memory");
+    if (sync) {
+        ++gG7kSync[0];
+        const uint32_t back = AG_MMIO_READ32(gG4dVa[AG4D_WIN_GPU] + offset);
+        gG7kSync[3] = back;
+        if (back != value) {
+            ++gG7kSync[1]; ++gG7kSync[2];
+            AG_MMIO_WRITE32(gG4dVa[AG4D_WIN_GPU] + offset, value);
+            __asm__ volatile("dsb sy" ::: "memory");
+            (void)AG_MMIO_READ32(gG4dVa[AG4D_WIN_GPU] + offset);
+        }
+    }
     return 0;
 }
 bool g7eStep(IOReturn status) {   // false stops the test at the first failure
@@ -2410,6 +2430,12 @@ void g7iTrack() {
         IOLog("AMETHYST GPU-CX: g7f1c ring dead at %u s: submitted %u completed %u; every later wait fails\n", l.dead_at, l.submits, l.completed);
         if (amethyst_gpu_g7i_diag) amethyst_gpu_g7i_diag(l.dead_at, 3);
     }
+    if (l.leak_s >= AG7I_LEAK_S && !l.leak_at) {   // G7f-1d: once
+        l.leak_at = amethyst_gpu_g7d.seconds;
+        IOLog("AMETHYST GPU-CX: g7f1d dead client leak at %u s: a connection still live %u s after its close (%u pending)\n", l.leak_at, l.leak_s, l.pending);
+        if (amethyst_gpu_g7i_diag) amethyst_gpu_g7i_diag(l.leak_at, 4);
+    }
+    if (amethyst_gpu_g7i_slot) amethyst_gpu_g7i_slot(&l, amethyst_gpu_g7d.seconds, gG7iVerdict, gG7kWptrSync ? gG7kSync : nullptr);   // G7f-1d item 1
 }
 void g7iClose(unsigned why) {
     ag7i_live &l = amethyst_gpu_g7i;
@@ -2868,6 +2894,11 @@ void amethyst_gpu_read_start(void) {
         if (PE_parse_boot_argn("amethyst-gpu-live", &live, sizeof live)) {
             gG7iLive = live == 1 && gG7dHold && amethyst_gpu_g7i_board;
             AGV("AMETHYST GPU-CX: amethyst-gpu-live=%u: %s\n", live, gG7iLive ? "G7f-1, backboardd's opens served after the self-test" : "refused (G7f-0 behaviour)");
+        }
+        unsigned wsync = 0;   // G7f-1d: only with the live forward, and only =1
+        if (PE_parse_boot_argn("amethyst-gpu-wptr-sync", &wsync, sizeof wsync)) {
+            gG7kWptrSync = wsync == 1 && gG7iLive;
+            AGV("AMETHYST GPU-CX: amethyst-gpu-wptr-sync=%u: %s\n", wsync, gG7kWptrSync ? "write pointer stores read back" : "refused (plain stores)");
         }
     }
     thread_t thread = nullptr;
