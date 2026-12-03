@@ -733,3 +733,17 @@ Unchanged: decisions 1, 2, 5, 7, W0-1..3, and the build gate (nothing is built u
 - The 21H461 Apple80211 layouts are not measured.
 - asteroids' `logs/wifi91` was not read (not in git).
 - The amethyst live DT is still not pulled (section 11 commands, yours to run).
+
+## 19. Owner decisions on N1-N7 (2026-12-03): all as recommended
+| # | Decision | Effect |
+|---|---|---|
+| N1 | **Port the asteroids path whole** (WpssProbe, AsteroidsWifi, Ath11kWifi with ath11k's QMI WLFW, WifiNet, wpa_supplicant) | Replaces decision 4 (own WLFW); decision 3 widens to asteroids for every stage |
+| N2 | **`drivers/Ath11kWifi` as a submodule pinned to filipnavara's commit, not copied**; Linux, wpa_supplicant and FreeBSD sources fetched at build time, never in git; Wi-Fi images local only | The owner asks filipnavara for an SPDX line for `drivers/Ath11kWifi` |
+| N3a | **PMK8550 GPIO5 (ppid 0x0bc) and PMR735B GPIO1 (ppid 0x588) join W0's R8 read list** (read protocol only, registers 0x08/0x40/0x41/0x42/0x44/0x46) | Part of the W0 build |
+| N3b | **The 8 SPMI register writes of section 14.3 are allowed only after W0 confirms both pins** (APID found, register state read and logged) | If W0 cannot read a pin, its writes stay forbidden and the plan returns to the owner |
+| N4 | **W2 may re-point a bootloader-held 0x1401 SMR to the shared pass-through bank and clear the old bank's FSR**, only if W0 shows that state | The exact write list is shown to the owner before the W2 build |
+| N5 | **wpa_supplicant 2.12 (`-Dsheng`) for iOS 17 arm64e in the add-on's `wifi-bin/`**, a launchd-cache job, a 10063 port of the `/usr/libexec` overlay patch | The add-on is rebuilt with a new trust-cache entry in W4 |
+| N6 | **MAC from the firmware; fallback derived from `/chosen/unique-chip-id`**; `wlan_mac.bin` only if W0 finds it on the modem FAT | Amends decision 8 |
+| N7 | **Firmware read in place from `modem` (decision 2); the Data-volume fallback only for files the modem lacks**, placed by the owner, never in git | |
+
+**Build gate (unchanged):** nothing is built until G7f-2 passes on hardware.
