@@ -166,3 +166,52 @@ PASS: every listed client served, 0 stuck jobs, 0 faults, the crash list no long
 3. **Boot mode:** --offset (tests the newly learned offset and the restart check). Alt: stamped again.
 4. **G7f-2 entry rule:** only after a full 600 s of backboardd compositing with 0 stuck jobs and a survived respawn. Alt: G7f-2 right after G7f-1c.
 5. **Milestones:** tag G7f-1b only if it adds information (diagnostic boots get a folder but no push). Alt: every passing boot pushed, as now.
+
+## 14. G7f-1b decisions (2026-12-02): all five as recommended; owner: diagnostic boots use a 300 s window (amethyst-gpu-hold=300), 600 s
+only for pass boots (G7f-1c, G7f-2, G8). Built: boot-m5-g7f1b.img 56f04ec8, archive 1aeb4c4e, chain 25/190/216 --no-cache, args 918 bytes. Not booted.
+
+## 15. G7f-1b booted (2026-12-03, logs/m5-gpu-g7f1b, --offset): check g7f1b FAIL as designed (verdict -230)
+Owner: clock right (UTC 07-57-19), one backboardd respawn ~2 min in, back in ~10 s, end screen G7F1 FAIL CODE -230, BB 3. 0 faults, 0 panics, max 58.4 C.
+- **Stuck job = fence 91** (job 85 of the boot): backboardd[51]'s 118-word submission (8 IBs, the largest of the boot), about 1 s after Home press 1
+  (157.5 s). Fence 90 completed; 91 never did. Stage 1 of the stall handler ran on it (unstick[0]=1, [1]=0x5b: TLBI + WPTR kick); stage 3
+  (GBIF drain) never ran; `stall`/`stall_mem` are all zero in every dump, so **no CP snapshot**: the GPU-side cause of the hang is not in this log.
+  Same shape as G7f-1 (one stuck job ~2 min in, then a respawn).
+- **Respawn:** runningboardd ends backboardd[51] at 159.77 s ("backboardd respawn", no crash report), ~1 s after the stuck submission.
+- **Why the new backboardd[243] has no GPU:** its clientClose for [51]'s live connection waits for the job (releaseAll, 2 s), times out, and by
+  design leaves the connection live ("a failed teardown leaves the objects live"): connections opened 5 closed 4, row 0, the process VM and the BOs
+  stay held. [243]'s open (open 8, type 4147) goes through mount(), which fails, and the open is answered kIOReturnBusy (e00002d5; client record
+  backboardd refused 1). The plugin then reports `PUB no device: Vulkan(VkResultCode(-3))` (VK_ERROR_INITIALIZATION_FAILED); backboardd stays on
+  CPU rendering and never retries (forwarded calls frozen at 9852 after t=120 s). Which step of mount() failed is not logged (native_adreno_mount_fail
+  is not in the G7f-1b dump).
+- **Why nothing recovered it:** the driver's msm-style hangcheck (500 ms) counted 0 hangs in 220 s with fence 91 pending (cause not known yet), and
+  amethyst installs no board restart hook (native_adreno_set_restart is never called), so even a counted hang would only be counted.
+- Side note: 9849 of backboardd's 9852 forwarded opens were refused by the driver (types it does not serve), 6111 of them before the respawn.
+
+## 16. Plan: G7f-1c (recover from a stuck job; the respawned backboardd gets the GPU again). PROPOSED, nothing built
+Goal: a hang costs a short pause, not the GPU for the rest of the boot. It does NOT fix why fence 91 hangs (no snapshot yet); it makes the next hang
+show its CP state and survives it.
+1. Diagnostics fixes (no behaviour change): find why the stall snapshot stayed zero (host test of noteStall/stallState on a stuck fence) and fix it;
+   log native_adreno_mount_fail, native_adreno_recovery[8] and the hangcheck inputs (last submitted, observed fence, progress retries) in each dump.
+2. Hangcheck: host test that reproduces "fence pending, hangs 0"; fix the rule so a fence pending >2 s with no CP progress counts as a hang.
+3. Board restart hook (amethyst): native_adreno_set_restart() with the a6xx/a7xx recover sequence: CP halt, GBIF drain, RBBM_SW_RESET, then the
+   G5/G6 hw-init path again (SQE, ring, protect, the 29 guarded stores of G4b where needed), GMU kept up. The driver's recover() already marks the
+   guilty job's VM, retires the fence and replays the other submissions.
+4. Dead-client teardown: after a recovery, a pending clientClose finishes (the guilty fence is retired), so row 0, the VM and the BOs are freed and
+   the next backboardd mounts. If teardown still fails, mount() logs which step refused.
+5. Verdict: 1 only if backboardd is served across the whole 600 s window, every stuck job recovered (count logged), and a respawned instance (if any)
+   is served again; -231 a hang that did not recover, -232 a respawned backboardd refused.
+Chain: new host tests for 1, 2, 4, fault runs for the restart hook (reset refused, SQE reload fails, GMU not ready), mutants on the new rules;
+final build --no-cache. One logged image, --offset, 600 s (pass boot).
+
+**Time estimate:** diagnostics 1-2 h; hangcheck 1-2 h; restart hook 6-10 h (the risky part: a reset path on real A740 hardware has never run);
+teardown 2-3 h; chain + build ~1 h. About 12-18 h of work, two sessions, then one boot.
+
+## 17. Decisions for the owner (recommendation first)
+1. **Recovery depth:** CP/RBBM soft reset + hw-init replay, GMU stays up. Alt: full GX power cycle through the GMU (slower and riskier, but the G5
+   bring-up path already exists). Alt: no reset, only free the dead client's slot (useless while the ring stays hung).
+2. **Split or one boot:** one boot with diagnostics + hangcheck + restart hook + teardown (all needed for the respawn to get the GPU). Alt: G7f-1c1
+   diagnostics + hangcheck only (300 s, still -230), then G7f-1c2 the reset.
+3. **Hang threshold:** 2 s with no CP progress. Alt: 10 s, as the -230 rule.
+4. **Pass rule for G7f-1c:** recovered stuck jobs allowed (count logged, at most 3); G7f-2 still needs 0 stuck jobs in 600 s (decision 13.4 stays).
+   Alt: 0 stuck jobs for G7f-1c too (it fails whenever the hang comes back).
+5. **Boot mode:** --offset, 600 s. Alt: stamped.

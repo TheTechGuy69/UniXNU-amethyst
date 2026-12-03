@@ -53,10 +53,12 @@ STAGE = __import__('os').environ.get('AMETHYST_GPU_STAGE', 'g7d3')
 # read only) into gpu-g7f0-build/libAmethystGpuG7f0.a.
 # G7f-1: AMETHYST_GPU_STAGE=g7f1 (build-gpu-g7f1.py) = G7f-0 + AmethystGpuLive.o + NativeAdrenoGpuContext.o with its file-static board_gpu_context
 # made global (llvm-objcopy; only that symbol's binding changes, checked) + the accelerator's backboardd forward, into gpu-g7f1-build.
-if STAGE not in ('g7d3', 'g7e0', 'g7e1', 'g7e1b', 'g7f0', 'g7f1'): raise SystemExit(f'unknown AMETHYST_GPU_STAGE {STAGE}')
-G7E1 = STAGE in ('g7e1', 'g7e1b', 'g7f0', 'g7f1')
-G7F0 = STAGE in ('g7f0', 'g7f1')
-G7F1 = STAGE == 'g7f1'
+# G7f-1b: AMETHYST_GPU_STAGE=g7f1b (build-gpu-g7f1b.py) = G7f-1's objects and checks from the G7f-1b sources (the diagnostics dump, the stuck-job
+# verdict) into gpu-g7f1b-build/libAmethystGpuG7f1b.a, so G7f-1's archive stays as it was booted.
+if STAGE not in ('g7d3', 'g7e0', 'g7e1', 'g7e1b', 'g7f0', 'g7f1', 'g7f1b'): raise SystemExit(f'unknown AMETHYST_GPU_STAGE {STAGE}')
+G7E1 = STAGE in ('g7e1', 'g7e1b', 'g7f0', 'g7f1', 'g7f1b')
+G7F0 = STAGE in ('g7f0', 'g7f1', 'g7f1b')
+G7F1 = STAGE in ('g7f1', 'g7f1b')
 BOARD_CONTEXT = '__ZL17board_gpu_context'
 ACCEL_INIT = '__GLOBAL__sub_I_AmethystGpuAccelerator.cpp'
 ACCEL_ABI = PROJECT / 'UniXNU/scripts/data/ioaccelerator-base-abi.json'   # the audited original base (UniXNU audit-target-accelerator-base.py)
@@ -294,7 +296,7 @@ def main():
             raise SystemExit(f'AmethystGpuTrust.o imports beyond gpu-g7f0-imports.txt: {sorted(set(symbols(trust)[1]))}')
     if G7F1:
         live = OBJ / 'AmethystGpuLive.o'; cg.compile_with(ct.RECIPE_CPP, KIT / 'AmethystGpuLive.cpp', live); objs.append(live)
-        for f in ('_amethyst_gpu_g7i_board', '_amethyst_gpu_g7i_mode', '_amethyst_gpu_g7i_selftest', '_amethyst_gpu_g7i_forward', '_amethyst_gpu_g7i_stats'):
+        for f in ('_amethyst_gpu_g7i_board', '_amethyst_gpu_g7i_mode', '_amethyst_gpu_g7i_selftest', '_amethyst_gpu_g7i_forward', '_amethyst_gpu_g7i_stats', '_amethyst_gpu_g7i_diag'):
             if f not in symbols(live)[0] or f not in symbols(probe)[1]: raise SystemExit(f'G7f-1 entry point {f} missing')
         if BOARD_CONTEXT not in symbols(live)[1]: raise SystemExit('AmethystGpuLive.o does not hand the board context over')
         if any('g7i_end' in x or 'g7iHostEnd' in x for o2 in objs for x in symbols(o2)[0] | symbols(o2)[1]): raise SystemExit('the live hold end is the host test\'s only')

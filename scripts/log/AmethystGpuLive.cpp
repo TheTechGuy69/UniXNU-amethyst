@@ -8,11 +8,14 @@
 //    through the context's io = the probe's fence: TTBR0 (process table, then the kernel's back), TLBIVAL/TLBIASID/TLBSYNC, the write pointer.
 //  - amethyst_gpu_g7i_forward: lets AGXAccelerator forward backboardd's opens to native_adreno_new_user_client.
 //  - amethyst_gpu_g7i_stats: the driver's counters for the live rows (memory reads only).
+//  - amethyst_gpu_g7i_diag (G7f-1b, PLAN-gpu-G7f.md section 12): the driver's stall snapshot, ring log, the plugin's report and rows, the open
+//    and client logs, printed when any of them changed since the last call (memory reads only).
 #include <IOKit/IOLib.h>
 #include <stdint.h>
 #include "NativeAdrenoGpuContext.h"
 #include "NativeAdrenoSubmit.h"
 #include "NativeAdrenoRing.h"
+#include "NativeAdrenoDiag.h"
 extern "C" {
 #include "AdrenoPM4.h"
 #include "AmethystGpuG7d.h"
@@ -29,6 +32,13 @@ extern volatile uint32_t native_adreno_table_switches[8];
 extern volatile uint32_t native_adreno_recovery[8];
 extern volatile uint32_t native_adreno_recovery_fault[5];
 extern volatile uint32_t native_adreno_unstick[15];
+extern volatile uint32_t native_adreno_stall[24];
+extern volatile uint32_t native_adreno_stall_mem[59];
+extern volatile uint32_t native_adreno_ring_log[4][116];
+extern volatile uint32_t native_adreno_ring_log_count;
+extern char native_adreno_metal_rows[48][96];
+extern volatile uint32_t native_adreno_metal_rows_seq;
+uint32_t native_adreno_publish_stats(uint32_t *);
 
 int amethyst_gpu_g7i_board(NativeAdrenoGpuContext *context) {
     if (!context || !context->ready() || amethyst_board_gpu_context) return -1;
@@ -84,5 +94,62 @@ void amethyst_gpu_g7i_stats(ag7i_live *l) {
     l->hangs = native_adreno_recovery[0];
     l->stalls = native_adreno_unstick[0];
     l->stall3 = native_adreno_unstick[4];
+}
+
+// G7f-1b: one dump when anything changed. why: 0 periodic (every 10 s), 1 a stuck job, 2 the end of the verdict window.
+static uint64_t g7iMix(uint64_t h, uint32_t v) {return (h ^ v) * 1099511628211ull;}
+static void g7iWords(const char *what, const volatile uint32_t *w, unsigned n) {
+    for (unsigned i = 0; i < n; i += 12) {
+        char line[12 * 9 + 1] = "";
+        unsigned at = 0;
+        for (unsigned j = i; j < n && j < i + 12; ++j) at += static_cast<unsigned>(snprintf(line + at, sizeof line - at, " %08x", w[j]));
+        IOLog("AMETHYST GPU-CX: g7f1b %s[%u]:%s\n", what, i, line);
+    }
+}
+void amethyst_gpu_g7i_diag(unsigned t, unsigned why) {
+    static uint64_t last;
+    static uint32_t last_rows = 0xffffffffu;
+    const NativeAdrenoMetalDiag &d = native_adreno_metal_diag;
+    uint32_t closed = 0;
+    const uint32_t opened = native_adreno_publish_stats(&closed);
+    uint64_t h = 1469598103934665603ull;
+    for (unsigned i = 0; i < 15; ++i) h = g7iMix(h, native_adreno_unstick[i]);
+    for (unsigned i = 0; i < 59; ++i) h = g7iMix(h, native_adreno_stall_mem[i]);
+    const uint32_t counters[] = {native_adreno_ring_log_count, native_adreno_open_log_count, native_adreno_metal_rows_seq, d.opens, d.busy, d.bad, d.closes,
+                                 d.reports, d.calls, d.last_status, d.inflight, d.marks_total, d.grants, opened, closed};
+    for (uint32_t v : counters) h = g7iMix(h, v);
+    for (unsigned i = 0; i < sizeof d.report; ++i) h = g7iMix(h, static_cast<uint8_t>(d.report[i]) | static_cast<uint8_t>(d.report2[i]) << 8);
+    if (h == last && why == 0) return;
+    last = h;
+    IOLog("AMETHYST GPU-CX: g7f1b dump t=%u s (%s): connections opened %u closed %u; diag opens %u busy %u bad %u closes %u reports %u calls %u last selector %u "
+          "status %x inflight %u marks %u grants %u foreign %u (type %x) attach %u macf %x res %x type %x\n", t, why == 1 ? "stuck job" : why == 2 ? "window end" : "changed",
+          opened, closed, d.opens, d.busy, d.bad, d.closes, d.reports, d.calls, d.last_selector, d.last_status, d.inflight, d.marks_total, d.grants,
+          d.foreign_opens, d.foreign_type, d.attach_status, d.chk_macf, d.chk_res, d.chk_type);
+    IOLog("AMETHYST GPU-CX: g7f1b openers %.17s %.17s %.17s; starters %.17s %.17s %.17s; report \"%.64s\"; report2 \"%.64s\"\n", d.opener[0], d.opener[1],
+          d.opener[2], d.starter[0], d.starter[1], d.starter[2], d.report, d.report2);
+    g7iWords("unstick", native_adreno_unstick, 15);
+    g7iWords("stall", native_adreno_stall, 24);
+    g7iWords("stall_mem", native_adreno_stall_mem, 59);
+    const uint32_t n = native_adreno_ring_log_count;
+    for (uint32_t k = n > 4 ? n - 4 : 0; k < n; ++k) {   // the last four submissions, oldest first: fence, start, end, words, then up to 36 ring words
+        const volatile uint32_t *r = native_adreno_ring_log[k & 3];
+        IOLog("AMETHYST GPU-CX: g7f1b ring fence %u start %u end %u words %u\n", r[0], r[1], r[2], r[3]);
+        g7iWords("ring", r + 4, r[3] < 36 ? r[3] : 36);
+    }
+    const uint32_t opens = native_adreno_open_log_count;
+    for (uint32_t k = opens > 8 ? opens - 8 : 0; k < opens; ++k) {
+        const NativeAdrenoOpenRecord &o = native_adreno_open_log[k & 7];
+        IOLog("AMETHYST GPU-CX: g7f1b open %u: %.20s type %x macf %x res %x attach %u foreign %u\n", k + 1, o.name, o.type, o.macf, o.res, o.attach, o.foreign);
+    }
+    for (const NativeAdrenoClientRecord &c : native_adreno_client_log)
+        if (c.name[0]) IOLog("AMETHYST GPU-CX: g7f1b client %.20s opens %u refused %u closes %u slot %u peak %u MiB last refusal %x\n", c.name, c.opens,
+                             c.refused, c.closes, c.slot, c.peak_mib, c.last_refusal);
+    for (const NativeAdrenoClientText &c : native_adreno_client_text)
+        if (c.name[0]) IOLog("AMETHYST GPU-CX: g7f1b text %.20s: \"%.64s\"\n", c.name, c.text);
+    if (native_adreno_metal_rows_seq != last_rows) {   // the plugin's 48 streamed rows, only when it wrote again
+        last_rows = native_adreno_metal_rows_seq;
+        for (unsigned i = 0; i < 48; ++i)
+            if (native_adreno_metal_rows[i][0]) IOLog("AMETHYST GPU-CX: g7f1b row %u: %.96s\n", i, native_adreno_metal_rows[i]);
+    }
 }
 }

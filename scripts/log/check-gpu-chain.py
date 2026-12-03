@@ -48,7 +48,7 @@ FAULTS = [('10', f) for f in ('stuck-reset', 'no-reply-1', 'no-reply-2', 'no-rep
                               'accel-kext', 'accel-parent', 'accel-window', 'accel-attach', 'accel-open', 'accel-hang', 'accel-noticks',
                               'trust-apple', 'trust-absent', 'trust-vulkan', 'trust-metal', 'trust-files', 'trust-failed', 'trust-mount',
                               'live-ok', 'live-off', 'live-handover', 'live-switching', 'live-accepted', 'live-stuck', 'live-noserve', 'live-noswitch',
-                              'live-refused', 'live-hot', 'live-smmu')]
+                              'live-refused', 'live-hot', 'live-smmu', 'live-stuckjob', 'live-ok300')]
 MODES = ['absent', '0', '1', '2', '3', '4', '5', '6', '7', '8', '9', '10', '11', '12', '13', '14', '15', '16', '17', '18', '19', '20', '21', '22', '23']
 
 # (name, file, old, new): each must be found exactly once and must make some mode fail.
@@ -201,6 +201,14 @@ MUTANTS = [
     ('G7f-1: no table switch passes', 'AmethystGpuG7d.h', '    return l->switches_cpu ? 1 : -226;', '    return 1;'),
     ('G7f-1: a closed service passes', 'AmethystGpuG7d.h', '    if (l->closed) return l->closed == AG7I_CLOSED_FAULT ? -228 : -229;\n', ''),
     ('G7f-1: live with any value', 'AmethystGpuCxProbe.cpp', 'gG7iLive = live == 1 && gG7dHold && amethyst_gpu_g7i_board;', 'gG7iLive = gG7dHold && amethyst_gpu_g7i_board;'),
+    # G7f-1b: the stuck job and the diagnostics (PLAN-gpu-G7f.md sections 12-13)
+    ('G7f-1b: a stuck job passes', 'AmethystGpuG7d.h', '    if (l->stuck) return -230;\n', ''),
+    ('G7f-1b: the stuck count never resets', 'AmethystGpuCxProbe.cpp', 'l.submits > l.completed && l.completed == gG7iLastCompleted ? l.stuck_s + 1 : 0;', 'l.submits > l.completed ? l.stuck_s + 1 : 0;'),
+    ('G7f-1b: outstanding work ignored', 'AmethystGpuCxProbe.cpp', 'l.submits > l.completed && l.completed == gG7iLastCompleted ? l.stuck_s + 1 : 0;', 'l.completed == gG7iLastCompleted ? l.stuck_s + 1 : 0;'),
+    ('G7f-1b: no dump at a stuck job', 'AmethystGpuCxProbe.cpp', '        if (amethyst_gpu_g7i_diag) amethyst_gpu_g7i_diag(l.stuck_at, 1);\n', ''),
+    ('G7f-1b: no periodic dumps', 'AmethystGpuCxProbe.cpp', '        if (amethyst_gpu_g7i_diag && !(s.seconds % AG7I_DIAG_EVERY))', '        if (amethyst_gpu_g7i_diag && !(s.seconds % (AG7I_DIAG_EVERY * 100)))'),
+    ('G7f-1b: the window end not marked', 'AmethystGpuCxProbe.cpp', 's.seconds == s.hold ? 2u : 0u', '0u'),
+    ('G7f-1b: the hold argument ignored by the live hold', 'AmethystGpuCxProbe.cpp', '        if (s.seconds == s.hold) g7iVerdict();\n', '        if (s.seconds == 600) g7iVerdict();\n'),
     # G7f-0: the trust and add-on rules (PLAN-gpu-G7f.md section 3)
     ('G7f-0: the trust read never made', 'AmethystGpuCxProbe.cpp', '    if (amethyst_gpu_g7h_trust) g7hTrust();\n', ''),
     ('G7f-0: the Apple control not required', 'AmethystGpuG7d.h', '    if (!(t->apple & 1u)) return -211;\n', ''),

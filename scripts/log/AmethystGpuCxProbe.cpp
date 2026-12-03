@@ -211,6 +211,7 @@ extern "C" unsigned amethyst_gpu_g7i_mode(void) __attribute__((weak));
 extern "C" void amethyst_gpu_g7i_selftest(NativeAdrenoGpuContext *, NativeAdrenoSubmit *, const NativeAdrenoRingClock *, ag7i_self *) __attribute__((weak));
 extern "C" void amethyst_gpu_g7i_forward(unsigned) __attribute__((weak));
 extern "C" void amethyst_gpu_g7i_stats(ag7i_live *) __attribute__((weak));
+extern "C" void amethyst_gpu_g7i_diag(unsigned, unsigned) __attribute__((weak));   // G7f-1b
 int (*gG7iEnd)(void);   // null on the phone; only the host test sets it
 bool gG7iLive;
 ag7i_live amethyst_gpu_g7i;
@@ -2386,6 +2387,21 @@ void g7iRow(unsigned t) {   // memory reads only
     if (g.refused) IOLog("AMETHYST GPU-CX: g7f1 REFUSED first: %s %u-bit %05x = %016llx\n", g.first_window == AG7E_GPU ? "gpu" : "smmu", g.first_bytes * 8,
                          g.first_offset, static_cast<unsigned long long>(g.first_value));
 }
+// G7f-1b: once a second in the live hold (memory reads only): completions that stop while work is outstanding.
+uint32_t gG7iLastCompleted;
+void g7iTrack() {
+    ag7i_live &l = amethyst_gpu_g7i;
+    const NativeAdrenoSubmitStats st = gSubmit7.stats();
+    l.submits = st.submissions; l.completed = st.completed;
+    if (amethyst_gpu_g7i_stats) amethyst_gpu_g7i_stats(&l);
+    l.stuck_s = l.submits > l.completed && l.completed == gG7iLastCompleted ? l.stuck_s + 1 : 0;
+    gG7iLastCompleted = l.completed;
+    if (l.stuck_s >= AG7I_STUCK_S && !l.stuck) {
+        l.stuck = 1; l.stuck_at = amethyst_gpu_g7d.seconds;
+        IOLog("AMETHYST GPU-CX: g7f1 stuck job at %u s: submitted %u completed %u, no completion for %u s\n", l.stuck_at, l.submits, l.completed, l.stuck_s);
+        if (amethyst_gpu_g7i_diag) amethyst_gpu_g7i_diag(l.stuck_at, 1);
+    }
+}
 void g7iClose(unsigned why) {
     ag7i_live &l = amethyst_gpu_g7i;
     if (l.closed) return;
@@ -2422,6 +2438,8 @@ unsigned g7iHold() {
     gG7dHolding = true;
     if (amethyst_gpu_g7g.registered) {g7gRows(0);}
     g7iRow(0);
+    if (amethyst_gpu_g7i_diag) amethyst_gpu_g7i_diag(0, 0);
+    gG7iLastCompleted = gSubmit7.stats().completed;
     for (;;) {
         IOSleep(1000);
         ++s.seconds;
@@ -2443,6 +2461,8 @@ unsigned g7iHold() {
             IOLog("AMETHYST GPU-CX: g7d t=%u s temps %s C %s C raw %08x %08x gx=%08x rbbm=%08x fsr=%08x gfsr=%08x\n", s.seconds, a, b, raw[0], raw[1], s.gx,
                   s.rbbm, s.fsr, s.gfsr);
         }
+        g7iTrack();
+        if (amethyst_gpu_g7i_diag && !(s.seconds % AG7I_DIAG_EVERY)) amethyst_gpu_g7i_diag(s.seconds, s.seconds == s.hold ? 2u : 0u);
         if (s.seconds == s.hold) g7iVerdict();
         else if (!(s.seconds % AG7G_ROW_EVERY)) {if (amethyst_gpu_g7g.registered) g7gRows(s.seconds); g7iRow(s.seconds);}
         if (!(s.seconds % AG7D_SCREEN_EVERY) && s.seconds != s.hold) {
