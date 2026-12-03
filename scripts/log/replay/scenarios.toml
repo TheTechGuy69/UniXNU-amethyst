@@ -1,0 +1,78 @@
+# Scenarios of check-gpu-replay.py (read check-gpu-replay.py's docstring for the rules). Each one: name, corpus (corpus/<name>.json), mode (the program's mode),
+# steps (what is done), observed (what the PHONE did, from the corpus's log), expect = "pass" | "known-fail", issue, match (what the phone showed: must hold),
+# desired (what the driver should do), known_fail (the values today's driver gives for the desired lines that fail: the failure must stay exactly this),
+# assume (a hypothesis the host run needs and the logs do not prove). Lines: "KEY op VALUE" with op eq ne ge gt le lt, values from check-gpu-replay.cpp.
+# Proposed scenarios (ingest.py) wait in proposed/ until `unixnu_build.py replay-approve <file>` moves them here.
+
+# The text of these four functions of NativeAdrenoPublish.cpp (the driver tree of stages.toml adreno_src) is what Stand-in in check-gpu-replay.cpp follows line
+# by line. A changed original fails the runner "stand-in out of date"; re-read the stand-in, then update the hash here.
+[standin]
+mount = "c408bc34986b542532c3cb728bfc662ed124fbfe1ce73ca17458345fd7dc70a3"
+client_close = "5d9760b192fc8e121b4468effd1d45cfb60de4e1069960513481aec3dba7bab2"
+hangcheck = "4e613ab9a1e701633ead1a18b6db694011b17666cb9041262572989bba544d08"
+new_user_client = "fef7905b4fdca511056329e7cb7ae19ca46f7011b2530ab8f9d945de73d4e495"
+
+[replay]
+corpora = ["m5-gpu-g7f1", "m5-gpu-g7f1b"]
+
+[[scenario]]
+name = "S1 killed with a job pending"
+corpus = "m5-gpu-g7f1b"
+mode = "s1"
+steps = "backboardd opens, the log's submissions run (fence 91 never retires), the process dies: AGXDeviceUserClient::clientClose"
+observed = "G7f-1b: fence 91 stuck (gpu wrote 90, submitted 91) from t=91 s; the dead client's slot stays taken and the next open is refused (re00002d5)"
+expect = "known-fail"
+issue = "G7f-1c"
+match = ["STUCK_FENCE eq 91", "LAST_SUBMITTED eq 91", "FENCE_WRITTEN eq 90", "OUTSTANDING_BEFORE ge 1"]
+desired = ["CLOSE_STATUS eq 0", "AFTER_CLOSE_OBJECTS_LIVE eq 0", "AFTER_CLOSE_VMS_LIVE eq 0", "AFTER_CLOSE_ROW0_TAKEN eq 0"]
+known_fail = ["CLOSE_STATUS=0xe00002d6", "AFTER_CLOSE_OBJECTS_LIVE=31", "AFTER_CLOSE_VMS_LIVE=1", "AFTER_CLOSE_ROW0_TAKEN=1"]
+
+[[scenario]]
+name = "S2 close waits on a stuck fence"
+corpus = "m5-gpu-g7f1b"
+mode = "s2"
+steps = "the same close, timed on the simulated clock: it must come back inside its 2 s bound; the global lock hold is reported"
+observed = "G7f-1b: the board's windows show the connection never freed (live objects 171 of 171 after the stuck fence)"
+expect = "known-fail"
+issue = "G7f-1c"
+match = ["CLOSE_ELAPSED_US le 2600000"]
+desired = ["CLOSE_STATUS eq 0", "LOCK_HOLD_MAX_US le 100000"]
+known_fail = ["CLOSE_STATUS=0xe00002d6", "LOCK_HOLD_MAX_US=0x1e8480"]
+
+[[scenario]]
+name = "S3 respawn refused"
+corpus = "m5-gpu-g7f1b"
+mode = "s3"
+steps = "the dead client closes (S1), the respawned backboardd mounts: createVm, core open, the Publish refusal"
+observed = "G7f-1b: mount fail stage 2 st e00002c2 (core open: BadArgument), the open answered Busy (re00002d5), backboardd opens 2 refused 1 closes 1"
+assume = "e00002c2 means a poisoned submit or ring (NativeAdrenoUserClient::open). The logs do not show what poisoned it. The host reproduces it only if the GBIF halt write of the stall handler's stage 3 fails on the hung GPU (REPLAY_ASSUME_HALT_WRITE_FAULT); that is a hypothesis, not a finding"
+expect = "known-fail"
+issue = "G7f-1c"
+env = { REPLAY_ASSUME_HALT_WRITE_FAULT = 1 }
+match = ["MOUNT_FAIL_STAGE eq 2", "MOUNT_FAIL_STATUS eq 0xe00002c2", "RESPAWN_OPEN_STATUS eq 0xe00002d5", "CLIENT_REFUSED eq 1"]
+desired = ["RESPAWN_OPEN_STATUS eq 0"]
+known_fail = ["RESPAWN_OPEN_STATUS=0xe00002d5"]
+
+[[scenario]]
+name = "S4 hang check with a fence pending"
+corpus = "m5-gpu-g7f1b"
+mode = "s4"
+steps = "the render server polls the stuck fence 91 for 3 s (stall handler stages), then hangCheck every 500 ms for 220 s on the simulated clock"
+observed = "G7f-1b: hangs 0 (g7e hangcheck ticks 3799 hangs 0 restarts 0) with fence 91 stuck for 255 s"
+assume = "hangCheck returns NotReady (counts nothing) once the submit object is poisoned. The phone's hangs=0 is reproduced only with the same unproven poison as S3 (REPLAY_ASSUME_HALT_WRITE_FAULT, from the stall handler's bus halt). Without it (S4u) the driver counts a hang from the second tick on"
+expect = "known-fail"
+issue = "G7f-1c"
+env = { REPLAY_ASSUME_HALT_WRITE_FAULT = 1 }
+match = ["STUCK_FENCE eq 91", "FENCE_WRITTEN eq 90", "HANGS eq 0"]
+desired = ["HANGS ge 1"]
+known_fail = ["HANGS=0"]
+
+[[scenario]]
+name = "S4u hang check, GPU not poisoned"
+corpus = "m5-gpu-g7f1b"
+mode = "s4"
+steps = "S4 without the poison assumption: the same 220 s of ticks on a stuck CP"
+observed = "G7f-1b: hangs 0. The host driver, fed a stuck CP whose progress registers do not move, counts a hang on every tick from the second, so the phone's 0 does not come from hangCheck's logic on these inputs"
+expect = "pass"
+match = ["STUCK_FENCE eq 91", "FENCE_WRITTEN eq 90"]
+desired = ["HANGS ge 1"]

@@ -7,7 +7,13 @@ Then each MUTANT (a known way of breaking the chain) is applied to a scratch cop
 Compiled objects, binaries and case results are reused by content (chaincache.py; ~/.cache/unixnu-chain, 3 GB). The run that counts for a stage's PASS
 uses --no-cache. Cases and mutants run in parallel at nice 19 and idle I/O priority, -j N (default 8; JOBS), at most RAM_JOBS once used RAM passes
 RAM_LIMIT. The output is in list order whatever finishes first; only the lines starting TIMING differ between a cold, a warm and a --no-cache run.
-Usage: check-gpu-chain.py [-j N] [--no-cache] [--clear-cache]  |  check-gpu-chain.py <mode> [fault]   (prints that run's whole probe log)"""
+The mutants are run by chain_engine.py (mutant schemata: one compile for the mutants inside a function, a compile each for the rest; each stops at the case
+that kills it); post_checks() below is what the real program's output must satisfy. One heavy run at a time: chainlock.py (a lock file; with --no-cache the
+run is refused, exit 3, while other heavy processes run, unless --wait-idle).
+Usage: check-gpu-chain.py [-j N] [--no-cache] [--clear-cache] [--wait-idle] [--tier full|fast] [--engine new|old]
+       check-gpu-chain.py <mode> [fault]   (prints that run's whole probe log)
+--tier full (default) runs every case and mutant: required before boot-cmd / milestone. --tier fast: what testselect.py picks for the changed files (it prints why).
+--engine old: one compile per mutant and every case (today's loop, for timing comparisons)."""
 import argparse, importlib.util, os, re, shutil, subprocess, sys, tempfile, threading, time
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
@@ -16,7 +22,7 @@ KIT = Path(__file__).resolve().parent
 spec = importlib.util.spec_from_file_location('compile_gpu', KIT / 'compile-gpu.py')
 cg = importlib.util.module_from_spec(spec); spec.loader.exec_module(cg)
 sys.path.insert(0, str(KIT))
-import chaincache
+import chain_engine, chaincache, chaingate, chainlock
 POOL = ['-DSHENG_GMU_POOL_BASE=UINT64_C(0xE6440000)', '-DSHENG_GMU_POOL_BYTES=0x02000000u', '-DSHENG_GMU_HOST_TEST=1']
 SAN = ['-g', '-O1', '-fsanitize=address,undefined', '-fno-sanitize-recover=all']
 FAULTS = [('10', f) for f in ('stuck-reset', 'no-reply-1', 'no-reply-2', 'no-reply-3', 'no-reply-4')] + \
@@ -403,11 +409,35 @@ void chain_smc(uint64_t *r);
         (inc / n).write_text('#include "chain_host.h"\n')
 
 
+def post_checks(out):
+    """What the real program's output (one stripped stdout per case, MODES then FAULTS) must satisfy besides each case passing."""
+    # G7a: the same run at every log level makes the same device writes and SMCs
+    levels = [l for l in out if re.match(r'mode 22 fault (log[a-z0-9]+-)?quiet-console:', l)]
+    if len(levels) != 5 or len({l.split('device hash ')[1] for l in levels}) != 1:
+        raise SystemExit('FAIL check-gpu-chain: the log level changes the device accesses\n' + '\n'.join(levels))
+    print(f'PASS log levels: 5 runs, one device hash {levels[0].split("device hash ")[1]}')
+    # G7b, G7c: 264, 510 and 763 MHz differ in the vote payload (RAM) only
+    clocks = [l for l in out if re.match(r'mode 22 fault (mhz[136]-)?quiet-console:', l)]
+    if len(clocks) != 4 or len({l.split('device hash ')[1] for l in clocks}) != 1:
+        raise SystemExit('FAIL check-gpu-chain: the GPU level changes the device accesses\n' + '\n'.join(clocks))
+    # G7d-1: the hold writes nothing: a held run that ends by time or temperature makes exactly G7c's device writes and SMCs
+    # G7d-2: the hold writes nothing (held runs ending by time, heat or missing readings: one hash); without guards=0 the boot is G7c's
+    g7c = [l for l in out if re.match(r'mode 22 (fault default-console|hold (hold-notemp|hold-level3|guards1|guards-absent)):', l)]
+    held = [l for l in out if re.match(r'mode 22 hold (hold-ok|hold-hot|hold-bad|hold-warm|hold-one-bad):', l)]
+    if len(g7c) != 5 or len({l.split('device hash ')[1] for l in g7c}) != 1 or len(held) != 5 or len({l.split('device hash ')[1] for l in held}) != 1:
+        raise SystemExit('FAIL check-gpu-chain: device accesses differ\n' + '\n'.join(g7c + held))
+    print(f'PASS G7d-2: 4 runs equal to G7c ({g7c[0].split("device hash ")[1]}), 5 held runs equal ({held[0].split("device hash ")[1]})')
+    print(f'PASS GPU levels: 4 runs, one device hash {clocks[0].split("device hash ")[1]}')
+
+
 def main():
     ap = argparse.ArgumentParser(add_help=True)
     ap.add_argument('-j', type=int, default=JOBS)
     ap.add_argument('--no-cache', action='store_true', help='read and write nothing in the cache; every compile and case really runs')
     ap.add_argument('--clear-cache', action='store_true', help='remove ~/.cache/unixnu-chain first')
+    ap.add_argument('--wait-idle', action='store_true', help='with --no-cache: wait (polling every 30 s) while other heavy processes run, instead of exiting 3')
+    ap.add_argument('--tier', choices=('full', 'fast'), default='full', help='fast: only what testselect.py picks for the changed files')
+    ap.add_argument('--engine', choices=('new', 'old'), default='new', help='old: one compile per mutant and every case (timing comparisons)')
     ap.add_argument('case', nargs='*', help='<mode> [fault]: print that run\'s whole probe log')
     opt = ap.parse_args()
     jobs, args = opt.j, opt.case
@@ -415,6 +445,8 @@ def main():
         raise SystemExit('check-gpu-chain: -j needs a positive number')
     os.nice(max(0, NICE - os.nice(0)))                                   # inherited by every compiler and test process
     subprocess.run(['ionice', '-c3', '-p', str(os.getpid())], check=False)   # idle I/O class, inherited too
+    if not args:
+        chainlock.admit(opt.no_cache, opt.wait_idle, 'check-gpu-chain')       # one heavy run at a time; --no-cache only on an idle host
     cache = chaincache.Cache(not opt.no_cache)
     if opt.clear_cache:
         cache.clear()
@@ -465,10 +497,10 @@ def main():
 
         env = {'ASAN_OPTIONS': 'detect_leaks=0', 'PATH': '/usr/bin'}
 
-        def modes(built, pool=None):   # every case of one build; with a pool they run in parallel, the results stay in list order
+        def modes(built, pool=None, faults=None):   # every case of one build; with a pool they run in parallel, the results stay in list order
             exe, sha = built
             out, failed = [], []
-            cases = [(m,) for m in MODES] + FAULTS
+            cases = [(m,) for m in MODES] + (FAULTS if faults is None else faults)
 
             def one(case):
                 status, stdout, stderr = cache.result(exe, sha, case, env)
@@ -487,52 +519,39 @@ def main():
             print(r.stdout + r.stderr)   # the whole log, also when a check failed
             return
 
-        def mutate(item):   # one mutant: its own directory, built, every case run, then removed
-            i, mutant = item
-            with gate:
-                failed = modes(build(f'mutant{i}', mutant))[1]
-                shutil.rmtree(work / f'mutant{i}')
-            return failed
+        selection = None
+        if opt.tier == 'fast':   # testselect.py: the FAULT cases and mutants the changed files call for (it prints what and why)
+            import testselect
+            selection = testselect.select(sys.modules[__name__])
+            print('\n'.join(selection.report), flush=True)
         with ThreadPoolExecutor(max_workers=jobs) as pool:
-            out, failed = modes(built, pool)
+            out, failed = modes(built, pool, selection.faults if selection else None)
             print('\n'.join(out))
             if failed:
                 raise SystemExit(f'FAIL check-gpu-chain: mode {failed[0][0]}\n{failed[0][1][:6000]}')
-            # G7a: the same run at every log level makes the same device writes and SMCs
-            levels = [l for l in out if re.match(r'mode 22 fault (log[a-z0-9]+-)?quiet-console:', l)]
-            if len(levels) != 5 or len({l.split('device hash ')[1] for l in levels}) != 1:
-                raise SystemExit('FAIL check-gpu-chain: the log level changes the device accesses\n' + '\n'.join(levels))
-            print(f'PASS log levels: 5 runs, one device hash {levels[0].split("device hash ")[1]}')
-            # G7b, G7c: 264, 510 and 763 MHz differ in the vote payload (RAM) only
-            clocks = [l for l in out if re.match(r'mode 22 fault (mhz[136]-)?quiet-console:', l)]
-            if len(clocks) != 4 or len({l.split('device hash ')[1] for l in clocks}) != 1:
-                raise SystemExit('FAIL check-gpu-chain: the GPU level changes the device accesses\n' + '\n'.join(clocks))
-            # G7d-1: the hold writes nothing: a held run that ends by time or temperature makes exactly G7c's device writes and SMCs
-            # G7d-2: the hold writes nothing (held runs ending by time, heat or missing readings: one hash); without guards=0 the boot is G7c's
-            g7c = [l for l in out if re.match(r'mode 22 (fault default-console|hold (hold-notemp|hold-level3|guards1|guards-absent)):', l)]
-            held = [l for l in out if re.match(r'mode 22 hold (hold-ok|hold-hot|hold-bad|hold-warm|hold-one-bad):', l)]
-            if len(g7c) != 5 or len({l.split('device hash ')[1] for l in g7c}) != 1 or len(held) != 5 or len({l.split('device hash ')[1] for l in held}) != 1:
-                raise SystemExit('FAIL check-gpu-chain: device accesses differ\n' + '\n'.join(g7c + held))
-            print(f'PASS G7d-2: 4 runs equal to G7c ({g7c[0].split("device hash ")[1]}), 5 held runs equal ({held[0].split("device hash ")[1]})')
-            print(f'PASS GPU levels: 4 runs, one device hash {clocks[0].split("device hash ")[1]}')
+            post_checks(out) if len(out) == len(MODES) + len(FAULTS) else print(f'SKIP post-checks: the {opt.tier} tier ran {len(out)} of {len(MODES) + len(FAULTS)} cases')
             sys.stdout.flush()
-            uncaught = []
-            for mutant, failed in zip(MUTANTS, pool.map(mutate, enumerate(MUTANTS))):   # map yields in list order
-                if not failed:
-                    uncaught.append(mutant[0])
-                    print(f'mutant NOT caught ({mutant[0]})', flush=True)
-                    continue
-                why = next((l for l in failed[0][1].splitlines() if l.startswith('mode ') or 'check-gpu-chain.cpp:' in l), None)
-                if why is None:   # a sanitizer or a crash: without the process number and addresses, which differ from run to run
-                    why = re.sub(r'==\d+==|0x[0-9a-f]+|/tmp/[^ )]+', '#', failed[0][1][:200])
-                print(f'mutant caught ({mutant[0]}): modes {",".join(m for m, _ in failed)} fail; {why}', flush=True)
+            # the mutants: chain_engine.new_phase (schemata) or old_phase (one compile each); the real program's outputs are the equivalence guard's reference
+            ctx = chain_engine.SimpleNamespace(work=work, cache=cache, gate=gate, jobs=jobs, pool=pool, build=build, modes=modes, flags=flags, incs=incs, fence=fence,
+                                               objs=objs, env=env, faults=selection.faults if selection else None, select=selection.mutants if selection else None,
+                                               plain_out=out)
+            this = chain_engine.SimpleNamespace(**globals())
+            uncaught, ran, stats = (chain_engine.old_phase if opt.engine == 'old' else chain_engine.new_phase)(this, ctx)
             if uncaught:
                 raise SystemExit(f'FAIL check-gpu-chain: mutant not caught: {uncaught[0]}' + (f' (and {len(uncaught) - 1} more)' if len(uncaught) > 1 else ''))
     cache.evict()
-    print(f'PASS check-gpu-chain: {len(MODES)} boot-arg values, {len(FAULTS)} fault runs, {len(MUTANTS)} mutants caught')
+    print(f'PASS check-gpu-chain: {len(MODES)} boot-arg values, {len(FAULTS) if not selection else len(selection.faults)} fault runs, {ran} mutants caught')
     print(f'TIMING check-gpu-chain: -j {jobs}{f" then {gate.limit}" if gate.limit < jobs else ""}, {time.monotonic() - began:.0f} s, peak RAM {gate.peak / 1e9:.1f} GB, '
           f'directory {cache.size() / 1e6:.0f} MB')
+    print(f'TIMING check-gpu-chain: mutants: engine {opt.engine}, tier {opt.tier}, {stats["seconds"]:.0f} s' +
+          (f' (schema {stats["schema_s"]:.0f} s, equivalence guard {stats["guard_s"]:.0f} s)' if 'schema_s' in stats else ''))
     print(f'TIMING check-gpu-chain: {cache.summary()}')
+    if opt.tier == 'full':   # the gate's stamp (chaingate.py): only a full tier, written after a PASS
+        th = chaingate.treehash(cg.ADRENO)
+        f = chaingate.write_stamp(th, 'PASS', cache='on' if cache.enabled else 'off', engine=opt.engine, jobs=jobs, seconds=round(time.monotonic() - began),
+                                  modes=len(MODES), fault_runs=len(FAULTS), mutants=ran, mutant_stats={k: v for k, v in stats.items() if k != 'killers'},
+                                  killer_cases=stats.get('killers', {}), adreno=Path(cg.ADRENO).name)
+        print(f'STAMP check-gpu-chain: {f}')
 
 
 main()
