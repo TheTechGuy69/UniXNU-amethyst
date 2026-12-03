@@ -32,6 +32,7 @@ class Cache:
         self.lock = threading.Lock()
         self.flights = {}
         self.compilers = {}
+        self.deps = {}                # object file name -> the project files its translation unit includes (testselect.py maps changed files to tests with it)
         self.count = {k: 0 for k in ('object hit', 'object miss', 'binary hit', 'binary miss', 'result hit', 'result miss', 'result shared')}
 
     def note(self, what):
@@ -85,6 +86,11 @@ class Cache:
         """Compile `source` (relative to cwd) to `out`; returns (out, key)."""
         listing = self.run([compiler, *flags, '-M', '-MT', 'x', source], cwd)
         files = listing.split(':', 1)[1].replace('\\\n', ' ').split()
+        # the dependency list, kept beside the object as <name>.d (make format, as -MMD -MF writes it; the listing the key is made from is the same
+        # preprocessor run, so the cache key and the compile command do not change) and in deps.json for testselect.py
+        Path(out).with_suffix('.d').write_text(listing)
+        with self.lock:
+            self.deps.setdefault(Path(out).name, set()).update(f for f in files if not f.startswith('/usr/'))
         parts = [self.compiler(compiler), '\0'.join(flags), source]
         for f in sorted(set(files)):
             parts += [f, hashlib.sha256((Path(cwd) / f).read_bytes()).hexdigest()]
@@ -144,8 +150,25 @@ class Cache:
                 self.note('result miss')
             return flight['value']
 
+    def save_deps(self):
+        """Merge this run's dependency lists into deps.json (names only; no cache entry depends on it)."""
+        if not self.enabled or not self.deps:
+            return
+        path = self.root / 'deps.json'
+        try:
+            known = json.loads(path.read_text())
+        except (OSError, ValueError):
+            known = {}
+        for name, files in self.deps.items():
+            known[name] = sorted(set(known.get(name, [])) | {os.path.normpath(f) for f in files})
+        self.root.mkdir(parents=True, exist_ok=True)
+        tmp = path.with_name(f'deps.{os.getpid()}.tmp')
+        tmp.write_text(json.dumps(known, indent=0, sort_keys=True))
+        os.replace(tmp, path)
+
     def evict(self):
         """Keep our own entries under the cap, removing the least recently used first. Returns (bytes kept, files removed)."""
+        self.save_deps()
         limit = CAP - CCACHE_CAP
         files = []
         for kind in ('object', 'binary', 'result'):

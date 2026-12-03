@@ -9,6 +9,8 @@
 # Never weaken an expect line to make a log pass.
 
 current = "g7d3"
+# The NativeAdreno tree (a folder under ~/unixnu/.scratch/gpu-src) the chain gate hashes and compile-gpu.py compiles (AMETHYST_ADRENO_SRC); a stage may set its own.
+adreno_src = "NativeAdreno-26c1da7"
 folder_prefix = "gpu-"        # milestones folder = <NN>-<folder_prefix><milestone_name>, e.g. 36-gpu-g7d1-gpu-hold
 
 [cmdline]

@@ -18,7 +18,12 @@ Environment (for tests): UNIXNU_STAGES (other stages file), UNIXNU_CHECKS
   boot-cmd <stage> [--stamped|--offset]   print the boot command and the pull command
   check <stage> <log>            the log folder (or msgbuf.txt) against the stage's expect/forbid lines;
                                  PASS or FAIL (exit 0 / 1), recorded as a stamp next to the image's sha256
-  milestone <stage> "<desc>" [--apply]    only after a PASS stamp for this exact image
+  milestone <stage> "<desc>" [--apply]    only after a PASS stamp for this exact image and a full --no-cache chain PASS for this tree
+                                 (or --skip-chain-gate "<reason>", recorded in MILESTONE.md and the README row; boot-cmd takes it too)
+  test [--fast|--full] [--no-cache]   host tests: check-gpu-chain.py (that tier) then check-gpu-replay.py; --full --no-cache writes the gate stamp
+  ingest <logdir>                extract a pulled log into scripts/log/replay/corpus; propose scenarios for failure shapes not covered (never run as gates)
+  replay-approve <file>          move a proposed scenario (scripts/log/replay/proposed/<file>) into scenarios.toml: the owner's approval step
+  chain-hash [--stage S]         the tree hash the chain gate stamps (~/unixnu/.checks/chain-full-<hash>.json)
   push [--stage S] [--apply]     push-progress.sh --dry-run, then the real push (same PASS gate)
   rtc-learn <log> [--apply]      rtc-learn.py (--save only with --apply)
   cmdline <stage>                kernel command line size (warn at 980, error over 1000)
@@ -65,6 +70,41 @@ def checks_dir():
 
 def milestones_dir():
     return xp(os.environ.get("UNIXNU_MILESTONES", "~/unixnu/milestones"))
+
+
+def chain_module(name):
+    """scripts/log/<name>.py by path (the CLI runs with -I: no script directory on sys.path)."""
+    import importlib.util
+    spec = importlib.util.spec_from_file_location(name, os.path.join(HERE, "log", name + ".py"))
+    mod = importlib.util.module_from_spec(spec)
+    sys.modules[name] = mod
+    spec.loader.exec_module(mod)
+    return mod
+
+
+def chain_tree_hash(cfg, st):
+    """The hash of every chain/replay input of this tree (chaingate.py); the driver tree is the stage's adreno_src (else the file's default)."""
+    src = xp(os.environ.get("UNIXNU_GPU_SRC", "~/unixnu/.scratch/gpu-src"))
+    name = st.get("adreno_src") or cfg.get("adreno_src")
+    if not name:
+        sys.exit("REFUSED: stages.toml names no adreno_src, so the chain gate cannot hash the driver tree")
+    return chain_module("chaingate").treehash(os.path.join(src, name))
+
+
+def chain_gate(a, cfg, st):
+    """boot-cmd and milestone: a full-tier, cache-off chain PASS stamp for this exact tree, or --skip-chain-gate with a reason.
+    Returns the skip reason ("" when the stamp is there)."""
+    reason = (a.skip_chain_gate or "").strip()
+    if a.skip_chain_gate is not None and not reason:
+        sys.exit("REFUSED: --skip-chain-gate needs a reason")
+    if reason:
+        print(f"CHAIN GATE SKIPPED: {reason}", file=sys.stderr)
+        return reason
+    h = chain_tree_hash(cfg, st)
+    ok, why = chain_module("chaingate").check_stamp(h)
+    if not ok:
+        sys.exit(f"REFUSED: {why}. Run: python3 scripts/unixnu_build.py test --full --no-cache (tree {h[:16]}..), or pass --skip-chain-gate \"<reason>\".")
+    return ""
 
 
 def load_stages():
@@ -189,7 +229,8 @@ def cmd_build(a):
 
 # ---------------------------------------------------------------- boot-cmd
 def cmd_boot(a):
-    _, st = stage_of(a.stage)
+    cfg, st = stage_of(a.stage)
+    chain_gate(a, cfg, st)
     image = tilde(xp(st["image"]))
     tool = f"python3 ~/unixnu/UniXNU-amethyst/scripts/log/boot-stamped.py {image}"
     mode = "stamped" if a.stamped else "offset" if a.offset else st.get("boot", "stamped")
@@ -249,6 +290,11 @@ def cmd_check(a):
     with open(sp, "w", encoding="utf-8") as f:
         f.write(f"{sha} {verdict} {a.stage} {os.path.abspath(msgbuf)} {utcnow()}\n")
     print(f"stamp: {tilde(sp)}")
+    if os.path.isfile(os.path.join(REPLAY, "ingest.py")) and not os.environ.get("UNIXNU_NO_INGEST"):   # a pulled log feeds the replay corpus; never fatal
+        try:
+            subprocess.run([sys.executable, os.path.join(REPLAY, "ingest.py"), os.path.dirname(os.path.abspath(msgbuf))], check=False, timeout=300)
+        except Exception as e:
+            print(f"ingest: skipped ({e})")
     return 0 if ok else 1
 
 
@@ -279,6 +325,7 @@ def cmd_milestone(a):
     if not name:
         sys.exit(f"REFUSED: stage {a.stage} has no milestone_name (it gets no milestone).")
     sha, stamp = gate(a.stage, st)
+    skipped = chain_gate(a, cfg, st)
     image = xp(st["image"])
     report = xp(st["report"])
     if not os.path.isfile(report):
@@ -333,11 +380,12 @@ def cmd_milestone(a):
           f"- image: {img_name} (sha256 {sha})\n"
           f"- **The image contains the Apple trust bundle (and the packed data ramdisk) inside it: local keeping only, never share or upload it.**\n"
           f"- report: {rep_name}\n"
+          + (f"- **chain gate skipped: {skipped}**\n" if skipped else "") +
           f"- log: log/ (decoded text from {os.path.basename(xp(st['logdir']))})\n"
           f"- boot-args.txt: the kernel arguments of {os.path.basename(xp(st['script']))}\n\n"
           f"## Owner's description\n\n\"{desc}\"\n")
     msg = f"UniXNU amethyst milestone {name}. NEVER DELETE (record: ~/unixnu/milestones/{folder})."
-    row = f"| {folder} | {short} | yes | yes |"
+    row = f"| {folder} | {short} | yes | yes |" + (f" chain gate skipped: {skipped} |" if skipped else "")
 
     print(f"{'Applying' if a.apply else 'Dry run (use --apply to do it)'}: milestone {name}, folder {folder}, commit {short}")
     print(f"gate: PASS stamp for sha256 {sha[:16]}.. matches the image")
@@ -408,6 +456,57 @@ def cmd_milestone(a):
     print("--- MILESTONE.md would be:" if not a.apply else "--- MILESTONE.md:")
     print(md)
     print(f"--- boot-args.txt ({len(bootargs.strip())} bytes)")
+    return 0
+
+
+# ------------------------------------------------- test / ingest / replay-approve
+LOGDIR = os.path.join(HERE, "log")
+REPLAY = os.path.join(LOGDIR, "replay")
+
+
+def cmd_test(a):
+    """The host tests of the tier: the chain (check-gpu-chain.py --tier), then the replay suite. Both under nice 19 and ionice (the runners do that themselves)."""
+    tier = "fast" if a.fast else "full"
+    chain = [sys.executable, os.path.join(LOGDIR, "check-gpu-chain.py"), "--tier", tier] + (["--no-cache"] if a.no_cache else [])
+    replay = [sys.executable, os.path.join(REPLAY, "check-gpu-replay.py")] + (["--no-cache"] if a.no_cache else [])
+    if tier == "full" and not a.no_cache:
+        print("note: a cached full run proves the cases, but only --full --no-cache writes a stamp the gate accepts", file=sys.stderr)
+    cfg = load_stages()
+    env = dict(os.environ, AMETHYST_ADRENO_SRC=cfg.get(a.stage or cfg.get("current"), {}).get("adreno_src") or cfg["adreno_src"])   # the tree the gate hashes
+    for c in (chain, replay):
+        print("+", tilde(" ".join(shlex.quote(w) for w in c)), flush=True)
+        r = subprocess.run(c, env=env)
+        if r.returncode:
+            return r.returncode
+    return 0
+
+
+def cmd_ingest(a):
+    c = [sys.executable, os.path.join(REPLAY, "ingest.py"), a.logdir]
+    print("+", tilde(" ".join(shlex.quote(w) for w in c)), flush=True)
+    return subprocess.run(c).returncode
+
+
+def cmd_replay_approve(a):
+    """Only the owner runs this: a proposed scenario joins scenarios.toml (and from then on gates)."""
+    src = a.file if os.path.isabs(a.file) or os.path.exists(a.file) else os.path.join(REPLAY, "proposed", a.file)
+    if not os.path.isfile(src):
+        sys.exit(f"REFUSED: no proposed scenario {a.file}")
+    dest = os.path.join(REPLAY, "scenarios.toml")
+    with open(src, encoding="utf-8") as f:
+        text = f.read()
+    tomllib.loads(text)   # a malformed proposal must not break scenarios.toml
+    with open(dest, "a", encoding="utf-8") as f:
+        f.write("\n" + text.rstrip("\n") + "\n")
+    os.remove(src)
+    print(f"approved: {tilde(src)} appended to {tilde(dest)} (it gates from now on; the tree hash changed, so the chain gate needs a new full run)")
+    return 0
+
+
+def cmd_chain_hash(a):
+    cfg = load_stages()
+    st = cfg.get(a.stage or cfg.get("current"), {})
+    print(chain_tree_hash(cfg, st))
     return 0
 
 
@@ -491,6 +590,8 @@ def main():
     g = p.add_mutually_exclusive_group()
     g.add_argument("--stamped", action="store_true", help="boot-stamped.py (clock stamped from the PC)")
     g.add_argument("--offset", action="store_true", help="boot-stamped.py --offset (learned RTC offset)")
+    skip = dict(metavar="REASON", default=None, help="go without the full --no-cache chain PASS stamp for this tree; the reason is printed and recorded")
+    p.add_argument("--skip-chain-gate", **skip)
     p.set_defaults(fn=cmd_boot)
 
     p = sub.add_parser("check", help="check a pulled log against the stage's expect/forbid lines; record a stamp")
@@ -500,7 +601,25 @@ def main():
     p = sub.add_parser("milestone", help="make the milestone folder, README row and tag (needs a PASS stamp)")
     p.add_argument("stage"); p.add_argument("desc", help="the owner's description")
     p.add_argument("--apply", action="store_true", help="really write the folder and the tag (default: print the plan)")
+    p.add_argument("--skip-chain-gate", **skip)
     p.set_defaults(fn=cmd_milestone)
+
+    p = sub.add_parser("test", help="the host tests: check-gpu-chain.py at a tier, then check-gpu-replay.py")
+    g = p.add_mutually_exclusive_group()
+    g.add_argument("--fast", action="store_true", help="only what the changed files call for (testselect.py)")
+    g.add_argument("--full", action="store_true", help="everything (the default)")
+    p.add_argument("--no-cache", action="store_true", help="really run everything (the gate stamp needs this; refuses a busy host)")
+    p.add_argument("--stage", help="whose adreno_src to test (default: stages.toml current)")
+    p.set_defaults(fn=cmd_test)
+
+    p = sub.add_parser("ingest", help="add a pulled log to the replay corpus and propose scenarios for new failure shapes")
+    p.add_argument("logdir"); p.set_defaults(fn=cmd_ingest)
+
+    p = sub.add_parser("replay-approve", help="move a proposed scenario into scenarios.toml (the owner approves)")
+    p.add_argument("file"); p.set_defaults(fn=cmd_replay_approve)
+
+    p = sub.add_parser("chain-hash", help="print the tree hash of the chain gate")
+    p.add_argument("--stage"); p.set_defaults(fn=cmd_chain_hash)
 
     p = sub.add_parser("push", help="push-progress.sh (needs a PASS stamp); never forces")
     p.add_argument("--stage", help="default: stages.toml current"); p.add_argument("--apply", action="store_true")

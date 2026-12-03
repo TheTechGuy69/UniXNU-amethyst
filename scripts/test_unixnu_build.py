@@ -4,7 +4,7 @@
 Uses subprocess on the CLI. Every stamp and scratch file goes under the scratch folder (env UNIXNU_TEST_SCRATCH);
 the real ~/unixnu is only read (images are hashed, logs read), except that the g7d2 image and log are never touched.
 Milestone, push and build run only against a fake world (fake image, stages file, milestones folder, git repo)."""
-import os, shutil, stat, subprocess, sys, tempfile, unittest, warnings
+import json, os, shutil, stat, subprocess, sys, tempfile, unittest, warnings
 
 warnings.simplefilter("ignore", ResourceWarning)   # the tests read small files with open().read()
 
@@ -19,6 +19,7 @@ REAL_REPO = os.path.join(HOME, "unixnu", "UniXNU-amethyst")
 
 def cli(*args, env=None):
     e = dict(os.environ)
+    e["UNIXNU_NO_INGEST"] = "1"   # `check` would feed the replay corpus of the real tree
     e.update(env or {})
     return subprocess.run([sys.executable, "-I", CLI, *args], capture_output=True, text=True, env=e)
 
@@ -84,15 +85,15 @@ class RealStages(unittest.TestCase):
                 self.assertNotIn("DIFFERS", r.stdout)
 
     def test_boot_cmd(self):
-        r = cli("boot-cmd", "g7d2", "--offset")
+        r = cli("boot-cmd", "g7d2", "--offset", "--skip-chain-gate", "test")
         self.assertEqual(r.stdout.splitlines(), [
             "python3 ~/unixnu/UniXNU-amethyst/scripts/log/boot-stamped.py ~/unixnu/boot-m5-g7d2-2.img --offset",
             "cd ~/unixnu/UniXNU-amethyst && python3 scripts/log/pull-log.py --out ~/unixnu/logs/m5-gpu-g7d2"])
-        r = cli("boot-cmd", "g7d2")
+        r = cli("boot-cmd", "g7d2", "--skip-chain-gate", "test")
         self.assertEqual(r.stdout.splitlines()[0], "python3 ~/unixnu/UniXNU-amethyst/scripts/log/boot-stamped.py ~/unixnu/boot-m5-g7d2-2.img")
-        r = cli("boot-cmd", "g7b")
+        r = cli("boot-cmd", "g7b", "--skip-chain-gate", "test")
         self.assertEqual(r.stdout.splitlines()[0], "fastboot boot ~/unixnu/boot-m5-g7b-2.img")
-        r = cli("boot-cmd", "g7b", "--stamped")
+        r = cli("boot-cmd", "g7b", "--stamped", "--skip-chain-gate", "test")
         self.assertTrue(r.stdout.startswith("python3 ~/unixnu/UniXNU-amethyst/scripts/log/boot-stamped.py ~/unixnu/boot-m5-g7b-2.img\n"))
 
     def test_real_milestone_dry_run_changes_nothing(self):
@@ -102,7 +103,7 @@ class RealStages(unittest.TestCase):
             self.skipTest("g7d1 did not pass")
         mt, tags = os.stat(REAL_MS).st_mtime_ns, git_tags()
         listing = sorted(os.listdir(REAL_MS))
-        r = cli("milestone", "g7d1", "test description", env=self.env)
+        r = cli("milestone", "g7d1", "test description", "--skip-chain-gate", "test", env=self.env)
         self.assertNotEqual(r.returncode, 0)
         self.assertIn("already exists", r.stdout + r.stderr)
         self.assertEqual(os.stat(REAL_MS).st_mtime_ns, mt)
@@ -177,11 +178,15 @@ class FakeWorld(unittest.TestCase):
             "-v pre msgbuf=1048576 old=1 offline-apfs-load=1 offline-owner-root-audit=1\n")
         open(os.path.join(self.ms, "README.md"), "w").write(
             "# milestones\n\n| folder | commit | image | log |\n|---|---|---|---|\n| 36-gpu-prev | abc1234 | yes | yes |\n\nfooter text\n")
+        self.gpu_src = os.path.join(w, "gpusrc")   # the chain gate's driver tree
+        os.makedirs(os.path.join(self.gpu_src, "fake-tree"))
+        open(os.path.join(self.gpu_src, "fake-tree", "a.cpp"), "w").write("int a;\n")
         self.stages = os.path.join(w, "stages.toml")
         long_script = os.path.join(w, "build-long.sh")
         open(long_script, "w").write('BASE="' + " ".join(f"arg{i:03d}=1" for i in range(120)) + '"\n')
         open(self.stages, "w").write(f'''current = "fk"
 folder_prefix = "gpu-"
+adreno_src = "fake-tree"
 [cmdline]
 prefix = "-v pre"
 suffix = "suf=1"
@@ -231,7 +236,7 @@ expect = []
 forbid = []
 ''')
         self.env = {"UNIXNU_STAGES": self.stages, "UNIXNU_CHECKS": os.path.join(w, "checks"),
-                    "UNIXNU_MILESTONES": self.ms, "UNIXNU_REPO": self.repo}
+                    "UNIXNU_MILESTONES": self.ms, "UNIXNU_REPO": self.repo, "UNIXNU_GPU_SRC": self.gpu_src}
         os.chmod(self.ms, 0o555)
         os.chmod(os.path.join(self.ms, "README.md"), 0o444)
 
@@ -249,6 +254,14 @@ forbid = []
 
     def repo_tags(self):
         return subprocess.run(["git", "-C", self.repo, "tag", "-l"], capture_output=True, text=True).stdout
+
+    def chain_stamp(self, status="PASS", cache="off", tier="full", h=None):
+        """The chain gate's stamp for the fake world's tree, as check-gpu-chain.py writes it."""
+        h = h or self.c("chain-hash").stdout.strip()
+        os.makedirs(os.path.join(self.w, "checks"), exist_ok=True)
+        with open(os.path.join(self.w, "checks", f"chain-full-{h}.json"), "w") as f:
+            json.dump({"treehash": h, "status": status, "cache": cache, "tier": tier}, f)
+        return h
 
     def stamp_file(self):
         return os.path.join(self.w, "checks", "boot-fk.img.check")
@@ -323,6 +336,7 @@ forbid = []
     # ---- milestone
     def test_milestone_dry_run_changes_nothing_then_apply(self):
         self.assertEqual(self.c("check", "fk", self.logdir).returncode, 0)
+        self.chain_stamp()
         before, tags, mt = self.tree(), self.repo_tags(), os.stat(self.ms).st_mtime_ns
         r = self.c("milestone", "fk", 'It "worked".')
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
@@ -363,6 +377,7 @@ forbid = []
 
     def test_milestone_refuses_existing_tag(self):
         self.assertEqual(self.c("check", "fk", self.logdir).returncode, 0)
+        self.chain_stamp()
         subprocess.run(["git", "-C", self.repo, "-c", "user.name=t", "-c", "user.email=t@example.invalid",
                         "tag", "-a", "milestone/fk-test", "-m", "x"], check=True)
         before = self.tree()
@@ -370,6 +385,55 @@ forbid = []
         self.assertEqual(r.returncode, 1)
         self.assertIn("tag", r.stdout + r.stderr)
         self.assertEqual(self.tree(), before)
+
+    # ---- chain gate (boot-cmd and milestone)
+    def test_chain_gate_refuses_then_accepts(self):
+        self.assertEqual(self.c("check", "fk", self.logdir).returncode, 0)
+        before, tags = self.tree(), self.repo_tags()
+        for args in (("boot-cmd", "fk"), ("milestone", "fk", "d", "--apply")):
+            r = self.c(*args)
+            self.assertEqual(r.returncode, 1, args)
+            self.assertIn("no chain stamp", r.stdout + r.stderr)
+        h = self.chain_stamp(cache="on")           # a cached run does not count
+        r = self.c("boot-cmd", "fk")
+        self.assertEqual(r.returncode, 1)
+        self.assertIn("cached run", r.stdout + r.stderr)
+        self.chain_stamp(status="FAIL")
+        self.assertIn("FAIL", self.c("boot-cmd", "fk").stderr)
+        self.chain_stamp(tier="fast")
+        self.assertIn("not a full PASS", self.c("boot-cmd", "fk").stderr)
+        self.assertEqual(self.tree(), before)
+        self.assertEqual(self.repo_tags(), tags)
+        self.chain_stamp()
+        r = self.c("boot-cmd", "fk")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertIn("boot-stamped.py", r.stdout)
+        # the tree changes (a driver file): the stamp no longer matches
+        open(os.path.join(self.gpu_src, "fake-tree", "a.cpp"), "w").write("int b;\n")
+        self.assertNotEqual(self.c("chain-hash").stdout.strip(), h)
+        r = self.c("boot-cmd", "fk")
+        self.assertEqual(r.returncode, 1)
+        self.assertIn("no chain stamp", r.stdout + r.stderr)
+
+    def test_chain_gate_skip_is_printed_and_recorded(self):
+        self.assertEqual(self.c("check", "fk", self.logdir).returncode, 0)
+        r = self.c("boot-cmd", "fk", "--skip-chain-gate", "host busy, owner decided")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertIn("CHAIN GATE SKIPPED: host busy, owner decided", r.stderr)
+        self.assertEqual(self.c("boot-cmd", "fk", "--skip-chain-gate", " ").returncode, 1)   # a reason is required
+        r = self.c("milestone", "fk", "d", "--skip-chain-gate", "host busy", "--apply")
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        d = os.path.join(self.ms, "37-gpu-fk-test")
+        self.assertIn("chain gate skipped: host busy", open(os.path.join(d, "MILESTONE.md")).read())
+        readme = open(os.path.join(self.ms, "README.md")).read()
+        self.assertRegex(readme, r"\| 37-gpu-fk-test \| \S+ \| yes \| yes \| chain gate skipped: host busy \|\n")
+
+    def test_stamp_hash_covers_inputs(self):
+        h = self.c("chain-hash").stdout.strip()
+        self.assertRegex(h, r"^[0-9a-f]{64}$")
+        self.assertEqual(self.c("chain-hash").stdout.strip(), h)        # stable
+        open(os.path.join(self.gpu_src, "fake-tree", "new.h"), "w").write("// new\n")   # a new driver file counts
+        self.assertNotEqual(self.c("chain-hash").stdout.strip(), h)
 
     # ---- push
     def test_push_dry_run_and_apply(self):
