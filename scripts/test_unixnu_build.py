@@ -88,7 +88,7 @@ class RealStages(unittest.TestCase):
         r = cli("boot-cmd", "g7d2", "--offset", "--skip-chain-gate", "test")
         self.assertEqual(r.stdout.splitlines(), [
             "python3 ~/unixnu/UniXNU-amethyst/scripts/log/boot-stamped.py ~/unixnu/boot-m5-g7d2-2.img --offset",
-            "cd ~/unixnu/UniXNU-amethyst && python3 scripts/log/pull-log.py --out ~/unixnu/logs/m5-gpu-g7d2"])
+            "cd ~/unixnu/UniXNU-amethyst && python3 scripts/unixnu_build.py pull g7d2"])
         r = cli("boot-cmd", "g7d2", "--skip-chain-gate", "test")
         self.assertEqual(r.stdout.splitlines()[0], "python3 ~/unixnu/UniXNU-amethyst/scripts/log/boot-stamped.py ~/unixnu/boot-m5-g7d2-2.img")
         r = cli("boot-cmd", "g7b", "--skip-chain-gate", "test")
@@ -449,6 +449,98 @@ forbid = []
         r = self.c("push", "--apply", env={"FAKE_PUSH_RC": "3"})   # the dry run fails: no real push
         self.assertEqual(r.returncode, 1)
         self.assertEqual(open(self.mark).read().splitlines(), ["--dry-run"])
+
+    # ---- pull / summary
+    MSG = ("[   34.1]: AMETHYST RTC: control=80 raw=289652 (00046b74) lsb=74 uptime_ms=34263 stores=3 refused=0 read=1\n"
+           "[   34.2]: AMETHYST RTC: epoch={epoch} wall=1796379504 clock={clock} (clock set) counter=289652 uptime_ms=34263\n"
+           "[   44.3]: AMETHYST GPU-CX: g7d temp start sensor4=44.6 C sensor5=44.7 C raw 0 0 mapped=1\n"
+           "[  175.2]: amethyst-exc: pid 51 (backboardd) exc 1 codes 0x1 0x0 sig 11 esr 0x92000045\n"
+           "[  175.3]: amethyst-exc: pid 51 pc in /x/libvulkan_freedreno.dylib +0x59d48\n"
+           "[  200.1]: amethyst-exc: pid 77 (sharingd) exc 1 codes 0x1 0x0 sig 6 esr 0\n"
+           "[  380.6]: AMETHYST GPU-CX: g7f1f map waits 5 timed out 3 longest 19 ms; 1 ms slices timed out 2352 (each ran the stall handling)\n"
+           "[  394.8]: AMETHYST GPU-CX: g7f1 verdict=1 at 300 s (served 12, switches 9, max 57.2 C 57.3 C); the watch goes on until reboot\n"
+           "line one\nall good\n")
+
+    def fake_pull(self, msg, rc=0):
+        """A stand-in for pull-log.py: writes log.bin, one decoded folder and two crash reports, as the real one does."""
+        script = os.path.join(self.w, "fake-pull-log.py")
+        open(os.path.join(self.w, "fake-msg.txt"), "w").write(msg)
+        open(script, "w").write(f"""import os, sys
+out = sys.argv[sys.argv.index('--out') + 1]
+open({os.path.join(self.w, 'pull-args')!r}, 'w').write(' '.join(sys.argv[1:]))
+if {rc}: print('adb shell is not root'); sys.exit({rc})
+os.makedirs(os.path.join(out, 'untagged-9f', ), exist_ok=True)
+os.makedirs(os.path.join(out, 'crashes', 'mobile'), exist_ok=True)
+blob = b'SHLOG001' + b'x' * 100
+for d in (out, os.path.join(out, 'untagged-9f')):
+    open(os.path.join(d, 'log.bin'), 'wb').write(blob)
+r = os.path.join(out, 'untagged-9f')
+open(os.path.join(r, 'msgbuf.txt'), 'w').write(open({os.path.join(self.w, 'fake-msg.txt')!r}).read())
+open(os.path.join(r, 'header.txt'), 'w').write('uptime_s=362\\n')
+print('diag export: 4096 bytes at block 0, mobile: 2 files -> ' + out + '/crashes')
+print('  mobile/backboardd-2026-12-04-072255.ips 100 bytes')
+print('  mobile/AegirPoster-2026-12-04-072605.ips 100 bytes')
+print('decoded')
+""")
+        return script
+
+    def test_pull_checks_and_summarizes(self):
+        out = os.path.join(self.w, "pulled")
+        os.makedirs(os.path.join(out, "untagged-old"))          # an earlier boot in the same folder: not the one checked
+        open(os.path.join(out, "untagged-old", "log.bin"), "wb").write(b"older")
+        open(os.path.join(out, "untagged-old", "msgbuf.txt"), "w").write("panic( old\n")
+        home = os.path.join(self.w, "home")
+        os.makedirs(home)
+        script = self.fake_pull(self.MSG.format(epoch=0, clock=2))
+        r = self.c("pull", "fk", "--out", out, "--serial", "ABC", env={"UNIXNU_PULL_LOG": script, "HOME": home})
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertEqual(open(os.path.join(self.w, "pull-args")).read(), f"--out {out} --serial ABC")
+        self.assertIn(" PASS fk " + os.path.join(out, "untagged-9f", "msgbuf.txt"), open(self.stamp_file()).read())
+        for want in ("check PASS; g7f1 verdict=1 at 300 s", "resprings:     1 (backboardd 1; sig 11); other exceptions: sharingd 1",
+                     "crash reports: 2 this pull: AegirPoster 1, backboardd 1", "BB 12 SW 9",
+                     "5 waits, 3 timed out, longest 19 ms, 2352 timed-out 1 ms slices", "start 44.6/44.7 C, max 57.2/57.3 C",
+                     "offset, clock set, wall 2026-12-04 10:18:24 UTC at 34 s", "uptime:        362 s"):
+            self.assertIn(want, r.stdout)
+        self.assertNotIn("rtc-learn", r.stdout)                  # an offset boot learns nothing
+        self.assertFalse(os.path.exists(os.path.join(home, "unixnu")))
+
+    def test_pull_stamped_runs_rtc_learn(self):
+        home = os.path.join(self.w, "home")
+        os.makedirs(os.path.join(home, "unixnu"))
+        shutil.copy(os.path.join(HERE, "log", "rtc-learn.py"), os.path.join(self.repo, "scripts", "log", "rtc-learn.py"))
+        script = self.fake_pull(self.MSG.format(epoch=1796379504, clock=1))
+        env = {"UNIXNU_PULL_LOG": script, "HOME": home}
+        saved = os.path.join(home, "unixnu", "rtc-offset.txt")
+        r = self.c("pull", "fk", "--no-rtc-save", env=env)       # default out = the stage's logdir
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertIn("stamped boot: learning the RTC offset (--no-rtc-save", r.stdout)
+        self.assertIn("dry run", r.stdout)
+        self.assertFalse(os.path.exists(saved))
+        r = self.c("pull", "fk", env=env)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertIn("already holds a pull", r.stdout)
+        self.assertTrue(open(saved).read().startswith(f"amethyst-rtc-offset={1796379504 - 289652:010d}-0000289652\n"))
+
+    def test_pull_failure_and_check_fail(self):
+        script = self.fake_pull(self.MSG.format(epoch=0, clock=2), rc=3)
+        r = self.c("pull", "fk", env={"UNIXNU_PULL_LOG": script})
+        self.assertEqual(r.returncode, 3)
+        self.assertIn("nothing checked", r.stdout)
+        self.assertFalse(os.path.exists(self.stamp_file()))
+        script = self.fake_pull("panic( here\n")                  # no expect lines, a forbidden one: FAIL, the summary still prints
+        r = self.c("pull", "fk", env={"UNIXNU_PULL_LOG": script})
+        self.assertEqual(r.returncode, 1)
+        self.assertIn("check FAIL; no g7f0/g7f1 verdict line", r.stdout)
+        self.assertIn("map waits:     n/a", r.stdout)
+        self.assertIn(" FAIL fk ", open(self.stamp_file()).read())
+
+    def test_summary_is_read_only(self):
+        open(os.path.join(self.untag, "msgbuf.txt"), "w").write(self.MSG.format(epoch=0, clock=2))
+        r = self.c("summary", self.logdir)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertIn("BB 12 SW 9", r.stdout)
+        self.assertIn("crash reports: 0 in crashes/", r.stdout)
+        self.assertFalse(os.path.exists(self.stamp_file()))
 
     # ---- build
     def test_build_dry_run_and_apply(self):

@@ -15,7 +15,13 @@ Environment (for tests): UNIXNU_STAGES (other stages file), UNIXNU_CHECKS
   python3 unixnu_build.py <command> -h
 
   build <stage> [--apply]        archive builder, then the image script (refuses an existing image)
-  boot-cmd <stage> [--stamped|--offset]   print the boot command and the pull command
+  boot-cmd <stage> [--stamped|--offset]   print the boot command and the pull command (never runs them)
+  pull <stage> [--out DIR] [--serial S] [--no-rtc-save]
+                                 the owner's step after a boot: pull-log.py (read only on the phone, bounded window) into DIR
+                                 (default the stage's logdir), then check on this pull's msgbuf and a one-screen summary
+                                 (verdict, resprings/crash reports, BB/SW, map waits, temps, clock); after a STAMPED boot,
+                                 rtc-learn --save (unless --no-rtc-save). Exit code = check's.
+  summary <log>                  the same summary for a log already pulled (read only)
   check <stage> <log>            the log folder (or msgbuf.txt) against the stage's expect/forbid lines;
                                  PASS or FAIL (exit 0 / 1), recorded as a stamp next to the image's sha256
   milestone <stage> "<desc>" [--apply]    only after a PASS stamp for this exact image and a full --no-cache chain PASS for this tree
@@ -42,7 +48,7 @@ def tilde(s):
 
 
 def run(cmd, check=True):
-    print("+", tilde(cmd if isinstance(cmd, str) else " ".join(cmd)))
+    print("+", tilde(cmd if isinstance(cmd, str) else " ".join(cmd)), flush=True)
     return subprocess.run(cmd, shell=isinstance(cmd, str), check=check)
 
 
@@ -240,7 +246,7 @@ def cmd_boot(a):
         print(tool + " --offset")
     else:
         print(tool)
-    print(f"cd ~/unixnu/UniXNU-amethyst && python3 scripts/log/pull-log.py --out {tilde(xp(st['logdir']))}")
+    print(f"cd ~/unixnu/UniXNU-amethyst && python3 scripts/unixnu_build.py pull {a.stage}")
     return 0
 
 
@@ -305,6 +311,7 @@ def cmd_check(a):
     with open(sp, "w", encoding="utf-8") as f:
         f.write(f"{sha} {verdict} {a.stage} {os.path.abspath(msgbuf)} {utcnow()}\n")
     print(f"stamp: {tilde(sp)}")
+    sys.stdout.flush()
     if os.path.isfile(os.path.join(REPLAY, "ingest.py")) and not os.environ.get("UNIXNU_NO_INGEST"):   # a pulled log feeds the replay corpus; never fatal
         try:
             subprocess.run([sys.executable, os.path.join(REPLAY, "ingest.py"), os.path.dirname(os.path.abspath(msgbuf))], check=False, timeout=300)
@@ -550,6 +557,191 @@ def cfg_current():
     return cur
 
 
+# --------------------------------------------------------- pull / summary
+def last(pattern, text):
+    m = re.findall(pattern, text)
+    return m[-1] if m else None
+
+
+def crash_counts(names):
+    """{process: count} from CrashReporter file names (Proc-2026-12-04-072605.ips)."""
+    out = {}
+    for n in names:
+        b = os.path.basename(n)
+        if not b.endswith(".ips"):
+            continue
+        m = re.match(r"(.+?)-\d{4}-\d\d-\d\d-", b)
+        k = m.group(1) if m else b
+        out[k] = out.get(k, 0) + 1
+    return out
+
+
+def fmt_counts(d):
+    return ", ".join(f"{k} {v}" for k, v in sorted(d.items(), key=lambda kv: (-kv[1], kv[0]))) or "none"
+
+
+def summarize(msgbuf, verdict=None, crashes=None):
+    """The one-screen summary of one boot's msgbuf.txt (read only). crashes = the .ips paths of this pull (None: look in <log>/crashes)."""
+    with open(msgbuf, encoding="utf-8", errors="ignore") as f:
+        text = f.read()
+    run_dir = os.path.dirname(os.path.abspath(msgbuf))
+    rows = []
+    # verdict (the check's, then the kernel's own line)
+    kv = last(r"g7f1 verdict=(-?\d+) at (\d+) s \(served (\d+), switches (\d+), max ([\d.]+) C ([\d.]+) C\)", text)
+    kern = f"g7f1 verdict={kv[0]} at {kv[1]} s" if kv else None
+    if not kern:
+        v = last(r"g7f0 verdict=(-?\d+)", text)
+        kern = f"g7f1 verdict line absent (g7f0 verdict={v})" if v is not None else "no g7f0/g7f1 verdict line"
+    rows.append(("verdict", (f"check {verdict}; " if verdict else "") + kern))
+    # uptime and whether the msgbuf wrapped
+    up = None
+    hdr = os.path.join(run_dir, "header.txt")
+    if os.path.isfile(hdr):
+        up = last(r"(?m)^uptime_s=(\d+)$", open(hdr, encoding="utf-8", errors="ignore").read())
+    first = re.search(r"^\[\s*([\d.]+)\]", text, re.M)
+    lastts = re.findall(r"^\[\s*([\d.]+)\]", text, re.M)
+    span = f"msgbuf {float(first.group(1)):.0f}..{float(lastts[-1]):.0f} s" if first else "msgbuf has no timestamps"
+    if first and float(first.group(1)) > 60:
+        span += " (WRAPPED: the early boot is lost)"
+    rows.append(("uptime", (f"{up} s, " if up else "") + span))
+    # resprings = backboardd / SpringBoard exceptions (amethyst-exc), other exceptions, crash reports
+    exc = re.findall(r"amethyst-exc: pid (\d+) \(([^)]+)\) exc \d+ codes \S+ \S+ sig (\d+)", text)
+    def by_name(names):
+        d = {}
+        for n in names:
+            d[n] = d.get(n, 0) + 1
+        return d
+    resp = [(n, sg) for _, n, sg in exc if n in ("backboardd", "SpringBoard")]
+    other = by_name(n for _, n, _ in exc if n not in ("backboardd", "SpringBoard"))
+    rtext = str(len(resp))
+    if resp:
+        rtext += f" ({fmt_counts(by_name(n for n, _ in resp))}; sig {','.join(sorted({sg for _, sg in resp}))})"
+    if other:
+        rtext += f"; other exceptions: {fmt_counts(other)}"
+    rows.append(("resprings", rtext))
+    if crashes is None:
+        root = os.path.dirname(run_dir)
+        crashes = glob.glob(os.path.join(root, "crashes", "**", "*.ips"), recursive=True)
+        where = "in crashes/ (all pulls into this folder)"
+    else:
+        where = "this pull"
+    cc = crash_counts(crashes)
+    rows.append(("crash reports", f"{sum(cc.values())} {where}: {fmt_counts(cc)}"))
+    # BB / SW (the end screen's line 2)
+    rows.append(("BB/SW", f"BB {kv[2]} SW {kv[3]}" if kv else "n/a (no g7f1 verdict line)"))
+    # map waits
+    mw = last(r"g7f1f map waits (\d+) timed out (\d+) longest (\d+) ms; 1 ms slices timed out (\d+)", text)
+    rows.append(("map waits", f"{mw[0]} waits, {mw[1]} timed out, longest {mw[2]} ms, {mw[3]} timed-out 1 ms slices" if mw else "n/a (no g7f1f map waits line)"))
+    # temperatures
+    t = []
+    ts = last(r"g7d temp start sensor(\d+)=([\d.]+) C sensor(\d+)=([\d.]+) C", text)
+    if ts:
+        t.append(f"start {ts[1]}/{ts[3]} C")
+    if kv:
+        t.append(f"max {kv[4]}/{kv[5]} C")
+    sc = last(r"g7f1 service (.+?) at (\d+) s \(.*?temps ([\d.]+) C ([\d.]+) C\)", text)
+    if sc:
+        t.append(f"service {sc[0]} at {sc[1]} s, {sc[2]}/{sc[3]} C")
+    if "g7d NO TEMPERATURE" in text:
+        t.append("NO TEMPERATURE (no hold)")
+    rows.append(("temps", ", ".join(t) or "n/a (no g7d temp lines)"))
+    # clock
+    rc = last(r"AMETHYST RTC: epoch=(\d+) wall=(\d+) clock=(-?\d+) \((clock (?:not )?set)\) counter=(\d+) uptime_ms=(\d+)", text)
+    if rc:
+        epoch, wall, status = int(rc[0]), int(rc[1]), int(rc[2])
+        how = {1: "stamped", 2: "offset"}.get(status, f"clock={status}")
+        when = datetime.datetime.fromtimestamp(wall, datetime.timezone.utc).strftime("%Y-%m-%d %H:%M:%S UTC") if wall else "-"
+        clk = f"{how}, {rc[3]}, wall {when} at {int(rc[5]) / 1000:.0f} s, counter {rc[4]}"
+    else:
+        clk = "n/a (no AMETHYST RTC epoch line)"
+    if "below the learned floor" in text:
+        clk += "; counter BELOW the learned floor (RTC restarted: boot stamped next)"
+    rows.append(("clock", clk))
+    print(f"--- summary: {tilde(msgbuf)}")
+    for k, v in rows:
+        print(f"  {k + ':':<15}{v}")
+    return stamped(text)
+
+
+def stamped(text):
+    """True when the boot was stamped from the PC (rtc-learn.py can learn an offset from it)."""
+    if re.search(r"AMETHYST RTC: learn amethyst-rtc-offset=\d{10}-\d{10}\n", text):
+        return True
+    rc = last(r"AMETHYST RTC: epoch=(\d+) wall=\d+ clock=(-?\d+) \(clock set\)", text)
+    return bool(rc and int(rc[0]) and rc[1] == "1")
+
+
+def pull_log_script():
+    return xp(os.environ.get("UNIXNU_PULL_LOG", os.path.join(repo(), "scripts", "log", "pull-log.py")))
+
+
+def new_run_dir(out):
+    """The decoded folder of the log.bin this pull fetched: the <tag>-<boot_id> folder whose log.bin equals <out>/log.bin."""
+    top = os.path.join(out, "log.bin")
+    if not os.path.isfile(top):
+        return None
+    want = sha256_file(top)
+    hits = [d for d in sorted(glob.glob(os.path.join(out, "*", "log.bin"))) if sha256_file(d) == want]
+    return os.path.dirname(hits[-1]) if hits else None
+
+
+def cmd_pull(a):
+    _, st = stage_of(a.stage)
+    out = xp(a.out) if a.out else xp(st.get("logdir", f"~/unixnu/logs/m5-gpu-{a.stage}"))
+    script = pull_log_script()
+    if not os.path.isfile(script):
+        sys.exit(f"pull-log.py not found: {tilde(script)}")
+    if os.path.isfile(os.path.join(out, "log.bin")):
+        print(f"note: {tilde(out)} already holds a pull; pull-log.py replaces its log.bin/diag.bin, the earlier decoded folders stay")
+    cmd = [sys.executable, script, "--out", out] + (["--serial", a.serial] if a.serial else [])
+    print("+", tilde(" ".join(shlex.quote(w) for w in cmd)), flush=True)
+    # pull-log.py runs unchanged (its own read-only, bounded-window checks); its output is shown and kept for the crash list
+    p = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, errors="replace")
+    lines = []
+    for ln in p.stdout:
+        sys.stdout.write(ln)
+        lines.append(ln.rstrip("\n"))
+    rc = p.wait()
+    if rc:
+        print(f"STOPPED: pull-log.py exit code {rc}; nothing checked.")
+        return rc
+    crashes, in_diag = [], False
+    for ln in lines:
+        if ln.startswith("diag export:"):
+            in_diag = True
+            continue
+        m = re.match(r"^  (\S+\.ips) \d+ bytes$", ln) if in_diag else None
+        if m:
+            crashes.append(m.group(1))
+        elif in_diag and not ln.startswith("  "):
+            in_diag = False
+    run_dir = new_run_dir(out)
+    if not run_dir:
+        print(f"STOPPED: cannot tell which decoded folder in {tilde(out)} is this pull's; run: check {a.stage} <its msgbuf.txt>")
+        return 1
+    msgbuf = os.path.join(run_dir, "msgbuf.txt")
+    if not os.path.isfile(msgbuf):
+        extra = " (panic.txt is there: the boot panicked)" if os.path.isfile(os.path.join(run_dir, "panic.txt")) else ""
+        print(f"STOPPED: no msgbuf.txt in {tilde(run_dir)}{extra}; nothing checked.")
+        return 1
+    print()
+    crc = cmd_check(argparse.Namespace(stage=a.stage, log=msgbuf))
+    verdict = {0: "PASS", 1: "FAIL"}.get(crc, f"not run ({crc})")
+    print()
+    was_stamped = summarize(msgbuf, verdict, crashes)
+    if was_stamped:
+        print("\nstamped boot: learning the RTC offset" + (" (--no-rtc-save: shown only)" if a.no_rtc_save else ""))
+        cmd = [sys.executable, os.path.join(repo(), "scripts", "log", "rtc-learn.py"), msgbuf] + ([] if a.no_rtc_save else ["--save"])
+        if run(cmd, check=False).returncode:
+            print("rtc-learn: nothing saved (see above)")
+    return crc
+
+
+def cmd_summary(a):
+    summarize(find_msgbuf(a.log))
+    return 0
+
+
 # ---------------------------------------------------------------- rtc-learn
 def cmd_rtc(a):
     need("python3")
@@ -639,6 +831,16 @@ def main():
     p = sub.add_parser("push", help="push-progress.sh (needs a PASS stamp); never forces")
     p.add_argument("--stage", help="default: stages.toml current"); p.add_argument("--apply", action="store_true")
     p.set_defaults(fn=cmd_push)
+
+    p = sub.add_parser("pull", help="pull-log.py (owner runs it: adb, read only), then check and the one-screen summary; rtc-learn --save after a stamped boot")
+    p.add_argument("stage"); p.add_argument("--out", help="default: the stage's logdir (~/unixnu/logs/m5-gpu-<stage>)")
+    p.add_argument("--serial", help="adb serial, passed to pull-log.py")
+    p.add_argument("--no-rtc-save", action="store_true", help="after a stamped boot, show the learned offset without saving it")
+    p.set_defaults(fn=cmd_pull)
+
+    p = sub.add_parser("summary", help="the one-screen summary of a pulled log (read only, no stamp)")
+    p.add_argument("log", help="pulled log folder (one untagged-*/msgbuf.txt) or a msgbuf.txt")
+    p.set_defaults(fn=cmd_summary)
 
     p = sub.add_parser("rtc-learn", help="run rtc-learn.py on a log (--save only with --apply)")
     p.add_argument("log"); p.add_argument("--apply", action="store_true", help="add --save")
