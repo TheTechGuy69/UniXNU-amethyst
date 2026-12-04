@@ -76,3 +76,17 @@ observed = "G7f-1b: hangs 0. The host driver, fed a stuck CP whose progress regi
 expect = "pass"
 match = ["STUCK_FENCE eq 91", "FENCE_WRITTEN eq 90"]
 desired = ["HANGS ge 1"]
+
+# PROPOSED by ingest.py for the shape "hang-counted" of m5-gpu-g7f1g: not covered by any scenario yet. Fill match / desired / known_fail from what the phone
+# showed, then the owner runs: python3 scripts/unixnu_build.py replay-approve m5-gpu-g7f1g-1.toml
+[[scenario]]
+name = "m5-gpu-g7f1g-hang-counted"
+corpus = "m5-gpu-g7f1g"
+mode = "s4"
+steps = "the render server polls the stuck fence 828 for 3 s (stall handler stages), then hangCheck every 500 ms for 220 s on the simulated clock"
+observed = "G7f-1g boot 1 (2026-12-04): from t=200 s fences 829 submitted, 827 written, after two refused map waits (511/510 ms) and a backboardd SIGSEGV in libvulkan_freedreno (respawned at 317 s); hangcheck counted the hang (hangs 5 at t=210 s, 20 at the export; restarts 0, faults 0, poisoned 0): verdict -228"
+expect = "pass"
+issue = "G7f-1g boot 1 (-228)"
+match = ["STUCK_FENCE eq 828", "FENCE_WRITTEN eq 827"]
+desired = ["HANGS ge 1"]
+known_fail = []

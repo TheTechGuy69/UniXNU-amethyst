@@ -521,3 +521,25 @@ Details are in ~/unixnu/REPORT-boot-m5-g7f1e-2026-12-04.md. In short:
      - Call gpuWrote on the copy path too (device fork drivers/NativeMobileDisplay/NativeLegacyDisplay.cpp), with the 200 us fence timer instead of copying at once.
   2. **If the copy and fence are clean but frames still tear:** it is the unsynchronised copy into a scanned buffer (24 ms copy, no vsync). Options: the DPU direct flip (sheng-dpu-scanout=2, already fence-aware) or a copy timed after the panel's scan start.
   3. **Flicker** that keeps up with clean fences points at a surface being reused before its copy ended (sheng-early-retire on the GPU offer path only); check with the timeline.
+
+## 32. G7f-1g boot 1 (2026-12-04): verdict -228; G7f-1h built
+- **G7f-1g boot 1** (offset boot, image 82402563; check FAIL; log ~/unixnu/logs/m5-gpu-g7f1g/untagged-716d67b8):
+  - **Verdict -228 at 300 s: hangs.** Healthy to t=190 s (fences 809/809, hangs 0, no refused map). At t=200 s two maps were refused at 511/510 ms (kIOReturnBusy); backboardd reported an allocation failure ("AF ... ke00002d5"); 2 fences outstanding (829/827).
+  - **t≈203 s:** backboardd SIGSEGV, a read at 0x1b20 in libvulkan_freedreno +0xa672c (lr +0x905f0); runningboardd respawned it.
+  - **t=210 s:** stuck job (821/823), the driver reported DeviceLost, teardown failed for 3 clients (e00002d8, dead client leak), hangs 5, later ~60.
+  - **The map wait works as built:** all 8 refused waits ran the full 509-511 ms (g7f1et: longest 27 ms). The job still had not finished at 500 ms, so the map was refused anyway and the client crashed on it.
+  - **Memory:** free fell to 9 MiB (t=190 s), then 5 MiB (t=200 s), with 1.6 GiB wired, just before the failures. Not ruled out as a cause.
+  - **Display:** F read 1168, copy-before-gpu 1164, still-after-copy 1070, max-behind 18. Fix plan item 1 applies.
+  - **Other:** temperatures 41.4/41.0 C at start, max 53.6/53.6 C (the first read was valid). The RTC restarted (counter 1569 below the floor 309405), so the next boot is stamped. One crash report (backboardd). Replay scenario m5-gpu-g7f1g-hang-counted approved (expect pass: stuck fence 828, written 827, hangs >= 1).
+  - **Summary fix:** "WRAPPED" came from the first timestamp alone (95 s). The kernel's timestamps run ~95 s ahead of uptime (uptime 342 s, last line 441 s) and the buffer held 671456 of 1048576 bytes. unixnu_build.py now calls it wrapped only when msg_bytes fills msg_blocks x 4096.
+- **G7f-1h (fix plan item 1):**
+  - **NativeAdreno 790834d:** native_adreno_fences(_detail) gives the newest fence and the CP's fence word, read once without waiting (observeFence with no clock) under a try-lock. False before publication, on a busy lock or when poisoned.
+  - **Display (drivers/NativeMobileDisplay):**
+    - Before the CPU copy, the newest fence at the swap's first poll becomes the target. The work loop polls every 200 us (transferred holds the queue), at most sheng-fb-fence=<ms> (default 500).
+    - After a give-up it copies at once until the fence word moves, so a hung GPU does not cost 500 ms per frame.
+    - The wait comes before validation and the scanout claim, so a poll is one fence read.
+    - The decision is native_legacy_fence_step in NativeLegacyRequest.h, covered by host tests in Test/request-state.c.
+  - **Readings:** the slot line "FW n waited ok gaveup unknown stalled max sum" (AmethystDisplayOnlyProbe.cpp). The board logs "g7f1h display copy: waits for the swap's fence".
+  - **Checks:** the archive builder (build-gpu-g7f1h.py) requires the export. The chain checks the board's marker line; the chain does not compile NativeAdrenoPublish.cpp (stand-in), so the export's body is checked only by the target compile and by matching amethyst_gpu_fence_now, which the chain does test.
+  - **Image:** G7f-1g's command line. Boot stamped.
+- **Next after G7f-1h: DRAM D0** (owner 2026-12-05), because free memory fell to 5 MiB with 1.6 GiB wired right before the G7f-1g failures.

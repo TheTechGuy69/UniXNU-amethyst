@@ -69,7 +69,8 @@ static int cwrite(void *, uint32_t reg, uint32_t v) {
         for (uint32_t i = lastWptr; i != v; i = (i + 1) & mask) words.push_back(ringWords[i]);
         ringWritten[fence] = words;
         lastWptr = v;
-        pending.push_back({fence, v, fence == stuckFence ? UINT64_MAX : gNow + 1000});
+        // the CP retires in order: a hang on the stuck fence completes nothing after it (G7f-1g: 828 stuck with 829 behind it; the word stayed 827)
+        pending.push_back({fence, v, stuckFence && fence >= stuckFence ? UINT64_MAX : gNow + 1000});
     }
     return 0;
 }

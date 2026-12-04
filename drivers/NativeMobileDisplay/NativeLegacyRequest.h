@@ -193,3 +193,36 @@ static inline uint64_t native_legacy_copy_diff(volatile void *destination,
     }
     return stored;
 }
+// G7f-1h (PLAN-gpu-G7f.md section 32): the CPU copy waits for the swap's GPU fence. The compositor submits a swap when its command buffer
+// is scheduled, not when the GPU finished it (G7f-1g: 1164 of 1168 copies began with work still on the GPU, 1070 still there when the copy
+// ended). At the first poll of a swap the newest fence handed out is its target; the copy starts once the CP's fence word reaches it.
+// One step per poll; the caller polls again (200 us timer) on NATIVE_LEGACY_FENCE_POLL and copies on every other result:
+//   READY    the target retired (or nothing was outstanding);
+//   UNKNOWN  no reading at the first poll (no GPU driver, not published, poisoned): the CPU-only behaviour, copy at once;
+//   GAVE_UP  bound_us passed without the target retiring: copy anyway, and remember the fence word;
+//   STALLED  the word has not moved since the last give-up (a hung GPU): copy at once instead of waiting the bound for every frame.
+// A reading that turns unknown after the first poll keeps polling up to the bound (a busy lock is not completion).
+enum {NATIVE_LEGACY_FENCE_READY=0,NATIVE_LEGACY_FENCE_UNKNOWN=1,NATIVE_LEGACY_FENCE_GAVE_UP=2,NATIVE_LEGACY_FENCE_STALLED=3,NATIVE_LEGACY_FENCE_POLL=4};
+struct native_legacy_fence_state {
+    const void *request;   // the swap being waited for; null between swaps
+    uint64_t since_us;     // its first poll
+    uint32_t target,last_retired,stalled_at;
+    uint8_t captured,stalled,seen;
+};
+static inline int native_legacy_fence_step(struct native_legacy_fence_state *s, const void *request, int known,
+    uint32_t submitted, uint32_t retired, uint64_t now_us, uint64_t bound_us, uint64_t *waited_us) {
+    if (s->request != request) {s->request=request;s->captured=0;s->since_us=now_us;}
+    *waited_us=now_us-s->since_us;
+    if (known) {s->last_retired=retired;s->seen=1;}
+    if (!s->captured) {
+        if (!known) {s->request=0;return NATIVE_LEGACY_FENCE_UNKNOWN;}
+        if (s->stalled && retired == s->stalled_at) {s->request=0;return NATIVE_LEGACY_FENCE_STALLED;}
+        s->stalled=0;s->target=submitted;s->captured=1;
+    }
+    if (known && (int32_t)(retired-s->target) >= 0) {s->request=0;return NATIVE_LEGACY_FENCE_READY;}
+    if (*waited_us >= bound_us) {
+        s->request=0;s->stalled=s->seen;s->stalled_at=s->last_retired;
+        return NATIVE_LEGACY_FENCE_GAVE_UP;
+    }
+    return NATIVE_LEGACY_FENCE_POLL;
+}

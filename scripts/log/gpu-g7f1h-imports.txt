@@ -1,0 +1,3 @@
+# G7f-1h addition (NativeAdreno 790834d, NativeAdrenoPublish.cpp native_adreno_fences_detail): IOLockTryLock is lck_mtx_try_lock. The display's
+# fence read must never block its work loop behind a submission holding the service lock, so it tries the lock and polls again on failure.
+_lck_mtx_try_lock

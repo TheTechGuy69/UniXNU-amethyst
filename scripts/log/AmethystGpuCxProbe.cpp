@@ -215,6 +215,7 @@ extern "C" void amethyst_gpu_g7i_slot(const ag7i_live *, unsigned, int, const vo
 // G7f-1e: the driver's power hook (NativeAdrenoSubmit.cpp, NativeAdreno trees from G7f-1e on; weak: an older tree has none and nothing is read)
 extern "C" void (*volatile native_adreno_power_probe)(unsigned) __attribute__((weak));
 extern "C" int (*volatile native_adreno_map_idle)(void *) __attribute__((weak));   // G7f-1g: the map wait's own idle (NativeAdreno 4cc9104 on)
+extern "C" bool native_adreno_fences(uint32_t *, uint32_t *) __attribute__((weak));   // G7f-1h: the display's CPU copy waits on it (NativeAdreno 790834d on)
 extern "C" void amethyst_gpu_g7i_diag(unsigned, unsigned) __attribute__((weak));   // G7f-1b
 int (*gG7iEnd)(void);   // null on the phone; only the host test sets it
 bool gG7iLive;
@@ -2457,6 +2458,7 @@ void g7iForward() {
         AGV("AMETHYST GPU-CX: g7f1 forwarding backboardd's opens to the driver; every other opener refused\n");
         AGV("AMETHYST GPU-CX: g7f1e power readings: %s\n", &native_adreno_power_probe ? "at the driver's hook (healthy 1/64, early kick, cleared, stage 1)" : "none (no hook in this driver)");
         AGV("AMETHYST GPU-CX: g7f1g map waits: %s\n", &native_adreno_map_idle ? "own idle (no 50 ms merge; 500 ms of 1 ms slices)" : "the service's idle (no hook in this driver)");
+        AGV("AMETHYST GPU-CX: g7f1h display copy: %s\n", &native_adreno_fences ? "waits for the swap's fence (native_adreno_fences)" : "copies at once (no fence export in this driver)");
     } else AGV("AMETHYST GPU-CX: g7f1 not forwarding (self-test %d, accelerator %u): the hold runs as G7f-0\n", l.self_verdict, amethyst_gpu_g7g.registered);
 }
 // G7f-1g (PLAN-gpu-G7f.md section 31): the GPU's fences for the display's swap timeline (package/AmethystDisplayOnlyProbe.cpp): the ring's newest

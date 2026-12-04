@@ -542,6 +542,23 @@ print('decoded')
         self.assertIn("crash reports: 0 in crashes/", r.stdout)
         self.assertFalse(os.path.exists(self.stamp_file()))
 
+    def test_summary_wrapped_only_when_full(self):
+        """G7f-1g boot 1: the first line at 95 s with the buffer 64% full is not a wrap; a full message area is."""
+        open(os.path.join(self.untag, "msgbuf.txt"), "w").write("[   95.0]: first\n" + self.MSG.format(epoch=0, clock=2))
+        hdr = os.path.join(self.untag, "header.txt")
+        for header, want, absent in (
+                ("uptime_s=342\nmsg_blocks=256\nmsg_bytes=671456\n", "(not wrapped: 671456 of 1048576 bytes)", "WRAPPED"),
+                ("uptime_s=342\nmsg_blocks=256\nmsg_bytes=1048576\n", "(WRAPPED: buffer full, the early boot is lost)", "not wrapped"),
+                (None, "(maybe wrapped: no header.txt sizes)", "WRAPPED")):
+            if header is None:
+                os.remove(hdr)
+            else:
+                open(hdr, "w").write(header)
+            r = self.c("summary", self.logdir)
+            self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+            self.assertIn(want, r.stdout)
+            self.assertNotIn(absent, r.stdout)
+
     # ---- build
     def test_build_dry_run_and_apply(self):
         r = self.c("build", "fk")

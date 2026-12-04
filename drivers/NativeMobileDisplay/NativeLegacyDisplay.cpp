@@ -59,6 +59,13 @@ extern "C" void native_legacy_vsync_notify(void *display,uint64_t timestamp,uint
 extern "C" bool native_legacy_set_refresh_properties(void *display);
 extern "C" void native_legacy_vsync_observed(unsigned event,unsigned hz);
 extern "C" uint64_t mach_continuous_time(void);
+// G7f-1h (PLAN-gpu-G7f.md section 32): the GPU's fences (NativeAdrenoPublish.cpp; weak: an image without the GPU driver copies at once, as
+// before). The CPU copy waits for the newest fence handed out when the swap reached it (native_legacy_fence_step), polling every 200 us on
+// the work loop, at most sheng-fb-fence=<ms> (default 500, 0: off). native_legacy_copy_fence: [0] swaps decided, [1] of them waited at
+// least one poll, [2] ready, [3] gave up at the bound, [4] no reading (copied at once), [5] stalled (copied at once after a give-up),
+// [6] the longest wait in us, [7] all waits in ms.
+extern "C" bool native_adreno_fences(uint32_t *submitted,uint32_t *retired) __attribute__((weak));
+extern "C" {volatile uint32_t native_legacy_copy_fence[8];}
 // 32-bit BGRA, plain ('BGRA') or in Apple's lossless-compressed spelling ('&BGA', one plane): the GPU that renders the surface here writes plain rows
 // either way (no compression is implemented), so the bytes are the same.
 static inline bool nativeBgra(uint32_t format,uint32_t planes) {
@@ -94,6 +101,46 @@ class NativeLegacyDisplay : public IOMobileFramebufferLegacy {
     uint64_t vsyncInterval=0,vsyncNext=0;
     unsigned vsyncHz=0;
     bool vsyncArmed=false;
+    // G7f-1h: the copy's wait for the GPU (work loop only)
+    IOTimerEventSource *fenceTimer=nullptr;
+    native_legacy_fence_state fenceState={};
+    uint64_t fenceBoundUs=0;
+    void startFence() {
+        unsigned ms=500;PE_parse_boot_argn("sheng-fb-fence",&ms,sizeof(ms));
+        if(!ms || ms>5000 || !&native_adreno_fences || !primary || !bootMapping || fenceTimer)return;
+        IOWorkLoop *loop=getWorkLoop();
+        if(!loop)return;
+        IOTimerEventSource *timer=IOTimerEventSource::timerEventSource(this,&NativeLegacyDisplay::fenceFired);
+        if(!timer)return;
+        if(loop->addEventSource(timer)!=kIOReturnSuccess){timer->release();return;}
+        fenceBoundUs=uint64_t(ms)*1000;fenceTimer=timer;
+    }
+    void stopFence() {
+        if(!fenceTimer)return;
+        fenceTimer->cancelTimeout();
+        if(IOWorkLoop *loop=getWorkLoop())loop->removeEventSource(fenceTimer);
+        OSSafeReleaseNULL(fenceTimer);fenceState={};
+    }
+    static void fenceFired(OSObject *owner,IOTimerEventSource *) {static_cast<NativeLegacyDisplay *>(owner)->fenceTick();}
+    void fenceTick() {transferred=false;kickSwapQueue();}
+    // True: copy now. False: the swap's GPU work is still running; polled again in 200 us (transferred holds the queue meanwhile).
+    bool gpuWrote(const OriginalLegacySwapRequest *request) {
+        if(!fenceTimer)return true;
+        uint32_t submitted=0,retired=0;
+        const bool known=native_adreno_fences(&submitted,&retired);
+        uint64_t ns=0;absolutetime_to_nanoseconds(mach_absolute_time(),&ns);
+        uint64_t waited=0;
+        const int step=native_legacy_fence_step(&fenceState,request,known,submitted,retired,ns/1000,fenceBoundUs,&waited);
+        if(step==NATIVE_LEGACY_FENCE_POLL){fenceTimer->setTimeoutUS(200);return false;}
+        volatile uint32_t *c=native_legacy_copy_fence;
+        c[0]=c[0]+1;
+        if(waited)c[1]=c[1]+1;
+        const unsigned at=step==NATIVE_LEGACY_FENCE_READY?2:step==NATIVE_LEGACY_FENCE_GAVE_UP?3:step==NATIVE_LEGACY_FENCE_UNKNOWN?4:5;
+        c[at]=c[at]+1;
+        if(waited>c[6])c[6]=uint32_t(waited>UINT32_MAX?UINT32_MAX:waited);
+        c[7]=c[7]+uint32_t(waited/1000);
+        return true;
+    }
     bool vsyncWanted() const {
         const void *head=nullptr;memcpy(&head,reinterpret_cast<const unsigned char *>(this)+5592,sizeof(head));return head;
     }
@@ -147,9 +194,9 @@ public:
         };
         if(loop)loop->runAction(action,this,&args);else finishGpuSwap(status);
     }
-    void free() override {stopVsync();if(logicalPM){PMstop();logicalPM=false;}primary=false;OSSafeReleaseNULL(bootMapping);IOMobileFramebufferLegacy::free();}
+    void free() override {stopFence();stopVsync();if(logicalPM){PMstop();logicalPM=false;}primary=false;OSSafeReleaseNULL(bootMapping);IOMobileFramebufferLegacy::free();}
     void stop(IOService *provider) override {
-        stopVsync();
+        stopFence();stopVsync();
         transferred=false;for(auto &entry: validated)entry=nullptr;gpuRequest=nullptr;
         if(logicalPM){PMstop();logicalPM=false;}
         primary=false;IOMobileFramebufferLegacy::stop(provider);OSSafeReleaseNULL(bootMapping);
@@ -166,7 +213,7 @@ public:
     }
     bool start(IOService *provider) override {
         if(!startDisplay(provider))return false;
-        startVsync();return true;
+        startVsync();startFence();return true;
     }
     bool startDisplay(IOService *provider) {
         if(!IOMobileFramebufferLegacy::start(provider))return false;
@@ -278,6 +325,9 @@ public:
             return;
         }
         if(!surface->metaCast("IOSurface"))return;
+        // G7f-1h: the copy reads what the GPU writes: wait for the swap's fence before anything else, so a poll costs one fence read (no
+        // validation, no scanout claim). The amethyst display-only build has no GPU offer, so every surface frame takes the CPU copy.
+        if(!gpuWrote(request)) {transferred=true;return;}
         IOMemoryDescriptor *memory=native_legacy_surface_descriptor(surface);
         PE_Video video={};
         uint32_t width=0,height=0;getDisplayDimensions(&width,&height);

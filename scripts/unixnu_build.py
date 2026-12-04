@@ -594,15 +594,26 @@ def summarize(msgbuf, verdict=None, crashes=None):
         kern = f"g7f1 verdict line absent (g7f0 verdict={v})" if v is not None else "no g7f0/g7f1 verdict line"
     rows.append(("verdict", (f"check {verdict}; " if verdict else "") + kern))
     # uptime and whether the msgbuf wrapped
-    up = None
+    up = full = None
     hdr = os.path.join(run_dir, "header.txt")
     if os.path.isfile(hdr):
-        up = last(r"(?m)^uptime_s=(\d+)$", open(hdr, encoding="utf-8", errors="ignore").read())
+        htext = open(hdr, encoding="utf-8", errors="ignore").read()
+        up = last(r"(?m)^uptime_s=(\d+)$", htext)
+        mb, mk = last(r"(?m)^msg_bytes=(\d+)$", htext), last(r"(?m)^msg_blocks=(\d+)$", htext)
+        if mb is not None and mk is not None:
+            full = (int(mb), int(mk) * 4096)   # BootLog.c copy_msgbuf: the newest text, at most msg_blocks 4096-byte blocks
     first = re.search(r"^\[\s*([\d.]+)\]", text, re.M)
     lastts = re.findall(r"^\[\s*([\d.]+)\]", text, re.M)
     span = f"msgbuf {float(first.group(1)):.0f}..{float(lastts[-1]):.0f} s" if first else "msgbuf has no timestamps"
-    if first and float(first.group(1)) > 60:
-        span += " (WRAPPED: the early boot is lost)"
+    # Wrapped only when the copied text fills the message area (the images' msgbuf=1048576 equals it): a kernel buffer that wrapped is
+    # all text. A late first timestamp alone is not loss: the kernel's timestamps run ~95 s ahead of uptime on this board (G7f-1g boot 1:
+    # first line at 95 s, 671456 of 1048576 bytes).
+    if full and full[0] >= full[1]:
+        span += " (WRAPPED: buffer full, the early boot is lost)"
+    elif full:
+        span += f" (not wrapped: {full[0]} of {full[1]} bytes)"
+    elif first and float(first.group(1)) > 60:
+        span += " (maybe wrapped: no header.txt sizes)"
     rows.append(("uptime", (f"{up} s, " if up else "") + span))
     # resprings = backboardd / SpringBoard exceptions (amethyst-exc), other exceptions, crash reports
     exc = re.findall(r"amethyst-exc: pid (\d+) \(([^)]+)\) exc \d+ codes \S+ \S+ sig (\d+)", text)

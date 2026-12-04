@@ -1264,6 +1264,9 @@ int main(int argc, char **argv) {
             else if (&native_adreno_map_idle && gG7iFault != "noserve")
                 CHECK(gG7lMapChecked == 1 && gG7lFenceNow == 1 && gLog.find("g7f1g map waits: own idle (no 50 ms merge") != std::string::npos);
             else if (!(&native_adreno_map_idle)) CHECK(gLog.find("g7f1g map waits: the service's idle (no hook in this driver)") != std::string::npos);
+            // G7f-1h: the chain links no NativeAdrenoPublish.cpp (native_adreno_publish is the stand-in above), so the export is absent here
+            if (gLog.find("g7f1 forwarding backboardd's opens") != std::string::npos)
+                CHECK(!(&native_adreno_fences) && gLog.find("g7f1h display copy: copies at once (no fence export in this driver)") != std::string::npos);
             if (l.closed) {uint32_t a = 1, b = 1; CHECK((!(&native_adreno_map_idle) || !native_adreno_map_idle) && amethyst_gpu_fence_now(&a, &b) == -1);}
             CHECK(gG7iDiagDead == (dead ? 1u : 0u) && (gLog.find("g7f1c ring dead at 30 s: submitted ") != std::string::npos) == dead);
             CHECK((gLog.find("g7f1 stuck job at 40 s: submitted ") != std::string::npos) == stuckjob && amethyst_gpu_g7i.stuck == (stuckjob ? 1u : 0u));

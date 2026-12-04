@@ -107,5 +107,35 @@ int main(void) {
         assert(!native_legacy_copy_pixels(target,60,20,(const void *)(UINTPTR_MAX-16),51,17,3,3));
         assert(!memcmp(before,target,sizeof(target)));
     }
+    {   // G7f-1h: the CPU copy waits for the swap's GPU fence
+        struct native_legacy_fence_state s;memset(&s,0,sizeof s);
+        int a=0,b=0,c=0;uint64_t w=0;
+        // no reading at the first poll: copy at once, nothing kept
+        assert(native_legacy_fence_step(&s,&a,0,0,0,100,500000,&w)==NATIVE_LEGACY_FENCE_UNKNOWN && !s.request && w==0);
+        // nothing outstanding: ready at the first poll
+        assert(native_legacy_fence_step(&s,&a,1,7,7,100,500000,&w)==NATIVE_LEGACY_FENCE_READY && !s.request && w==0);
+        // outstanding: poll until the target (the newest fence at the first poll) retires; later submissions are not waited for
+        assert(native_legacy_fence_step(&s,&a,1,10,8,1000,500000,&w)==NATIVE_LEGACY_FENCE_POLL && s.target==10);
+        assert(native_legacy_fence_step(&s,&a,1,12,9,1200,500000,&w)==NATIVE_LEGACY_FENCE_POLL && s.target==10 && w==200);
+        assert(native_legacy_fence_step(&s,&a,0,0,0,1400,500000,&w)==NATIVE_LEGACY_FENCE_POLL);   // a busy lock is not completion
+        assert(native_legacy_fence_step(&s,&a,1,12,10,1600,500000,&w)==NATIVE_LEGACY_FENCE_READY && w==600 && !s.request);
+        // wrap-around of the 32-bit fence numbers
+        assert(native_legacy_fence_step(&s,&b,1,2,0xfffffffeU,0,500000,&w)==NATIVE_LEGACY_FENCE_POLL);
+        assert(native_legacy_fence_step(&s,&b,1,3,2,10,500000,&w)==NATIVE_LEGACY_FENCE_READY);
+        // a hung GPU: give up at the bound, then copy at once while the word stays put; waiting resumes once it moves
+        assert(native_legacy_fence_step(&s,&c,1,20,15,0,500000,&w)==NATIVE_LEGACY_FENCE_POLL);
+        assert(native_legacy_fence_step(&s,&c,1,20,15,499999,500000,&w)==NATIVE_LEGACY_FENCE_POLL);
+        assert(native_legacy_fence_step(&s,&c,1,20,15,500000,500000,&w)==NATIVE_LEGACY_FENCE_GAVE_UP && s.stalled && s.stalled_at==15 && !s.request);
+        assert(native_legacy_fence_step(&s,&a,1,21,15,600000,500000,&w)==NATIVE_LEGACY_FENCE_STALLED && !s.request);
+        assert(native_legacy_fence_step(&s,&b,1,21,15,700000,500000,&w)==NATIVE_LEGACY_FENCE_STALLED);
+        assert(native_legacy_fence_step(&s,&a,1,22,16,800000,500000,&w)==NATIVE_LEGACY_FENCE_POLL && !s.stalled && s.target==22);
+        assert(native_legacy_fence_step(&s,&a,1,22,22,800300,500000,&w)==NATIVE_LEGACY_FENCE_READY && w==300);
+        // unknown at the bound after a known first poll: still a give-up, remembering the last known word
+        assert(native_legacy_fence_step(&s,&b,1,30,25,0,1000,&w)==NATIVE_LEGACY_FENCE_POLL);
+        assert(native_legacy_fence_step(&s,&b,0,0,0,1000,1000,&w)==NATIVE_LEGACY_FENCE_GAVE_UP && s.stalled_at==25);
+        // a new request replaces an abandoned one (the family cancelled it)
+        assert(native_legacy_fence_step(&s,&a,1,40,39,5000,1000,&w)==NATIVE_LEGACY_FENCE_POLL && !s.stalled);
+        assert(native_legacy_fence_step(&s,&b,1,41,40,5100,1000,&w)==NATIVE_LEGACY_FENCE_POLL && s.target==41 && w==0);
+    }
     return 0;
 }
