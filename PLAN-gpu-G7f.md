@@ -489,3 +489,9 @@ Details are in ~/unixnu/REPORT-boot-m5-g7f1e-2026-12-04.md. In short:
   - "amethyst-gpu-wptr-twice=1: every write pointer store written twice";
   - the W0 row shows tw<n>/<0>;
   - the question is whether the early kicks (ek) and the map waits drop against G7f-1f.
+
+## 29. G7f-1f boot 1 (2026-12-04): no test, the hold was cancelled
+- **What happened:** the first tsens read had sensor4 raw 010001ba, a plausible 44.2 C but with valid bit 21 clear. "g7d NO TEMPERATURE" ran the boot as G7c: the G6c test frame was drawn, GX was powered down, and nothing after that ran (no live stage, no slot rows; 0 crash reports carry no information).
+- **This is the first such reading in all G7 logs.** Report: ~/unixnu/REPORT-boot-m5-g7f1f-2026-12-04.md.
+- **Next:** boot the same image again.
+- **Proposed (not built):** g7dFirstRead retries up to 5 reads 2 ms apart before cancelling the hold, plus a chain case with one invalid first read.
