@@ -446,3 +446,46 @@ Details are in ~/unixnu/REPORT-boot-m5-g7f1d-2026-12-03.md. In short:
 - **Next:**
   - g7f1et: the same archive with amethyst-gpu-wptr-twice=1, command line only.
   - P4 after these readings; D0 after G7f-1e.
+
+## 27. G7f-1e booted (2026-12-04, logs/m5-gpu-g7f1e, --offset): G7F1 OK CODE 1, check PASS
+Details are in ~/unixnu/REPORT-boot-m5-g7f1e-2026-12-04.md. In short:
+- **The GPU buffers are not the memory problem.** The live peak was 361 MiB, and frees keep up.
+- **The largest zone is not ours.** It is kalloc.type.var3.4096, flat at 484 MiB after 122 s while BO churn continued.
+- **0x092a reads 0xdeafbead on healthy submits too.** It is not a clock signal. RPMh state and fence control were 0 everywhere, so P4 (the clock-gating write) is dropped.
+- **The resprings are refused maps, not memory.** The 6 crash reports (7 corpses) follow kIOReturnBusy from mapBo: map-waits 27, timed out 27. The wait on a deferred free at a reused address is passive (observeFence, 500 ms, no noteStall), so the stalled CP is never kicked.
+
+### Proposed fix: G7f-1f (PROPOSED, nothing built)
+1. **F1 wait kicks:** waitZombiesAt waits with submit_->wait(free_fence, clock, 1000) in 1 ms slices, up to 500 ms. Each timed-out slice runs noteStall, so the early kick comes at 4 ms and stage 1 at 50 ms, the same handling Turnip's own fence waits get.
+   - Host test: a map over a deferred free with a CP that acts only on a WPTR rewrite succeeds after the early kick.
+   - Expect: wait-timeouts at 0, no AF e00002d5, and the resprings gone or much fewer.
+2. **F2 counters:** add the map-wait and timeout counts and the longest wait in ms to the [gpu] row.
+3. **Later (Turnip patch):** check tu_cs / BO allocation results so an OUT_OF_DEVICE_MEMORY becomes an error, not a NULL write.
+4. **Root cause still open:** the CP does not act on WPTR until it is written again (1678 early kicks). g7f1et (amethyst-gpu-wptr-twice=1, command line only) can test it alongside or after F1.
+5. **Command line:** keep vm_compressor=2.
+
+## 28. G7f-1f (owner accepted F1/F2 2026-12-04; built, not booted)
+- **NativeAdreno 4e8eb8d** (branch amethyst-gpu, local; diff from 9ec8910 in UserClient(.h) and test_bo_live):
+  - waitZombieFence waits up to 500 ms in 1 ms slices through NativeAdrenoSubmit::wait, so each timed-out slice runs noteStall (early kick at 4 ms, stage 1 at 50 ms).
+  - native_adreno_map_wait[4]: waits, timeouts (refused maps), longest wait in ms, timed-out slices.
+- **Host test (test_bo_live):**
+  - A CP that finishes a job only when WPTR is rewritten: the map over its zombie lands after about 5 ms, cleared by the 4 ms kick.
+  - The same test fails with the old passive wait.
+  - A CP that never finishes is still refused after 500 ms.
+- **Board:**
+  - The [mem] row ends in `mw<waits>/<timeouts> l<longest ms>`; the zone name drops its "kalloc.type." prefix.
+  - The dumps add "g7f1f map waits ... timed out ... longest ... ms".
+- **Command line:** g7f1e's, so vm_compressor=2 stays and wptr-twice stays off.
+- **Expect:**
+  - mw timeouts 0, or far below G7f-1e's 27;
+  - longest wait mostly under 50 ms;
+  - no plugin AF reports with e00002d5;
+  - resprings gone or much fewer than 6;
+  - G7F1 OK CODE 1 and the gate's lines as for G7f-1e plus "g7f1f map waits".
+- **Limit:** the early kick and stage 1 run once per stalled fence. A fence they do not clear is still refused after 500 ms (the second host case).
+
+### Next: g7f1et (separate boot after G7f-1f)
+- **What:** the G7f-1f archive and overlay with `amethyst-gpu-wptr-twice=1` added to the command line only, the same pattern as g7f1dc.
+- **Expect:**
+  - "amethyst-gpu-wptr-twice=1: every write pointer store written twice";
+  - the W0 row shows tw<n>/<0>;
+  - the question is whether the early kicks (ek) and the map waits drop against G7f-1f.

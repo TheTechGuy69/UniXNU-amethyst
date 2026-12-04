@@ -59,12 +59,13 @@ STAGE = __import__('os').environ.get('AMETHYST_GPU_STAGE', 'g7d3')
 # refused snapshot read and counts a hang after 2 s) = G7f-1b's objects and checks from the G7f-1c-a sources into gpu-g7f1ca-build/libAmethystGpuG7f1ca.a.
 # G7f-1d: AMETHYST_GPU_STAGE=g7f1d (build-gpu-g7f1d.py): the early WPTR kick, teardown retries, slot rows, amethyst-gpu-wptr-sync (PLAN-gpu-G7f.md section 22).
 # G7f-1e: AMETHYST_GPU_STAGE=g7f1e (build-gpu-g7f1e.py): live BO accounting, power readings at the driver's hook, [pwr]/[mem] rows, amethyst-gpu-wptr-twice (sections 24-26).
-if STAGE not in ('g7d3', 'g7e0', 'g7e1', 'g7e1b', 'g7f0', 'g7f1', 'g7f1b', 'g7f1ca', 'g7f1d', 'g7f1e'): raise SystemExit(f'unknown AMETHYST_GPU_STAGE {STAGE}')
-G7E1 = STAGE in ('g7e1', 'g7e1b', 'g7f0', 'g7f1', 'g7f1b', 'g7f1ca', 'g7f1d', 'g7f1e')
-G7F0 = STAGE in ('g7f0', 'g7f1', 'g7f1b', 'g7f1ca', 'g7f1d', 'g7f1e')
-G7F1 = STAGE in ('g7f1', 'g7f1b', 'g7f1ca', 'g7f1d', 'g7f1e')
-G7F1D = STAGE in ('g7f1d', 'g7f1e')
-G7F1E = STAGE in ('g7f1e',)
+# G7f-1f: AMETHYST_GPU_STAGE=g7f1f (build-gpu-g7f1f.py): the map wait kicks the CP (1 ms slices), map-wait counters (sections 27-28).
+if STAGE not in ('g7d3', 'g7e0', 'g7e1', 'g7e1b', 'g7f0', 'g7f1', 'g7f1b', 'g7f1ca', 'g7f1d', 'g7f1e', 'g7f1f'): raise SystemExit(f'unknown AMETHYST_GPU_STAGE {STAGE}')
+G7E1 = STAGE in ('g7e1', 'g7e1b', 'g7f0', 'g7f1', 'g7f1b', 'g7f1ca', 'g7f1d', 'g7f1e', 'g7f1f')
+G7F0 = STAGE in ('g7f0', 'g7f1', 'g7f1b', 'g7f1ca', 'g7f1d', 'g7f1e', 'g7f1f')
+G7F1 = STAGE in ('g7f1', 'g7f1b', 'g7f1ca', 'g7f1d', 'g7f1e', 'g7f1f')
+G7F1D = STAGE in ('g7f1d', 'g7f1e', 'g7f1f')
+G7F1E = STAGE in ('g7f1e', 'g7f1f')
 BOARD_CONTEXT = '__ZL17board_gpu_context'
 ACCEL_INIT = '__GLOBAL__sub_I_AmethystGpuAccelerator.cpp'
 ACCEL_ABI = PROJECT / 'UniXNU/scripts/data/ioaccelerator-base-abi.json'   # the audited original base (UniXNU audit-target-accelerator-base.py)

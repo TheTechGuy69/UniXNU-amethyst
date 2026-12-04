@@ -50,6 +50,7 @@ void get_zone_map_size(uint64_t *current_size, uint64_t *capacity);
 void get_largest_zone_info(char *zone_name, size_t zone_name_len, uint64_t *zone_size);
 extern volatile uint32_t native_adreno_bo_live[5][8];   // G7f-1e (NativeAdrenoUserClient.cpp): live BO KiB by client slot
 extern volatile uint32_t native_adreno_bo_size[2][8];   // G7f-1e: own BOs by size
+extern volatile uint32_t native_adreno_map_wait[4] __attribute__((weak));   // G7f-1f: waits, timeouts, longest ms, timed-out 1 ms slices
 extern char boot_progress_ext_wide[2][112];              // BootLog: copied into every 2 s slot round (survives a wrapped msgbuf)
 extern volatile uint32_t native_adreno_stall[24];
 extern volatile uint32_t native_adreno_stall_mem[59];
@@ -151,10 +152,15 @@ void amethyst_gpu_g7i_slot(const ag7i_live *l, unsigned t, int verdict, const vo
                  gG7kPower[0][0], gG7kPower[0][2], gG7kPower[0][AG7K_POWER_DEAF], gG7kPower[1][0], gG7kPower[1][2], gG7kPower[1][AG7K_POWER_DEAF]);
         g7kMem m;
         g7kMemRead(&m);
-        snprintf(boot_progress_ext_wide[1], sizeof boot_progress_ext_wide[1], "[mem] t%u L%u/%u/%u pk%u fr%u/%u Z%.21s %u/%u th%u cp%u/%u",
-                 t, g7kKiBtoMiB(m.pool), g7kKiBtoMiB(m.sys), g7kKiBtoMiB(m.imp), g7kKiBtoMiB(m.peak), m.freed, m.imports_freed, m.zname,
+        // G7f-1f: mw<waits>/<timed out> l<longest ms> (the map waits for a zombie's fence; a timeout is a refused map). The zone name loses its
+        // "kalloc.type." prefix to make room.
+        const char *zn = m.zname;
+        {static const char pre[] = "kalloc.type."; unsigned i = 0; while (i < 12 && zn[i] == pre[i]) ++i; if (i == 12) zn += 12;}
+        const volatile uint32_t *mw = &native_adreno_map_wait ? native_adreno_map_wait : nullptr;
+        snprintf(boot_progress_ext_wide[1], sizeof boot_progress_ext_wide[1], "[mem] t%u L%u/%u/%u pk%u fr%u/%u Z%.12s %u/%u th%u cp%u/%u mw%u/%u l%u",
+                 t, g7kKiBtoMiB(m.pool), g7kKiBtoMiB(m.sys), g7kKiBtoMiB(m.imp), g7kKiBtoMiB(m.peak), m.freed, m.imports_freed, zn,
                  static_cast<unsigned>(m.zone >> 20), static_cast<unsigned>(m.zone_map >> 20), g7kMiB(vm_page_throttled_count),
-                 g7kMiB(c_segment_pages_compressed), static_cast<unsigned>(c_segment_compressed_bytes >> 20));
+                 g7kMiB(c_segment_pages_compressed), static_cast<unsigned>(c_segment_compressed_bytes >> 20), mw ? mw[0] : 0u, mw ? mw[1] : 0u, mw ? mw[2] : 0u);
         return;
     }
     snprintf(boot_progress_ext_wide[0], sizeof boot_progress_ext_wide[0],
@@ -197,6 +203,7 @@ void amethyst_gpu_g7i_diag(unsigned t, unsigned why) {
     for (unsigned i = 0; i < 7; ++i) h = g7iMix(h, native_adreno_bo_alloc[i]);
     for (unsigned i = 0; i < 5; ++i) for (unsigned j = 0; j < 8; ++j) h = g7iMix(h, native_adreno_bo_live[i][j]);   // G7f-1e
     for (unsigned i = 0; i < 4; ++i) h = g7iMix(g7iMix(h, gG7kPowerN[i]), gG7kPowerDeaf[i]);
+    if (&native_adreno_map_wait) for (unsigned i = 0; i < 4; ++i) h = g7iMix(h, native_adreno_map_wait[i]);
     for (unsigned i = 0; i < sizeof d.report; ++i) h = g7iMix(h, static_cast<uint8_t>(d.report[i]) | static_cast<uint8_t>(d.report2[i]) << 8);
     if (h == last && why == 0) return;
     last = h;
@@ -251,6 +258,9 @@ void amethyst_gpu_g7i_diag(unsigned t, unsigned why) {
                                  p[4], p[5], p[6], p[7], p[8], p[9], p[10], p[11]);
     }
     if (gG7kPowerRefused) IOLog("AMETHYST GPU-CX: g7f1e power readings refused %u\n", gG7kPowerRefused);
+    if (&native_adreno_map_wait)   // G7f-1f
+        IOLog("AMETHYST GPU-CX: g7f1f map waits %u timed out %u longest %u ms; 1 ms slices timed out %u (each ran the stall handling)\n",
+              native_adreno_map_wait[0], native_adreno_map_wait[1], native_adreno_map_wait[2], native_adreno_map_wait[3]);
     g7iWords("unstick", native_adreno_unstick, 15);
     g7iWords("stall", native_adreno_stall, 24);
     g7iWords("stall_mem", native_adreno_stall_mem, 59);
