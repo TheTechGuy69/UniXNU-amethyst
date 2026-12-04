@@ -512,6 +512,46 @@ forbid = ["panic(", " STOP", "REFUSED first", "g6c FAILED", "G7D3 FAIL", "g7f0 v
 slot_expect = ["W0 [gpu] t", " v1 p00 ", "W1 [gpu] t", " wired"]
 slot_forbid = [" v-2"]
 
+[g7f1dc]
+# G7f-1d compressor (PLAN-gpu-G7f.md section 24 M1, owner accepted 2026-12-04): the g7f1d GPU archive and overlay unchanged; the command line adds
+# vm_compressor=2 (VM_PAGER_COMPRESSOR_NO_SWAP: in-core compressor active, no swap). Booted alone so its effect stays isolated. No kernel line echoes
+# the boot arg, so expect/forbid are g7f1d's; the compressor result (compressor_size, compressions, throttled pages, jetsam) is read in the report. Boot --offset.
+builder = ""
+adreno_src = "NativeAdreno-e373257"
+script = "~/unixnu/verify-g7f1dc/build-g7f1dc.sh"
+archive_log = "~/unixnu/verify-g7f1dc/archive-build.log"
+build_log = "~/unixnu/log-m5-g7f1dc-build.log"
+image = "~/unixnu/boot-m5-g7f1dc.img"
+logdir = "~/unixnu/logs/m5-gpu-g7f1dc"
+report = "~/unixnu/REPORT-boot-m5-g7f1dc-2026-12-04.md"
+milestone_name = "g7f1dc-compressor"
+boot = "offset"
+expect = [
+  "(offset 1796089852 + counter ",
+  "(clock set)",
+  "amethyst-gpu-live=1: G7f-1",
+  "g7f1 board context handed over: 0; clock real",
+  "g7d3 publish status 0 service 1 switching 0; ok steps=",
+  "g7d3 rounds 4 4 burst 32 fences 41 42 74;",
+  "g7f1 self-test: ignored (TTBR0 unchanged);",
+  "g7f0 verdict=1",
+  "g7f1 forwarding backboardd's opens to the driver",
+  "g7f1 live hold: GX stays on at 264000 kHz until reboot, verdict at 300 s",
+  "g7f1b dump t=0 s",
+  "g7f1c health: ring poisoned 0 submit poisoned 0;",
+  "g7f1d wptr: early kicks ",
+  "g7f1d clients: teardown failed ",
+  "g7f1b dump t=300 s (window end)",
+  "g7f1 verdict=1 at 300 s",
+  "amethyst-home: Home press 1 of 5 requested",
+]
+forbid = ["panic(", " STOP", "REFUSED first", "g6c FAILED", "G7D3 FAIL", "g7f0 verdict=-", "g7f1 verdict=-", "G7F1 FAIL", "g7f1 service closed",
+          "g7f1 no table switching", "g7f1 not forwarding", "amethyst-gpu-hold=300 refused", "learn amethyst-rtc-offset=", "below the learned floor",
+          "g7f1c ring dead", "ring poisoned 1", "submit poisoned 1", "g7f1 stuck job",
+          "g7f1d dead client leak"]
+slot_expect = ["W0 [gpu] t", " v1 p00 ", "W1 [gpu] t", " wired"]
+slot_forbid = [" v-2"]
+
 [g7f1dw]
 # G7f-1d compare (owner 2026-12-03): the g7f1d GPU archive and overlay unchanged; the command line adds amethyst-gpu-wptr-sync=1 (dsb, WPTR
 # store, read-back, one rewrite if it differs; PLAN-gpu-G7f.md section 22). Same expectations as g7f1d plus the sync line. Boot --offset.

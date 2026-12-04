@@ -347,3 +347,58 @@ memory counters 2 h, early kick 1 h, chain + build ~1 h: about 9-11 h, one sessi
   - `live-off` now runs with wsync=1, which is refused.
   - 7 new mutants caught. "The read-back on every register" was dropped as an equivalent mutant: the guard passes only WPTR.
 - **The image boots with the sync off.** The compare boot is the same archive with `amethyst-gpu-wptr-sync=1` added to the command line, which needs a second image (command line only, about 10 minutes) when the owner asks.
+
+## 23. G7f-1d booted (2026-12-03, logs/m5-gpu-g7f1d, --offset): G7F1 OK CODE 1, BB 30 SW 19; check PASS
+Details are in ~/unixnu/REPORT-boot-m5-g7f1d-2026-12-03.md. In short:
+- **The WPTR write always lands** (2593 of 2593, 0 lost). The CP does not fetch until WPTR is written again; the 4 ms kick clears 94%.
+- **The HFI table has ifpc=0,** so the GMU's IFPC is off. The 0xdeafbead "clock off" reading has no baseline yet.
+- **Memory pressure comes from the compressor being inactive** (vm_compressor_mode 8, so FREEZER_COMPRESSOR_NO_SWAP). 3.2 GiB of anonymous pages are stuck on the throttled queue.
+- **The resprings are Turnip NULL writes** after user-side allocation failures under page shortage.
+- **The slot rows' MiB figures are 4× too high** (they assumed 16 KiB pages; the kernel uses 4 KiB).
+
+## 24. Plan: next fixes (owner accepted all 6 recommendations 2026-12-04; g7f1dc built, see 25)
+### Memory first (the resprings)
+- **M1 compressor on:** add `vm_compressor=2` (VM_PAGER_COMPRESSOR_NO_SWAP: the in-core compressor active, no swap, because swap file creation fails). The boot arg takes precedence over the ADT. The alternative is `kern.vm_compressor` in the ADT /defaults, which is where Apple's devices carry it.
+  - Expect: throttled pages turn into compressed ones, no page-shortage jetsam storms, and far fewer Turnip allocation failures, so fewer resprings.
+  - Cost: CPU time for compression.
+- **M2 live BO accounting:**
+  - Count frees, and live bytes per client (pool versus system).
+  - A size histogram of BOs, and where they come from (Metal heap, IOSurface import, command streams).
+  - Fix the slot rows to use the kernel's page size.
+  - This shows how much of the memory is GPU buffers (backboardd's window peak is 4.7 GiB).
+- **M3 the 514 MiB kalloc.type.var4.4096 zone:** count the driver's own 4 KiB kernel allocations to see whether they are ours.
+
+### Power: the CP that does not act on WPTR
+- **P1 baseline:** read 0x092a, RBBM_STATUS and the CP status words on healthy submits (1 in 64) and just after a kick clears a stall. This shows whether "clock off" is specific to stalls. Reads only.
+- **P2 power state at the stall:**
+  - GMU_AO_AHB_FENCE_CTRL;
+  - the GMU AO GX/CX busy status and the RPMh power state;
+  - RBBM clock control (hardware clock gating).
+  - These are new reads on the diagnostic list, still reads only.
+- **P3 `amethyst-gpu-wptr-twice=1`:** write WPTR a second time right after the first, with a read-back in between. It is the same register and the same value, so the write guard is unchanged. This tests whether an immediate rewrite does what the 4 ms kick does, without the 4 ms hitch.
+- **P4, later and only if P1/P2 point at clock gating:** turn off the CP's hardware clock gating. That is a register write outside today's write guard, so it needs your gate relaxation.
+- **g7f1dw (read-back, then a rewrite only if it differs):** in G7f-1d the read-back would never have differed (2593 landed), so g7f1dw would most likely behave like G7f-1d. Skip it, or boot it once as a control.
+
+### Order and time
+1. **g7f1dc:** the g7f1d archive plus `vm_compressor=2`, a command-line-only image (about 15 min), booted alone so its effect stays isolated.
+2. **G7f-1e:** M2, M3, P1-P3 and the slot fix. About 6 to 8 h, plus about 1 h for chain and build. One boot.
+3. **DRAM D0:** its own boot, as already decided.
+
+### Decisions for the owner (recommendation first)
+1. **Compressor:** `vm_compressor=2` as a boot arg. Alternatives: `kern.vm_compressor=2` in the ADT /defaults, or mode 0x20 (compressor plus freezer with swap; swap creation fails today).
+2. **M1 alone first** as g7f1dc, command line only. Alternative: bundle it into G7f-1e.
+3. **g7f1dw:** skip. Alternative: boot it as a control.
+4. **P3 in G7f-1e** behind its own boot arg: yes. Alternative: no.
+5. **P4 (clock-gating write):** decide after the P1/P2 data. Alternative: plan it now.
+6. **D0:** after G7f-1e. Alternative: right after g7f1dc.
+
+## 25. Owner decisions (2026-12-04) and g7f1dc
+- Accepted, all six as recommended:
+  1. `vm_compressor=2` as a boot arg.
+  2. M1 alone first as **g7f1dc** (command line only).
+  3. g7f1dw skipped (its stage stays in stages.toml, not built).
+  4. P3 in G7f-1e behind `amethyst-gpu-wptr-twice=1`.
+  5. P4 decided after the G7f-1e P1/P2 readings.
+  6. DRAM D0 after G7f-1e.
+- **g7f1dc** = the g7f1d archive and overlay, command line plus `vm_compressor=2` (stage `g7f1dc`, script ~/unixnu/verify-g7f1dc/build-g7f1dc.sh, image ~/unixnu/boot-m5-g7f1dc.img, boot `--offset`). Gate expect/forbid are g7f1d's: no kernel line echoes the boot arg.
+- Expect, read in the report: compressor_size and compressions above 0; throttled pages falling well under 3.2 GiB; free pages above the 6-20 MiB floor; fewer JetsamEvent files and fewer backboardd resprings than G7f-1d (9). The GPU lines should match G7f-1d (verdict=1 at 300 s, ring/submit not poisoned).
