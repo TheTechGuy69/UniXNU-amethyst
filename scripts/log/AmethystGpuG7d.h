@@ -324,6 +324,13 @@ struct ag7i_live {
 #define AG7I_STUCK_S 10u
 #define AG7I_LEAK_S 10u
 #define AG7I_DIAG_EVERY 10u   // G7f-1b: the driver's diagnostics at most every 10 s, printed only when they changed
+// G7f-1e P1/P2 (PLAN-gpu-G7f.md section 24): the power readings at the driver's hook, {window (0 GPU, 1 GMU), byte offset}, reads only.
+#define AG7K_POWER_WORDS 12u
+#define AG7K_POWER_DEAF 6u   // the 0x092a word
+static const uint32_t ag7k_power_regs[AG7K_POWER_WORDS][2] = {
+    {0, 0x0012u * 4u}, {0, 0x006au * 4u}, {0, 0x009au * 4u}, {0, 0x009fu * 4u},   // RBBM_STATUS, RBBM_INT_0_STATUS, RBBM_CLOCK_CNTL_GLOBAL, RBBM_CGC_P2S_STATUS
+    {0, 0x0806u * 4u}, {0, 0x0807u * 4u}, {0, 0x092au * 4u}, {0, 0x08b5u * 4u},   // CP_RB_RPTR, CP_RB_WPTR, 0x092a, CP_INTERRUPT_STATUS_GLOBAL
+    {1, 0x57c40u}, {1, 0x57c4cu}, {1, 0x57c30u}, {1, 0x46fa4u}};                  // GMU AO: AHB_FENCE_CTRL, AHB fence status, CX busy, RPMh power state
 static inline int ag7i_self_verdict(const struct ag7i_self *t) {
     if (!t->ran) return -224;
     return t->stop == AG7I_SELF_IGNORED ? 1 : t->stop == AG7I_SELF_ACCEPTED ? -222 : t->stop == AG7I_SELF_STUCK ? -223 : -224;

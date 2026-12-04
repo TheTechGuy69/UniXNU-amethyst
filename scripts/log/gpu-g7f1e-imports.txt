@@ -1,0 +1,15 @@
+# G7f-1e additions (AmethystGpuLive.cpp): the kernel's page size and page counters, the compressor's counters, and the two zone functions the
+# jetsam snapshot uses (zalloc.c get_zone_map_size, get_largest_zone_info); memory reads only.
+_page_size
+_vm_page_throttled_count
+_vm_page_anonymous_count
+_vm_page_internal_count
+_vm_page_active_count
+_vm_page_inactive_count
+_vm_page_speculative_count
+_vm_page_purgeable_count
+_memorystatus_available_pages
+_c_segment_pages_compressed
+_c_segment_compressed_bytes
+_get_zone_map_size
+_get_largest_zone_info

@@ -54,7 +54,7 @@ FAULTS = [('10', f) for f in ('stuck-reset', 'no-reply-1', 'no-reply-2', 'no-rep
                               'accel-kext', 'accel-parent', 'accel-window', 'accel-attach', 'accel-open', 'accel-hang', 'accel-noticks',
                               'trust-apple', 'trust-absent', 'trust-vulkan', 'trust-metal', 'trust-files', 'trust-failed', 'trust-mount',
                               'live-ok', 'live-off', 'live-handover', 'live-switching', 'live-accepted', 'live-stuck', 'live-noserve', 'live-noswitch',
-                              'live-refused', 'live-hot', 'live-smmu', 'live-stuckjob', 'live-ok300', 'live-poisoned', 'live-leak', 'live-wsync')]
+                              'live-refused', 'live-hot', 'live-smmu', 'live-stuckjob', 'live-ok300', 'live-poisoned', 'live-leak', 'live-wsync', 'live-twice', 'live-twicesync')]
 MODES = ['absent', '0', '1', '2', '3', '4', '5', '6', '7', '8', '9', '10', '11', '12', '13', '14', '15', '16', '17', '18', '19', '20', '21', '22', '23']
 
 # (name, file, old, new): each must be found exactly once and must make some mode fail.
@@ -217,6 +217,18 @@ MUTANTS = [
     ('G7f-1d: the read-back always on', 'AmethystGpuCxProbe.cpp', '            gG7kWptrSync = wsync == 1 && gG7iLive;', '            gG7kWptrSync = true;'),
     ('G7f-1d: the read-back without the forward', 'AmethystGpuCxProbe.cpp', '            gG7kWptrSync = wsync == 1 && gG7iLive;', '            gG7kWptrSync = wsync == 1;'),
     ('G7f-1d: the read-back never counted', 'AmethystGpuCxProbe.cpp', '        ++gG7kSync[0];\n', ''),
+    # G7f-1e: the second WPTR store and the power readings (PLAN-gpu-G7f.md sections 24-26)
+    ('G7f-1e: the second store always on', 'AmethystGpuCxProbe.cpp', '            gG7kWptrTwice = twice == 1 && gG7iLive && !gG7kWptrSync;', '            gG7kWptrTwice = true;'),
+    ('G7f-1e: the second store with wptr-sync', 'AmethystGpuCxProbe.cpp', '            gG7kWptrTwice = twice == 1 && gG7iLive && !gG7kWptrSync;', '            gG7kWptrTwice = twice == 1 && gG7iLive;'),
+    ('G7f-1e: the second store without the forward', 'AmethystGpuCxProbe.cpp', '            gG7kWptrTwice = twice == 1 && gG7iLive && !gG7kWptrSync;', '            gG7kWptrTwice = twice == 1 && !gG7kWptrSync;'),
+    ('G7f-1e: the second store never made', 'AmethystGpuCxProbe.cpp', '        if (back != value) ++gG7kTwice[1];\n        AG_MMIO_WRITE32(gG4dVa[AG4D_WIN_GPU] + offset, value);\n', '        if (back != value) ++gG7kTwice[1];\n'),
+    ('G7f-1e: the slot rows without the twice counters', 'AmethystGpuCxProbe.cpp', 'gG7kWptrTwice ? gG7kTwice : nullptr', 'nullptr'),
+    ('G7f-1e power: the power hook never installed', 'AmethystGpuCxProbe.cpp', '        if (&native_adreno_power_probe) native_adreno_power_probe = g7kPower;   // G7f-1e P1/P2\n', ''),
+    ('G7f-1e: power reads without the forward', 'AmethystGpuCxProbe.cpp', '    if (gG7fClosed || !gG7jDiagReads || !gG4dVa[AG4D_WIN_GPU]', '    if (gG7fClosed || !gG4dVa[AG4D_WIN_GPU]'),
+    ('G7f-1e power: the 0x092a word not counted', 'AmethystGpuCxProbe.cpp', '    if (gG7kPower[why][AG7K_POWER_DEAF] == 0xdeafbeadu) ++gG7kPowerDeaf[why];\n', ''),
+    ('G7f-1e power: a power register moved', 'AmethystGpuG7d.h', '{0, 0x092au * 4u}', '{0, 0x092bu * 4u}'),
+    ('G7f-1e power: a GMU power register read from the GPU window', 'AmethystGpuG7d.h', '{1, 0x46fa4u}', '{0, 0x36fa4u}'),
+    ('G7f-1e power: any reason accepted', 'AmethystGpuCxProbe.cpp', '    if (why > 3) return;\n    if (gG7fClosed', '    if (why > 4) return;\n    if (gG7fClosed'),
     # G7f-1c-a: a dead ring, the diagnostic reads and the declined drain (PLAN-gpu-G7f.md section 18)
     ('G7f-1c-a: a dead ring passes', 'AmethystGpuG7d.h', '    if (l->ring_dead) return -233;\n', ''),
     ('G7f-1c-a: no dump when the ring dies', 'AmethystGpuCxProbe.cpp', '        if (amethyst_gpu_g7i_diag) amethyst_gpu_g7i_diag(l.dead_at, 3);\n', ''),
@@ -306,6 +318,10 @@ MUTANTS = [
     ('a CP failure not reported', 'AmethystGpuCxProbe.cpp', 'if (cp && (verdict == 1 ||', 'if (cp && (verdict == 100 ||'),
 
 ]
+# G7f-1e: the power mutants need a NativeAdreno tree with the driver's hook (9ec8910 on): an older tree has none, nothing is read there, and they
+# cannot fail any case.
+if 'native_adreno_power_probe' not in (cg.ADRENO / 'NativeAdrenoSubmit.cpp').read_text():
+    MUTANTS = [m for m in MUTANTS if not m[0].startswith('G7f-1e power:')]
 
 
 JOBS, RAM_JOBS, NICE = 8, 6, 19

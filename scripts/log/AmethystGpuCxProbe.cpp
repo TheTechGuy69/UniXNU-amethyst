@@ -211,7 +211,9 @@ extern "C" unsigned amethyst_gpu_g7i_mode(void) __attribute__((weak));
 extern "C" void amethyst_gpu_g7i_selftest(NativeAdrenoGpuContext *, NativeAdrenoSubmit *, const NativeAdrenoRingClock *, ag7i_self *) __attribute__((weak));
 extern "C" void amethyst_gpu_g7i_forward(unsigned) __attribute__((weak));
 extern "C" void amethyst_gpu_g7i_stats(ag7i_live *) __attribute__((weak));
-extern "C" void amethyst_gpu_g7i_slot(const ag7i_live *, unsigned, int, const volatile unsigned *) __attribute__((weak));   // G7f-1d
+extern "C" void amethyst_gpu_g7i_slot(const ag7i_live *, unsigned, int, const volatile unsigned *, const volatile unsigned *) __attribute__((weak));   // G7f-1d, G7f-1e
+// G7f-1e: the driver's power hook (NativeAdrenoSubmit.cpp, NativeAdreno trees from G7f-1e on; weak: an older tree has none and nothing is read)
+extern "C" void (*volatile native_adreno_power_probe)(unsigned) __attribute__((weak));
 extern "C" void amethyst_gpu_g7i_diag(unsigned, unsigned) __attribute__((weak));   // G7f-1b
 int (*gG7iEnd)(void);   // null on the phone; only the host test sets it
 bool gG7iLive;
@@ -2060,6 +2062,11 @@ volatile unsigned gG7jDrainsDeclined;   // G7f-1c-a: the stall handler's GBIF ha
 // complete before the write reached the register block); a read-back that differs gives the value once more. Off: G7f-1c-a behaviour.
 volatile bool gG7kWptrSync;
 volatile unsigned gG7kSync[4];   // [0] synced writes, [1] read-backs that differed, [2] second writes, [3] the last read-back
+// G7f-1e P3 (PLAN-gpu-G7f.md section 24, owner 2026-12-04): amethyst-gpu-wptr-twice=1 writes WPTR a second time right after the first, with a
+// read-back between them: the same register and the same value, so the guard's decision is unchanged. It asks whether an immediate rewrite does
+// what the 4 ms early kick does (G7f-1d: 2593 of 2593 writes landed, the CP still waited for the next one). Not with wptr-sync (one mode a boot).
+volatile bool gG7kWptrTwice;
+volatile unsigned gG7kTwice[4];   // [0] doubled stores, [1] read-backs between the two that differed, [2] the last read-back
 __attribute__((noinline)) int g7eStore(uint32_t offset, uint32_t value) {   // the driver's ring writes: the write pointer only
     if (offset == 0x3c45u * 4u) {++gG7jDrainsDeclined; return 1;}   // GBIF_HALT, first: the driver counts a declined drain (native_adreno_snapshot[3])
     if (gG7fClosed || !gG4dVa[AG4D_WIN_GPU] || (offset & 3u) || offset > kG4dBytes[AG4D_WIN_GPU] - 4u || g5dGate(nullptr)) return 1;
@@ -2078,6 +2085,14 @@ __attribute__((noinline)) int g7eStore(uint32_t offset, uint32_t value) {   // t
             __asm__ volatile("dsb sy" ::: "memory");
             (void)AG_MMIO_READ32(gG4dVa[AG4D_WIN_GPU] + offset);
         }
+    }
+    if (gG7kWptrTwice && offset == AG5F_WPTR) {   // G7f-1e P3
+        const uint32_t back = AG_MMIO_READ32(gG4dVa[AG4D_WIN_GPU] + offset);
+        ++gG7kTwice[0];
+        gG7kTwice[2] = back;
+        if (back != value) ++gG7kTwice[1];
+        AG_MMIO_WRITE32(gG4dVa[AG4D_WIN_GPU] + offset, value);
+        __asm__ volatile("dsb sy" ::: "memory");
     }
     return 0;
 }
@@ -2389,13 +2404,35 @@ unsigned g7iSelf() {
     g5dShow(line1, line2);
     return t.stop == AG7I_SELF_STUCK || g.refused ? static_cast<unsigned>(AG4F_FAULT) : 0u;
 }
+// G7f-1e P1/P2 (PLAN-gpu-G7f.md section 24): the CP's power and clock state at the driver's hook, reads only, only while the live forward runs
+// (gG7jDiagReads) and GX is held (g5dGate). why: 0 healthy (every 64th submission), 1 the early kick, 2 a stall cleared after it, 3 stage 1.
+// A810 GPU registers: RBBM_STATUS, RBBM_INT_0_STATUS, RBBM_CLOCK_CNTL_GLOBAL, RBBM_CGC_P2S_STATUS, CP_RB_RPTR, CP_RB_WPTR,
+// CP_INTERRUPT_STATUS_GLOBAL, and 0x092a, G7f-1d's "CP clock off" word (the A7xx CP_IB1_REM_SIZE offset: on A810 maybe no register at all, which
+// a healthy reading of 0xdeafbead would show). GMU AO: AHB_FENCE_CTRL, the AHB fence status, the GPU CX busy status, the RPMh power state.
+extern "C" {   // AmethystGpuLive.cpp prints them
+volatile uint32_t gG7kPower[4][AG7K_POWER_WORDS];   // the latest reading for each why
+volatile unsigned gG7kPowerN[4], gG7kPowerDeaf[4], gG7kPowerRefused;   // readings; those where 0x092a read 0xdeafbead; calls refused
+}
+void g7kPower(unsigned why) {
+    if (why > 3) return;
+    if (gG7fClosed || !gG7jDiagReads || !gG4dVa[AG4D_WIN_GPU] || !gG4dVa[AG4D_WIN_GMU] || g5dGate(nullptr)) {++gG7kPowerRefused; return;}
+    for (unsigned i = 0; i < AG7K_POWER_WORDS; ++i) {
+        const unsigned w = ag7k_power_regs[i][0] ? AG4D_WIN_GMU : AG4D_WIN_GPU;
+        const uint32_t off = ag7k_power_regs[i][1];
+        gG7kPower[why][i] = off <= kG4dBytes[w] - 4u ? AG_MMIO_READ32(gG4dVa[w] + off) : 0xffffffffu;
+    }
+    ++gG7kPowerN[why];
+    if (gG7kPower[why][AG7K_POWER_DEAF] == 0xdeafbeadu) ++gG7kPowerDeaf[why];
+}
 void g7iForward() {
     ag7i_live &l = amethyst_gpu_g7i;
     if (l.self_verdict == 1 && amethyst_gpu_g7g.registered && amethyst_gpu_g7i_forward) {
         amethyst_gpu_g7i_forward(1);
         l.forward = 1;
         gG7jDiagReads = true;
+        if (&native_adreno_power_probe) native_adreno_power_probe = g7kPower;   // G7f-1e P1/P2
         AGV("AMETHYST GPU-CX: g7f1 forwarding backboardd's opens to the driver; every other opener refused\n");
+        AGV("AMETHYST GPU-CX: g7f1e power readings: %s\n", &native_adreno_power_probe ? "at the driver's hook (healthy 1/64, early kick, cleared, stage 1)" : "none (no hook in this driver)");
     } else AGV("AMETHYST GPU-CX: g7f1 not forwarding (self-test %d, accelerator %u): the hold runs as G7f-0\n", l.self_verdict, amethyst_gpu_g7g.registered);
 }
 void g7iRow(unsigned t) {   // memory reads only
@@ -2435,12 +2472,14 @@ void g7iTrack() {
         IOLog("AMETHYST GPU-CX: g7f1d dead client leak at %u s: a connection still live %u s after its close (%u pending)\n", l.leak_at, l.leak_s, l.pending);
         if (amethyst_gpu_g7i_diag) amethyst_gpu_g7i_diag(l.leak_at, 4);
     }
-    if (amethyst_gpu_g7i_slot) amethyst_gpu_g7i_slot(&l, amethyst_gpu_g7d.seconds, gG7iVerdict, gG7kWptrSync ? gG7kSync : nullptr);   // G7f-1d item 1
+    if (amethyst_gpu_g7i_slot) amethyst_gpu_g7i_slot(&l, amethyst_gpu_g7d.seconds, gG7iVerdict, gG7kWptrSync ? gG7kSync : nullptr,
+                                                     gG7kWptrTwice ? gG7kTwice : nullptr);   // G7f-1d item 1, G7f-1e P3
 }
 void g7iClose(unsigned why) {
     ag7i_live &l = amethyst_gpu_g7i;
     if (l.closed) return;
     gG7fClosed = true;   // every driver access refused from here on; clients get errors
+    if (&native_adreno_power_probe) native_adreno_power_probe = nullptr;   // G7f-1e: no more readings
     l.closed = why; l.closed_at = amethyst_gpu_g7d.seconds;
     const ag7d_state &s = amethyst_gpu_g7d;
     IOLog("AMETHYST GPU-CX: g7f1 service %s at %u s (fsr %08x gfsr %08x gx %08x, temps %d.%d C %d.%d C); GX stays on, no power-down (decision 6)\n",
@@ -2899,6 +2938,12 @@ void amethyst_gpu_read_start(void) {
         if (PE_parse_boot_argn("amethyst-gpu-wptr-sync", &wsync, sizeof wsync)) {
             gG7kWptrSync = wsync == 1 && gG7iLive;
             AGV("AMETHYST GPU-CX: amethyst-gpu-wptr-sync=%u: %s\n", wsync, gG7kWptrSync ? "write pointer stores read back" : "refused (plain stores)");
+        }
+        unsigned twice = 0;   // G7f-1e P3: only with the live forward, only =1, never with wptr-sync
+        if (PE_parse_boot_argn("amethyst-gpu-wptr-twice", &twice, sizeof twice)) {
+            gG7kWptrTwice = twice == 1 && gG7iLive && !gG7kWptrSync;
+            AGV("AMETHYST GPU-CX: amethyst-gpu-wptr-twice=%u: %s\n", twice,
+                gG7kWptrTwice ? "every write pointer store written twice" : gG7kWptrSync ? "refused (wptr-sync is on)" : "refused (one store)");
         }
     }
     thread_t thread = nullptr;

@@ -39,7 +39,17 @@ extern volatile uint32_t native_adreno_wptr_diag[10];    // G7f-1d (NativeAdreno
 extern volatile uint32_t native_adreno_teardown[8];      // G7f-1d (NativeAdrenoPublish.cpp): failed teardowns and their retries
 extern volatile uint32_t native_adreno_bo_alloc[7];      // G7f-1d (NativeAdrenoUserClient.cpp): BO allocations
 extern volatile uint32_t native_adreno_deferred_frees[6];
-extern unsigned int vm_page_wire_count, vm_page_free_count;   // the kernel's page counters (16 KiB pages)
+extern unsigned int vm_page_wire_count, vm_page_free_count;   // the kernel's page counters, in its own page size (page_size: 4 KiB on this kernel)
+// G7f-1e (PLAN-gpu-G7f.md section 24): the rest of the kernel's page counters, the compressor and the zone map, memory reads only, plus the two
+// functions the jetsam snapshot uses for its zone fields (zalloc.c; JetsamEvent "largestZone", "zoneMapSize").
+extern unsigned int vm_page_throttled_count, vm_page_anonymous_count, vm_page_internal_count, vm_page_active_count, vm_page_inactive_count,
+    vm_page_speculative_count, vm_page_purgeable_count, memorystatus_available_pages;
+extern uint32_t c_segment_pages_compressed;
+extern int64_t c_segment_compressed_bytes;
+void get_zone_map_size(uint64_t *current_size, uint64_t *capacity);
+void get_largest_zone_info(char *zone_name, size_t zone_name_len, uint64_t *zone_size);
+extern volatile uint32_t native_adreno_bo_live[5][8];   // G7f-1e (NativeAdrenoUserClient.cpp): live BO KiB by client slot
+extern volatile uint32_t native_adreno_bo_size[2][8];   // G7f-1e: own BOs by size
 extern char boot_progress_ext_wide[2][112];              // BootLog: copied into every 2 s slot round (survives a wrapped msgbuf)
 extern volatile uint32_t native_adreno_stall[24];
 extern volatile uint32_t native_adreno_stall_mem[59];
@@ -109,18 +119,48 @@ void amethyst_gpu_g7i_stats(ag7i_live *l) {
     l->pending = native_adreno_teardown[4];
     l->leak_s = native_adreno_teardown[7];   // G7f-1d: the longest any dead client's connection stayed live
 }
+// G7f-1e (probe, AmethystGpuCxProbe.cpp): the power readings at the driver's hook
+extern volatile uint32_t gG7kPower[4][AG7K_POWER_WORDS];
+extern volatile unsigned gG7kPowerN[4], gG7kPowerDeaf[4], gG7kPowerRefused;
 // G7f-1d item 1: two rows the boot log copies into every 2 s slot round, so the state survives a wrapped msgbuf. Memory reads only.
-static unsigned g7kMiB(unsigned pages) {return static_cast<unsigned>((static_cast<uint64_t>(pages) * 16384u) >> 20);}
-void amethyst_gpu_g7i_slot(const ag7i_live *l, unsigned t, int verdict, const volatile unsigned *sync) {
+// G7f-1e: the kernel's page size (G7f-1d assumed 16 KiB, so its wired/free MiB were 4x the real ones on this 4 KiB kernel).
+static unsigned g7kMiB(unsigned pages) {return static_cast<unsigned>((static_cast<uint64_t>(pages) * page_size) >> 20);}
+static unsigned g7kKiBtoMiB(uint64_t kib) {return static_cast<unsigned>(kib >> 10);}
+struct g7kMem {unsigned pool, sys, imp, peak, made, freed, imports, imports_freed; uint64_t zone, zone_map, zone_cap; char zname[40];};
+static void g7kMemRead(g7kMem *m) {   // the five slots summed (the peak: the highest of any slot), the zone figures
+    *m = {};
+    for (unsigned i = 0; i < 5; ++i) {
+        const volatile uint32_t *b = native_adreno_bo_live[i];
+        m->pool += b[0]; m->sys += b[1]; m->imp += b[2]; if (b[3] > m->peak) m->peak = b[3];
+        m->made += b[4]; m->freed += b[5]; m->imports += b[6]; m->imports_freed += b[7];
+    }
+    get_zone_map_size(&m->zone_map, &m->zone_cap);
+    get_largest_zone_info(m->zname, sizeof m->zname, &m->zone);
+}
+void amethyst_gpu_g7i_slot(const ag7i_live *l, unsigned t, int verdict, const volatile unsigned *sync, const volatile unsigned *twice) {
     uint32_t h[8];
     native_adreno_health(h);
     const volatile uint32_t *w = native_adreno_wptr_diag, *td = native_adreno_teardown, *bo = native_adreno_bo_alloc;
     uint32_t closed = 0;
     const uint32_t opened = native_adreno_publish_stats(&closed);
+    // G7f-1e: every other 2 s the rows carry the power readings ([pwr]) and the memory picture ([mem]) instead; the boot log copies a round every
+    // 2 s, so each kind reaches the slots every 4 s.
+    if ((t >> 1) & 1u) {
+        snprintf(boot_progress_ext_wide[0], sizeof boot_progress_ext_wide[0], "[pwr] t%u n%u/%u/%u/%u d%u/%u r%u h%08x/%08x/%08x s%08x/%08x/%08x",
+                 t, gG7kPowerN[0], gG7kPowerN[1], gG7kPowerN[2], gG7kPowerN[3], gG7kPowerDeaf[0], gG7kPowerDeaf[1], gG7kPowerRefused,
+                 gG7kPower[0][0], gG7kPower[0][2], gG7kPower[0][AG7K_POWER_DEAF], gG7kPower[1][0], gG7kPower[1][2], gG7kPower[1][AG7K_POWER_DEAF]);
+        g7kMem m;
+        g7kMemRead(&m);
+        snprintf(boot_progress_ext_wide[1], sizeof boot_progress_ext_wide[1], "[mem] t%u L%u/%u/%u pk%u fr%u/%u Z%.21s %u/%u th%u cp%u/%u",
+                 t, g7kKiBtoMiB(m.pool), g7kKiBtoMiB(m.sys), g7kKiBtoMiB(m.imp), g7kKiBtoMiB(m.peak), m.freed, m.imports_freed, m.zname,
+                 static_cast<unsigned>(m.zone >> 20), static_cast<unsigned>(m.zone_map >> 20), g7kMiB(vm_page_throttled_count),
+                 g7kMiB(c_segment_pages_compressed), static_cast<unsigned>(c_segment_compressed_bytes >> 20));
+        return;
+    }
     snprintf(boot_progress_ext_wide[0], sizeof boot_progress_ext_wide[0],
-             "[gpu] t%u v%d p%u%u f%u/%u o%u st%u s3%u hg%u sn%u/%u ek%u ok%u lost%u nr%u off%u s1%u ws%u/%u",
+             "[gpu] t%u v%d p%u%u f%u/%u o%u st%u s3%u hg%u sn%u/%u ek%u ok%u lost%u nr%u off%u s1%u %s%u/%u",
              t, verdict, h[0], h[1], h[2], h[3], h[4], l->stalls, l->stall3, l->hangs, native_adreno_snapshot[0], native_adreno_snapshot[1],
-             w[0], w[1], w[2], w[3], w[8], w[9], sync ? sync[0] : 0, sync ? sync[1] : 0);
+             w[0], w[1], w[2], w[3], w[8], w[9], twice ? "tw" : "ws", twice ? twice[0] : sync ? sync[0] : 0, twice ? twice[1] : sync ? sync[1] : 0);
     snprintf(boot_progress_ext_wide[1], sizeof boot_progress_ext_wide[1],
              "[gpu] t%u v%d c%u/%u pd%u old%u max%u tf%u/%x/%u bo%u/%u %uM fl%x %uK df%u wired%uM free%uM",
              t, verdict, opened, closed, td[4], td[6], td[7], td[0], td[1], td[2], bo[0], bo[1], bo[6], bo[2], bo[3],
@@ -155,6 +195,8 @@ void amethyst_gpu_g7i_diag(unsigned t, unsigned why) {
     for (unsigned i = 0; i < 4; ++i) h = g7iMix(g7iMix(h, native_adreno_snapshot[i]), native_adreno_mount_fail[i]);
     for (unsigned i = 0; i < 8; ++i) h = g7iMix(g7iMix(h, native_adreno_wptr_diag[i]), native_adreno_teardown[i]);
     for (unsigned i = 0; i < 7; ++i) h = g7iMix(h, native_adreno_bo_alloc[i]);
+    for (unsigned i = 0; i < 5; ++i) for (unsigned j = 0; j < 8; ++j) h = g7iMix(h, native_adreno_bo_live[i][j]);   // G7f-1e
+    for (unsigned i = 0; i < 4; ++i) h = g7iMix(g7iMix(h, gG7kPowerN[i]), gG7kPowerDeaf[i]);
     for (unsigned i = 0; i < sizeof d.report; ++i) h = g7iMix(h, static_cast<uint8_t>(d.report[i]) | static_cast<uint8_t>(d.report2[i]) << 8);
     if (h == last && why == 0) return;
     last = h;
@@ -178,6 +220,37 @@ void amethyst_gpu_g7i_diag(unsigned t, unsigned why) {
           native_adreno_teardown[5], native_adreno_teardown[6], native_adreno_teardown[7], native_adreno_bo_alloc[0], native_adreno_bo_alloc[1],
           native_adreno_bo_alloc[2], native_adreno_bo_alloc[3], native_adreno_bo_alloc[4], native_adreno_bo_alloc[5], native_adreno_bo_alloc[6],
           native_adreno_deferred_frees[3], g7kMiB(vm_page_wire_count), g7kMiB(vm_page_free_count));
+    // G7f-1e (M2, M3, P1/P2): live BO memory by client slot (the slot of each client is in the "client" lines below), BO sizes, the kernel's
+    // pages, compressor and zones, and the power readings at the driver's hook.
+    for (unsigned i = 0; i < 5; ++i) {
+        const volatile uint32_t *b = native_adreno_bo_live[i];
+        if (b[4] || b[6]) IOLog("AMETHYST GPU-CX: g7f1e bo live slot %u: pool %u KiB system %u KiB imported %u KiB peak %u KiB; made %u freed %u; imports %u freed %u\n",
+                                i, b[0], b[1], b[2], b[3], b[4], b[5], b[6], b[7]);
+    }
+    IOLog("AMETHYST GPU-CX: g7f1e bo sizes (count/MiB) <=16K %u/%u <=64K %u/%u <=256K %u/%u <=1M %u/%u <=4M %u/%u <=16M %u/%u <=64M %u/%u >64M %u/%u\n",
+          native_adreno_bo_size[0][0], native_adreno_bo_size[1][0], native_adreno_bo_size[0][1], native_adreno_bo_size[1][1], native_adreno_bo_size[0][2],
+          native_adreno_bo_size[1][2], native_adreno_bo_size[0][3], native_adreno_bo_size[1][3], native_adreno_bo_size[0][4], native_adreno_bo_size[1][4],
+          native_adreno_bo_size[0][5], native_adreno_bo_size[1][5], native_adreno_bo_size[0][6], native_adreno_bo_size[1][6], native_adreno_bo_size[0][7],
+          native_adreno_bo_size[1][7]);
+    {
+        g7kMem m;
+        g7kMemRead(&m);
+        IOLog("AMETHYST GPU-CX: g7f1e vm (MiB): free %u wired %u active %u inactive %u speculative %u throttled %u anonymous %u internal %u purgeable %u; "
+              "compressed pages %u in %u; available pages %u; page %u B; zone map %u of %u; largest zone %s %u\n",
+              g7kMiB(vm_page_free_count), g7kMiB(vm_page_wire_count), g7kMiB(vm_page_active_count), g7kMiB(vm_page_inactive_count),
+              g7kMiB(vm_page_speculative_count), g7kMiB(vm_page_throttled_count), g7kMiB(vm_page_anonymous_count), g7kMiB(vm_page_internal_count),
+              g7kMiB(vm_page_purgeable_count), g7kMiB(c_segment_pages_compressed), static_cast<unsigned>(c_segment_compressed_bytes >> 20),
+              memorystatus_available_pages, static_cast<unsigned>(page_size), static_cast<unsigned>(m.zone_map >> 20), static_cast<unsigned>(m.zone_cap >> 20),
+              m.zname, static_cast<unsigned>(m.zone >> 20));
+    }
+    for (unsigned i = 0; i < 4; ++i) {
+        static const char *const why_text[] = {"healthy", "early kick", "cleared", "stage 1"};
+        const volatile uint32_t *p = gG7kPower[i];
+        if (gG7kPowerN[i]) IOLog("AMETHYST GPU-CX: g7f1e power %s n %u deaf %u: rbbm %08x int0 %08x clk %08x p2s %08x rptr %08x wptr %08x 092a %08x cpint %08x | "
+                                 "fence ctrl %08x status %08x cx busy %08x rpmh %08x\n", why_text[i], gG7kPowerN[i], gG7kPowerDeaf[i], p[0], p[1], p[2], p[3],
+                                 p[4], p[5], p[6], p[7], p[8], p[9], p[10], p[11]);
+    }
+    if (gG7kPowerRefused) IOLog("AMETHYST GPU-CX: g7f1e power readings refused %u\n", gG7kPowerRefused);
     g7iWords("unstick", native_adreno_unstick, 15);
     g7iWords("stall", native_adreno_stall, 24);
     g7iWords("stall_mem", native_adreno_stall_mem, 59);

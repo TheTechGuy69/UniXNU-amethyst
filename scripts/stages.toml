@@ -552,6 +552,50 @@ forbid = ["panic(", " STOP", "REFUSED first", "g6c FAILED", "G7D3 FAIL", "g7f0 v
 slot_expect = ["W0 [gpu] t", " v1 p00 ", "W1 [gpu] t", " wired"]
 slot_forbid = [" v-2"]
 
+[g7f1e]
+# G7f-1e (PLAN-gpu-G7f.md sections 24-26, owner 2026-12-04): G7f-1d + NativeAdreno 9ec8910 (live BO bytes per client, BO size buckets, the power
+# probe hook) and the board's power readings at that hook (reads only), the [pwr]/[mem] slot rows (zone map, largest zone, throttled, compressed),
+# the kernel page size in the MiB figures, amethyst-gpu-wptr-twice (off here: its compare is a second, command-line-only image). Command line keeps
+# vm_compressor=2 from g7f1dc. Window amethyst-gpu-hold=300. Boot --offset.
+builder = "scripts/log/build-gpu-g7f1e.py"
+adreno_src = "NativeAdreno-9ec8910"
+script = "~/unixnu/verify-g7f1e/build-g7f1e.sh"
+archive_log = "~/unixnu/verify-g7f1e/archive-build.log"
+build_log = "~/unixnu/log-m5-g7f1e-build.log"
+image = "~/unixnu/boot-m5-g7f1e.img"
+logdir = "~/unixnu/logs/m5-gpu-g7f1e"
+report = "~/unixnu/REPORT-boot-m5-g7f1e-2026-12-04.md"
+milestone_name = "g7f1e-memory-power"
+boot = "offset"
+expect = [
+  "(offset 1796089852 + counter ",
+  "(clock set)",
+  "amethyst-gpu-live=1: G7f-1",
+  "g7f1 board context handed over: 0; clock real",
+  "g7d3 publish status 0 service 1 switching 0; ok steps=",
+  "g7d3 rounds 4 4 burst 32 fences 41 42 74;",
+  "g7f1 self-test: ignored (TTBR0 unchanged);",
+  "g7f0 verdict=1",
+  "g7f1 forwarding backboardd's opens to the driver",
+  "g7f1 live hold: GX stays on at 264000 kHz until reboot, verdict at 300 s",
+  "g7f1b dump t=0 s",
+  "g7f1c health: ring poisoned 0 submit poisoned 0;",
+  "g7f1d wptr: early kicks ",
+  "g7f1d clients: teardown failed ",
+  "g7f1e power readings: at the driver's hook",
+  "g7f1e bo sizes (count/MiB) ",
+  "g7f1e vm (MiB): free ",
+  "g7f1b dump t=300 s (window end)",
+  "g7f1 verdict=1 at 300 s",
+  "amethyst-home: Home press 1 of 5 requested",
+]
+forbid = ["panic(", " STOP", "REFUSED first", "g6c FAILED", "G7D3 FAIL", "g7f0 verdict=-", "g7f1 verdict=-", "G7F1 FAIL", "g7f1 service closed",
+          "g7f1 no table switching", "g7f1 not forwarding", "amethyst-gpu-hold=300 refused", "learn amethyst-rtc-offset=", "below the learned floor",
+          "g7f1c ring dead", "ring poisoned 1", "submit poisoned 1", "g7f1 stuck job",
+          "g7f1d dead client leak", "g7f1e power readings: none", "amethyst-gpu-wptr-twice="]
+slot_expect = ["W0 [gpu] t", " v1 p00 ", "W1 [gpu] t", " wired", "W0 [pwr] t", "W1 [mem] t"]
+slot_forbid = [" v-2"]
+
 [g7f1dw]
 # G7f-1d compare (owner 2026-12-03): the g7f1d GPU archive and overlay unchanged; the command line adds amethyst-gpu-wptr-sync=1 (dsb, WPTR
 # store, read-back, one rewrite if it differs; PLAN-gpu-G7f.md section 22). Same expectations as g7f1d plus the sync line. Boot --offset.

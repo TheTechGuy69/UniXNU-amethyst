@@ -108,6 +108,8 @@ static int gHoldArg = -1;                      // amethyst-gpu-hold; -1 absent
 static int gLiveArg = -1;                      // G7f-1: amethyst-gpu-live; -1 absent
 static int gWsyncArg = -1;                     // G7f-1d: amethyst-gpu-wptr-sync; -1 absent
 static unsigned gG7kSlots, gG7kSlotsVerdict, gG7kSlotsSync, gG7iDiagLeak;   // G7f-1d: slot rows written, with the verdict in them, with the sync counters
+static int gTwiceArg = -1;                     // G7f-1e: amethyst-gpu-wptr-twice; -1 absent
+static unsigned gG7kSlotsTwice, gG7kTwiceSeen, gG7kPowerCalls;   // G7f-1e: slot rows with the twice counters; second WPTR stores; hook calls made
 static std::string gG7iFault;                  // G7f-1: what the stand-ins of AmethystGpuLive.cpp report ("" = all well)
 static unsigned gG7iBoards, gG7iSelfs, gG7iForwards, gG7iDiags, gG7iDiagStuck, gG7iDiagEnd, gG7iDiagDead;
 static constexpr uint64_t G7I_PROCESS_TTBR0 = (16ull << 48) | 0x81234000ull;
@@ -285,6 +287,9 @@ void chain_write32(uintptr_t address, uint32_t value) {
     if (amethyst_gpu_g7e_guard.enabled && !gG7fClosed && at >= GPU0 && at < GPU0 + 0x40000) {   // G7d-2/3: only the write pointer gets here (g7eStore's fence);
         // once closed (G7d-3, after the hold) the probe's own power-down stores follow through their own guard
         CHECK(at == GPU0 + AG7E_WPTR && gOobSet == 1 && !gOobClear && !(reg(GMU + AG4F_PWR_CLK_STATUS) & 3u));
+        static bool second; static uint32_t first;   // G7f-1e: amethyst-gpu-wptr-twice: the same value once more, right after; not a job
+        if (second) {CHECK(gG7kWptrTwice && value == first && reg(at) == value); second = false; ++gG7kTwiceSeen; hw_write(at, value); return;}
+        if (gG7kWptrTwice) {second = true; first = value;}
         ++gG7eSubmits;
         hw_write(at, value);
         if (gG7fLate) {gG7fPending = value; return;}   // G7e-1b: the service's jobs run while its first poll is already looking (as on the phone)
@@ -747,6 +752,7 @@ int PE_parse_boot_argn(const char *name, void *out, int bytes) {
     if (!std::strcmp(name, "amethyst-gpu-hold")) {if (gHoldArg < 0 || bytes != 4) return 0; std::memcpy(out, &gHoldArg, 4); return 1;}
     if (!std::strcmp(name, "amethyst-gpu-live")) {if (gLiveArg < 0 || bytes != 4) return 0; std::memcpy(out, &gLiveArg, 4); return 1;}
     if (!std::strcmp(name, "amethyst-gpu-wptr-sync")) {if (gWsyncArg < 0 || bytes != 4) return 0; std::memcpy(out, &gWsyncArg, 4); return 1;}
+    if (!std::strcmp(name, "amethyst-gpu-wptr-twice")) {if (gTwiceArg < 0 || bytes != 4) return 0; std::memcpy(out, &gTwiceArg, 4); return 1;}
     if (!std::strcmp(name, "amethyst-gpu-guards")) {if (gGuardsArg < 0 || bytes != 4) return 0; std::memcpy(out, &gGuardsArg, 4); return 1;}
     if (!std::strcmp(name, "amethyst-gpu-level")) {if (gMhzArg < 0 || bytes != 4) return 0; std::memcpy(out, &gMhzArg, 4); return 1;}
     if (std::strcmp(name, "sheng-gpu-power") || !std::strcmp(gArg, "absent") || bytes != 4) return 0;
@@ -1071,6 +1077,7 @@ extern "C" void amethyst_gpu_g7i_selftest(NativeAdrenoGpuContext *c, NativeAdren
 }
 extern "C" void amethyst_gpu_g7i_forward(unsigned on) {
     CHECK(on == 1 && gG7gRegistered == 1 && amethyst_gpu_g7i.self_verdict == 1 && gG7iSelfs == 1 && !gG7dHolding && !gG7iForwards);
+    {const unsigned refused = gG7kPowerRefused; g7kPower(0); CHECK(gG7kPowerRefused == refused + 1 && !gG7kPowerN[0] && !gG7fClosed);}   // G7f-1e: none before the forward
     ++gG7iForwards;
 }
 extern "C" void amethyst_gpu_g7i_stats(ag7i_live *l) {
@@ -1088,10 +1095,22 @@ extern "C" void amethyst_gpu_g7i_stats(ag7i_live *l) {
     // G7f-1d "leak": a dead backboardd's teardown fails from 50 s on and the retries never finish it (pending 1, longest 0 s at 50, 10 s at 60)
     const bool leak = gG7dHolding && gG7iFault == "leak" && t >= 50;
     l->pending = leak ? 1u : 0u; l->leak_s = leak ? t - 50 : 0u;
+    // G7f-1e: the driver's power hook as the submit path calls it (the host's live hold runs no jobs): at 20 s once for each why, with 0x092a
+    // reading 0xdeafbead for the three stall readings only, and the RPMh power state word marked
+    if (gG7dHolding && t == 20 && open && &native_adreno_power_probe && native_adreno_power_probe) {
+        poke(GPU0 + 0x092au * 4u, 0); poke(GMU + 0x46fa4u, 0x5a5a0001u);
+        native_adreno_power_probe(0);
+        poke(GPU0 + 0x092au * 4u, 0xdeafbeadu);
+        for (unsigned why = 1; why <= 4; ++why) native_adreno_power_probe(why);   // 4: not a reason, ignored
+        poke(GPU0 + 0x092au * 4u, 0); poke(GMU + 0x46fa4u, 0);
+        ++gG7kPowerCalls;
+    }
 }
-extern "C" void amethyst_gpu_g7i_slot(const ag7i_live *l, unsigned t, int verdict, const volatile unsigned *sync) {   // G7f-1d: the rows need the phone
+extern "C" void amethyst_gpu_g7i_slot(const ag7i_live *l, unsigned t, int verdict, const volatile unsigned *sync, const volatile unsigned *twice) {   // G7f-1d: the rows need the phone
     CHECK(l == &amethyst_gpu_g7i && gG7dHolding && t == gHoldSeconds && verdict == gG7iVerdict && (verdict == 0) == !l->verdict_at);
     CHECK((sync != nullptr) == (gWsyncArg == 1));
+    CHECK((twice != nullptr) == (gTwiceArg == 1 && gWsyncArg != 1));   // G7f-1e: never both
+    if (twice && twice[0]) ++gG7kSlotsTwice;
     ++gG7kSlots;
     if (verdict) ++gG7kSlotsVerdict;
     if (sync && sync[0]) ++gG7kSlotsSync;
@@ -1118,7 +1137,9 @@ int main(int argc, char **argv) {
         gQuietArg = true; gQuietAbsent = true; gGuardsArg = 0;
         gLiveArg = n == "live-off" ? 0 : 1;
         if (n == "live-ok300") gHoldArg = 300;   // the diagnostic window (amethyst-gpu-hold=300)
-        if (n == "live-wsync" || n == "live-ok300" || n == "live-off") gWsyncArg = n == "live-ok300" ? 0 : 1;   // live-off: =1 refused without the forward   // G7f-1d: =1 reads WPTR back; =0 refused (plain stores)
+        if (n == "live-wsync" || n == "live-ok300" || n == "live-off" || n == "live-twicesync") gWsyncArg = n == "live-ok300" ? 0 : 1;
+        if (n == "live-twice" || n == "live-twicesync" || n == "live-off") gTwiceArg = 1;   // G7f-1e: =1 writes WPTR twice; refused with wptr-sync / without the forward
+        if (n == "live-ok300") gTwiceArg = 0;   // live-off: =1 refused without the forward   // G7f-1d: =1 reads WPTR back; =0 refused (plain stores)
         gG7iEnd = g7iHostEnd;
         gG7iFault = n.rfind("live-", 0) == 0 ? n.substr(5) : "";
         if (gG7iFault == "hot") gHoldFault = "hot";
@@ -1183,6 +1204,9 @@ int main(int argc, char **argv) {
         } else if (!forward) {   // G7f-0 exactly: opens refused, the 600 s hold, its verdicts, the power-down
             {uint32_t v = 0; CHECK(!gG7jDiagReads && g5eRead(AG5F_WIN_GPU, 0x0210u * 4u, &v) == 1);}   // G7f-1c-a: no diagnostic reads without the forward
             if (!on) CHECK(!gG7kWptrSync && !gG7kSync[0] && gLog.find("amethyst-gpu-wptr-sync=1: refused (plain stores)") != std::string::npos);   // G7f-1d
+            if (!on) CHECK(!gG7kWptrTwice && !gG7kTwice[0] && !gG7kTwiceSeen && gLog.find("amethyst-gpu-wptr-twice=1: refused (one store)") != std::string::npos);   // G7f-1e
+            {const unsigned refused = gG7kPowerRefused; g7kPower(0); CHECK(gG7kPowerRefused == refused + 1 && !gG7kPowerN[0]);}   // G7f-1e: no readings without the forward
+            CHECK(!(&native_adreno_power_probe) || !native_adreno_power_probe);
             CHECK(gHoldSeconds == 600 && gLog.find("g7f1 not forwarding") != std::string::npos == on && gLog.find("g7f1 live hold") == std::string::npos);
             CHECK(gLog.find("g7e1 verdict=1 (held 600 s") != std::string::npos && gLog.find("g7d verdict=1") != std::string::npos && gLog.find("g7f0 verdict=1") != std::string::npos);
         } else {
@@ -1190,7 +1214,7 @@ int main(int argc, char **argv) {
                           gG7iFault == "hot" ? -229 : gG7iFault == "stuckjob" ? -230 : gG7iFault == "poisoned" ? -233 : gG7iFault == "leak" ? -234 : 1;
             const unsigned window = gG7iFault == "ok300" ? 300u : 600u;
             const bool stuckjob = gG7iFault == "stuckjob" || gG7iFault == "poisoned", dead = gG7iFault == "poisoned";
-            const bool leak = gG7iFault == "leak", wsync = gG7iFault == "wsync";
+            const bool leak = gG7iFault == "leak", wsync = gG7iFault == "wsync" || gG7iFault == "twicesync";
             CHECK(gG7iDiags == 660 / AG7I_DIAG_EVERY + 1 + (stuckjob ? 1u : 0u) + (dead ? 1u : 0u) + (leak ? 1u : 0u) && gG7iDiagEnd == 1 && gG7iDiagStuck == (stuckjob ? 1u : 0u));
             CHECK(gG7iDiagLeak == (leak ? 1u : 0u) && (gLog.find("g7f1d dead client leak at 60 s: a connection still live 10 s after its close (1 pending)") != std::string::npos) == leak);
             CHECK(gLog.find("g7f1d dead client leak") == gLog.rfind("g7f1d dead client leak"));
@@ -1200,6 +1224,19 @@ int main(int argc, char **argv) {
             CHECK(gG7kWptrSync == wsync && (gG7kSync[0] > 0) == wsync && !gG7kSync[1] && (gG7kSlotsSync > 0) == wsync);
             if (gG7iFault == "ok300") CHECK(gLog.find("amethyst-gpu-wptr-sync=0: refused (plain stores)") != std::string::npos);
             if (wsync) CHECK(gLog.find("amethyst-gpu-wptr-sync=1: write pointer stores read back") != std::string::npos);
+            // G7f-1e P3: the second store of every WPTR write only with amethyst-gpu-wptr-twice=1 (and never with wptr-sync)
+            const bool twice = gG7iFault == "twice", twicesync = gG7iFault == "twicesync";
+            CHECK(gG7kWptrTwice == twice && (gG7kTwice[0] > 0) == twice && gG7kTwiceSeen == gG7kTwice[0] && !gG7kTwice[1] && (gG7kSlotsTwice > 0) == twice);
+            if (twice) CHECK(gLog.find("amethyst-gpu-wptr-twice=1: every write pointer store written twice") != std::string::npos && gG7kTwice[2] == reg(GPU0 + AG7E_WPTR));
+            if (twicesync) CHECK(gG7kWptrSync && gLog.find("amethyst-gpu-wptr-twice=1: refused (wptr-sync is on)") != std::string::npos);
+            if (gG7iFault == "ok300") CHECK(gLog.find("amethyst-gpu-wptr-twice=0: refused (one store)") != std::string::npos);
+            // G7f-1e P1/P2: with the G7f-1e driver the hook is installed at the forward and reads the list once for each call
+            if (&native_adreno_power_probe && l.closed && l.closed_at <= 20) CHECK(!gG7kPowerCalls && !native_adreno_power_probe && !gG7kPowerN[1]);   // closed first: the hook is gone
+            else if (&native_adreno_power_probe && gG7iFault != "noserve") {
+                CHECK(gG7kPowerCalls == 1 && gLog.find("g7f1e power readings: at the driver's hook") != std::string::npos);
+                for (unsigned why = 0; why < 4; ++why) CHECK(gG7kPowerN[why] == 1 && gG7kPowerDeaf[why] == (why ? 1u : 0u) && gG7kPower[why][11] == 0x5a5a0001u);
+                CHECK(gG7kPower[1][AG7K_POWER_DEAF] == 0xdeafbeadu && gG7kPowerRefused == 1);   // the one before the forward
+            } else if (!(&native_adreno_power_probe)) CHECK(gLog.find("g7f1e power readings: none (no hook in this driver)") != std::string::npos && !gG7kPowerN[0]);
             CHECK(gG7iDiagDead == (dead ? 1u : 0u) && (gLog.find("g7f1c ring dead at 30 s: submitted ") != std::string::npos) == dead);
             CHECK((gLog.find("g7f1 stuck job at 40 s: submitted ") != std::string::npos) == stuckjob && amethyst_gpu_g7i.stuck == (stuckjob ? 1u : 0u));
             CHECK(gHoldSeconds == 660 && gVerdictInHold == 1 && gLog.find("g7f1 forwarding backboardd's opens") != std::string::npos);

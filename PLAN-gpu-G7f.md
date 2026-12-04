@@ -402,3 +402,47 @@ Details are in ~/unixnu/REPORT-boot-m5-g7f1d-2026-12-03.md. In short:
   6. DRAM D0 after G7f-1e.
 - **g7f1dc** = the g7f1d archive and overlay, command line plus `vm_compressor=2` (stage `g7f1dc`, script ~/unixnu/verify-g7f1dc/build-g7f1dc.sh, image ~/unixnu/boot-m5-g7f1dc.img, boot `--offset`). Gate expect/forbid are g7f1d's: no kernel line echoes the boot arg.
 - Expect, read in the report: compressor_size and compressions above 0; throttled pages falling well under 3.2 GiB; free pages above the 6-20 MiB floor; fewer JetsamEvent files and fewer backboardd resprings than G7f-1d (9). The GPU lines should match G7f-1d (verdict=1 at 300 s, ring/submit not poisoned).
+
+## 26. g7f1dc booted (2026-12-04, logs/m5-gpu-g7f1dc, --offset): G7F1 OK CODE 1, check PASS; G7f-1e built
+- **Compressor on:** the log has `"vm_compressor_mode" is 2` (G7f-1d: 8, mapped to FREEZER_COMPRESSOR_NO_SWAP). No compressor_size or compressions figure exists in this log: no JetsamEvent was written, and the kernel prints no compressor counters. G7f-1e's [mem] row reads them.
+- **No memory pressure:** 0 memorystatus lines and 0 JetsamEvents in about 350 s (G7f-1d: pressure from 281 s, 2 JetsamEvents with about 100 kills).
+- **Same 9 backboardd resprings.** They are the same Turnip NULL writes (libvulkan_freedreno +0x85c80 five times, +0x4dbb0 three times, +0x4ea64 once). The first comes at about 100 s, before G7f-1d's first page shortage (281 s). **Page shortage does not cause them.**
+- **Slot rows, corrected to 4 KiB pages:**
+  - wired about 0.42 to 1.39 GiB, flat from 150 s;
+  - free about 3.8 GiB at boot, down to 5 to 50 MiB from 150 s on;
+  - BOs made: 3235 (6209 MiB in all), 0 failed.
+- **Not settled:** whether the memory went to GPU buffers, or whether the 514 MiB kalloc.type.var4.4096 zone is ours. G7f-1d's figure came from a JetsamEvent, and g7f1dc wrote none. Not yet tested: freed system BOs whose pages stay allocated (6.2 GiB made, wired flat at 1.4 GiB, 3.8 GiB of free memory gone). G7f-1e's live counters settle it.
+- **0x092a on A810:** this is the A7xx CP_IB1_REM_SIZE offset. G7f-1d's 0xdeafbead "clock off" reading may only mean the address has no register on Gen8. The P1 healthy readings settle it.
+
+### G7f-1e (built 2026-12-04, not booted)
+- **NativeAdreno 9ec8910** (branch amethyst-gpu, local; diff from e373257 in Submit, UserClient(.h), test_submit, the new test_bo_live):
+  - native_adreno_bo_live[5][8]: per client slot, the pool, system and imported KiB that are live, the peak, and BOs made and released.
+  - native_adreno_bo_size[2][8]: BO count and MiB per size bucket.
+  - native_adreno_power_probe(why): healthy (1 in 64 submits), early kick, stall cleared after the kick, stage 1.
+- **Board:**
+  - g7kPower reads 12 words at the hook, reads only, only after the forward and with GX held:
+    - RBBM_STATUS, INT_0, CLOCK_CNTL_GLOBAL, CGC_P2S_STATUS;
+    - RPTR, WPTR, 0x092a, CP_INTERRUPT_STATUS_GLOBAL;
+    - GMU AHB_FENCE_CTRL, fence status, CX busy, RPMh state.
+  - The slot rows alternate every 2 s:
+    - [pwr]: counts, and the healthy and stall words;
+    - [mem]: live MiB, peak, frees, largest zone and its MiB, zone map, throttled, compressed.
+  - The g7f1b dumps add "g7f1e bo live slot", "bo sizes", "vm (MiB)" and "power <why>" lines.
+  - The MiB figures use the kernel's page_size.
+  - amethyst-gpu-wptr-twice=1 is P3. It is off in this image and refused when wptr-sync is on.
+  - New imports, all present in the kernel: page_size, VM page counters, the c_segment counters, get_zone_map_size, get_largest_zone_info.
+- **Command line:** g7f1d's, plus vm_compressor=2.
+- **Tests:**
+  - Chain (--no-cache) on 9ec8910: PASS. New cases live-twice and live-twicesync; 11 new mutants, all caught. On the default tree, the 5 mutants that need the hook are skipped.
+  - Host driver tests: test_bo_live PASS. test_submit's new hook checks pass; the run then stops at the restart-replay case already known to fail on this host. test_userclient already fails at line 155 on e373257 (freeBo now defers), unchanged.
+- **Expect:**
+  - g7f1d's lines, plus "g7f1e power readings: at the driver's hook", "g7f1e bo sizes", "g7f1e vm (MiB)";
+  - slots W0 [pwr] and W1 [mem].
+- **Read in the report:**
+  - live system/imported MiB against frees over time;
+  - whether the largest zone grows with BOs;
+  - healthy 0x092a: deafbead means the register does not exist;
+  - CX busy and RPMh at stalls against healthy readings.
+- **Next:**
+  - g7f1et: the same archive with amethyst-gpu-wptr-twice=1, command line only.
+  - P4 after these readings; D0 after G7f-1e.
