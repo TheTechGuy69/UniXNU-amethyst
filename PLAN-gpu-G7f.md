@@ -495,3 +495,13 @@ Details are in ~/unixnu/REPORT-boot-m5-g7f1e-2026-12-04.md. In short:
 - **This is the first such reading in all G7 logs.** Report: ~/unixnu/REPORT-boot-m5-g7f1f-2026-12-04.md.
 - **Next:** boot the same image again.
 - **Proposed (not built):** g7dFirstRead retries up to 5 reads 2 ms apart before cancelling the hold, plus a chain case with one invalid first read.
+
+## 30. G7f-1f boot 2 (2026-12-04): check PASS, 3 resprings; g7f1et built
+- **Results:**
+  - Map waits 5, timed out 3, longest 19 ms. Each corpse follows one timed-out map wait; the chain started with the first touches.
+  - The waits end early: the board's idle gate (ag7f_idle_poll: polls under 5 ms apart = one wait, stopped at 50 ms) stops the back-to-back 1 ms slices. After that every slice returns at its first poll, so the 500 ms bound is never used and stage 1 never runs in a map wait.
+- **g7f1et** (built, owner request): G7f-1f's driver and board, with g7dFirstRead taking up to 5 reads 2 ms apart (chain case hold-notemp-once, 3 mutants) and amethyst-gpu-wptr-twice=1 on the command line.
+- **Proposed next, not built (G7f-1g):**
+  - The map wait passes a clock of its own whose idle never stops the wait, or g7fIdle starts a new wait for each NativeAdrenoSubmit::wait call, so the slices really span 500 ms and stage 1 can run.
+  - The counters gain the actual elapsed ms per refused wait.
+- **Replay:** S3/S4 (G7f-1b corpus, unproven poison assumption) FAIL on e373257, 9ec8910 and 4e8eb8d alike. They predate this change.

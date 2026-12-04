@@ -1962,16 +1962,26 @@ void g7dFirstRead() {
     IODeviceMemory *memory = IODeviceMemory::withRange(AG7D_TSENS_PHYS, AG7D_TSENS_BYTES);
     if (memory) {gTsensMap = memory->map(kIOMapAnywhere | kIOMapInhibitCache | kIOMapReadOnly); memory->release();}
     if (gTsensMap && gTsensMap->getVirtualAddress() && gTsensMap->getLength() >= AG7D_TSENS_BYTES) gTsens = static_cast<uintptr_t>(gTsensMap->getVirtualAddress());
+    // G7f-1f boot 1 (PLAN-gpu-G7f.md section 29): one read with sensor4's valid bit clear (raw 010001ba, a plausible 44.2 C) cancelled the hold. Up
+    // to AG7D_FIRST_TRIES reads AG7D_FIRST_GAP_MS apart; the hold is cancelled only when the last read still has a sensor without a valid reading.
     uint32_t raw[AG7D_SENSORS] = {};
-    const int io = g7dTemps(raw);
-    unsigned valid = 0;
-    for (unsigned i = 0; i < AG7D_SENSORS; ++i) {
-        int d = 0;
-        if (!io && ag7d_decode(raw[i], &d)) {++valid; s.first[i] = s.last[i] = s.max[i] = d;}
+    unsigned valid = 0, tries = 0;
+    int io = 1;
+    while (tries < AG7D_FIRST_TRIES) {
+        if (tries) IOSleep(AG7D_FIRST_GAP_MS);
+        ++tries;
+        io = g7dTemps(raw);
+        valid = 0;
+        for (unsigned i = 0; i < AG7D_SENSORS; ++i) {
+            int d = 0;
+            if (!io && ag7d_decode(raw[i], &d)) {++valid; s.first[i] = s.last[i] = s.max[i] = d;}
+        }
+        if (io || valid == AG7D_SENSORS) break;   // no window: no point in retrying
     }
     char a[8], b[8];
     g7dDeci(a, sizeof a, raw[0]); g7dDeci(b, sizeof b, raw[1]);
-    AGV("AMETHYST GPU-CX: g7d temp start sensor%u=%s C sensor%u=%s C raw %08x %08x mapped=%u\n", ag7d_sensor[0], a, ag7d_sensor[1], b, raw[0], raw[1], gTsens != 0);
+    AGV("AMETHYST GPU-CX: g7d temp start sensor%u=%s C sensor%u=%s C raw %08x %08x mapped=%u tries %u\n", ag7d_sensor[0], a, ag7d_sensor[1], b, raw[0],
+        raw[1], gTsens != 0, tries);
     s.first_ok = valid == AG7D_SENSORS;
     if (!s.first_ok) {
         s.ran = 1; s.stop = AG7D_NO_TEMP; gG7dHold = false;

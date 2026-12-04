@@ -14,6 +14,8 @@
 #define AG7D_SENSORS 2u
 static const uint32_t ag7d_sensor[AG7D_SENSORS] = {4u, 5u};
 #define AG7D_VALID (1u << 21)
+#define AG7D_FIRST_TRIES 5u            // G7f-1f: the first reading, retried while a sensor has no valid status (section 29)
+#define AG7D_FIRST_GAP_MS 2u
 #define AG7D_STOP_DECI 700            // 70.0 C (owner, 2026-11-28); Linux's first trip is 85 C
 #define AG7D_MIN_DECI 0               // a plausible reading is 0.0 .. 125.0 C
 #define AG7D_MAX_DECI 1250

@@ -125,6 +125,7 @@ static unsigned gHoldSeconds;                  // IOSleep(1000) calls seen while
 static int gVerdictInHold = 99;                // amethyst_gpu_read_verdict at the first hold second (the Home press gate)
 static constexpr uint64_t TSENS = 0x0c229000ull;
 static void tsens_set(unsigned sensor, uint32_t status) {poke(TSENS + 0xa0 + 4 * sensor, status);}
+static unsigned gFirstReadSleeps;              // G7f-1f: IOSleep(2) calls between first temperature reads
 static int gMhzArg = -1;                       // amethyst-gpu-level; -1 absent
 static uint32_t gVoteSeen[2];                  // the level and bandwidth index the GMU was asked for
 static int gLogArg = 2;                       // amethyst-gpu-log; -1 absent. Earlier cases run at 2: every line and flush as before G7a
@@ -526,6 +527,10 @@ static void console_scribble() {              // what XNU's video console did on
         *static_cast<uint32_t *>(chain_phys(FB + AG6C_FIRST_ROW * 4880, 4)) = 0x00ffffffu;
 }
 void chain_sleep(unsigned ms) {
+    if (ms == AG7D_FIRST_GAP_MS && !amethyst_gpu_g7d.first_ok && !gG7dHolding) {   // G7f-1f: between two first reads; hold-notemp-once turns valid now
+        ++gFirstReadSleeps;
+        if (gHoldFault == "notemp-once") tsens_set(5, (1u << 21) | 524);
+    }
     if (ms == 100) console_scribble();
     if (gQuietArg && amethyst_gpu_g6c_result.drawn && (ms == 100 || ms == 3000)) CHECK(disableConsoleOutput == 1);
     if (gG7dHolding && ms == 1000) {   // one second of the hold: GX on, console back, the Home gate already open; the scripted hardware events
@@ -1279,7 +1284,8 @@ int main(int argc, char **argv) {
         gG7gFault = n.rfind("accel-", 0) == 0 ? n.substr(6) : "";     // G7e-1
         gG7hFault = n.rfind("trust-", 0) == 0 ? n.substr(6) : "";     // G7f-0
         tsens_set(4, (1u << 21) | 521); tsens_set(5, (1u << 21) | 524);   // 52.1 C and 52.4 C, as Android read
-        if (n == "hold-notemp") tsens_set(5, 524);                         // the first reading of one sensor is not valid
+        if (n == "hold-notemp" || n == "hold-notemp-once") tsens_set(5, 524);   // one sensor's reading is not valid (-once: valid from the 2nd try)
+        gFirstReadSleeps = 0;
         // the fence itself: exactly these offsets
         for (uint64_t off = 0; off < 0x40000; off += 4) {
             CHECK(ag7e_offset_allowed(AG7E_GPU, 4, off) == (off == 0x201c));
@@ -1446,7 +1452,10 @@ int main(int argc, char **argv) {
             if (gHoldFault == "hot") CHECK(s.max[1] == 700);
             if (gHoldFault == "warm") CHECK(s.max[1] == 699);
             if (gHoldFault == "one-bad") CHECK(s.max[0] == 521 && s.last[1] == 524);
-        } else CHECK(!gHoldSeconds && (n != "hold-notemp" || gLog.find("g7d NO TEMPERATURE") != std::string::npos) && !gG7gLoads && !amethyst_gpu_g7g.ran &&
+            if (gHoldFault == "notemp-once") CHECK(gFirstReadSleeps == 1 && gLog.find("sensor5=52.4 C raw 00200209 0020020c mapped=1 tries 2\n") != std::string::npos);
+            else CHECK(gFirstReadSleeps == 0 && gLog.find(" mapped=1 tries 1\n") != std::string::npos);
+        } else CHECK(!gHoldSeconds && (n != "hold-notemp" || (gLog.find("g7d NO TEMPERATURE") != std::string::npos && gFirstReadSleeps == AG7D_FIRST_TRIES - 1 &&
+                                                                gLog.find(" tries 5\n") != std::string::npos)) && !gG7gLoads && !amethyst_gpu_g7g.ran &&
                      gLog.find("g7e1") == std::string::npos);   // G7e-1 only after the rounds through the service passed
         // the proven ends: release + power-down (12 slumber stores), or G4f's clean stop after a stuck job, GX loss or a fault
         CHECK(gOobClear == 1 && amethyst_gpu_g5_guard.next == (clean ? 12u : 0u));
