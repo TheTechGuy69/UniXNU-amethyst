@@ -505,3 +505,19 @@ Details are in ~/unixnu/REPORT-boot-m5-g7f1e-2026-12-04.md. In short:
   - The map wait passes a clock of its own whose idle never stops the wait, or g7fIdle starts a new wait for each NativeAdrenoSubmit::wait call, so the slices really span 500 ms and stage 1 can run.
   - The counters gain the actual elapsed ms per refused wait.
 - **Replay:** S3/S4 (G7f-1b corpus, unproven poison assumption) FAIL on e373257, 9ec8910 and 4e8eb8d alike. They predate this change.
+
+## 31. g7f1et booted (2026-12-04): wptr-twice no help; G7f-1g built
+- **g7f1et:** 0.86 early kicks per fence against G7f-1f's 0.87, so wptr-twice is dropped. 5 resprings, all after refused map waits (14 timed out, longest 27 ms), each chain started by touches. 20 wallpaper extension crashes, not on the GPU path. Report: ~/unixnu/REPORT-boot-m5-g7f1et-2026-12-04.md.
+- **G7f-1g:**
+  - **NativeAdreno 4cc9104:** the map wait polls through native_adreno_map_idle and keeps each refused wait's length (newest 8). Host test: with a merged board idle the map is refused early; with the hook it lands when the job finishes at 200 ms (the test fails when the hook is ignored).
+  - **Board:** g7lMapIdle has g7fIdle's pause and stops without the 50 ms merge. It is installed at the forward and removed at the close. The dump line is "g7f1g refused map waits (ms ...)".
+  - **Display:** amethyst_gpu_fence_now (probe, forward only) feeds the swap timeline (package/AmethystDisplayOnlyProbe.cpp):
+    - a header line "F read N copy-before-gpu N still-after-copy N max-behind N";
+    - per swap " f<newest> r<at copy start>><at copy end>".
+  - **Command line:** G7f-1f's (no wptr-twice). The 5-try temperature read is kept.
+- **Present fix plan (decide after G7f-1g's numbers):**
+  1. **If copy-before-gpu is high:** the CPU copy waits for the swap's fence first.
+     - Export native_adreno_fences from the driver (as UniXNU's Adreno740 has it), so NativeLegacyDisplay's gpuWrote works.
+     - Call gpuWrote on the copy path too (device fork drivers/NativeMobileDisplay/NativeLegacyDisplay.cpp), with the 200 us fence timer instead of copying at once.
+  2. **If the copy and fence are clean but frames still tear:** it is the unsynchronised copy into a scanned buffer (24 ms copy, no vsync). Options: the DPU direct flip (sheng-dpu-scanout=2, already fence-aware) or a copy timed after the panel's scan start.
+  3. **Flicker** that keeps up with clean fences points at a surface being reused before its copy ended (sheng-early-retire on the GPU offer path only); check with the timeline.

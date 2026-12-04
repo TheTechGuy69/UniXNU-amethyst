@@ -109,6 +109,7 @@ static int gLiveArg = -1;                      // G7f-1: amethyst-gpu-live; -1 a
 static int gWsyncArg = -1;                     // G7f-1d: amethyst-gpu-wptr-sync; -1 absent
 static unsigned gG7kSlots, gG7kSlotsVerdict, gG7kSlotsSync, gG7iDiagLeak;   // G7f-1d: slot rows written, with the verdict in them, with the sync counters
 static int gTwiceArg = -1;                     // G7f-1e: amethyst-gpu-wptr-twice; -1 absent
+static unsigned gG7lMapChecked, gG7lFenceNow, gG7lFenceNoForward;   // G7f-1g: the map idle at 20 s (1 never stopped in 3000 polls, 2 stopped); the fence reader with the forward (1 read, 2 not) and without it (1 refused, 2 read, 3 no ring)
 static unsigned gG7kSlotsTwice, gG7kTwiceSeen, gG7kPowerCalls;   // G7f-1e: slot rows with the twice counters; second WPTR stores; hook calls made
 static std::string gG7iFault;                  // G7f-1: what the stand-ins of AmethystGpuLive.cpp report ("" = all well)
 static unsigned gG7iBoards, gG7iSelfs, gG7iForwards, gG7iDiags, gG7iDiagStuck, gG7iDiagEnd, gG7iDiagDead;
@@ -537,6 +538,10 @@ void chain_sleep(unsigned ms) {
         CHECK(gOobSet == 1 && !gOobClear && !(reg(GMU + AG4F_PWR_CLK_STATUS) & 3u) && disableConsoleOutput == 0);
         if (!gHoldSeconds++) gVerdictInHold = amethyst_gpu_read_verdict;
         const unsigned t = gHoldSeconds;
+        if (t == 20 && !amethyst_gpu_g7i.forward) {   // G7f-1g: the display's fence reader refuses while backboardd's opens are not forwarded
+            uint32_t a = 1, b = 1;
+            gG7lFenceNoForward = !gRing ? 3u : amethyst_gpu_fence_now(&a, &b) == -1 && !a && !b ? 1u : 2u;
+        }
         if (gHoldFault == "hot" && t == 100) tsens_set(5, (1u << 21) | 700);
         if (gHoldFault == "warm" && t == 100) tsens_set(5, (1u << 21) | 699);
         if (gHoldFault == "bad" && t == 50) {tsens_set(4, 521); tsens_set(5, 524);}
@@ -1110,6 +1115,15 @@ extern "C" void amethyst_gpu_g7i_stats(ag7i_live *l) {
         poke(GPU0 + 0x092au * 4u, 0); poke(GMU + 0x46fa4u, 0);
         ++gG7kPowerCalls;
     }
+    // G7f-1g: the map idle as the driver's 500 ms of 1 ms slices call it, back to back (3000 polls = 60 ms > g7fIdle's 50 ms bound): it never
+    // stops while the service is open and GX held; the display's fence reader reads the ring's newest fence while backboardd's opens are forwarded
+    if (gG7dHolding && t == 20 && open && &native_adreno_map_idle && native_adreno_map_idle) {
+        unsigned stops = 0;
+        for (unsigned i = 0; i < 3000; ++i) stops += native_adreno_map_idle(nullptr) ? 1u : 0u;
+        gG7lMapChecked = stops ? 2u : 1u;
+        uint32_t sub = 0, ret = 0;
+        gG7lFenceNow = amethyst_gpu_fence_now(&sub, &ret) == 0 && gRing && sub == gRing->lastSubmitted() && int32_t(sub - ret) >= 0 ? 1u : 2u;
+    }
 }
 extern "C" void amethyst_gpu_g7i_slot(const ag7i_live *l, unsigned t, int verdict, const volatile unsigned *sync, const volatile unsigned *twice) {   // G7f-1d: the rows need the phone
     CHECK(l == &amethyst_gpu_g7i && gG7dHolding && t == gHoldSeconds && verdict == gG7iVerdict && (verdict == 0) == !l->verdict_at);
@@ -1212,6 +1226,9 @@ int main(int argc, char **argv) {
             if (!on) CHECK(!gG7kWptrTwice && !gG7kTwice[0] && !gG7kTwiceSeen && gLog.find("amethyst-gpu-wptr-twice=1: refused (one store)") != std::string::npos);   // G7f-1e
             {const unsigned refused = gG7kPowerRefused; g7kPower(0); CHECK(gG7kPowerRefused == refused + 1 && !gG7kPowerN[0]);}   // G7f-1e: no readings without the forward
             CHECK(!(&native_adreno_power_probe) || !native_adreno_power_probe);
+            CHECK((!(&native_adreno_map_idle) || !native_adreno_map_idle) && !gG7lMapChecked);   // G7f-1g: no map idle without the forward
+            CHECK(gG7lFenceNoForward == 1);   // nor fences for the display while the service is open
+            {uint32_t a = 1, b = 1; CHECK(amethyst_gpu_fence_now(&a, &b) == -1 && !a && !b);}   // and no fences for the display
             CHECK(gHoldSeconds == 600 && gLog.find("g7f1 not forwarding") != std::string::npos == on && gLog.find("g7f1 live hold") == std::string::npos);
             CHECK(gLog.find("g7e1 verdict=1 (held 600 s") != std::string::npos && gLog.find("g7d verdict=1") != std::string::npos && gLog.find("g7f0 verdict=1") != std::string::npos);
         } else {
@@ -1242,6 +1259,12 @@ int main(int argc, char **argv) {
                 for (unsigned why = 0; why < 4; ++why) CHECK(gG7kPowerN[why] == 1 && gG7kPowerDeaf[why] == (why ? 1u : 0u) && gG7kPower[why][11] == 0x5a5a0001u);
                 CHECK(gG7kPower[1][AG7K_POWER_DEAF] == 0xdeafbeadu && gG7kPowerRefused == 1);   // the one before the forward
             } else if (!(&native_adreno_power_probe)) CHECK(gLog.find("g7f1e power readings: none (no hook in this driver)") != std::string::npos && !gG7kPowerN[0]);
+            // G7f-1g: the map idle installed at the forward (none when the service closed before 20 s), removed at the close with the fence reader
+            if (&native_adreno_map_idle && l.closed && l.closed_at <= 20) CHECK(!gG7lMapChecked && !native_adreno_map_idle);
+            else if (&native_adreno_map_idle && gG7iFault != "noserve")
+                CHECK(gG7lMapChecked == 1 && gG7lFenceNow == 1 && gLog.find("g7f1g map waits: own idle (no 50 ms merge") != std::string::npos);
+            else if (!(&native_adreno_map_idle)) CHECK(gLog.find("g7f1g map waits: the service's idle (no hook in this driver)") != std::string::npos);
+            if (l.closed) {uint32_t a = 1, b = 1; CHECK((!(&native_adreno_map_idle) || !native_adreno_map_idle) && amethyst_gpu_fence_now(&a, &b) == -1);}
             CHECK(gG7iDiagDead == (dead ? 1u : 0u) && (gLog.find("g7f1c ring dead at 30 s: submitted ") != std::string::npos) == dead);
             CHECK((gLog.find("g7f1 stuck job at 40 s: submitted ") != std::string::npos) == stuckjob && amethyst_gpu_g7i.stuck == (stuckjob ? 1u : 0u));
             CHECK(gHoldSeconds == 660 && gVerdictInHold == 1 && gLog.find("g7f1 forwarding backboardd's opens") != std::string::npos);

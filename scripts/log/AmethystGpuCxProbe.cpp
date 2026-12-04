@@ -214,6 +214,7 @@ extern "C" void amethyst_gpu_g7i_stats(ag7i_live *) __attribute__((weak));
 extern "C" void amethyst_gpu_g7i_slot(const ag7i_live *, unsigned, int, const volatile unsigned *, const volatile unsigned *) __attribute__((weak));   // G7f-1d, G7f-1e
 // G7f-1e: the driver's power hook (NativeAdrenoSubmit.cpp, NativeAdreno trees from G7f-1e on; weak: an older tree has none and nothing is read)
 extern "C" void (*volatile native_adreno_power_probe)(unsigned) __attribute__((weak));
+extern "C" int (*volatile native_adreno_map_idle)(void *) __attribute__((weak));   // G7f-1g: the map wait's own idle (NativeAdreno 4cc9104 on)
 extern "C" void amethyst_gpu_g7i_diag(unsigned, unsigned) __attribute__((weak));   // G7f-1b
 int (*gG7iEnd)(void);   // null on the phone; only the host test sets it
 bool gG7iLive;
@@ -2248,6 +2249,17 @@ int g7fIdle(void *) {
 const NativeAdrenoRingClock gClock7f = {nullptr, g7eZero, g7fIdle};   // decision 2: the zero clock, kept by the service for the boot
 uint64_t g7iNow(void *) {return g4fNow(nullptr);}   // G7f-1 (decision 5 of section 5): a real clock (us since boot), so stalls are handled
 const NativeAdrenoRingClock gClock7i = {nullptr, g7iNow, g7fIdle};
+// G7f-1g (PLAN-gpu-G7f.md section 31): the idle of a map's wait for a zombie's fence. g7fIdle's per-wait bound (ag7f_idle_poll: polls under 5 ms
+// apart are one wait, 50 ms) merged the driver's back-to-back 1 ms slices into one 50 ms wait (G7f-1f boot 2: refused waits ended at 19 ms), so
+// this one keeps g7fIdle's pause and stops (the service closed, GX lost) without that bound: the driver's 500 ms of slices bound the wait.
+extern "C" {volatile unsigned gG7lMapPolls, gG7lMapStops;}   // AmethystGpuLive.cpp prints them
+int g7lMapIdle(void *) {
+    IODelay(20);
+    ++gG7lMapPolls;
+    if (gG7fClosed) {++gG7lMapStops; return 1;}
+    if (g5dGate(nullptr)) {if (!amethyst_gpu_g7f.stop) amethyst_gpu_g7f.stop = AG7F_GX; ++gG7lMapStops; return 1;}
+    return 0;
+}
 int g7fStopped() {return amethyst_gpu_g7e_guard.refused || amethyst_gpu_g7f.stop == AG7F_GX;}
 // 0, or the AG4F_ failure for G4f's clean stop (as g7eTest).
 unsigned g7fTest() {
@@ -2441,9 +2453,25 @@ void g7iForward() {
         l.forward = 1;
         gG7jDiagReads = true;
         if (&native_adreno_power_probe) native_adreno_power_probe = g7kPower;   // G7f-1e P1/P2
+        if (&native_adreno_map_idle) native_adreno_map_idle = g7lMapIdle;      // G7f-1g
         AGV("AMETHYST GPU-CX: g7f1 forwarding backboardd's opens to the driver; every other opener refused\n");
         AGV("AMETHYST GPU-CX: g7f1e power readings: %s\n", &native_adreno_power_probe ? "at the driver's hook (healthy 1/64, early kick, cleared, stage 1)" : "none (no hook in this driver)");
+        AGV("AMETHYST GPU-CX: g7f1g map waits: %s\n", &native_adreno_map_idle ? "own idle (no 50 ms merge; 500 ms of 1 ms slices)" : "the service's idle (no hook in this driver)");
     } else AGV("AMETHYST GPU-CX: g7f1 not forwarding (self-test %d, accelerator %u): the hold runs as G7f-0\n", l.self_verdict, amethyst_gpu_g7g.registered);
+}
+// G7f-1g (PLAN-gpu-G7f.md section 31): the GPU's fences for the display's swap timeline (package/AmethystDisplayOnlyProbe.cpp): the ring's newest
+// fence number and the fence word the CP writes, read once without waiting (observeFence with no clock). Only while backboardd's opens are forwarded
+// and the service is open; 0, or -1 when there is nothing to read. Called on the display's work loop.
+extern "C" int amethyst_gpu_fence_now(uint32_t *submitted, uint32_t *retired) {
+    *submitted = *retired = 0;
+    if (!gRing || !amethyst_gpu_g7i.forward || gG7fClosed || gRing->poisoned()) return -1;
+    const uint32_t newest = gRing->lastSubmitted();
+    if (!newest) return -1;
+    uint32_t seen = 0;
+    const NativeAdrenoRingFence r = gRing->observeFence(newest, nullptr, 0, &seen);
+    if (r != NativeAdrenoRingFenceComplete && r != NativeAdrenoRingFenceTimeout) return -1;
+    *submitted = newest; *retired = r == NativeAdrenoRingFenceComplete && seen < newest ? newest : seen;
+    return 0;
 }
 void g7iRow(unsigned t) {   // memory reads only
     ag7i_live &l = amethyst_gpu_g7i;
@@ -2490,6 +2518,7 @@ void g7iClose(unsigned why) {
     if (l.closed) return;
     gG7fClosed = true;   // every driver access refused from here on; clients get errors
     if (&native_adreno_power_probe) native_adreno_power_probe = nullptr;   // G7f-1e: no more readings
+    if (&native_adreno_map_idle) native_adreno_map_idle = nullptr;           // G7f-1g: back to the service's idle
     l.closed = why; l.closed_at = amethyst_gpu_g7d.seconds;
     const ag7d_state &s = amethyst_gpu_g7d;
     IOLog("AMETHYST GPU-CX: g7f1 service %s at %u s (fsr %08x gfsr %08x gx %08x, temps %d.%d C %d.%d C); GX stays on, no power-down (decision 6)\n",

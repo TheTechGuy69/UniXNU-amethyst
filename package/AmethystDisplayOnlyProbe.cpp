@@ -221,30 +221,62 @@ void native_legacy_frame_colors_observed(const uint32_t *colors,const uint64_t *
 }
 // The life of every accepted swap, from the kernel's side: validated (the client submitted it), offered to the GPU copy (or started on the CPU),
 // and retired. Times are microseconds since boot; the last 64 are kept.
-struct SwapEvent {uint64_t submitted,offered,done;uint32_t number;};
+struct SwapEvent {uint64_t submitted,offered,done;uint32_t number;uint32_t fsub,fret0,fret2;uint8_t fknown;};
 static SwapEvent swapEvents[64];static uint32_t swapEventCount;
+// G7f-1g (PLAN-gpu-G7f.md section 31): the GPU's fences at each swap, for the flicker and torn frames of g7f1et. The board (AmethystGpuCxProbe.cpp,
+// only while backboardd's opens are forwarded) reads the ring's newest fence and the fence word without waiting. The CPU copy starts on the work
+// loop right after validation, so the reading at validation is the reading at the copy's start. native_legacy_present_fence: [0] swaps read,
+// [1] copies begun with work submitted before the swap still on the GPU, [2] of them still on the GPU when the copy ended, [3] the most fences
+// behind at a copy's start, [4] swaps without a reading, [5] fences behind summed.
+extern "C" int amethyst_gpu_fence_now(uint32_t *submitted,uint32_t *retired) __attribute__((weak));
+extern "C" {volatile uint32_t native_legacy_present_fence[6];}
+static uint8_t presentFence(uint32_t *submitted,uint32_t *retired) {
+    *submitted=*retired=0;
+    return &amethyst_gpu_fence_now && amethyst_gpu_fence_now(submitted,retired)==0;
+}
 extern "C" void native_legacy_swap_stage(unsigned stage) {
     const uint64_t now=probeNowUs();
     uint32_t total=swapEventCount;
     if(stage==0) {
-        SwapEvent &e=swapEvents[total%64];e={now,0,0,total+1};swapEventCount=total+1;return;
+        SwapEvent &e=swapEvents[total%64];e={now,0,0,total+1,0,0,0,0};
+        e.fknown=presentFence(&e.fsub,&e.fret0);
+        if(!e.fknown)native_legacy_present_fence[4]=native_legacy_present_fence[4]+1;
+        else {
+            const uint32_t behind=e.fsub-e.fret0;
+            native_legacy_present_fence[0]=native_legacy_present_fence[0]+1;
+            native_legacy_present_fence[5]=native_legacy_present_fence[5]+behind;
+            if(behind)native_legacy_present_fence[1]=native_legacy_present_fence[1]+1;
+            if(behind>native_legacy_present_fence[3])native_legacy_present_fence[3]=behind;
+        }
+        swapEventCount=total+1;return;
     }
     uint32_t first=total>64?total-64:0;
     for(uint32_t i=first;i<total;++i) {
         SwapEvent &e=swapEvents[i%64];
         if(stage==1 && !e.offered && !e.done){e.offered=now;return;}
-        if(stage==2 && !e.done){e.done=now;if(!e.offered)e.offered=now;return;}
+        if(stage==2 && !e.done) {
+            e.done=now;if(!e.offered)e.offered=now;
+            uint32_t sub=0;
+            if(e.fknown && presentFence(&sub,&e.fret2) && e.fsub!=e.fret0 && int32_t(e.fret2-e.fsub)<0)
+                native_legacy_present_fence[2]=native_legacy_present_fence[2]+1;
+            return;
+        }
     }
 }
 extern "C" unsigned native_legacy_swap_timeline(char *out,unsigned cap) {
     unsigned at=0;out[0]=0;
+    at+=snprintf(out,cap,"F read %u copy-before-gpu %u still-after-copy %u max-behind %u unread %u behind-sum %u\n",native_legacy_present_fence[0],
+                 native_legacy_present_fence[1],native_legacy_present_fence[2],native_legacy_present_fence[3],native_legacy_present_fence[4],
+                 native_legacy_present_fence[5]);
     uint32_t total=swapEventCount,first=total>40?total-40:0;
-    for(uint32_t i=first;i<total && at+90<cap;++i) {
+    for(uint32_t i=first;i<total && at+110<cap;++i) {
         const SwapEvent &e=swapEvents[i%64];
         uint64_t previous=i>first?swapEvents[(i-1)%64].submitted:e.submitted;
-        at+=snprintf(out+at,cap-at,"W%u t=%llu.%03llus +%llums offer=%lldms done=%lldms\n",e.number,(unsigned long long)(e.submitted/1000000),
+        at+=snprintf(out+at,cap-at,"W%u t=%llu.%03llus +%llums offer=%lldms done=%lldms",e.number,(unsigned long long)(e.submitted/1000000),
             (unsigned long long)((e.submitted/1000)%1000),(unsigned long long)((e.submitted-previous)/1000),
             e.offered?(long long)((e.offered-e.submitted)/1000):-1LL,e.done?(long long)((e.done-e.submitted)/1000):-1LL);
+        if(e.fknown)at+=snprintf(out+at,cap-at," f%u r%u>%u\n",e.fsub,e.fret0,e.fret2);   // newest fence; fence word at the copy's start > at its end
+        else at+=snprintf(out+at,cap-at,"\n");
     }
     return at;
 }

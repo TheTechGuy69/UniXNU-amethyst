@@ -51,6 +51,7 @@ void get_largest_zone_info(char *zone_name, size_t zone_name_len, uint64_t *zone
 extern volatile uint32_t native_adreno_bo_live[5][8];   // G7f-1e (NativeAdrenoUserClient.cpp): live BO KiB by client slot
 extern volatile uint32_t native_adreno_bo_size[2][8];   // G7f-1e: own BOs by size
 extern volatile uint32_t native_adreno_map_wait[4] __attribute__((weak));   // G7f-1f: waits, timeouts, longest ms, timed-out 1 ms slices
+extern volatile uint32_t native_adreno_map_refused_ms[8] __attribute__((weak));   // G7f-1g: each refused wait's length, the newest 8
 extern char boot_progress_ext_wide[2][112];              // BootLog: copied into every 2 s slot round (survives a wrapped msgbuf)
 extern volatile uint32_t native_adreno_stall[24];
 extern volatile uint32_t native_adreno_stall_mem[59];
@@ -123,6 +124,7 @@ void amethyst_gpu_g7i_stats(ag7i_live *l) {
 // G7f-1e (probe, AmethystGpuCxProbe.cpp): the power readings at the driver's hook
 extern volatile uint32_t gG7kPower[4][AG7K_POWER_WORDS];
 extern volatile unsigned gG7kPowerN[4], gG7kPowerDeaf[4], gG7kPowerRefused;
+extern volatile unsigned gG7lMapPolls, gG7lMapStops;   // G7f-1g: the map idle (probe)
 // G7f-1d item 1: two rows the boot log copies into every 2 s slot round, so the state survives a wrapped msgbuf. Memory reads only.
 // G7f-1e: the kernel's page size (G7f-1d assumed 16 KiB, so its wired/free MiB were 4x the real ones on this 4 KiB kernel).
 static unsigned g7kMiB(unsigned pages) {return static_cast<unsigned>((static_cast<uint64_t>(pages) * page_size) >> 20);}
@@ -261,6 +263,13 @@ void amethyst_gpu_g7i_diag(unsigned t, unsigned why) {
     if (&native_adreno_map_wait)   // G7f-1f
         IOLog("AMETHYST GPU-CX: g7f1f map waits %u timed out %u longest %u ms; 1 ms slices timed out %u (each ran the stall handling)\n",
               native_adreno_map_wait[0], native_adreno_map_wait[1], native_adreno_map_wait[2], native_adreno_map_wait[3]);
+    if (&native_adreno_map_refused_ms) {   // G7f-1g: the refused waits' lengths, oldest first, and the map idle's polls and stops
+        const uint32_t n = native_adreno_map_wait[1], k = n < 8 ? n : 8;
+        char ms[80]; unsigned at = 0; ms[0] = 0;
+        for (uint32_t i = n - k; i < n && at + 8 < sizeof ms; ++i) at += snprintf(ms + at, sizeof ms - at, " %u", native_adreno_map_refused_ms[i % 8]);
+        IOLog("AMETHYST GPU-CX: g7f1g refused map waits (ms, newest %u of %u):%s; map idle polls %u stops %u\n", k, n, k ? ms : " none", gG7lMapPolls,
+              gG7lMapStops);
+    }
     g7iWords("unstick", native_adreno_unstick, 15);
     g7iWords("stall", native_adreno_stall, 24);
     g7iWords("stall_mem", native_adreno_stall_mem, 59);

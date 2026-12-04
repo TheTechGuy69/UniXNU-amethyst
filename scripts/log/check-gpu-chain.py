@@ -226,6 +226,11 @@ MUTANTS = [
     ('G7f-1f: the first temperature read not retried', 'AmethystGpuCxProbe.cpp', '    while (tries < AG7D_FIRST_TRIES) {\n', '    while (tries < 1) {\n'),
     ('G7f-1f: a retry keeps the stale reading count', 'AmethystGpuCxProbe.cpp', '        valid = 0;\n        for (unsigned i = 0; i < AG7D_SENSORS; ++i) {\n', '        for (unsigned i = 0; i < AG7D_SENSORS; ++i) {\n'),
     ('G7f-1f: retries without the pause', 'AmethystGpuCxProbe.cpp', '        if (tries) IOSleep(AG7D_FIRST_GAP_MS);\n', ''),
+    ('G7f-1g map: the map idle never installed', 'AmethystGpuCxProbe.cpp', '        if (&native_adreno_map_idle) native_adreno_map_idle = g7lMapIdle;      // G7f-1g\n', ''),
+    ('G7f-1g map: the map idle keeps the 50 ms merge', 'AmethystGpuCxProbe.cpp', '    ++gG7lMapPolls;\n    if (gG7fClosed)', '    ++gG7lMapPolls;\n    if (g7fIdle(nullptr)) return 1;\n    if (gG7fClosed)'),
+    ('G7f-1g map: the map idle not removed at the close', 'AmethystGpuCxProbe.cpp', '    if (&native_adreno_map_idle) native_adreno_map_idle = nullptr;           // G7f-1g: back to the service\'s idle\n', ''),
+    ('G7f-1g present: fences read after the close', 'AmethystGpuCxProbe.cpp', '    if (!gRing || !amethyst_gpu_g7i.forward || gG7fClosed || gRing->poisoned()) return -1;', '    if (!gRing || !amethyst_gpu_g7i.forward || gRing->poisoned()) return -1;'),
+    ('G7f-1g present: fences read without the forward', 'AmethystGpuCxProbe.cpp', '    if (!gRing || !amethyst_gpu_g7i.forward || gG7fClosed || gRing->poisoned()) return -1;', '    if (!gRing || gG7fClosed || gRing->poisoned()) return -1;'),
     ('G7f-1e power: the power hook never installed', 'AmethystGpuCxProbe.cpp', '        if (&native_adreno_power_probe) native_adreno_power_probe = g7kPower;   // G7f-1e P1/P2\n', ''),
     ('G7f-1e: power reads without the forward', 'AmethystGpuCxProbe.cpp', '    if (gG7fClosed || !gG7jDiagReads || !gG4dVa[AG4D_WIN_GPU]', '    if (gG7fClosed || !gG4dVa[AG4D_WIN_GPU]'),
     ('G7f-1e power: the 0x092a word not counted', 'AmethystGpuCxProbe.cpp', '    if (gG7kPower[why][AG7K_POWER_DEAF] == 0xdeafbeadu) ++gG7kPowerDeaf[why];\n', ''),
@@ -325,6 +330,9 @@ MUTANTS = [
 # cannot fail any case.
 if 'native_adreno_power_probe' not in (cg.ADRENO / 'NativeAdrenoSubmit.cpp').read_text():
     MUTANTS = [m for m in MUTANTS if not m[0].startswith('G7f-1e power:')]
+# G7f-1g: the map idle mutants need the driver's hook (4cc9104 on)
+if 'native_adreno_map_idle' not in (cg.ADRENO / 'NativeAdrenoUserClient.cpp').read_text():
+    MUTANTS = [m for m in MUTANTS if not m[0].startswith('G7f-1g map:')]
 
 
 JOBS, RAM_JOBS, NICE = 8, 6, 19

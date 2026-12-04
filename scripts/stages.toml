@@ -683,7 +683,7 @@ expect = [
 forbid = ["panic(", " STOP", "REFUSED first", "g6c FAILED", "G7D3 FAIL", "g7f0 verdict=-", "g7f1 verdict=-", "G7F1 FAIL", "g7f1 service closed",
           "g7f1 no table switching", "g7f1 not forwarding", "amethyst-gpu-hold=300 refused", "learn amethyst-rtc-offset=", "below the learned floor",
           "g7f1c ring dead", "ring poisoned 1", "submit poisoned 1", "g7f1 stuck job",
-          "g7f1d dead client leak", "g7f1e power readings: none", "amethyst-gpu-wptr-twice="]
+          "g7f1d dead client leak", "g7f1e power readings: none", "amethyst-gpu-wptr-twice=1: refused"]
 slot_expect = ["W0 [gpu] t", " v1 p00 ", "W1 [gpu] t", " wired", "W0 [pwr] t", "W1 [mem] t", " mw"]
 slot_forbid = [" v-2"]
 
@@ -726,3 +726,52 @@ forbid = ["panic(", " STOP", "REFUSED first", "g6c FAILED", "G7D3 FAIL", "g7f0 v
           "g7f1d dead client leak"]
 slot_expect = ["W0 [gpu] t", " v1 p00 ", "W1 [gpu] t", " wired"]
 slot_forbid = [" v-2"]
+
+[g7f1g]
+# G7f-1g (PLAN-gpu-G7f.md section 31, owner 2026-12-04): NativeAdreno 4cc9104 (the map wait polls through native_adreno_map_idle, refused waits'
+# lengths) + the board's map idle (g7lMapIdle: g7fIdle's pause and stops without its 50 ms merge, so the full 500 ms and stage 1 run), the 5-try
+# first temperature read, and the display's GPU fence reader (swap timeline "F read ..." and " f<newest> r<at copy start>><at copy end>").
+# Command line = G7f-1f's (vm_compressor=2; wptr-twice off: g7f1et 0.86 early kicks per fence vs 0.87). Window amethyst-gpu-hold=300. --offset.
+builder = "scripts/log/build-gpu-g7f1g.py"
+adreno_src = "NativeAdreno-4cc9104"
+script = "~/unixnu/verify-g7f1g/build-g7f1g.sh"
+archive_log = "~/unixnu/verify-g7f1g/archive-build.log"
+build_log = "~/unixnu/log-m5-g7f1g-build.log"
+image = "~/unixnu/boot-m5-g7f1g.img"
+logdir = "~/unixnu/logs/m5-gpu-g7f1g"
+report = "~/unixnu/REPORT-boot-m5-g7f1g-2026-12-04.md"
+milestone_name = "g7f1g-map-idle"
+boot = "offset"
+expect = [
+  "(offset 1796089852 + counter ",
+  "(clock set)",
+  "amethyst-gpu-live=1: G7f-1",
+  "g7f1 board context handed over: 0; clock real",
+  "g7d3 publish status 0 service 1 switching 0; ok steps=",
+  "g7d3 rounds 4 4 burst 32 fences 41 42 74;",
+  "g7f1 self-test: ignored (TTBR0 unchanged);",
+  "g7f0 verdict=1",
+  "g7f1 forwarding backboardd's opens to the driver",
+  "g7f1 live hold: GX stays on at 264000 kHz until reboot, verdict at 300 s",
+  "g7f1b dump t=0 s",
+  "g7f1c health: ring poisoned 0 submit poisoned 0;",
+  "g7f1d wptr: early kicks ",
+  "g7f1d clients: teardown failed ",
+  "g7f1e power readings: at the driver's hook",
+  "g7f1e bo sizes (count/MiB) ",
+  "g7f1e vm (MiB): free ",
+  "g7f1f map waits ",
+  "g7f1g map waits: own idle (no 50 ms merge",
+  "g7f1g refused map waits (ms, newest ",
+  " mapped=1 tries ",
+  "g7f1b dump t=300 s (window end)",
+  "g7f1 verdict=1 at 300 s",
+  "amethyst-home: Home press 1 of 5 requested",
+]
+forbid = ["panic(", " STOP", "REFUSED first", "g6c FAILED", "G7D3 FAIL", "g7f0 verdict=-", "g7f1 verdict=-", "G7F1 FAIL", "g7f1 service closed",
+          "g7f1 no table switching", "g7f1 not forwarding", "amethyst-gpu-hold=300 refused", "learn amethyst-rtc-offset=", "below the learned floor",
+          "g7f1c ring dead", "ring poisoned 1", "submit poisoned 1", "g7f1 stuck job",
+          "g7f1d dead client leak", "g7f1e power readings: none", "amethyst-gpu-wptr-twice="]
+slot_expect = ["W0 [gpu] t", " v1 p00 ", "W1 [gpu] t", " wired", "W0 [pwr] t", "W1 [mem] t", " mw", "F read "]
+slot_forbid = [" v-2"]
+
