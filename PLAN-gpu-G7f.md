@@ -891,3 +891,11 @@ Details are in ~/unixnu/REPORT-boot-m5-g7f1e-2026-12-04.md. In short:
 2. DVFS load signal = display backlog and give-ups. Alt: GPU busy time from the RBBM performance counters (more accurate, new reads).
 3. Thermal thresholds 70 / 75 / 80 / 85 C as above.
 4. The blur: a pipeline-name diagnostic (bridge counters, needs one add-on CI run). Alt: read the AIR translation first, without a boot.
+
+## 50. Owner decisions on section 49 (2026-12-05)
+1. G7f-2f: fixed 763 MHz next.
+2. The DVFS load signal = the display's queue depth + give-ups.
+3. Thermal 70 / 75 / 80 / 85 C.
+4. Blur: read metal2vulkan's shader translation first (no boot, no CI); a diagnostic CI run only if needed.
+5. Order after G7f-2f: G7f-2d (backboardd + SpringBoard, icons), G7f-2g (DVFS), then the climb 895 → 960 → 1050.
+6. Push the g7f2e milestone (scan, no force).

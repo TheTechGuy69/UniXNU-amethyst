@@ -3019,13 +3019,13 @@ void amethyst_gpu_read_start(void) {
     gAgLevel = ag4f_level_for(perf);
     unsigned guards = 1;   // G7d-1: only amethyst-gpu-guards=0 holds GX on after the frame; absent or any other value = G7c
     if (PE_parse_boot_argn("amethyst-gpu-guards", &guards, sizeof guards) && guards == 0) {
-        // G7f-2e (PLAN-gpu-G7f.md sections 46-47): the live hold also at level 3 (510 MHz); at 70 C it votes level 1 once (g7eDrop)
-        if (gMode == AGC_MODE_G6C && (gAgLevel->perf == 1 || gAgLevel->perf == 3)) {gG7dHold = true; AGV("AMETHYST GPU-CX: amethyst-gpu-guards=0: G7d-2, the in-kernel client test, then GX held\n");}
+        // G7f-2e (PLAN-gpu-G7f.md sections 46-47): the live hold also at level 3 (510 MHz), G7f-2f (49-50) at level 6 (763 MHz); at 70 C it votes level 1 once (g7eDrop)
+        if (gMode == AGC_MODE_G6C && (gAgLevel->perf == 1 || gAgLevel->perf == 3 || gAgLevel->perf == 6)) {gG7dHold = true; AGV("AMETHYST GPU-CX: amethyst-gpu-guards=0: G7d-2, the in-kernel client test, then GX held\n");}
         unsigned hold = 0;
         const int given = PE_parse_boot_argn("amethyst-gpu-hold", &hold, sizeof hold);
         amethyst_gpu_g7d.hold = ag7d_hold_seconds(given, hold);
         if (given && amethyst_gpu_g7d.hold != hold) AGV("AMETHYST GPU-CX: amethyst-gpu-hold=%u refused (%u..%u s): %u s\n", hold, AG7D_HOLD_MIN, AG7D_HOLD_MAX, AG7D_HOLD_S);
-        else AGV("AMETHYST GPU-CX: amethyst-gpu-guards=0 ignored (needs sheng-gpu-power=22 at level 1 or 3): G7c behaviour\n");
+        else AGV("AMETHYST GPU-CX: amethyst-gpu-guards=0 ignored (needs sheng-gpu-power=22 at level 1, 3 or 6): G7c behaviour\n");
         unsigned live = 0;   // G7f-1: only amethyst-gpu-live=1, and only in an archive with AmethystGpuLive.cpp
         if (PE_parse_boot_argn("amethyst-gpu-live", &live, sizeof live)) {
             gG7iLive = live == 1 && gG7dHold && amethyst_gpu_g7i_board;

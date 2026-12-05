@@ -1302,6 +1302,7 @@ int main(int argc, char **argv) {
         gQuietArg = true; gQuietAbsent = true;                  // the image's defaults: quiet console, level 1
         gGuardsArg = n == "guards1" ? 1 : n == "guards-absent" ? -1 : 0;
         if (n == "hold-level3") gMhzArg = 3;
+        if (n == "hold-level6") gMhzArg = 6;   // G7f-2f
         gHoldFault = n.rfind("hold-", 0) == 0 ? n.substr(5) : "";
         if (gHoldFault == "short") gHoldArg = 60;                         // amethyst-gpu-hold=60
         if (gHoldFault == "too-short") gHoldArg = 5;                      // refused: the default 600 s
