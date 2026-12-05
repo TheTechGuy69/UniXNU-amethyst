@@ -7,6 +7,7 @@
 #ifndef AMETHYST_GPU_G7D_H
 #define AMETHYST_GPU_G7D_H
 #include <stdint.h>
+#include <string.h>   // G7f-2d: strcmp in ag7f2d_forwarded
 
 #define AG7D_TSENS_PHYS 0x0c229000ull
 #define AG7D_TSENS_BYTES 0x1000u
@@ -215,6 +216,15 @@ static inline int ag7f_idle_poll(struct ag7f_idle *s, uint64_t now_ns) {
 static const char *const ag7g_props[AG7G_PROPS][2] = {
     {"MetalPluginName", "NativeAdrenoMetal"}, {"MetalPluginClassName", "NativeAdrenoMetalDevice"}, {"NativeSandboxGrantProcess", "backboardd"}};
 #define AG7G_UNSUPPORTED ((int)0xe00002c7)   // kIOReturnUnsupported
+// G7f-2d (PLAN-gpu-G7f.md sections 41-42, 50): amethyst-gpu-clients=2 adds SpringBoard (the icons: CoreImage needs the GPU) to backboardd, in
+// both the accelerator's forward (exact process names) and the sandbox grant (the zzw patch's comma-separated list). Any other value: 1, as before.
+static inline unsigned ag7f2d_clients(int given, unsigned value) {return given && value == 2u ? 2u : 1u;}
+static inline const char *ag7f2d_grant(unsigned clients) {return clients == 2u ? "backboardd,SpringBoard" : "backboardd";}
+static inline int ag7f2d_forwarded(const char *name, unsigned clients) {
+    if (!name) return 0;
+    if (!strcmp(name, "backboardd")) return 1;
+    return clients == 2u && !strcmp(name, "SpringBoard");
+}
 // Decision 2: the answer to every open of the accelerator, whatever its type (the plugin's 0x4147 included). G7f replaces this.
 static inline int ag7g_open_answer(uint32_t type) {(void)type; return AG7G_UNSUPPORTED;}
 enum {AG7G_RUNNING, AG7G_OK, AG7G_KEXT, AG7G_PARENT, AG7G_WINDOW, AG7G_OBJECT, AG7G_ATTACH};

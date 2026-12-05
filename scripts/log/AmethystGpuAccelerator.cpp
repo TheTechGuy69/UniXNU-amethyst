@@ -24,6 +24,7 @@ volatile uint32_t amethyst_accel_opens[2];
 // backboardd's opens (exact name) go to native_adreno_new_user_client, as upstream's NativeAdrenoAccelerator does; everyone else stays refused.
 // amethyst_accel_forwarded: [0] forwarded calls, [1] of them the driver refused (the plugin's progress markers are such refusals).
 volatile uint32_t amethyst_accel_forward;
+volatile uint32_t amethyst_accel_clients = 1;   // G7f-2d: 1 backboardd, 2 + SpringBoard (AmethystGpuMetal.cpp sets it from amethyst-gpu-clients)
 volatile uint32_t amethyst_accel_forwarded[2];
 char amethyst_accel_opener[AG7G_OPENS][17];
 uint32_t amethyst_accel_open_type[AG7G_OPENS];
@@ -47,7 +48,7 @@ IOReturn AGXAccelerator::newUserClient(task_t owningTask, void *securityID, UInt
     if (n < AG7G_OPENS) {proc_selfname(amethyst_accel_opener[n], 17); amethyst_accel_open_type[n] = type;}
     char name[17] = {};
     proc_selfname(name, sizeof name);
-    if (__atomic_load_n(&amethyst_accel_forward, __ATOMIC_ACQUIRE) && !strcmp(name, "backboardd")) {   // G7f-1
+    if (__atomic_load_n(&amethyst_accel_forward, __ATOMIC_ACQUIRE) && ag7f2d_forwarded(name, __atomic_load_n(&amethyst_accel_clients, __ATOMIC_RELAXED))) {   // G7f-1, G7f-2d
         __atomic_fetch_add(&amethyst_accel_forwarded[0], 1u, __ATOMIC_RELAXED);
         const IOReturn forwarded = native_adreno_new_user_client(this, owningTask, securityID, type, properties, handler, 0);
         if (forwarded == kIOReturnSuccess) __atomic_fetch_add(&amethyst_accel_opens[1], 1u, __ATOMIC_RELAXED);

@@ -15,6 +15,8 @@
 #include "NativeAdrenoDiag.h"
 extern "C" {
 #include "AmethystGpuG7d.h"
+extern "C" volatile uint32_t amethyst_accel_clients;   // AmethystGpuAccelerator.cpp
+#include <pexpert/pexpert.h>
 kern_return_t OSKextLoadKextWithIdentifier(const char *);
 extern kmod_info_t g_kernel_kmod_info;
 void amethyst_accel_static_init(void) __asm__("__GLOBAL__sub_I_AmethystGpuAccelerator.cpp");
@@ -55,7 +57,13 @@ void amethyst_gpu_g7g_register(ag7g_result *r) {
     IOService *accelerator = amethyst_accel_allocate();
     if (!accelerator) {r->stop = AG7G_OBJECT; r->status = kIOReturnNoMemory; return;}
     if (!accelerator->init()) {accelerator->release(); r->stop = AG7G_OBJECT; r->status = kIOReturnError; return;}
-    for (unsigned i = 0; i < AG7G_PROPS; ++i) r->props += accelerator->setProperty(ag7g_props[i][0], ag7g_props[i][1]) ? 1u : 0u;
+    // G7f-2d: the client list (amethyst-gpu-clients=2: + SpringBoard) for the forward and the sandbox grant
+    unsigned clientsArg = 0;
+    const unsigned clients = ag7f2d_clients(PE_parse_boot_argn("amethyst-gpu-clients", &clientsArg, sizeof clientsArg), clientsArg);
+    __atomic_store_n(&amethyst_accel_clients, clients, __ATOMIC_RELEASE);
+    for (unsigned i = 0; i < AG7G_PROPS; ++i)
+        r->props += accelerator->setProperty(ag7g_props[i][0], i == 2 ? ag7f2d_grant(clients) : ag7g_props[i][1]) ? 1u : 0u;
+    if (clients == 2u) IOLog("AMETHYST GPU-CX: g7f2d clients: %s forwarded to the driver and granted by the sandbox\n", ag7f2d_grant(clients));
     if (r->props != AG7G_PROPS) {accelerator->release(); r->stop = AG7G_OBJECT; r->status = kIOReturnNoMemory; return;}
     r->stage = 4;
     if (!accelerator->attach(IOService::getPlatform())) {accelerator->release(); r->stop = AG7G_ATTACH; r->status = kIOReturnNotAttached; return;}
