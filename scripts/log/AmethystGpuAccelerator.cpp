@@ -27,6 +27,8 @@ volatile uint32_t amethyst_accel_forward;
 volatile uint32_t amethyst_accel_clients = 1;   // G7f-2d: 1 backboardd, 2 + SpringBoard (AmethystGpuMetal.cpp sets it from amethyst-gpu-clients)
 volatile uint32_t amethyst_accel_forwarded[2];
 char amethyst_accel_opener[AG7G_OPENS][17];
+struct ag7f2h_refused amethyst_accel_refused;   // G7f-2h: refused openers by name (AmethystGpuG7d.h ag7f2h_note)
+volatile uint8_t amethyst_accel_refused_lock;
 uint32_t amethyst_accel_open_type[AG7G_OPENS];
 }
 
@@ -55,6 +57,9 @@ IOReturn AGXAccelerator::newUserClient(task_t owningTask, void *securityID, UInt
         else __atomic_fetch_add(&amethyst_accel_forwarded[1], 1u, __ATOMIC_RELAXED);
         return forwarded;
     }
+    while (__atomic_test_and_set(&amethyst_accel_refused_lock, __ATOMIC_ACQUIRE)) {}   // G7f-2h
+    ag7f2h_note(&amethyst_accel_refused, name);
+    __atomic_clear(&amethyst_accel_refused_lock, __ATOMIC_RELEASE);
     const IOReturn answer = static_cast<IOReturn>(ag7g_open_answer(type));
     if (answer == kIOReturnSuccess) __atomic_fetch_add(&amethyst_accel_opens[1], 1u, __ATOMIC_RELAXED);
     return answer;

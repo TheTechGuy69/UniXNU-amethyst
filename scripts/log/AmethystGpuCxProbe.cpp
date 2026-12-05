@@ -2544,6 +2544,25 @@ void g7iVerdict() {
 // the one armed doorbell, for exactly this packet (AmethystGpuG5.h ag5_check_revote). Bounded as G4f's vote: 1000 polls 100 us apart, 100 ms.
 // [0] tried, [1] passed, [2] status (0 ok, else AdrenoHfi status or 0xffff timeout), [3] polls, [4] us, [5] firmware error, [6] guard refusal
 extern "C" {volatile uint32_t amethyst_gpu_g7e_drop[7];}
+// G7f-2h (PLAN-gpu-G7f.md sections 51-52): the accelerator's refused openers by name (AmethystGpuAccelerator.cpp), logged at 30 s and 300 s.
+// Weak: the accelerator lives in another object (absent from the host chain harness: then the line says "absent").
+extern "C" struct ag7f2h_refused amethyst_accel_refused __attribute__((weak));
+extern "C" volatile uint8_t amethyst_accel_refused_lock __attribute__((weak));
+static void g7f2hRefused(unsigned seconds) {
+    if (!&amethyst_accel_refused || !&amethyst_accel_refused_lock) {IOLog("AMETHYST GPU-CX: g7f2h t=%u s refused openers: absent\n", seconds); return;}
+    struct ag7f2h_refused r;
+    while (__atomic_test_and_set(&amethyst_accel_refused_lock, __ATOMIC_ACQUIRE)) {}
+    memcpy(&r, const_cast<const struct ag7f2h_refused *>(&amethyst_accel_refused), sizeof r);
+    __atomic_clear(&amethyst_accel_refused_lock, __ATOMIC_RELEASE);
+    char line[AG7F2H_NAMES * 30 + 1] = {};
+    size_t at = 0;
+    for (unsigned i = 0; i < AG7F2H_NAMES && r.name[i][0]; ++i) {
+        const int n = snprintf(line + at, sizeof line - at, " %s x%u", r.name[i], r.count[i]);
+        if (n < 0 || static_cast<size_t>(n) >= sizeof line - at) break;
+        at += static_cast<size_t>(n);
+    }
+    IOLog("AMETHYST GPU-CX: g7f2h t=%u s refused openers:%s; other %u\n", seconds, at ? line : " none", r.other);
+}
 static bool g7eDrop() {
     volatile uint32_t *r = amethyst_gpu_g7e_drop;
     ag5_guard &g5 = amethyst_gpu_g5_guard;
@@ -2626,6 +2645,7 @@ unsigned g7iHold() {
             g7eDeci(m0, sizeof m0, s.max[0]); g7eDeci(m1, sizeof m1, s.max[1]);
             IOLog("AMETHYST GPU-CX: g7f2e t=%u s level %u kHz temps %s C %s C max %s C %s C\n", s.seconds, gAgLevel->khz, a, b, m0, m1);
         }
+        if (s.seconds == 30u || s.seconds == 300u) g7f2hRefused(s.seconds);   // G7f-2h: who was refused a device, by name
         if (!(s.seconds % AG7D_LOG_EVERY)) {
             ++s.rows;
             IOLog("AMETHYST GPU-CX: g7d t=%u s temps %s C %s C raw %08x %08x gx=%08x rbbm=%08x fsr=%08x gfsr=%08x\n", s.seconds, a, b, raw[0], raw[1], s.gx,

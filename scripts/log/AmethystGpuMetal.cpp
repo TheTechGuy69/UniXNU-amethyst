@@ -63,7 +63,7 @@ void amethyst_gpu_g7g_register(ag7g_result *r) {
     __atomic_store_n(&amethyst_accel_clients, clients, __ATOMIC_RELEASE);
     for (unsigned i = 0; i < AG7G_PROPS; ++i)
         r->props += accelerator->setProperty(ag7g_props[i][0], i == 2 ? ag7f2d_grant(clients) : ag7g_props[i][1]) ? 1u : 0u;
-    if (clients == 2u) IOLog("AMETHYST GPU-CX: g7f2d clients: %s forwarded to the driver and granted by the sandbox\n", ag7f2d_grant(clients));
+    if (clients > 1u) IOLog("AMETHYST GPU-CX: g7f2d clients: %s forwarded to the driver and granted by the sandbox\n", ag7f2d_grant(clients));
     if (r->props != AG7G_PROPS) {accelerator->release(); r->stop = AG7G_OBJECT; r->status = kIOReturnNoMemory; return;}
     r->stage = 4;
     if (!accelerator->attach(IOService::getPlatform())) {accelerator->release(); r->stop = AG7G_ATTACH; r->status = kIOReturnNotAttached; return;}

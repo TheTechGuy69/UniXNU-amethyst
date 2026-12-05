@@ -217,13 +217,36 @@ static const char *const ag7g_props[AG7G_PROPS][2] = {
     {"MetalPluginName", "NativeAdrenoMetal"}, {"MetalPluginClassName", "NativeAdrenoMetalDevice"}, {"NativeSandboxGrantProcess", "backboardd"}};
 #define AG7G_UNSUPPORTED ((int)0xe00002c7)   // kIOReturnUnsupported
 // G7f-2d (PLAN-gpu-G7f.md sections 41-42, 50): amethyst-gpu-clients=2 adds SpringBoard (the icons: CoreImage needs the GPU) to backboardd, in
-// both the accelerator's forward (exact process names) and the sandbox grant (the zzw patch's comma-separated list). Any other value: 1, as before.
-static inline unsigned ag7f2d_clients(int given, unsigned value) {return given && value == 2u ? 2u : 1u;}
-static inline const char *ag7f2d_grant(unsigned clients) {return clients == 2u ? "backboardd,SpringBoard" : "backboardd";}
+// both the accelerator's forward and the sandbox grant (the zzw patch's comma-separated list). G7f-2h (sections 51-52): =4 adds iconservicesagent
+// and Preferences. Any other value: 1, as before. Names match as the zzw grant matches them: a process name holds 16 characters, so an entry of
+// 16 or more ("iconservicesagent", 17) is compared by its first 16 ("iconservicesagen"); a shorter one must match whole.
+static inline unsigned ag7f2d_clients(int given, unsigned value) {return given && (value == 2u || value == 4u) ? value : 1u;}
+static inline const char *ag7f2d_grant(unsigned clients) {
+    return clients == 4u ? "backboardd,SpringBoard,iconservicesagent,Preferences" : clients == 2u ? "backboardd,SpringBoard" : "backboardd";
+}
+static inline int ag7f2d_name_is(const char *name, const char *entry) {
+    size_t length = 0;   // no strlen: the archive's import list does not have it
+    while (entry[length]) ++length;
+    return !strncmp(name, entry, length < 16u ? length : 16u) && (length >= 16u || name[length] == 0);
+}
 static inline int ag7f2d_forwarded(const char *name, unsigned clients) {
+    static const char *const all[4] = {"backboardd", "SpringBoard", "iconservicesagent", "Preferences"};
     if (!name) return 0;
-    if (!strcmp(name, "backboardd")) return 1;
-    return clients == 2u && !strcmp(name, "SpringBoard");
+    const unsigned n = clients == 4u ? 4u : clients == 2u ? 2u : 1u;
+    for (unsigned i = 0; i < n; ++i) if (ag7f2d_name_is(name, all[i])) return 1;
+    return 0;
+}
+// G7f-2h: the processes refused a device (every opener the forward does not take), by name: up to AG7F2H_NAMES distinct names with counts;
+// later new names only count in other. The caller serializes (AmethystGpuAccelerator.cpp holds a spin flag).
+#define AG7F2H_NAMES 8u
+struct ag7f2h_refused {char name[AG7F2H_NAMES][17]; uint32_t count[AG7F2H_NAMES]; uint32_t other;};
+static inline void ag7f2h_note(struct ag7f2h_refused *r, const char *name) {
+    if (!name || !name[0]) name = "?";
+    for (unsigned i = 0; i < AG7F2H_NAMES; ++i) {
+        if (!r->name[i][0]) {unsigned k = 0; for (; k < 16u && name[k]; ++k) r->name[i][k] = name[k]; r->name[i][k] = 0; r->count[i] = 1; return;}
+        if (!strncmp(r->name[i], name, 16)) {++r->count[i]; return;}
+    }
+    ++r->other;
 }
 // Decision 2: the answer to every open of the accelerator, whatever its type (the plugin's 0x4147 included). G7f replaces this.
 static inline int ag7g_open_answer(uint32_t type) {(void)type; return AG7G_UNSUPPORTED;}

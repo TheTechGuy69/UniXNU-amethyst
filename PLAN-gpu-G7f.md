@@ -921,3 +921,8 @@ Details are in ~/unixnu/REPORT-boot-m5-g7f1e-2026-12-04.md. In short:
 **Decisions for the owner:**
 1. Build G7f-2h with both parts in one boot (recommended), or the telemetry alone first.
 2. The 4 clients: backboardd, SpringBoard, iconservicesagent, Preferences (recommended). Alternative: give the 4th slot to whatever the telemetry names first.
+
+## 52. Owner decisions on section 51 + touch preset (2026-12-05)
+- G7f-2h: both parts in one boot (refused-opener names + amethyst-gpu-clients=4: backboardd, SpringBoard, iconservicesagent [16-character match], Preferences). The driver's connection limit is confirmed first. Built before the touch preset.
+- Touch preset (PLAN-touch-preset.md): 1 sheng-touch-hid=1 stays explicit (saves 143 bytes, no UniXNU change); 2 explicit arguments override the preset; 3 order G7f-2h → touch preset → G7f-2g.
+- Push the g7f2e/g7f2f/g7f2d milestones (scan, no force).
