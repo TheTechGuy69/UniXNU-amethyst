@@ -899,3 +899,25 @@ Details are in ~/unixnu/REPORT-boot-m5-g7f1e-2026-12-04.md. In short:
 4. Blur: read metal2vulkan's shader translation first (no boot, no CI); a diagnostic CI run only if needed.
 5. Order after G7f-2f: G7f-2d (backboardd + SpringBoard, icons), G7f-2g (DVFS), then the climb 895 → 960 → 1050.
 6. Push the g7f2e milestone (scan, no force).
+
+## 51. G7f-2d booted (2026-12-05): SpringBoard on the GPU, milestone; icons still missing; G7f-2h proposal
+- **Boot:** REPORT-boot-m5-g7f2d-2026-12-05.md. Check PASS, 0 resprings, SW 7. 94% of frames ready. milestone/g7f2d-springboard (local).
+- **Accessibility crash:** Preferences takes CoreImage's EAGL path (no Metal device: not on the client list) → CI::GLContext → NULL.
+- **Icons:** the opener record names only the first 3 openers, so the refused icon process is not visible.
+
+**G7f-2h (proposal): name every refused opener, then widen the list to 4.**
+1. **Telemetry:**
+   - The accelerator keeps up to 8 distinct refused process names with counts, logged at 30 s and 300 s as "g7f2h refused openers: NAME xN ...".
+   - No behavior change; it shows exactly who asks for a Metal device (iconservicesagent, lsd, Preferences, widgets...).
+2. **amethyst-gpu-clients=4:** backboardd, SpringBoard, iconservicesagent, Preferences, in both the forward and the sandbox grant.
+   - Process names hold 16 characters, so "iconservicesagent" appears as "iconservicesagen". The forward must compare the first 16 characters, as the zzw grant already does; a host test case and a mutant cover it.
+   - The argument is the same length, so the command line stays at 995 bytes.
+3. **Risks:**
+   - A third and fourth client each map their own address space: the slot peaks are 4.1-4.9 GiB per client today, so VM/wired pressure is watched in the W1 [mem] slot.
+   - The dead-client path runs when Preferences is closed.
+   - Before building, check that NativeAdreno's client slots and the board context allow 4 connections; refuse the build otherwise.
+- **PASS:** check PASS, at most 1 respring, Accessibility opens, the icons appear (or the refused-opener line names the process still missing).
+
+**Decisions for the owner:**
+1. Build G7f-2h with both parts in one boot (recommended), or the telemetry alone first.
+2. The 4 clients: backboardd, SpringBoard, iconservicesagent, Preferences (recommended). Alternative: give the 4th slot to whatever the telemetry names first.
