@@ -111,6 +111,161 @@ static void refuseConditionalLoadStore(id device) {
                         }), "B16@0:8");
 }
 
+// ---- M1: blur-chain telemetry (PLAN-gpu-G7f.md section 40) ----
+// M0 showed every blur material as one flat colour, the screen's mean: as if the blur read its smallest mip level, or its downsample
+// chain ended at one texel. With asteroids-blur-trace=1 in the boot arguments, the frontend's calls that build that chain are recorded
+// here and sent as rows 48..63 of the kernel's telemetry table (NativeAdreno keeps 64 rows from G7f-2b): mipmap generation, mipmapped
+// textures, samplers (filters and LOD clamps), texture views with a partial level range, and the colour target of each render pass
+// (its size at the level rendered, the level). Observation only: every hook calls the frontend's own method first and returns its result.
+#include <os/lock.h>
+namespace blurtrace {
+static bool gOn;
+static os_unfair_lock gLock = OS_UNFAIR_LOCK_INIT;
+static unsigned long gMips, gTextures, gSamplers, gViews, gPasses;
+template <size_t N> struct Distinct {   // the first N distinct strings, and how often each was seen
+    char text[N][28] = {}; unsigned long seen[N] = {}; unsigned used = 0;
+    void add(const char *t) {
+        for (unsigned i = 0; i < used; ++i) if (!strcmp(text[i], t)) {++seen[i]; return;}
+        if (used < N) {strlcpy(text[used], t, sizeof text[used]); seen[used++] = 1;}
+    }
+};
+static Distinct<4> gMip;
+static Distinct<6> gTex, gSamp, gView;
+static char gPass[16][14]; static unsigned gPassN;   // the newest 16 pass targets, oldest first when sent
+static unsigned long dim(unsigned long v, unsigned long level) {v >>= level; return v ? v : 1;}
+static void record(Distinct<4> &d, const char *t) {os_unfair_lock_lock(&gLock); d.add(t); os_unfair_lock_unlock(&gLock);}
+static void record(Distinct<6> &d, const char *t) {os_unfair_lock_lock(&gLock); d.add(t); os_unfair_lock_unlock(&gLock);}
+static void lod(char *out, size_t size, float v) {if (v > 1000.f) strlcpy(out, "inf", size); else snprintf(out, size, "%g", v);}
+
+static void hook(Class cls, const char *name, id block, IMP *original) {
+    if (!cls) return;
+    Method m = class_getInstanceMethod(cls, sel_registerName(name));
+    if (!m) return;
+    *original = method_setImplementation(m, imp_implementationWithBlock(block));
+}
+static IMP oSampler, oTexDevice, oTexHeap, oView4, oView5, oMips, oPass;
+
+static void install(id device) {
+    if (!device) return;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{
+        char args[1024] = {}, on[8] = {};
+        size_t size = sizeof args - 1;
+        if (sysctlbyname("kern.bootargs", args, &size, nullptr, 0) == 0) bootArgument(args, "asteroids-blur-trace=", on, sizeof on);
+        if (strcmp(on, "1")) return;
+        gOn = true;
+        Class dev = object_getClass(device);
+        SEL sSampler = sel_registerName("newSamplerStateWithDescriptor:"), sTex = sel_registerName("newTextureWithDescriptor:");
+        hook(dev, "newSamplerStateWithDescriptor:", ^id(id self, MTLSamplerDescriptor *d) {
+            id r = ((id (*)(id, SEL, MTLSamplerDescriptor *))oSampler)(self, sSampler, d);
+            if (d) {
+                char a[12], b[12], t[28];
+                lod(a, sizeof a, d.lodMinClamp); lod(b, sizeof b, d.lodMaxClamp);
+                snprintf(t, sizeof t, "%lu%lu%lu %s-%s a%lu", (unsigned long)d.minFilter, (unsigned long)d.magFilter, (unsigned long)d.mipFilter, a, b,
+                         (unsigned long)d.maxAnisotropy);
+                __atomic_add_fetch(&gSamplers, 1, __ATOMIC_RELAXED); record(gSamp, t);
+            }
+            return r;
+        }, &oSampler);
+        id texBlock = ^id(id self, MTLTextureDescriptor *d) {
+            const bool heap = [NSStringFromClass(object_getClass(self)) hasPrefix:@"NBHeap"];
+            id r = ((id (*)(id, SEL, MTLTextureDescriptor *))(heap ? oTexHeap : oTexDevice))(self, sTex, d);
+            if (d && d.mipmapLevelCount > 1) {
+                char t[28];
+                snprintf(t, sizeof t, "%lux%lu f%lu L%lu u%lu", (unsigned long)d.width, (unsigned long)d.height, (unsigned long)d.pixelFormat,
+                         (unsigned long)d.mipmapLevelCount, (unsigned long)d.usage);
+                __atomic_add_fetch(&gTextures, 1, __ATOMIC_RELAXED); record(gTex, t);
+            }
+            return r;
+        };
+        hook(dev, "newTextureWithDescriptor:", texBlock, &oTexDevice);
+        hook(objc_getClass("NBHeap"), "newTextureWithDescriptor:", texBlock, &oTexHeap);
+        auto noteView = ^(id src, NSRange levels, MTLPixelFormat f) {
+            id<MTLTexture> t0 = (id<MTLTexture>)src;
+            const unsigned long total = t0 ? (unsigned long)t0.mipmapLevelCount : 0;
+            if (levels.location == 0 && levels.length >= total) return;   // a whole-chain view says nothing about levels
+            char t[28];
+            snprintf(t, sizeof t, "%lux%lu L%lu+%lu/%lu f%lu", t0 ? (unsigned long)t0.width : 0, t0 ? (unsigned long)t0.height : 0,
+                     (unsigned long)levels.location, (unsigned long)levels.length, total, (unsigned long)f);
+            __atomic_add_fetch(&gViews, 1, __ATOMIC_RELAXED); record(gView, t);
+        };
+        SEL sView4 = sel_registerName("newTextureViewWithPixelFormat:textureType:levels:slices:");
+        SEL sView5 = sel_registerName("newTextureViewWithPixelFormat:textureType:levels:slices:swizzle:");
+        Class tex = objc_getClass("NBTexture");
+        hook(tex, "newTextureViewWithPixelFormat:textureType:levels:slices:", ^id(id self, MTLPixelFormat f, MTLTextureType ty, NSRange l, NSRange sl) {
+            id r = ((id (*)(id, SEL, MTLPixelFormat, MTLTextureType, NSRange, NSRange))oView4)(self, sView4, f, ty, l, sl);
+            noteView(self, l, f);
+            return r;
+        }, &oView4);
+        hook(tex, "newTextureViewWithPixelFormat:textureType:levels:slices:swizzle:",
+             ^id(id self, MTLPixelFormat f, MTLTextureType ty, NSRange l, NSRange sl, MTLTextureSwizzleChannels sw) {
+            id r = ((id (*)(id, SEL, MTLPixelFormat, MTLTextureType, NSRange, NSRange, MTLTextureSwizzleChannels))oView5)(self, sView5, f, ty, l, sl, sw);
+            noteView(self, l, f);
+            return r;
+        }, &oView5);
+        SEL sMips = sel_registerName("generateMipmapsForTexture:");
+        hook(objc_getClass("NBBlitEncoder"), "generateMipmapsForTexture:", ^(id self, id<MTLTexture> t) {
+            ((void (*)(id, SEL, id<MTLTexture>))oMips)(self, sMips, t);
+            char x[28];
+            snprintf(x, sizeof x, "%lux%lu f%lu L%lu", t ? (unsigned long)t.width : 0, t ? (unsigned long)t.height : 0, t ? (unsigned long)t.pixelFormat : 0,
+                     t ? (unsigned long)t.mipmapLevelCount : 0);
+            __atomic_add_fetch(&gMips, 1, __ATOMIC_RELAXED); record(gMip, x);
+        }, &oMips);
+        SEL sPass = sel_registerName("renderCommandEncoderWithDescriptor:");
+        hook(objc_getClass("NBCommandBuffer"), "renderCommandEncoderWithDescriptor:", ^id(id self, MTLRenderPassDescriptor *d) {
+            id r = ((id (*)(id, SEL, MTLRenderPassDescriptor *))oPass)(self, sPass, d);
+            char x[14] = "-";
+            id<MTLTexture> t = d ? d.colorAttachments[0].texture : nil;
+            if (t) {
+                const unsigned long level = (unsigned long)d.colorAttachments[0].level;
+                if (level) snprintf(x, sizeof x, "%lux%lu@%lu", dim(t.width, level), dim(t.height, level), level);
+                else snprintf(x, sizeof x, "%lux%lu", (unsigned long)t.width, (unsigned long)t.height);
+            }
+            __atomic_add_fetch(&gPasses, 1, __ATOMIC_RELAXED);
+            os_unfair_lock_lock(&gLock); strlcpy(gPass[gPassN++ % 16], x, sizeof gPass[0]); os_unfair_lock_unlock(&gLock);
+            return r;
+        }, &oPass);
+    });
+}
+
+// Rows 48..63, each at most 90 characters (the telemetry thread's limit).
+template <size_t N> static void rowsOf(char rows[][96], unsigned &n, unsigned max, const char *tag, const Distinct<N> &d) {
+    unsigned i = 0;
+    while (i < d.used && n < max) {
+        size_t at = (size_t)snprintf(rows[n], 96, "%s", tag);
+        for (; i < d.used; ++i) {
+            char item[40];
+            snprintf(item, sizeof item, " %s x%lu", d.text[i], d.seen[i]);
+            if (at + strlen(item) > 90) break;
+            at += strlcpy(rows[n] + at, item, 96 - at);
+        }
+        ++n;
+    }
+}
+static unsigned rows(char out[16][96]) {
+    unsigned n = 0;
+    os_unfair_lock_lock(&gLock);
+    snprintf(out[n++], 96, "B1 blur mips %lu tex %lu samplers %lu views %lu passes %lu", gMips, gTextures, gSamplers, gViews, gPasses);
+    rowsOf(out, n, 3, "B2 mip", gMip);
+    rowsOf(out, n, 5, "B3 tex", gTex);
+    rowsOf(out, n, 8, "B4 samp", gSamp);
+    rowsOf(out, n, 11, "B5 view", gView);
+    for (unsigned half = 0; half < 2 && n < 16; ++half) {   // the newest 16 pass targets, oldest first, eight a row
+        size_t at = (size_t)snprintf(out[n], 96, "B6 rp%u", half);
+        const unsigned count = gPassN < 16 ? gPassN : 16, first = gPassN - count;
+        for (unsigned k = half * 8; k < count && k < half * 8 + 8; ++k) {
+            char item[16];
+            snprintf(item, sizeof item, " %s", gPass[(first + k) % 16]);
+            if (at + strlen(item) > 90) break;
+            at += strlcpy(out[n] + at, item, 96 - at);
+        }
+        ++n;
+    }
+    os_unfair_lock_unlock(&gLock);
+    return n;
+}
+}  // namespace blurtrace
+
 // ---- published mode ----
 namespace publish {
 // The image's marker: a file beside the bundle in the union view of /System/Library/Extensions (the bundle's own seal stays untouched).
@@ -425,6 +580,7 @@ static id clientDevice(unsigned port) {
     }
     if (!device) clientFailure(port, usable ? "no-device" : "no-cachedir", lastError);
     refuseConditionalLoadStore(device);
+    blurtrace::install(device);   // M1: only with asteroids-blur-trace=1
     // The client's first problem, once, on the same text line, sent from the thread that hit it: WidgetRenderer crashed on a nil render
     // encoder with no reason anywhere readable (its own log lines need the plugin's format strings, which the device does not keep), and a
     // once-a-second reader never ran before the crash (i568).
@@ -551,6 +707,7 @@ static id deviceForPort(unsigned port) {
         }
         gpu->mark(0x6802);
         refuseConditionalLoadStore(device);
+        blurtrace::install(device);   // M1: only with asteroids-blur-trace=1
         // The status line (GPU8) every ten seconds, and the display hand-off client on its own thread: both only read or serve, neither is the discovery's.
         pthread_t monitor, scanout;
         pthread_attr_t attributes;
@@ -613,6 +770,18 @@ static id deviceForPort(unsigned port) {
                     ++row;
                     if (!end) break;
                     line = end + 1;
+                }
+                if (blurtrace::gOn) {   // M1: the blur chain's rows after the bridge's, 48..63 (NativeAdreno keeps 64 from G7f-2b)
+                    char blur[16][96];
+                    const unsigned n = blurtrace::rows(blur);
+                    for (unsigned i = 0; i < n; ++i) {
+                        g->mark(0xC000u | (48 + i));
+                        const size_t length = strlen(blur[i]) < 90 ? strlen(blur[i]) : 90;
+                        for (size_t k = 0; k < length; k += 2) {
+                            const unsigned a = (unsigned char)blur[i][k] & 0x7f, b = k + 1 < length ? (unsigned char)blur[i][k + 1] & 0x7f : 0;
+                            g->mark(0x8000u | (a << 7) | b);
+                        }
+                    }
                 }
                 sleep(6);
             }
