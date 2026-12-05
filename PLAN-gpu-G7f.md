@@ -559,3 +559,20 @@ Details are in ~/unixnu/REPORT-boot-m5-g7f1e-2026-12-04.md. In short:
   - **Host tests:** Test/request-state.c (one, two and three entries; refusals write nothing). Four hand mutants of the helper all killed. `cc -std=gnu11 -I. Test/request-state.c`.
   - **Check:** unixnu_build.py slot_last_re (regexes on the last slot only); g7f1i requires "^FW n [1-9][0-9]* .* refused 0$" there.
 - **Built 2026-12-05, not booted:** image 2ab13f82, chain gate full --no-cache PASS on NativeAdreno-790834d (tree 92da8617; replay S3/S4 still FAIL as before, unchanged). **Boot G7f-1i --offset.** On the phone, what matters is that frames keep coming after the first queued retirement (queued > 0, refused 0) and touch draws until 300 s. Then DRAM D0.
+
+## 34. G7f-1i boot 1 (2026-12-05): check PASS, milestone; S3/S4 flipped; next DRAM D0
+- **G7f-1i boot 1** (--offset, image 2ab13f82; log ~/unixnu/logs/m5-gpu-g7f1i/untagged-3a10e085): check PASS, g7f1 verdict=1 at 300 s, ring/submit poisoned 0, 913/913 fences, hangs 0.
+  - **Owner:** most flicker gone (only minor ones), blur visible, touch and redraw kept working past 95 s. One backboardd respring after heavy lag.
+  - **Fence wait:** FW n 817, waited 675, ok 596, **gave up 161** (all at the 50 ms bound, max 50.3 ms), no reading 28, stalled 32. **queued 246, refused 0**: the queued retirement ran 246 times, where G7f-1h froze on the first one.
+  - **Copy vs GPU:** still-after-copy 82 of 819 (G7f-1h: 1 of 55 with the 500 ms bound; G7f-1g: 1070 of 1168). The 161 give-ups are the likely minor flickers. Most of them fell between t=97 and 177 s, when free memory was under 170 MiB.
+  - **Respring = memory pressure again:** at kernel 215.96 s, free was 6 MiB, wired 1669 MiB, speculative 1421 MiB, compressed pages 0 (vm_compressor=2 is set, but nothing was compressed). One map wait was refused at 511 ms. At 221.31 s backboardd took SIGSEGV, a write to NULL in libvulkan_freedreno +0x85c80 (via NativeAdrenoMetal). That is the same chain as G7f-1g (a failed allocation, then Turnip writes through NULL). After the respawn: free 291 MiB, wired 1037 MiB; the client reopened (opens 4, refused 0).
+  - **Memory over time:** free 3863 MiB (t=16 s), 528 (97 s), 164 (113 s), 7 (161 s), then 291 after the respring, and 5 to 50 MiB to the end. Wired 415, 1187, 1523, peak 1669 MiB.
+  - **Managed RAM:** vm_page_bootstrap 1187251 free + 57933 wired pages = 4.75 GiB, exactly owned_memory_size 0x130000000. This is the cap the DRAM plan found.
+- **Milestone g7f1i-queued-retire:** blur, no major flicker, touch drawn through the GPU path, check PASS.
+- **S3/S4 (owner delegated the decision): flipped to pass.**
+  - Their phone-match lines reproduced the G7f-1b bug: the stall snapshot read poisoned the ring, so the respawn was refused and hangs went uncounted. G7f-1c fixed that, so the host no longer diverges into it, even with the assumed halt-write fault.
+  - Today they meet their desired lines: respawn open 0, client refused 0, hangs 109.
+  - Hardware agrees: ring poisoned 0 on every boot since G7f-1c; G7f-1g counted hangs; G7f-1i's respawned backboardd reopened.
+  - The old match lines stay in scenarios.toml as retired_match (history, not checked). Keeping them as known-fail would have failed every gate forever on a fixed bug, and dropping them would have lost the guard.
+  - Replay: 6 scenarios, 0 failed.
+- **Next: DRAM D0**, its own boot (~/unixnu/PLAN-dram-map-D-2026-12-03.md section 7).

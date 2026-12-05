@@ -39,6 +39,10 @@ match = ["CLOSE_ELAPSED_US le 2600000"]
 desired = ["CLOSE_STATUS eq 0", "LOCK_HOLD_MAX_US le 100000"]
 known_fail = ["CLOSE_STATUS=0xe00002d6", "LOCK_HOLD_MAX_US=0x1e8480"]
 
+# Flipped to pass 2026-12-05 (owner delegated the S3/S4 decision; PLAN-gpu-G7f.md section 34). The phone-match lines described the G7f-1b driver's
+# bug (the stall snapshot read poisoned the ring, fixed in G7f-1c), which today's driver no longer reproduces even under the assumed halt-write
+# fault, so they are kept only as history (retired_match, not checked). Hardware since: ring poisoned 0 on every boot; G7f-1i's respawned
+# backboardd reopened (opens 4 refused 0). The desired lines are now a regression guard.
 [[scenario]]
 name = "S3 respawn refused"
 corpus = "m5-gpu-g7f1b"
@@ -46,13 +50,14 @@ mode = "s3"
 steps = "the dead client closes (S1), the respawned backboardd mounts: createVm, core open, the Publish refusal"
 observed = "G7f-1b: mount fail stage 2 st e00002c2 (core open: BadArgument), the open answered Busy (re00002d5), backboardd opens 2 refused 1 closes 1"
 assume = "e00002c2 means a poisoned submit or ring (NativeAdrenoUserClient::open). The logs do not show what poisoned it. The host reproduces it only if the GBIF halt write of the stall handler's stage 3 fails on the hung GPU (REPLAY_ASSUME_HALT_WRITE_FAULT); that is a hypothesis, not a finding"
-expect = "known-fail"
+expect = "pass"
 issue = "G7f-1c"
 env = { REPLAY_ASSUME_HALT_WRITE_FAULT = 1 }
-match = ["MOUNT_FAIL_STAGE eq 2", "MOUNT_FAIL_STATUS eq 0xe00002c2", "RESPAWN_OPEN_STATUS eq 0xe00002d5", "CLIENT_REFUSED eq 1"]
-desired = ["RESPAWN_OPEN_STATUS eq 0"]
-known_fail = ["RESPAWN_OPEN_STATUS=0xe00002d5"]
+retired_match = ["MOUNT_FAIL_STAGE eq 2", "MOUNT_FAIL_STATUS eq 0xe00002c2", "RESPAWN_OPEN_STATUS eq 0xe00002d5", "CLIENT_REFUSED eq 1"]
+desired = ["RESPAWN_OPEN_STATUS eq 0", "CLIENT_REFUSED eq 0"]
 
+# Flipped to pass 2026-12-05 with S3 (same reason): with the assumed halt-write fault the driver now counts hangs (G7f-1g on hardware: hangs >= 1,
+# scenario m5-gpu-g7f1g-hang-counted). The G7f-1b "HANGS eq 0" is retired history.
 [[scenario]]
 name = "S4 hang check with a fence pending"
 corpus = "m5-gpu-g7f1b"
@@ -60,12 +65,12 @@ mode = "s4"
 steps = "the render server polls the stuck fence 91 for 3 s (stall handler stages), then hangCheck every 500 ms for 220 s on the simulated clock"
 observed = "G7f-1b: hangs 0 (g7e hangcheck ticks 3799 hangs 0 restarts 0) with fence 91 stuck for 255 s"
 assume = "hangCheck returns NotReady (counts nothing) once the submit object is poisoned. The phone's hangs=0 is reproduced only with the same unproven poison as S3 (REPLAY_ASSUME_HALT_WRITE_FAULT, from the stall handler's bus halt). Without it (S4u) the driver counts a hang from the second tick on"
-expect = "known-fail"
+expect = "pass"
 issue = "G7f-1c"
 env = { REPLAY_ASSUME_HALT_WRITE_FAULT = 1 }
-match = ["STUCK_FENCE eq 91", "FENCE_WRITTEN eq 90", "HANGS eq 0"]
+match = ["STUCK_FENCE eq 91", "FENCE_WRITTEN eq 90"]
+retired_match = ["HANGS eq 0"]
 desired = ["HANGS ge 1"]
-known_fail = ["HANGS=0"]
 
 [[scenario]]
 name = "S4u hang check, GPU not poisoned"
