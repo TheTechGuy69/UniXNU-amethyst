@@ -10,7 +10,8 @@
 mount = "c408bc34986b542532c3cb728bfc662ed124fbfe1ce73ca17458345fd7dc70a3"
 client_close = "b23d77229e2fed1695b11991cb6b6680c1270b4fe793c29f81134401995fd713"
 hangcheck = "cecec5f8fd91fe994d106fb23bf6dde50ec5ee377e623b784dc649344d1aeabe"
-new_user_client = "fef7905b4fdca511056329e7cb7ae19ca46f7011b2530ab8f9d945de73d4e495"
+# G7f-2b (be9fc24): only the telemetry marker rows changed (48 -> 64); the stand-in models no markers, re-read 2026-12-05.
+new_user_client = "3733c54b6d9daf635de1e155d510a6b13b13d68b2e8b92a7914608a2dc8379ac"
 
 [replay]
 corpora = ["m5-gpu-g7f1", "m5-gpu-g7f1b"]

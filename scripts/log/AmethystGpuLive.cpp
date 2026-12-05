@@ -59,7 +59,8 @@ extern volatile uint32_t native_adreno_stall[24];
 extern volatile uint32_t native_adreno_stall_mem[59];
 extern volatile uint32_t native_adreno_ring_log[4][116];
 extern volatile uint32_t native_adreno_ring_log_count;
-extern char native_adreno_metal_rows[48][96];
+extern char native_adreno_metal_rows[][96];   // 48 rows, 64 from G7f-2b (native_adreno_metal_row_count)
+extern const uint32_t native_adreno_metal_row_count __attribute__((weak));
 extern volatile uint32_t native_adreno_metal_rows_seq;
 uint32_t native_adreno_publish_stats(uint32_t *);
 
@@ -301,9 +302,10 @@ void amethyst_gpu_g7i_diag(unsigned t, unsigned why) {
                              c.refused, c.closes, c.slot, c.peak_mib, c.last_refusal);
     for (const NativeAdrenoClientText &c : native_adreno_client_text)
         if (c.name[0]) IOLog("AMETHYST GPU-CX: g7f1b text %.20s: \"%.64s\"\n", c.name, c.text);
-    if (native_adreno_metal_rows_seq != last_rows) {   // the plugin's 48 streamed rows, only when it wrote again
+    if (native_adreno_metal_rows_seq != last_rows) {   // the plugin's streamed rows (48; 64 from G7f-2b), only when it wrote again
         last_rows = native_adreno_metal_rows_seq;
-        for (unsigned i = 0; i < 48; ++i)
+        const unsigned row_count = &native_adreno_metal_row_count && native_adreno_metal_row_count == 64 ? 64 : 48;
+        for (unsigned i = 0; i < row_count; ++i)
             if (native_adreno_metal_rows[i][0]) IOLog("AMETHYST GPU-CX: g7f1b row %u: %.96s\n", i, native_adreno_metal_rows[i]);
     }
 }

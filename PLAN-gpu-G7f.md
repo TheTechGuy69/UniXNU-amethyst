@@ -802,3 +802,14 @@ Details are in ~/unixnu/REPORT-boot-m5-g7f1e-2026-12-04.md. In short:
 2. G7f-2e: GX fixed at 492 MHz, back to 264 MHz above 70 C; temperatures logged under load, so a higher level can be tried later.
 3. Order: G7f-2c-2 → G7f-2e → G7f-2d; M1 when the add-on arrives.
 4. The G7f-2c milestone is recorded when G7f-2c-2 passes.
+
+## 45. G7f-2c-2 booted; G7f-2b (M1) built (2026-12-05)
+- **G7f-2c-2:** REPORT-boot-m5-g7f2c2-2026-12-05.md.
+  - Stalled copies 0 (was 243); 204 of 319 skipped (26 late, 171 dropped, 7 lost); about 141 finished frames shown.
+  - Swap to retire: 35% under 50 ms, median 100-200 ms, longest 10.3 s. Backlog 1-5 frames.
+  - Check FAIL on the clock only: the RTC restarted (counter 58 against the floor 55232); the offset image refused it as designed. No milestone (owner rule: only on a passing check).
+- **G7f-2b (M1):** G7f-2c-2 + the M1 add-on (CI run 47489867581; d5c82129, owner trust 563df7ce; cdhashes bb3f8fd7/041f6ed2; old add-on in ~/unixnu/gpu-addon-2d9c3790).
+  - NativeAdreno be9fc24: 64 telemetry rows, plus native_adreno_metal_row_count for the live dump.
+  - Command line + asteroids-blur-trace=1 (974 bytes).
+  - Booted stamped, so the RTC offset re-learns (rtc-learn.py after the pull).
+  - Replay stand-in hash for new_user_client updated (only the marker rows changed; the stand-in models no markers).

@@ -15,8 +15,9 @@ import zlib
 from pathlib import Path
 
 KIT = Path(__file__).resolve().parent
-PINS = {'addon': '2d9c37906b52bc5c7f4b00636d20242ac20c71681f1723c550ca131c270fa84c',
-        'owner': '9f3e6ef7a3408f888055de2e4f91013634bb25379caa6b770861282067690087',
+# M1 add-on (CI run 47489867581, 2026-12-05). Before: addon 2d9c37906b52bc5c..., owner 9f3e6ef7a3408f88... (~/unixnu/gpu-addon-2d9c3790).
+PINS = {'addon': 'd5c8212934eab21167c71bb2d03127cda8763007a82d415d65e667260fc0f8ff',
+        'owner': '563df7cec6b1dea4c4f3d90bf169bc4f0a5aadf0bd6732e307c6b0bb05f389a2',
         'original': '7416ca4f8377146626bb284e2133c76bee6cb4e3ee0af5d648b186235a7323a7'}
 MACHO = ('addons/NativeAdrenoMetal.bundle/libvulkan_freedreno.dylib', 'addons/NativeAdrenoMetal.bundle/NativeAdrenoMetal')
 
