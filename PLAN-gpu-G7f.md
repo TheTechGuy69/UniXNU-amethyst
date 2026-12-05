@@ -985,3 +985,29 @@ Details are in ~/unixnu/REPORT-boot-m5-g7f1e-2026-12-04.md. In short:
 - RenderBox calls the encoder's setDepthStencilState: through an implementation pointer it took from the encoder's class; the encoder is nil, so the pointer is NULL.
 - So the bridge returned nil from the render-command-encoder creation for RenderBox's pass. The likely cause is a pass descriptor it refuses (a depth/stencil attachment: format, memoryless storage or MSAA). The missing piece is not setDepthStencilState: itself.
 - Next: the plugin's encoder-creation failure path should log the refused descriptor (one B row: attachments, formats, storage modes, sample count), with WidgetRenderer back on the GPU for that boot.
+
+## 56. G7f-2j booted (2026-12-05): PASS, 0 resprings; next order
+**Result (offset boot, check PASS, g7f1 verdict=1, msgbuf not wrapped, 406 s):**
+- Owner: OK CODE 1, BB 15 SW 37, lock screen survived 30 s, apps open/switch/swipe away cleanly, icons still missing.
+- Teardown: "failed 0 ... pending 0 retries 0" on every g7f1d line. No "g7f2j exit" line: backboardd and SpringBoard never died.
+- WidgetRenderer_D refused 44x by t=120 s as designed; it ran without the GPU and did not crash.
+- Map waits 15, 0 timed out, longest 176 ms. Peak 58.0/58.4 C at 763 MHz.
+- Crash reports: 7 WebContent = EXC_CRASH SIGKILL CODESIGNING (JIT/code signing, not GPU); 2 SiriSearchFeedback = parsecd feedback stubs. Neither one is new to the GPU work.
+- Watch: bo made climbs 12 -> 1852 (2661 MiB) by 300 s, with deferred frees mostly 0 and wired ~1.7 GiB. The pool is the free list (pool full = made), but by the next boot confirm that made minus freed stays bounded (a fully reaped client's BOs return).
+- Icons (icon-report.py): unchanged from G7f-2i. iconservicesagent never seen. lsd pid 85 from 77 s, corpse 115.9 s, EXC_RESOURCE ActiveSoft 16 MB (non-fatal) 116.9 s, 185 Protobox denials: 184 "syscall-mig 139", 1 "syscall-mig 63".
+
+**Milestone:** milestone/g7f2j-eight-clients (all clients but WidgetRenderer on the GPU).
+
+**Next, in order (owner, 2026-12-05):**
+1. **Icons (no GPU change, own stage G7f-2k):**
+   - a. Name MIG 139 and 63. Protobox numbers the kernel's MIG routines by their index in the filter's table, not the msgh_id. Map them from the kernelcache's MIG subsystem tables (offline, no phone), then decide whether the refusal comes from our kernel (a routine we stub or renumber) or is stock behaviour that lsd tolerates on real hardware.
+   - b. lsd memory: 16 MB ActiveSoft is the stock jetsam limit. Check whether the 184 refused calls make lsd retry and grow (the corpse comes about 40 s after the denials start). If they do, fixing 1a fixes the limit too. Fall back to a debug boot-arg that raises lsd's limit only, so the two causes can be told apart.
+   - c. iconservicesagent never starts. It is launch-on-demand (a Mach service that SpringBoard/lsd look up). Log the launchd lookups of com.apple.iconservices* and their result (one probe line per lookup) to see whether nobody asks or the ask fails. Likely chain: lsd is stuck, so the icon database never gets an answer and nobody requests icons.
+2. **WidgetRenderer encoder (G7f-2l):** the plugin's render-command-encoder failure path logs the refused pass descriptor as one B row (attachments, pixel formats, storage modes incl. memoryless, sample count, load/store actions). WidgetRenderer goes back on the GPU for that boot (clients=9) with the RenderBox crash expected. 3 crash reports + the B row = the PASS signal; then fix the refusal in metal2vulkan.
+3. **Touch preset** (PLAN-touch-preset.md, decided in section 52): build after 1-2. The command line is at 995/1000, so check `cmdline` first.
+4. **G7f-2g DVFS** (section 50: 70/75/80/85 C steps, load = queue depth + give-ups), then the climb 895 -> 960 -> 1050.
+
+**Decisions for the owner:**
+1. Icons first as planned, or WidgetRenderer first (it is one plugin change with a known crash, so the boot is cheaper)?
+2. 1b fallback: allow a debug-only lsd memory-limit raise if 1a doesn't explain the growth?
+3. Can 1c (launchd lookup probe) ride in the same boot as 2 (one image, two independent probes)?
