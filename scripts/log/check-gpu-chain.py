@@ -133,7 +133,7 @@ MUTANTS = [
     ('missing readings tolerated', 'AmethystGpuG7d.h', 'return ++s->bad_run >= AG7D_BAD_LIMIT ? AG7D_BAD_TEMP : AG7D_RUNNING;', 'return AG7D_RUNNING;'),
     ('the valid bit ignored', 'AmethystGpuG7d.h', 'return (status & AG7D_VALID) && t', 'return t'),
     ('a hold without amethyst-gpu-guards=0', 'AmethystGpuCxProbe.cpp', 'sizeof guards) && guards == 0) {', 'sizeof guards) || guards == 0) {'),
-    ('a hold at a higher clock', 'AmethystGpuCxProbe.cpp', 'gMode == AGC_MODE_G6C && gAgLevel->perf == 1) {gG7dHold', 'gMode == AGC_MODE_G6C) {gG7dHold'),
+    ('G7f-2e: the hold refused at level 3 again', 'AmethystGpuCxProbe.cpp', 'gMode == AGC_MODE_G6C && (gAgLevel->perf == 1 || gAgLevel->perf == 3)) {gG7dHold', 'gMode == AGC_MODE_G6C && gAgLevel->perf == 1) {gG7dHold'),
     ('a hold without a first temperature', 'AmethystGpuCxProbe.cpp', 's.ran = 1; s.stop = AG7D_NO_TEMP; gG7dHold = false;', 's.ran = 1;'),
     ('the bus halt allowed', 'AmethystGpuG7d.h', 'if (window == AG7E_GPU) return bytes == 4 && offset == AG7E_WPTR;', 'if (window == AG7E_GPU) return bytes == 4 && (offset == AG7E_WPTR || offset == 0xf114u);'),
     ('TLBIALL allowed', 'AmethystGpuG7d.h', '(offset == AG7E_CB + 0x610u || offset == AG7E_CB + 0x7f0u)', '(offset == AG7E_CB + 0x610u || offset == AG7E_CB + 0x618u || offset == AG7E_CB + 0x7f0u)'),
@@ -199,7 +199,7 @@ MUTANTS = [
     ('G7f-1: a stuck self-test goes on', 'AmethystGpuCxProbe.cpp', '    return t.stop == AG7I_SELF_STUCK || g.refused ? static_cast<unsigned>(AG4F_FAULT) : 0u;', '    return 0u;'),
     ('G7f-1: forwarding after a failed self-test', 'AmethystGpuCxProbe.cpp', '    if (l.self_verdict == 1 && amethyst_gpu_g7g.registered && amethyst_gpu_g7i_forward) {', '    if (amethyst_gpu_g7g.registered && amethyst_gpu_g7i_forward) {'),
     ('G7f-1: the live hold ends at the verdict', 'AmethystGpuCxProbe.cpp', '        if (s.seconds == s.hold) g7iVerdict();\n', '        if (s.seconds == s.hold) {g7iVerdict(); break;}\n'),
-    ('G7f-1: heat does not close the service', 'AmethystGpuCxProbe.cpp', '        if (heat == AG7D_HOT) g7iClose(AG7I_CLOSED_HOT);\n', '        if (0) g7iClose(AG7I_CLOSED_HOT);\n'),
+    ('G7f-1: heat does not close the service', 'AmethystGpuCxProbe.cpp', '        } else if (heat == AG7D_HOT) g7iClose(AG7I_CLOSED_HOT);\n', '        } else if (0) g7iClose(AG7I_CLOSED_HOT);\n'),   # G7f-2e: at level 1 (else of the re-vote)
     ('G7f-1: an SMMU fault ignored in the live hold', 'AmethystGpuCxProbe.cpp', '            else if ((s.fsr & AG5F_FSR_FAULTS) || s.gfsr != s.gfsr_before) {++l.faults; g7iClose(AG7I_CLOSED_FAULT);}\n', ''),
     ('G7f-1: closing leaves the driver open', 'AmethystGpuCxProbe.cpp', '    gG7fClosed = true;   // every driver access refused from here on; clients get errors\n', ''),
     ('G7f-1: a fence refusal passes', 'AmethystGpuG7d.h', '    if (refused) return -227;\n', ''),
@@ -449,11 +449,12 @@ def post_checks(out):
         raise SystemExit('FAIL check-gpu-chain: the GPU level changes the device accesses\n' + '\n'.join(clocks))
     # G7d-1: the hold writes nothing: a held run that ends by time or temperature makes exactly G7c's device writes and SMCs
     # G7d-2: the hold writes nothing (held runs ending by time, heat or missing readings: one hash); without guards=0 the boot is G7c's
-    g7c = [l for l in out if re.match(r'mode 22 (fault default-console|hold (hold-notemp|hold-level3|guards1|guards-absent)):', l)]
-    held = [l for l in out if re.match(r'mode 22 hold (hold-ok|hold-hot|hold-bad|hold-warm|hold-one-bad):', l)]
-    if len(g7c) != 5 or len({l.split('device hash ')[1] for l in g7c}) != 1 or len(held) != 5 or len({l.split('device hash ')[1] for l in held}) != 1:
+    # G7f-2e: level 3 holds too, so hold-level3 joins the held runs (same device accesses: the vote payload is RAM)
+    g7c = [l for l in out if re.match(r'mode 22 (fault default-console|hold (hold-notemp|guards1|guards-absent)):', l)]
+    held = [l for l in out if re.match(r'mode 22 hold (hold-ok|hold-hot|hold-bad|hold-warm|hold-one-bad|hold-level3):', l)]
+    if len(g7c) != 4 or len({l.split('device hash ')[1] for l in g7c}) != 1 or len(held) != 6 or len({l.split('device hash ')[1] for l in held}) != 1:
         raise SystemExit('FAIL check-gpu-chain: device accesses differ\n' + '\n'.join(g7c + held))
-    print(f'PASS G7d-2: 4 runs equal to G7c ({g7c[0].split("device hash ")[1]}), 5 held runs equal ({held[0].split("device hash ")[1]})')
+    print(f'PASS G7d-2: 3 runs equal to G7c ({g7c[0].split("device hash ")[1]}), 6 held runs equal ({held[0].split("device hash ")[1]})')
     print(f'PASS GPU levels: 4 runs, one device hash {clocks[0].split("device hash ")[1]}')
 
 

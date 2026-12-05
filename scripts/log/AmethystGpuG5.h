@@ -54,6 +54,9 @@ struct ag5_guard {
     unsigned enabled;       // set by the probe only for mode 12, and only after G4f's sequence passed
     unsigned next;          // slumber entries stored
     unsigned bad_message;   // why the slumber ring was refused: 1 queue header, 2 write index, 3 packet
+    unsigned revote_armed;  // G7f-2e: the probe arms exactly one doorbell for the level-1 vote at 70 C (cleared by that ring)
+    unsigned revote_rung;   // G7f-2e: level-1 votes rung
+    unsigned bad_revote;    // G7f-2e: why it was refused: 1 queue header, 2 write index, 3 packet
 };
 static inline void ag5_init(struct ag5_guard *g, struct ag4f_guard *f) {*g = (struct ag5_guard){0}; g->f = f;}
 // Queue 0 holds exactly PREPARE_SLUMBER after the vote.
@@ -66,10 +69,30 @@ static inline unsigned ag5_check_message(const struct ag5_guard *g) {
     if (p[0] != AG5_SLUMBER_HEADER || p[1] != 0u || p[2] != 0u || p[3] != AG4E_PAD) return 3;
     return 0;
 }
+// G7f-2e (PLAN-gpu-G7f.md sections 46-47): the packet just published in queue 0 (ending at the write index, wrap-safe) is the level-1 vote:
+// id 30 with 4 words (any sequence), ack type 1, performance level 1 (264 MHz), bandwidth level 1.
+static inline unsigned ag5_check_revote(const struct ag5_guard *g) {
+    const struct ag4e_guard *e = g->f->e;
+    const volatile uint32_t *m = e->queue;
+    if (!m || m[0] != 0u || m[1] != 168u || m[6] != 1u || m[7] != e->hfi_iova + 4096u || m[9] != AG4E_QUEUE_WORDS) return 1;
+    const uint32_t write = m[6 + 11];
+    if (write >= AG4E_QUEUE_WORDS) return 2;
+    const volatile uint32_t *q = m + AG4E_QUEUE_WORDS;
+    const uint32_t at = (write - 4u) & (AG4E_QUEUE_WORDS - 1u);
+    const uint32_t w0 = q[at], w1 = q[(at + 1u) & (AG4E_QUEUE_WORDS - 1u)], w2 = q[(at + 2u) & (AG4E_QUEUE_WORDS - 1u)], w3 = q[(at + 3u) & (AG4E_QUEUE_WORDS - 1u)];
+    if ((w0 & 0xfffffu) != (AG4F_VOTE_HEADER & 0xfffffu) || w1 != AG4F_VOTE_ACK_TYPE || w2 != ag4f_levels[0].perf || w3 != ag4f_levels[0].bw) return 3;
+    return 0;
+}
 // Asked before EVERY device store. Until enabled, G4f's guard alone decides.
 static inline int ag5_allow(struct ag5_guard *g, unsigned window, uint32_t offset, uint32_t value) {
     struct ag4f_guard *f = g->f;
     struct ag4d_guard *d = f->e->load;
+    if (g->revote_armed && window == AG4D_WIN_GMU && offset == AG4E_DOORBELL && value == 1u) {   // G7f-2e: one armed ring, the level-1 vote only
+        g->revote_armed = 0;
+        g->bad_revote = ag5_check_revote(g);
+        if (!g->bad_revote) {++g->revote_rung; return 1;}
+        return ag4f_refuse(f, window, offset, value);
+    }
     if (!g->enabled) return ag4f_allow(f, window, offset, value);
     if (g->next < AG5_ENTRIES && f->released && !d->refused && !d->extra_reset && !d->post_pass) {   // no table entry after a recovery reset
         // The next entry; after a failed RSC sleep wait the withdrawal (P12) is the next entry anyway.

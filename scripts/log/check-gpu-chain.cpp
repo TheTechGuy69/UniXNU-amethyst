@@ -1318,7 +1318,8 @@ int main(int argc, char **argv) {
             CHECK(ag7e_offset_allowed(AG7E_SMMU, 4, off) == (off == 0x20610 || off == 0x207f0));
             CHECK(ag7e_offset_allowed(AG7E_SMMU, 8, off) == (off == 0x20620));
         }
-        const bool asked = n != "hold-level3" && n != "guards1" && n != "guards-absent";
+        // G7f-2e (PLAN-gpu-G7f.md 46-47): level 3 holds too (it was refused before); hold-level3 now runs the same path as "hold"
+        const bool asked = n != "guards1" && n != "guards-absent";
         const bool client = asked && n != "hold-notemp";
         const int v8 = !client ? 0 : gG7eFault == "stuck" ? -183 : gG7eFault == "wrong" ? -184 : gG7eFault == "gx" ? -185 : 1;
         const int v9 = !client || v8 != 1 ? 0 : gG7fFault == "publish" ? -191 : gG7fFault == "stuck" ? -194 : gG7fFault == "wrong" ? -195 : 1;

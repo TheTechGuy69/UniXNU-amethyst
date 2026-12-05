@@ -834,3 +834,21 @@ Details are in ~/unixnu/REPORT-boot-m5-g7f1e-2026-12-04.md. In short:
   - (b) At 70 C the hold closes the service (AG7D_HOT) today. With level > 1, vote level 1 (264 MHz) once instead and keep serving; close only if it still reaches 70 C at level 1.
   - (c) Log the level and the GPU/CPU temperatures in each 10 s dump (the "temps under load" record).
 - **Decision for the owner:** 510 MHz (level 3, the closest to 492). Alt: 362 MHz (needs a new verified table row), or 763 MHz.
+
+## 47. Owner decisions on section 46 (2026-12-05)
+1. G7f-2e at 510 MHz: the live hold runs at level 3; at 70 C it drops to 264 MHz and keeps serving; the level and temperatures are logged every 10 s. 763 MHz in a later boot if the temperatures stay well under 70 C.
+2. Read-only fetch of the pinned metal2vulkan commit: check the "not mipmapped" sampler LOD (clamp to 0) and mipmap generation; prepare the bridge patch + host test; the owner starts the add-on CI run when told.
+3. asteroids-blur-trace=1 is dropped from all later images.
+
+## 48. G7f-2e built; metal2vulkan read (2026-12-05)
+- **G7f-2e (image 360bd2eb, chain gate PASS):** amethyst-gpu-level=3.
+  - The live hold now runs at level 1 or 3.
+  - At 70 C (level above 1) the probe votes level 1 once through G4f's HFI transport. The new guard rule ag5_check_revote allows exactly one armed doorbell for exactly the level-1 packet (host test check-gpu-g7f2e.c, 14 cases, 9 mutants killed). If that vote fails, or 70 C comes back at 264 MHz, the service closes as before.
+  - A "g7f2e t=N s level K kHz temps … max …" line every 10 s.
+  - Chain test updated: hold-level3 now holds (same device accesses as the held runs); two mutant sites moved to the new text.
+  - Not exercised on the host: the hot re-vote itself (the chain has no level-3 live-hot scenario with an HFI reply); only the guard rule is tested.
+- **metal2vulkan @624bab3 (read-only fetch, ~/unixnu/.scratch/m2v-624bab3):** the section 46 hypothesis is refuted.
+  - NotMipmapped samplers get NEAREST with maxLod 0.25 (Vulkan's recommended emulation, base level only), or [0, 0] for Metal's own anisotropic case.
+  - generate_mipmaps is a blit chain (a compute filter where blits cannot filter).
+  - So no bridge patch yet, and no add-on CI run.
+  - Next suspects: the blur shader's own sample LOD (constexpr samplers or level()/bias() operands in the AIR to SPIR-V translation, which B4's runtime-sampler trace cannot see), and CoreAnimation choosing a level for a backdrop that is already tiny (32x8). Needs a shader-side look (the blur's pipeline functions) before any patch.

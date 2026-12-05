@@ -2539,6 +2539,40 @@ void g7iVerdict() {
     snprintf(line2, sizeof line2, "BB %u SW %u", l.served, l.switches_cpu);
     g5dShow(line1, line2);
 }
+// G7f-2e (PLAN-gpu-G7f.md sections 46-47): at 70 C with a level above 1, the level-1 vote (264 MHz) once, through G4f's HFI transport (the GMU's
+// only HFI user after the hand-over: NativeAdreno talks HFI only in its own cold start, which this path does not take). The guard allows exactly
+// the one armed doorbell, for exactly this packet (AmethystGpuG5.h ag5_check_revote). Bounded as G4f's vote: 1000 polls 100 us apart, 100 ms.
+// [0] tried, [1] passed, [2] status (0 ok, else AdrenoHfi status or 0xffff timeout), [3] polls, [4] us, [5] firmware error, [6] guard refusal
+extern "C" {volatile uint32_t amethyst_gpu_g7e_drop[7];}
+static bool g7eDrop() {
+    volatile uint32_t *r = amethyst_gpu_g7e_drop;
+    ag5_guard &g5 = amethyst_gpu_g5_guard;
+    const uint32_t vote[3] = {AG4F_VOTE_ACK_TYPE, ag4f_levels[0].perf, ag4f_levels[0].bw};
+    uint32_t header = 0;
+    r[0] = r[0] + 1;
+    g5.revote_armed = 1;
+    AdrenoHfiStatus st = AdrenoHfiSend(&gG4dDevice.hfi, AG4F_VOTE_ID, vote, 3, &header);
+    g5.revote_armed = 0;
+    r[6] = g5.bad_revote;
+    if (st != AdrenoHfiSuccess) {r[2] = static_cast<uint32_t>(st); return false;}
+    const uint64_t begin = g4fNow(nullptr);
+    for (uint32_t polls = 1;; ++polls) {
+        uint32_t out[16], fw = 0;
+        size_t words = 0;
+        st = AdrenoHfiPoll(&gG4dDevice.hfi, out, 16, &words, &fw);
+        const uint64_t us = g4fNow(nullptr) - begin;
+        r[3] = polls; r[4] = static_cast<uint32_t>(us);
+        if (st == AdrenoHfiSuccess) {
+            if (us >= AG4F_VOTE_TIMEOUT_US) {r[2] = 0xffffu; return false;}   // a late reply does not count (as G4f)
+            r[2] = 0; r[1] = r[1] + 1; return true;
+        }
+        if (st != AdrenoHfiEmpty) {r[2] = static_cast<uint32_t>(st); r[5] = fw; return false;}
+        if (polls >= AG4F_VOTE_POLLS || us >= AG4F_VOTE_TIMEOUT_US) {r[2] = 0xffffu; return false;}
+        IODelay(100);
+    }
+}
+static void g7eDeci(char *out, size_t size, int d) {snprintf(out, size, "%s%d.%d", d < 0 ? "-" : "", (d < 0 ? -d : d) / 10, (d < 0 ? -d : d) % 10);}
+
 // The live hold (decision 6 of section 5): no end on the phone. Reads only from the probe; the driver keeps serving backboardd meanwhile.
 unsigned g7iHold() {
     ag7d_state &s = amethyst_gpu_g7d;
@@ -2551,6 +2585,10 @@ unsigned g7iHold() {
     s.ran = 1;
     if (g5eRead(AG5F_WIN_SMMU, 0x00048, &s.gfsr_before)) g7iClose(AG7I_CLOSED_IO);
     gG7dHolding = true;
+    if (gAgLevel->perf != 1)
+        IOLog("AMETHYST GPU-CX: g7f2e level %u kHz: at %d.%d C the hold votes 264000 kHz once and keeps serving (closes only if hot again at 264000 kHz)\n",
+              gAgLevel->khz, AG7D_STOP_DECI / 10, AG7D_STOP_DECI % 10);
+    bool dropped = false;
     if (amethyst_gpu_g7g.registered) {g7gRows(0);}
     g7iRow(0);
     if (amethyst_gpu_g7i_diag) amethyst_gpu_g7i_diag(0, 0);
@@ -2567,10 +2605,27 @@ unsigned g7iHold() {
         }
         uint32_t raw[AG7D_SENSORS] = {};
         const unsigned heat = g7dTemps(raw) ? static_cast<unsigned>(AG7D_BAD_TEMP) : ag7d_note_temps(&s, raw);
-        if (heat == AG7D_HOT) g7iClose(AG7I_CLOSED_HOT);
-        else if (heat == AG7D_BAD_TEMP) g7iClose(AG7I_CLOSED_IO);
         char a[8], b[8];
         g7dDeci(a, sizeof a, raw[0]); g7dDeci(b, sizeof b, raw[1]);
+        if (heat == AG7D_HOT && !l.closed && gAgLevel->perf != 1 && !dropped) {   // G7f-2e: down to 264 MHz, keep serving
+            dropped = true;
+            const unsigned from = gAgLevel->khz;
+            if (g7eDrop()) {
+                gAgLevel = &ag4f_levels[0];
+                IOLog("AMETHYST GPU-CX: g7f2e t=%u s %s C %s C at %u kHz: voted 264000 kHz, reply in %u us (%u polls); the service keeps serving\n",
+                      s.seconds, a, b, from, amethyst_gpu_g7e_drop[4], amethyst_gpu_g7e_drop[3]);
+            } else {
+                IOLog("AMETHYST GPU-CX: g7f2e t=%u s %s C %s C at %u kHz: the 264000 kHz vote failed (status %x, guard %u, fw %x): the service closes\n",
+                      s.seconds, a, b, from, amethyst_gpu_g7e_drop[2], amethyst_gpu_g7e_drop[6], amethyst_gpu_g7e_drop[5]);
+                g7iClose(AG7I_CLOSED_HOT);
+            }
+        } else if (heat == AG7D_HOT) g7iClose(AG7I_CLOSED_HOT);
+        else if (heat == AG7D_BAD_TEMP) g7iClose(AG7I_CLOSED_IO);
+        if (!(s.seconds % 10u)) {   // G7f-2e: the level and the temperatures under load, every 10 s
+            char m0[12], m1[12];
+            g7eDeci(m0, sizeof m0, s.max[0]); g7eDeci(m1, sizeof m1, s.max[1]);
+            IOLog("AMETHYST GPU-CX: g7f2e t=%u s level %u kHz temps %s C %s C max %s C %s C\n", s.seconds, gAgLevel->khz, a, b, m0, m1);
+        }
         if (!(s.seconds % AG7D_LOG_EVERY)) {
             ++s.rows;
             IOLog("AMETHYST GPU-CX: g7d t=%u s temps %s C %s C raw %08x %08x gx=%08x rbbm=%08x fsr=%08x gfsr=%08x\n", s.seconds, a, b, raw[0], raw[1], s.gx,
@@ -2964,12 +3019,13 @@ void amethyst_gpu_read_start(void) {
     gAgLevel = ag4f_level_for(perf);
     unsigned guards = 1;   // G7d-1: only amethyst-gpu-guards=0 holds GX on after the frame; absent or any other value = G7c
     if (PE_parse_boot_argn("amethyst-gpu-guards", &guards, sizeof guards) && guards == 0) {
-        if (gMode == AGC_MODE_G6C && gAgLevel->perf == 1) {gG7dHold = true; AGV("AMETHYST GPU-CX: amethyst-gpu-guards=0: G7d-2, the in-kernel client test, then GX held\n");}
+        // G7f-2e (PLAN-gpu-G7f.md sections 46-47): the live hold also at level 3 (510 MHz); at 70 C it votes level 1 once (g7eDrop)
+        if (gMode == AGC_MODE_G6C && (gAgLevel->perf == 1 || gAgLevel->perf == 3)) {gG7dHold = true; AGV("AMETHYST GPU-CX: amethyst-gpu-guards=0: G7d-2, the in-kernel client test, then GX held\n");}
         unsigned hold = 0;
         const int given = PE_parse_boot_argn("amethyst-gpu-hold", &hold, sizeof hold);
         amethyst_gpu_g7d.hold = ag7d_hold_seconds(given, hold);
         if (given && amethyst_gpu_g7d.hold != hold) AGV("AMETHYST GPU-CX: amethyst-gpu-hold=%u refused (%u..%u s): %u s\n", hold, AG7D_HOLD_MIN, AG7D_HOLD_MAX, AG7D_HOLD_S);
-        else AGV("AMETHYST GPU-CX: amethyst-gpu-guards=0 ignored (needs sheng-gpu-power=22 at level 1): G7c behaviour\n");
+        else AGV("AMETHYST GPU-CX: amethyst-gpu-guards=0 ignored (needs sheng-gpu-power=22 at level 1 or 3): G7c behaviour\n");
         unsigned live = 0;   // G7f-1: only amethyst-gpu-live=1, and only in an archive with AmethystGpuLive.cpp
         if (PE_parse_boot_argn("amethyst-gpu-live", &live, sizeof live)) {
             gG7iLive = live == 1 && gG7dHold && amethyst_gpu_g7i_board;
