@@ -813,3 +813,24 @@ Details are in ~/unixnu/REPORT-boot-m5-g7f1e-2026-12-04.md. In short:
   - Command line + asteroids-blur-trace=1 (974 bytes).
   - Booted stamped, so the RTC offset re-learns (rtc-learn.py after the pull).
   - Replay stand-in hash for new_user_client updated (only the marker rows changed; the stand-in models no markers).
+
+## 46. G7f-2b (M1) booted (2026-12-05): blur rows read; blur fix proposal; G7f-2e corrected
+- **Boot:** REPORT-boot-m5-g7f2b-2026-12-05.md. Check PASS; trace data complete. No blur and slower with the trace on: the hooks keep every new texture and sampler alive until an autorelease pool drains.
+
+**Blur fix (proposal):**
+1. Every later image drops asteroids-blur-trace=1. The hooks are then never installed, so the M1 add-on behaves like the previous one.
+2. Confirm in metal2vulkan (pinned commit from scripts/data/gpu-metal-vulkan-inputs.json, read-only local fetch) how a sampler with mipFilter = notMipmapped is created.
+   - Expected bug: mipmapMode NEAREST with maxLod = lodMaxClamp (inf).
+   - Fix: minLod = maxLod = 0 (Vulkan's spelling of "level 0 only"), and mipmapMode NEAREST.
+   - Also check generate_mipmaps: a blit chain with linear filtering, each level from the previous one.
+3. The fix goes into drivers/AdrenoMetal/bridge/patches (CI applies them), then one add-on CI run (the owner runs it), with a host test in the bridge for the sampler mapping.
+4. If the trace is ever needed again: plain C IMPs marked ns_returns_retained (no extra reference, no autorelease), no NSString per call.
+
+**G7f-2e, corrected:**
+- The GPU's level table has no 492 MHz. Levels: 264, 362, 510, 644, 688, 763, 895, 960, 1050 MHz; the top is 1050, not about 680 as section 43 said.
+- This build already votes 264 (level 1), 510 (level 3) and 763 (level 6), with verified votes and bandwidth rows (G7b/G7c; 763 MHz booted in G7c). amethyst-gpu-level=3 = 510 MHz.
+- **Changes:**
+  - (a) The live hold starts only at level 1 (AmethystGpuCxProbe.cpp: gG7dHold requires perf == 1). Allow 3.
+  - (b) At 70 C the hold closes the service (AG7D_HOT) today. With level > 1, vote level 1 (264 MHz) once instead and keep serving; close only if it still reaches 70 C at level 1.
+  - (c) Log the level and the GPU/CPU temperatures in each 10 s dump (the "temps under load" record).
+- **Decision for the owner:** 510 MHz (level 3, the closest to 492). Alt: 362 MHz (needs a new verified table row), or 763 MHz.
