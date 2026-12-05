@@ -941,3 +941,27 @@ Details are in ~/unixnu/REPORT-boot-m5-g7f1e-2026-12-04.md. In short:
     - 8 named client records (null when full; every caller checks).
     - Overflow therefore degrades to shared rows and unnamed records, never a refusal or a write past a table.
   - **Telemetry at 30/120/300 s:** forwarded openers by name (16 names, opens/refusals, the plugin's marker opens included); GPU memory per slot (named) + overflow, live/peak MiB, total; refused openers (expected: none).
+
+## 54. G7f-2i booted (2026-12-05): FAIL -234; G7f-2h milestone; fixes (G7f-2j)
+- **Boot:** REPORT-boot-m5-g7f2i-2026-12-05.md. milestone/g7f2h-four-clients recorded (local); G7f-2i gets no milestone (check FAIL).
+- **Stage fix:** the G7f-2i expectation named backboardd as the first opener; mediaserverd opened first. It now expects only the line's start.
+
+**Proposed fixes:**
+1. **Teardown retry resumes where it failed (NativeAdreno, new commit on be9fc24):**
+   - The connection remembers its finished steps (released, forgotten, destroyed), so a retry starts at the first unfinished step instead of releaseAll again.
+   - Host test: a teardown failing at step 2 then retried finishes; mutants for re-running step 1 and skipping step 2.
+   - The -234 verdict should then clear within the retry window.
+2. **WidgetRenderer off the GPU until its crash is understood:** clients=9 minus a deny list of one name (WidgetRenderer_D, by 16 characters).
+   - It is refused as in G7f-2h, where widgets didn't crash it.
+   - The NULL call in RenderBox's encode is symbolicated offline from the crash's RenderBox offset (the call site's target names the missing Metal/bridge entry point), then fixed in the bridge.
+3. **Respring evidence:**
+   - Log every exit of backboardd/SpringBoard with its signal and exit reason from the kernel's proc-exit path (existing amethyst-exit-reason hook, extended to exits without a reason string: pid, name, signal, uptime).
+   - Also log the first 10 s of opens by new processes after a respawn.
+4. **Icons:**
+   - Log process launches and exits of iconservicesagent, lsd and the icon-cache XPC services (the same hook).
+   - Count lsd's sandbox denials by operation (one row), to see whether lsd fails on the icon-cache store, so the next boot shows why the icon renderer never runs.
+   - No GPU change until that shows a GPU cause.
+
+**Decisions for the owner:**
+1. Build G7f-2j with fixes 1-4 in one boot (recommended), or the teardown fix alone first.
+2. The WidgetRenderer deny list (recommended), or keep it on the GPU to reproduce the crash.

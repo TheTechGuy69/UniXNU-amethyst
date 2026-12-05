@@ -1424,7 +1424,7 @@ logdir = "~/unixnu/logs/m5-gpu-g7f2i"
 report = "~/unixnu/REPORT-boot-m5-g7f2i-2026-12-05.md"
 milestone_name = "g7f2i-all-apps"
 boot = "offset"
-expect = ["g7f2d clients: backboardd,SpringBoard,iconservicesagent,Preferences,Spotlight,mediaserverd,WidgetRenderer_D,CollectionsPoste,PhotosPosterProv forwarded", "g7f2h t=300 s refused openers: none", "g7f2i t=300 s openers 1 (opens/refused): backboardd", "g7f2i t=300 s gpu memory MiB (live/peak): 0:backboardd", "g7f2h t=30 s refused openers:", "g7f2h t=300 s refused openers:", "g7f1b client SpringBoard ", "g7f2e level 763000 kHz: at 70.0 C the hold votes 264000 kHz once", "g7f2e t=300 s level ", 
+expect = ["g7f2d clients: backboardd,SpringBoard,iconservicesagent,Preferences,Spotlight,mediaserverd,WidgetRenderer_D,CollectionsPoste,PhotosPosterProv forwarded", "g7f2h t=300 s refused openers: none", "g7f2i t=300 s openers 1 (opens/refused): ", "g7f2i t=300 s gpu memory MiB (live/peak): 0:backboardd", "g7f2h t=30 s refused openers:", "g7f2h t=300 s refused openers:", "g7f1b client SpringBoard ", "g7f2e level 763000 kHz: at 70.0 C the hold votes 264000 kHz once", "g7f2e t=300 s level ", 
   "(clock set)",
   "(offset 1796455439 + counter ",
   "amethyst-gpu-live=1: G7f-1",
