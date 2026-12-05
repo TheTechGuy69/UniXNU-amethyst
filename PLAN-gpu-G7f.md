@@ -763,3 +763,36 @@ Details are in ~/unixnu/REPORT-boot-m5-g7f1e-2026-12-04.md. In short:
 3. No fence reading: copy at once (as today).
 4. G7f-2d starts with backboardd + SpringBoard.
 5. Build G7f-2c now; M1 when the CI add-on arrives; then G7f-2d.
+
+## 43. G7f-2c booted (2026-12-05): flicker mostly gone, slow; next steps for speed and the G7f-2d plan
+- **Boot:** REPORT-boot-m5-g7f2c-2026-12-05.md. The check failed only because the slot width cut the FW line. No milestone.
+- **Results:** 225 skipped, 19 late, 195 dropped, 11 lost, 243 stalled (copied at once, half-drawn).
+  - Median swap gap 41 ms, mean 64 ms, 9 per second at most.
+  - The retired fence trails by 3-4 frames; GX is fixed at 264 MHz.
+
+**G7f-2c-2 (display, small; decision 1):**
+- (a) Move skip/late/drop/lost to their own slot line `FL …` so the FW line keeps its G7f-2a shape and the check reads `refused`.
+- (b) Stalled = skip unless the word has not moved for 1 s (a real hang copies at once, as before).
+- (c) A submit-to-retire latency histogram per frame (CP time), to confirm where the frame time goes.
+
+**Speed, in order:**
+1. **G7f-2e GPU clock:** the live hold pins GX at 264 MHz. Raise it to one fixed higher GMU power level (recommended: 492 MHz).
+   - Watch the temperatures; fall back to 264 MHz above 70 C.
+   - The biggest lever: up to about 1.9x per frame, if the GPU time scales with the clock.
+2. **M1 (blur telemetry):** waits for the CI add-on. It measures whether the full-screen blur dominates the material frames.
+3. **The CP stall root cause:**
+   - Every one of 627 submissions needed the early kick (ek627 ok627, the G7f-1d finding: the CP idles until re-kicked).
+   - (c) above shows whether the latency sits in the CP or in the shaders before anyone touches the kick path.
+
+**G7f-2d: backboardd + SpringBoard (owner decision 4, section 42):**
+- **Kernel:** AmethystGpuAccelerator forwards a list of names (backboardd, SpringBoard) instead of the backboardd-only comparison. Each forwarded opener has its own counters in the dump.
+- **Sandbox:** NativeSandboxGrantProcess grants the same list.
+- **Plugin:** the NativeAdrenoMetal.clients file holds `backboardd SpringBoard`.
+- **Driver:** 4 client windows (slots 0-3), unchanged.
+- **PASS:** check PASS; both clients forwarded and served; at most 1 respring per client in 300 s (decision 5); 0 stuck jobs; 0 dead-client leaks; icons drawn (the CoreImage path).
+
+**Decisions for the owner (recommendation first):**
+1. **G7f-2c-2:** (a)+(b)+(c) as one display image. Alt: (a) only.
+2. **G7f-2e clock:** 492 MHz fixed. Alt: 615 MHz; or the full DCVS range (larger change, later).
+3. **Order:** G7f-2c-2 → G7f-2e → G7f-2d, with M1 slotted in when the add-on arrives. Alt: G7f-2d before the clock.
+4. **The G7f-2c milestone:** recorded only after G7f-2c-2 passes (that image carries the same change).
