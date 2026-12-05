@@ -167,6 +167,7 @@ static void lockLock() {g.taken = gNow;}
 static void lockUnlock() {const uint64_t held = gNow - g.taken; g.hold_total += held; if (held > g.hold_max) g.hold_max = held;}
 struct Conn {   // AGXDeviceUserClient
     bool live_ = false, kernel_ = false; NativeAdrenoUserClient *core_ = nullptr; NativeAdrenoProcessVm *space_ = nullptr; unsigned row_ = 4; char name_[20]{};
+    uint8_t torn_ = 0;   // G7f-2j: teardown steps already done (1 released, 2 forgotten)
     bool mount(bool kernel);
     IOReturn clientClose();
     IOReturn teardown(uint32_t timeout_us, uint32_t *step);   // G7f-1d: with the lock held; 0 when the connection is gone
@@ -243,8 +244,10 @@ IOReturn Conn::teardown(uint32_t timeout_us, uint32_t *step) {
     *step = 0;
     if (!live_) return kIOReturnSuccess;
     const uint64_t peak = core_->windowPeak();
-    *step = 1; IOReturn status = core_->releaseAll(&g.clock, timeout_us);
-    if (!status && space_) {*step = 2; status = g.submit->forgetVm(space_->vm(), &g.clock, timeout_us);}
+    // G7f-2j (NativeAdreno amethyst-g7f2j): a retry resumes after the steps already done (releaseAll closes the core)
+    IOReturn status = kIOReturnSuccess;
+    if (!(torn_ & 1)) {*step = 1; status = core_->releaseAll(&g.clock, timeout_us); if (!status) torn_ |= 1;}
+    if (!status && space_ && !(torn_ & 2)) {*step = 2; status = g.submit->forgetVm(space_->vm(), &g.clock, timeout_us); if (!status) torn_ |= 2;}
     if (!status && space_) {*step = 3; status = g.context->destroyVm(space_); if (!status) space_ = nullptr;}
     if (status) return status;
     live_ = false;
@@ -444,7 +447,7 @@ static void printState(const char *tag, Client *c) {
 }
 
 int main(int argc, char **argv) {
-    if (argc != 3) {std::fprintf(stderr, "usage: check-gpu-replay <input.txt> <check|s1|s2|s3|s4>\n"); return 2;}
+    if (argc != 3) {std::fprintf(stderr, "usage: check-gpu-replay <input.txt> <check|s1|s2|s3|s4|s5>\n"); return 2;}
     load(argv[1]);
     const std::string mode = argv[2];
     if (subs.empty() || !stuckFence) {std::fprintf(stderr, "replay: the input has no submissions or no stuck fence\n"); return 2;}
@@ -521,6 +524,18 @@ int main(int argc, char **argv) {
         }
         report("HANG_TICKS", ticks); report("HANGS", hangs); report("PROGRESS_CHANGED_TICKS", progressTicks);
         report("HANGCHECK_HANGS_STAT", execbuf.stats().hangs);
+        report("RING_POISONED", ring.poisoned()); report("SUBMIT_POISONED", execbuf.poisoned());
+        return 0;
+    }
+    if (mode == "s5") {   // G7f-2j: a second connection closes while the first client's stuck job is outstanding, then the hangcheck retries it
+        Client *n = connect("SpringBoard");
+        report("SECOND_OPENED", n != nullptr);
+        if (!n) return 0;
+        const IOReturn rc = n->conn.clientClose();
+        reporth("CLOSE_STATUS", real(rc)); report("TEARDOWN_STEP", teardown_stats[2]); report("TEARDOWN_PENDING", teardown_stats[4]);
+        for (unsigned tick = 0; tick < 20; ++tick) {advance(500000); cpRun(); lockLock(); reap(); lockUnlock();}
+        report("RETRIES", teardown_stats[5]); report("RETRY_STEP", teardown_stats[2]); reporth("RETRY_STATUS", real(IOReturn(teardown_stats[1])));
+        report("SECOND_CONN_LIVE", n->conn.live_); report("SECOND_RELEASED", n->conn.torn_ & 1);
         report("RING_POISONED", ring.poisoned()); report("SUBMIT_POISONED", execbuf.poisoned());
         return 0;
     }

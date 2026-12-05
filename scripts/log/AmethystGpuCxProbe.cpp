@@ -2549,6 +2549,34 @@ extern "C" {volatile uint32_t amethyst_gpu_g7e_drop[7];}
 extern "C" struct ag7f2h_refused amethyst_accel_refused __attribute__((weak));
 extern "C" volatile uint8_t amethyst_accel_refused_lock __attribute__((weak));
 extern "C" struct ag7f2i_openers amethyst_accel_openers __attribute__((weak));   // G7f-2i
+extern "C" struct ag7f2j_watch amethyst_accel_watch __attribute__((weak));   // G7f-2j
+extern "C" void proc_name(int pid, char *buf, int size) __attribute__((weak));
+// G7f-2j: once a second, the watched processes' pids (recorded at their accelerator opens): an exit is logged with the hold time and the uptime. The
+// signal is not known here (no kernel hook): an exception or exit-reason line just before it names a crash or a reasoned exit; none = a plain kill
+// (jetsam, a watchdog or launchd).
+static void g7f2jWatch(unsigned seconds) {
+    static uint32_t logged[AG7F2J_WATCH];
+    if (!&amethyst_accel_watch || !&amethyst_accel_refused_lock || !proc_name) return;
+    for (unsigned i = 0; i < AG7F2J_WATCH; ++i) {
+        while (__atomic_test_and_set(&amethyst_accel_refused_lock, __ATOMIC_ACQUIRE)) {}
+        const int pid = amethyst_accel_watch.pid[i];
+        __atomic_clear(&amethyst_accel_refused_lock, __ATOMIC_RELEASE);
+        char now[17] = {};
+        if (pid > 0) proc_name(pid, now, sizeof now);   // outside the spin flag: it takes the proc list lock
+        while (__atomic_test_and_set(&amethyst_accel_refused_lock, __ATOMIC_ACQUIRE)) {}
+        if (pid > 0 && amethyst_accel_watch.pid[i] == pid) ag7f2j_check(&amethyst_accel_watch, i, now);
+        const uint32_t exits = amethyst_accel_watch.exits[i], replaced = amethyst_accel_watch.replaced[i];
+        const int gonePid = amethyst_accel_watch.last_gone[i], nextPid = amethyst_accel_watch.pid[i];
+        __atomic_clear(&amethyst_accel_refused_lock, __ATOMIC_RELEASE);
+        if (exits == logged[i]) continue;
+        logged[i] = exits;
+        uint64_t ns = 0;
+        absolutetime_to_nanoseconds(mach_absolute_time(), &ns);
+        IOLog("AMETHYST GPU-CX: g7f2j exit: %s pid %d gone by t=%u s (uptime %llu.%03llu s, exit %u, %u seen only by the next open); now pid %d\n",
+              ag7f2j_watched[i], gonePid, seconds, static_cast<unsigned long long>(ns / 1000000000ull), static_cast<unsigned long long>((ns / 1000000ull) % 1000ull),
+              exits, replaced, nextPid);
+    }
+}
 extern "C" void amethyst_gpu_g7f2i_memory(unsigned) __attribute__((weak));   // G7f-2i (AmethystGpuLive.cpp)
 static void g7f2hRefused(unsigned seconds) {
     if (!&amethyst_accel_refused || !&amethyst_accel_refused_lock) {IOLog("AMETHYST GPU-CX: g7f2h t=%u s refused openers: absent\n", seconds); return;}
@@ -2665,6 +2693,7 @@ unsigned g7iHold() {
             g7eDeci(m0, sizeof m0, s.max[0]); g7eDeci(m1, sizeof m1, s.max[1]);
             IOLog("AMETHYST GPU-CX: g7f2e t=%u s level %u kHz temps %s C %s C max %s C %s C\n", s.seconds, gAgLevel->khz, a, b, m0, m1);
         }
+        g7f2jWatch(s.seconds);   // G7f-2j: render server / SpringBoard exits
         if (s.seconds == 30u || s.seconds == 120u || s.seconds == 300u) g7f2hRefused(s.seconds);   // G7f-2h: refused openers; G7f-2i: openers, memory
         if (!(s.seconds % AG7D_LOG_EVERY)) {
             ++s.rows;

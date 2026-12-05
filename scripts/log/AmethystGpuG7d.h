@@ -223,10 +223,16 @@ static const char *const ag7g_props[AG7G_PROPS][2] = {
 // G7f-2i (section 53): =9 forwards every process (all apps); the grant then lists the system processes seen asking (V47, G7f-2h), as the zzw
 // patch has no wildcard (the v47 lesson); apps open through their own profiles.
 #define AG7F2I_ALL 9u
-static inline unsigned ag7f2d_clients(int given, unsigned value) {return given && (value == 2u || value == 4u || value == AG7F2I_ALL) ? value : 1u;}
+// G7f-2j (section 55): =8 is 9 without WidgetRenderer_Default (its RenderBox NULL call, G7f-2i), refused as in G7f-2h until the bridge has it.
+#define AG7F2J_ALL_BUT 8u
+static inline unsigned ag7f2d_clients(int given, unsigned value) {
+    return given && (value == 2u || value == 4u || value == AG7F2J_ALL_BUT || value == AG7F2I_ALL) ? value : 1u;
+}
 static inline const char *ag7f2d_grant(unsigned clients) {
     if (clients == AG7F2I_ALL)
         return "backboardd,SpringBoard,iconservicesagent,Preferences,Spotlight,mediaserverd,WidgetRenderer_D,CollectionsPoste,PhotosPosterProv";
+    if (clients == AG7F2J_ALL_BUT)
+        return "backboardd,SpringBoard,iconservicesagent,Preferences,Spotlight,mediaserverd,CollectionsPoste,PhotosPosterProv";
     return clients == 4u ? "backboardd,SpringBoard,iconservicesagent,Preferences" : clients == 2u ? "backboardd,SpringBoard" : "backboardd";
 }
 static inline int ag7f2d_name_is(const char *name, const char *entry) {
@@ -238,6 +244,7 @@ static inline int ag7f2d_forwarded(const char *name, unsigned clients) {
     static const char *const all[4] = {"backboardd", "SpringBoard", "iconservicesagent", "Preferences"};
     if (!name) return 0;
     if (clients == AG7F2I_ALL) return name[0] != 0;   // G7f-2i: every named process
+    if (clients == AG7F2J_ALL_BUT) return name[0] != 0 && !ag7f2d_name_is(name, "WidgetRenderer_Default");   // G7f-2j: all but the widget renderer
     const unsigned n = clients == 4u ? 4u : clients == 2u ? 2u : 1u;
     for (unsigned i = 0; i < n; ++i) if (ag7f2d_name_is(name, all[i])) return 1;
     return 0;
@@ -253,6 +260,32 @@ static inline void ag7f2h_note(struct ag7f2h_refused *r, const char *name) {
         if (!strncmp(r->name[i], name, 16)) {++r->count[i]; return;}
     }
     ++r->other;
+}
+// G7f-2j (section 55): the render server and SpringBoard watched for exits. The accelerator records each one's pid at its opens; the probe asks
+// proc_name for that pid every second and logs the exit (the pid gone, or reused by another name) with the uptime. 0: no pid recorded.
+#define AG7F2J_WATCH 2u
+static const char *const ag7f2j_watched[AG7F2J_WATCH] = {"backboardd", "SpringBoard"};
+struct ag7f2j_watch {int pid[AG7F2J_WATCH], last_gone[AG7F2J_WATCH]; uint32_t seen[AG7F2J_WATCH], exits[AG7F2J_WATCH], replaced[AG7F2J_WATCH];};
+// An open by name with pid: the watched index it records, or -1. A new pid replaces the old one (a respawn; the exit is logged when the probe sees it).
+static inline int ag7f2j_note_open(struct ag7f2j_watch *w, const char *name, int pid) {
+    if (!name || pid <= 0) return -1;
+    for (unsigned i = 0; i < AG7F2J_WATCH; ++i)
+        if (ag7f2d_name_is(name, ag7f2j_watched[i])) {
+            if (w->pid[i] != pid) {
+                // the old one was not seen gone yet (its successor opened within the probe's second): an exit all the same
+                if (w->pid[i] > 0) {w->last_gone[i] = w->pid[i]; ++w->exits[i]; ++w->replaced[i];}
+                w->pid[i] = pid; ++w->seen[i];
+            }
+            return (int)i;
+        }
+    return -1;
+}
+// The probe's check of index i, given what proc_name answered for its pid (empty when the process is gone): 1 = it exited (the slot is cleared).
+static inline int ag7f2j_check(struct ag7f2j_watch *w, unsigned i, const char *now_name) {
+    if (i >= AG7F2J_WATCH || w->pid[i] <= 0) return 0;
+    if (now_name && now_name[0] && ag7f2d_name_is(now_name, ag7f2j_watched[i])) return 0;
+    w->last_gone[i] = w->pid[i]; w->pid[i] = 0; ++w->exits[i];
+    return 1;
 }
 // G7f-2i: every forwarded opener by name (the driver's own client log holds 8 names): up to AG7F2I_NAMES names with opens and driver refusals;
 // later new names only count in other. The caller serializes (the accelerator's spin flag).

@@ -20,7 +20,9 @@ import chain_engine, chaincache, chainlock
 
 NICE = 19
 PINNED = {'mount': 'bool AGXDeviceUserClient::mount(bool kernel)', 'client_close': 'IOReturn AGXDeviceUserClient::clientClose()',
-          'hangcheck': 'static void nativeAdrenoHangcheck(void *,wait_result_t)', 'new_user_client': 'extern "C" IOReturn native_adreno_new_user_client('}
+          'hangcheck': 'static void nativeAdrenoHangcheck(void *,wait_result_t)', 'new_user_client': 'extern "C" IOReturn native_adreno_new_user_client(',
+          # G7f-2j: the teardown and its retry, which the stand-in also copies
+          'teardown': 'IOReturn AGXDeviceUserClient::teardown(uint32_t timeout_us,uint32_t *step)', 'reap': 'static unsigned nativeAdrenoReap(AGXDeviceUserClient **done)'}
 
 
 def function_text(text, signature):

@@ -64,14 +64,14 @@ STAGE = __import__('os').environ.get('AMETHYST_GPU_STAGE', 'g7d3')
 # G7f-1g: AMETHYST_GPU_STAGE=g7f1g (build-gpu-g7f1g.py): the map idle hook, refused wait lengths, the display's fence reader (section 31).
 # G7f-1h: AMETHYST_GPU_STAGE=g7f1h (build-gpu-g7f1h.py): NativeAdreno's native_adreno_fences for the display's CPU copy (section 32).
 # D0: AMETHYST_GPU_STAGE=d0 (build-gpu-d0.py): G7f-1h + AmethystDramSurvey.o (log only, amethyst-dram-map=1; PLAN-dram-map-D-2026-12-03.md 7-9).
-if STAGE not in ('g7d3', 'g7e0', 'g7e1', 'g7e1b', 'g7f0', 'g7f1', 'g7f1b', 'g7f1ca', 'g7f1d', 'g7f1e', 'g7f1f', 'g7f1et', 'g7f1g', 'g7f1h', 'd0', 'g7f2a', 'g7f2b', 'g7f2e', 'g7f2f', 'g7f2d', 'g7f2h', 'g7f2i'): raise SystemExit(f'unknown AMETHYST_GPU_STAGE {STAGE}')
-G7E1 = STAGE in ('g7e1', 'g7e1b', 'g7f0', 'g7f1', 'g7f1b', 'g7f1ca', 'g7f1d', 'g7f1e', 'g7f1f', 'g7f1et', 'g7f1g', 'g7f1h', 'd0', 'g7f2a', 'g7f2b', 'g7f2e', 'g7f2f', 'g7f2d', 'g7f2h', 'g7f2i')
-G7F0 = STAGE in ('g7f0', 'g7f1', 'g7f1b', 'g7f1ca', 'g7f1d', 'g7f1e', 'g7f1f', 'g7f1et', 'g7f1g', 'g7f1h', 'd0', 'g7f2a', 'g7f2b', 'g7f2e', 'g7f2f', 'g7f2d', 'g7f2h', 'g7f2i')
-G7F1 = STAGE in ('g7f1', 'g7f1b', 'g7f1ca', 'g7f1d', 'g7f1e', 'g7f1f', 'g7f1et', 'g7f1g', 'g7f1h', 'd0', 'g7f2a', 'g7f2b', 'g7f2e', 'g7f2f', 'g7f2d', 'g7f2h', 'g7f2i')
-G7F1D = STAGE in ('g7f1d', 'g7f1e', 'g7f1f', 'g7f1et', 'g7f1g', 'g7f1h', 'd0', 'g7f2a', 'g7f2b', 'g7f2e', 'g7f2f', 'g7f2d', 'g7f2h', 'g7f2i')
-G7F1E = STAGE in ('g7f1e', 'g7f1f', 'g7f1et', 'g7f1g', 'g7f1h', 'd0', 'g7f2a', 'g7f2b', 'g7f2e', 'g7f2f', 'g7f2d', 'g7f2h', 'g7f2i')
-G7F1H = STAGE in ('g7f1h', 'd0', 'g7f2a', 'g7f2b', 'g7f2e', 'g7f2f', 'g7f2d', 'g7f2h', 'g7f2i')
-D0 = STAGE in ('d0', 'g7f2a', 'g7f2b', 'g7f2e', 'g7f2f', 'g7f2d', 'g7f2h', 'g7f2i')   # G7f-2a keeps D0's objects (survey gated off)
+if STAGE not in ('g7d3', 'g7e0', 'g7e1', 'g7e1b', 'g7f0', 'g7f1', 'g7f1b', 'g7f1ca', 'g7f1d', 'g7f1e', 'g7f1f', 'g7f1et', 'g7f1g', 'g7f1h', 'd0', 'g7f2a', 'g7f2b', 'g7f2e', 'g7f2f', 'g7f2d', 'g7f2h', 'g7f2i', 'g7f2j'): raise SystemExit(f'unknown AMETHYST_GPU_STAGE {STAGE}')
+G7E1 = STAGE in ('g7e1', 'g7e1b', 'g7f0', 'g7f1', 'g7f1b', 'g7f1ca', 'g7f1d', 'g7f1e', 'g7f1f', 'g7f1et', 'g7f1g', 'g7f1h', 'd0', 'g7f2a', 'g7f2b', 'g7f2e', 'g7f2f', 'g7f2d', 'g7f2h', 'g7f2i', 'g7f2j')
+G7F0 = STAGE in ('g7f0', 'g7f1', 'g7f1b', 'g7f1ca', 'g7f1d', 'g7f1e', 'g7f1f', 'g7f1et', 'g7f1g', 'g7f1h', 'd0', 'g7f2a', 'g7f2b', 'g7f2e', 'g7f2f', 'g7f2d', 'g7f2h', 'g7f2i', 'g7f2j')
+G7F1 = STAGE in ('g7f1', 'g7f1b', 'g7f1ca', 'g7f1d', 'g7f1e', 'g7f1f', 'g7f1et', 'g7f1g', 'g7f1h', 'd0', 'g7f2a', 'g7f2b', 'g7f2e', 'g7f2f', 'g7f2d', 'g7f2h', 'g7f2i', 'g7f2j')
+G7F1D = STAGE in ('g7f1d', 'g7f1e', 'g7f1f', 'g7f1et', 'g7f1g', 'g7f1h', 'd0', 'g7f2a', 'g7f2b', 'g7f2e', 'g7f2f', 'g7f2d', 'g7f2h', 'g7f2i', 'g7f2j')
+G7F1E = STAGE in ('g7f1e', 'g7f1f', 'g7f1et', 'g7f1g', 'g7f1h', 'd0', 'g7f2a', 'g7f2b', 'g7f2e', 'g7f2f', 'g7f2d', 'g7f2h', 'g7f2i', 'g7f2j')
+G7F1H = STAGE in ('g7f1h', 'd0', 'g7f2a', 'g7f2b', 'g7f2e', 'g7f2f', 'g7f2d', 'g7f2h', 'g7f2i', 'g7f2j')
+D0 = STAGE in ('d0', 'g7f2a', 'g7f2b', 'g7f2e', 'g7f2f', 'g7f2d', 'g7f2h', 'g7f2i', 'g7f2j')   # G7f-2a keeps D0's objects (survey gated off)
 BOARD_CONTEXT = '__ZL17board_gpu_context'
 ACCEL_INIT = '__GLOBAL__sub_I_AmethystGpuAccelerator.cpp'
 ACCEL_ABI = PROJECT / 'UniXNU/scripts/data/ioaccelerator-base-abi.json'   # the audited original base (UniXNU audit-target-accelerator-base.py)
@@ -115,6 +115,7 @@ IMPORTS = {
     '_clock_set_calendar_microtime', '_clock_get_calendar_microtime',   # RTC step 2
     '_disableConsoleOutput',   # G6d: the video console off while the frame is on the screen (amethyst-gpu-quiet=1)
     '__ZdlPvm',   # G5b: operator delete in NativeAdrenoGpuContext (process VMs; not reached by bring-up)
+    '_proc_name',   # G7f-2j: the exit watch (backboardd/SpringBoard pids)
 } | PUBLISH_IMPORTS
 # Defined by this image's display archive (package/AmethystDisplayOnlyProbe.cpp), not by the kernel file checked below.
 IMAGE_DEFINED = {'_native_adreno_publish_classes'}

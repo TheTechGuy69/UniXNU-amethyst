@@ -17,6 +17,7 @@ extern "C" {
 extern "C" void native_adreno_note_property_read(const char *);
 extern "C" IOReturn native_adreno_new_user_client(IOService *, task_t, void *, UInt32, OSDictionary *, IOUserClient **, unsigned);
 extern "C" void proc_selfname(char *, int);
+extern "C" int proc_selfpid(void);
 extern "C" {
 // Opens seen: [0] how many, [1] answered with success (stays 0: decision 2); the first AG7G_OPENS openers and types.
 volatile uint32_t amethyst_accel_opens[2];
@@ -29,6 +30,7 @@ volatile uint32_t amethyst_accel_forwarded[2];
 char amethyst_accel_opener[AG7G_OPENS][17];
 struct ag7f2h_refused amethyst_accel_refused;   // G7f-2h: refused openers by name (AmethystGpuG7d.h ag7f2h_note)
 volatile uint8_t amethyst_accel_refused_lock;
+struct ag7f2j_watch amethyst_accel_watch;   // G7f-2j: backboardd's and SpringBoard's pids (under amethyst_accel_refused_lock)
 struct ag7f2i_openers amethyst_accel_openers;   // G7f-2i: forwarded openers by name (under amethyst_accel_refused_lock)
 uint32_t amethyst_accel_open_type[AG7G_OPENS];
 }
@@ -51,6 +53,9 @@ IOReturn AGXAccelerator::newUserClient(task_t owningTask, void *securityID, UInt
     if (n < AG7G_OPENS) {proc_selfname(amethyst_accel_opener[n], 17); amethyst_accel_open_type[n] = type;}
     char name[17] = {};
     proc_selfname(name, sizeof name);
+    while (__atomic_test_and_set(&amethyst_accel_refused_lock, __ATOMIC_ACQUIRE)) {}   // G7f-2j: the exit watch
+    ag7f2j_note_open(&amethyst_accel_watch, name, proc_selfpid());
+    __atomic_clear(&amethyst_accel_refused_lock, __ATOMIC_RELEASE);
     if (__atomic_load_n(&amethyst_accel_forward, __ATOMIC_ACQUIRE) && ag7f2d_forwarded(name, __atomic_load_n(&amethyst_accel_clients, __ATOMIC_RELAXED))) {   // G7f-1, G7f-2d
         __atomic_fetch_add(&amethyst_accel_forwarded[0], 1u, __ATOMIC_RELAXED);
         const IOReturn forwarded = native_adreno_new_user_client(this, owningTask, securityID, type, properties, handler, 0);

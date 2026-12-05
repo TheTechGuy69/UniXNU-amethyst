@@ -12,6 +12,9 @@ client_close = "b23d77229e2fed1695b11991cb6b6680c1270b4fe793c29f81134401995fd713
 hangcheck = "cecec5f8fd91fe994d106fb23bf6dde50ec5ee377e623b784dc649344d1aeabe"
 # G7f-2b (be9fc24): only the telemetry marker rows changed (48 -> 64); the stand-in models no markers, re-read 2026-12-05.
 new_user_client = "3733c54b6d9daf635de1e155d510a6b13b13d68b2e8b92a7914608a2dc8379ac"
+# G7f-2j (fe5f340): the teardown (resumes after done steps) and its retry, pinned from now on; the stand-in re-read 2026-12-05.
+teardown = "5c6c0c6d82537eaed75860f8ecc42de52d6fa75af595c11eb4b1c23784f5d00f"
+reap = "1b7358fa47545ee084090abd34d4a33801fd2c0d842fd487a86be1ff980ca1c6"
 
 [replay]
 corpora = ["m5-gpu-g7f1", "m5-gpu-g7f1b"]
@@ -96,3 +99,18 @@ issue = "G7f-1g boot 1 (-228)"
 match = ["STUCK_FENCE eq 828", "FENCE_WRITTEN eq 827"]
 desired = ["HANGS ge 1"]
 known_fail = []
+
+# G7f-2j (PLAN-gpu-G7f.md sections 54-55): G7f-2i's -234. A second connection opens and closes while the first client's job is stuck: its own range is
+# empty (releaseAll passes and closes its core) but forgetVm waits for every job and times out. The hangcheck then retries it. Before NativeAdreno
+# fe5f340 each retry ran releaseAll again on the closed core: NotReady at step 1 forever (the phone: e00002d8 step 1, 175 retries). Now the retry
+# resumes at step 2 and waits there (a timeout while the other job is stuck, success once it retires).
+[[scenario]]
+name = "S5 teardown retry resumes after a later step failed"
+corpus = "m5-gpu-g7f1b"
+mode = "s5"
+steps = "the stuck job as in S1; SpringBoard opens and closes (step 2 times out on the other job); 20 hangcheck ticks retry it"
+observed = "G7f-2i (2026-12-05): a crashed WidgetRenderer's connection, teardown failed e00002d8 at step 1, retried 175 times, 87 s; verdict -234"
+expect = "pass"
+issue = "G7f-2j"
+match = ["STUCK_FENCE eq 91", "SECOND_OPENED eq 1", "TEARDOWN_STEP eq 2"]
+desired = ["RETRY_STEP eq 2", "RETRY_STATUS ne 0xe00002d8", "SECOND_RELEASED eq 1", "RING_POISONED eq 0", "SUBMIT_POISONED eq 0"]
