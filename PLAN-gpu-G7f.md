@@ -690,3 +690,37 @@ Details are in ~/unixnu/REPORT-boot-m5-g7f1e-2026-12-04.md. In short:
    Rows stay at 90 characters (compact codes). Alt: patch a guessed fix (LOD clamp) blind in the same build.
 2. **The colour probe stays on (amethyst-color=1)** in every material boot until the material is fixed. Alt: off after M1.
 3. **G7f-2 waits for the material fix.** Alt: G7f-2 now (the respring chain is understood; brown is cosmetic) with the map-wait fix first.
+
+## 39. G7f-2a: map waits outside the GPU lock (built 2026-12-05, image aa31e1f3)
+- **Owner 2026-12-05:** M1 = a diagnostic add-on; the colour probe stays on in material boots; the G7f-2 path starts now with the respring-chain fix, one change per boot, alternating with M1 boots.
+- **Cause found in the code:**
+  - BoMap ran its whole dispatch inside g.lock (NativeAdrenoPublish.cpp runCore), including waitZombieFence's 500 ms wait.
+  - int-147 had already moved fence waits out of the lock because "every other thread's submit, map or allocation waited".
+  - So for up to 500 ms nothing else on the GPU path moved, and then the map was refused.
+- **Fix (NativeAdreno e999be7, branch amethyst-g7f2a, local):**
+  - The core hands the zombie wait back (deferZombieWaits/takeZombieFence).
+  - runCore waits in 1 ms slices (zombieSlice: the same submit wait and stall handling), with the lock released between slices, and maps again once the fence passed.
+  - It refuses only after 2 s.
+  - Counters: native_adreno_map_outer {waited, passed after >500 ms, longest}, native_adreno_map_slow_ms; dump line "g7f2a map waits outside the lock".
+- **Stage g7f2a:** M0 + this archive (libAmethystGpuG7f2a.a, D0 objects kept).
+- **Give-ups (M0 43%):** not a regression.
+  - They come in bursts while a blur material is on screen: M0 gave up on 110 of 222 frames at 122-154 s (slot time); D1a's material burst at 330-336 s gave up on 40 of 97 (41%); D1a's plain stretch at 85-93 s had 226 frames and 0 give-ups.
+  - M0's session was material-heavy by design.
+  - A blur whose kernel spans the screen (section 38, H4) would explain both the flat colour and frames over 50 ms; M1 measures it.
+- **PASS rule:** check PASS; no refused map wait, or a refusal only after 2 s with its counters; the respring count per client at most 1 (decision 5).
+
+## 40. M1: blur-chain telemetry add-on (plugin commit 1ac6456, local; needs CI)
+- **package/AsteroidsMetalPlugin.mm, only with asteroids-blur-trace=1.** It hooks the frontend:
+  - NBDeviceMethods/NBHeap newTextureWithDescriptor: (mipmapped textures: size, format, levels, usage);
+  - newSamplerStateWithDescriptor: (min/mag/mip filter, lodMin-lodMax, anisotropy);
+  - NBTexture newTextureViewWithPixelFormat:...levels:slices:[swizzle:] (partial level ranges);
+  - NBBlitEncoder generateMipmapsForTexture:;
+  - NBCommandBuffer renderCommandEncoderWithDescriptor: (colour target size at the rendered level, the newest 16 passes).
+- **Rows:** B1-B6, after the bridge's rows, as rows 48..63.
+- **Kernel side, in the M1 image (G7f-2b, cumulative on G7f-2a):**
+  - NativeAdreno keeps 64 rows (native_adreno_metal_rows[64][96], row < 64); AmethystGpuLive prints 64.
+  - AG7H_VULKAN/AG7H_METAL in AmethystGpuG7d.h take the new add-on's code hashes, proven by the pack-time check-owner-trust.py.
+  - Command line + asteroids-blur-trace=1 (about 974 bytes).
+- **CI blocker found:** the workflow checks out submodules.
+  - drivers/Adreno740 on the fork's log-routea pins 790834d, which IOS4Amethyst/NativeAdreno does not have, so the owner pushes branch amethyst-g7f2a there first.
+  - Scanned 26c1da78..e999be7: clean, noreply author.
