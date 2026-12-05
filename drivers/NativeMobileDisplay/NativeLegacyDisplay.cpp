@@ -362,6 +362,22 @@ public:
             source->getLength(),sourceStride,width,height)) {
             OSSafeReleaseNULL(source);native_legacy_transfer_observed(kIOReturnBadArgument,request,0);return;
         }
+        // M0 (PLAN-gpu-G7f.md section 37): with amethyst-color=1, the average colour of a 3x3 grid over the frame, at most every 2 s, to tell
+        // a channel swap from a washed-out (XR10) blur material. Every 8th pixel of every 8th row (about 52k reads); observation only.
+        {
+            static int colorProbe=-1;static uint64_t colorNext;
+            if(colorProbe<0){unsigned v=0;colorProbe=PE_parse_boot_argn("amethyst-color",&v,sizeof(v)) && v==1;}
+            const uint64_t now=mach_absolute_time();
+            if(colorProbe==1 && now>=colorNext) {
+                uint64_t interval=0;nanoseconds_to_absolutetime(2000000000ULL,&interval);colorNext=now+interval;
+                uint32_t rgb[9];
+                if(native_legacy_frame_grid(reinterpret_cast<const void *>(source->getVirtualAddress()),source->getLength(),sourceStride,width,height,8,rgb)) {
+                    uint64_t ns=0;absolutetime_to_nanoseconds(now,&ns);
+                    IOLog("AMETHYST M0: color t=%llu ms grid %06x %06x %06x | %06x %06x %06x | %06x %06x %06x\n",(unsigned long long)(ns/1000000ULL),
+                          rgb[0],rgb[1],rgb[2],rgb[3],rgb[4],rgb[5],rgb[6],rgb[7],rgb[8]);
+                }
+            }
+        }
         // The two content scans read every pixel again; they only describe the first frames (the probe keeps 32).
         if(scanBudget) {
             --scanBudget;

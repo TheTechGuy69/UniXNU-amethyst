@@ -625,3 +625,39 @@ Details are in ~/unixnu/REPORT-boot-m5-g7f1e-2026-12-04.md. In short:
 4. **G7f-2 entry rule (§13.4 asked 600 s):** accept D1a/G7f-1i (300 s, respawn survived, 0 stuck jobs) as enough. Alt: one 600 s backboardd-only run first.
 5. **G7f-2 crash allowance:** at most 1 respring per client in 300 s, counted against G7f-1i's list. Alt: 0 resprings (blocked until the Turnip bug is fixed).
 6. **Push:** milestones g7f1i and d1a stay local until you say to push. Alt: push both now (images stay local; they hold the trust bundle).
+
+## 36. Owner decisions on §35 (2026-12-05)
+1. M0 → M1 → G7f-2, one change per boot.
+2. Decide M1 after M0; if H1 (XR10), the kernel workaround (a) first.
+3. Yes: the owner runs the gpu-addon workflow once with an unstripped Turnip library (symbol artifact), to name +0x59d48 / +0x85c80.
+4. 300 s is enough for the G7f-2 entry rule.
+5. G7f-2 allows at most 1 respring per client in 300 s.
+6. Push milestones g7f1i and d1a now (unixnu_build.py push: scan, no force; images stay local).
+
+## 37. Turnip crash named; M0 built (2026-12-05)
+**Turnip symbols (decision 3) are already local:** every gpu-addon run packs NativeAdrenoMetal.unstripped and libvulkan_freedreno.unstripped. Those from the deployed add-on (2d9c3790, inputs device f6cf2a50, unixnu bd4766ae) are in ~/unixnu/gpu-addon/. No new run is needed.
+
+**The crash sites:**
+
+| Boot | Offset | Function | Fault |
+|---|---|---|---|
+| D1a | +0x59d48 | tu_cmd_render+0x504 (from tu_CmdEndRenderPass2) | `str d0, [x8], #8` with x8 = cs->cur |
+| D0 | +0x85c80 | tu_emit_subpass_begin+0x380 (from tu_CmdBeginRenderPass2) | the same store pattern |
+
+- Both store right after tu_cs_reserve_space, whose failure Mesa ignores. cs->cur is NULL because the command stream could not get a new BO.
+- The kernel says bo failed 0. But in both boots the single refused map wait (510 ms, NativeAdrenoUserClient::waitZombieFence → kIOReturnBusy, which Turnip turns into VK_ERROR_OUT_OF_DEVICE_MEMORY) lies in the same 10 s window as the crash: D1a 180-190 s with the crash at 183.0 s; D0 132-142 s with the crash at 135.6 s.
+- **Chain:** a map over a zombie waits for the zombie's free fence; it does not pass in 500 ms; the map is refused; the cs BO is lost; Turnip writes through NULL.
+- This is the G7f-2 blocker to fix next to the material. Candidates: a longer wait or no refusal for cs BOs; choosing another address instead of waiting on the zombie; why the free fence stalls 500 ms.
+
+**The material text cannot come from the kernel:**
+- The plugin (package/AsteroidsMetalPlugin.mm telemetry thread) cuts every row to 90 characters before sending it.
+- The bridge binary names the source: the XR10 warning comes from metal2vulkan-runtime src/texture/twin_decode.rs. The bridge decodes the two-plane surface through a "twin" texture.
+- The bridge also answers `supportsExtendedXR10Formats`, which is how CoreAnimation chooses XR10.
+
+**M0 as built (kernel only, one change):**
+- NativeLegacyDisplay logs, with amethyst-color=1 and at most every 2 s, the average colour of a 3x3 grid of each presented frame (CPU copy, every 8th pixel of every 8th row): "AMETHYST M0: color t=<ms> grid RRGGBB x9" (rows top to bottom, | between rows).
+- Helper native_legacy_frame_grid in NativeLegacyRequest.h, with host tests in Test/request-state.c (channel order, bands, sampling, bounds, step 0; 3 mutants caught).
+- **Reading the results:** compare the cells under the material (Control Center top right, Today View left column, App Library everywhere) with the same cells on the home screen.
+  - R and B exchanged against the wallpaper: H2.
+  - Every channel pulled toward 0x60-0xdf (lifted blacks, dimmed whites, low saturation) plus a warm cast: H1, the XR10 bias not applied.
+- Stage m0: D1a with amethyst-color=1 in place of amethyst-dram-map=1 (951 bytes); the D0 FD and archive (survey gated off), 8 GiB.

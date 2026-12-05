@@ -126,6 +126,30 @@ static inline int native_legacy_frame_colors(const void *source, uint64_t source
     }
     return 1;
 }
+// M0 (PLAN-gpu-G7f.md section 37), observation only: the average colour of each cell of a 3x3 grid over the frame, from every step-th
+// pixel of every step-th row (BGRA8888 little-endian). rgb[cell] = 0xRRGGBB, cells row-major from the top left. 0 if the frame or step is invalid.
+static inline int native_legacy_frame_grid(const void *source, uint64_t sourceBytes,
+    uint64_t sourceStride, uint32_t width, uint32_t height, uint32_t step, uint32_t rgb[9]) {
+    for (unsigned i=0;i<9;++i) rgb[i]=0;
+    uintptr_t src=(uintptr_t)source;
+    if (!src || !step || width<3 || height<3 || !native_legacy_surface_bounds(width,height,sourceStride,sourceBytes,sourceBytes) ||
+        sourceBytes>UINTPTR_MAX || src>UINTPTR_MAX-sourceBytes) return 0;
+    uint64_t sum[9][3]={{0}},count[9]={0};
+    for (uint32_t row=0;row<height;row+=step) {
+        const unsigned char *in=(const unsigned char *)(src+row*sourceStride);
+        const unsigned band=(unsigned)((uint64_t)row*3/height);
+        for (uint32_t column=0;column<width;column+=step) {
+            const unsigned char *pixel=in+(uint64_t)column*4;
+            const unsigned cell=band*3+(unsigned)((uint64_t)column*3/width);
+            sum[cell][0]+=pixel[2];sum[cell][1]+=pixel[1];sum[cell][2]+=pixel[0];++count[cell];
+        }
+    }
+    for (unsigned i=0;i<9;++i) {
+        if (!count[i]) continue;
+        rgb[i]=(uint32_t)(sum[i][0]/count[i])<<16 | (uint32_t)(sum[i][1]/count[i])<<8 | (uint32_t)(sum[i][2]/count[i]);
+    }
+    return 1;
+}
 static inline int native_legacy_copy_pixels(volatile void *destination,
     uint64_t destinationBytes, uint64_t destinationStride, const void *source,
     uint64_t sourceBytes, uint64_t sourceStride, uint32_t width, uint32_t height) {

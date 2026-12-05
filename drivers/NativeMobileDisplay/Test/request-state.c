@@ -80,6 +80,17 @@ int main(void) {
         assert(native_legacy_frame_colors(image,sizeof(image),16,4,4,colors,counts,&other));
         assert(counts[0]+counts[1]+counts[2]+counts[3]+other==16&&counts[0]==1&&counts[3]==1&&other==2+10);
         assert(!native_legacy_frame_colors(image,sizeof(image)-1,16,4,4,colors,counts,&other)&&!counts[0]&&!other);
+        {   // M0 grid: a 6x6 BGRA frame, left third blue (B=0xc0), middle green (G=0x80), right red (R=0x40); bottom band brighter by 0x10
+            unsigned char frame[6*6*4];uint32_t rgb[9];
+            for(unsigned y=0;y<6;++y)for(unsigned x=0;x<6;++x){unsigned char *p=frame+(y*6+x)*4;unsigned char k=y>=4?0x10:0;
+                p[0]=(unsigned char)((x<2?0xc0:0)+k);p[1]=(unsigned char)((x>=2&&x<4?0x80:0)+k);p[2]=(unsigned char)((x>=4?0x40:0)+k);p[3]=0xff;}
+            assert(native_legacy_frame_grid(frame,sizeof frame,24,6,6,1,rgb));
+            assert(rgb[0]==0x0000c0U&&rgb[1]==0x008000U&&rgb[2]==0x400000U);          // channel order: R from byte 2, B from byte 0
+            assert(rgb[6]==0x1010d0U&&rgb[7]==0x109010U&&rgb[8]==0x501010U);          // bottom band: cells by row
+            assert(native_legacy_frame_grid(frame,sizeof frame,24,6,6,2,rgb)&&rgb[0]==0x0000c0U&&rgb[8]==0x501010U);   // sampled
+            assert(!native_legacy_frame_grid(frame,sizeof frame-1,24,6,6,1,rgb)&&!rgb[0]);   // bounds
+            assert(!native_legacy_frame_grid(frame,sizeof frame,24,6,6,0,rgb));               // step 0
+        }
     }
     assert(native_legacy_surface_bounds(800,600,3328,1998848,1998848));
     assert(native_legacy_surface_bounds(800,600,3200,1920000,1920000));
