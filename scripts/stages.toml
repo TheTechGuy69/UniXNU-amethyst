@@ -1145,3 +1145,55 @@ forbid = ["panic(", " STOP", "REFUSED first", "g6c FAILED", "G7D3 FAIL", "g7f0 v
 slot_expect = ["W0 [gpu] t", " v1 p00 ", "W1 [gpu] t", " wired", "W0 [pwr] t", "W1 [mem] t", " mw", "F read ", "FW n ", " queued ", " skip "]
 slot_forbid = [" v-2"]
 slot_last_re = ["^FW n [1-9][0-9]* .* refused 0$"]
+
+[g7f2c2]
+# G7f-2c-2 (PLAN-gpu-G7f.md sections 43-44, owner decisions 1 and 4): G7f-2c with (a) skip/late/drop/lost on their own slot line FL (the FW line
+# keeps its G7f-2a shape, ending in "refused N"), (b) a standing fence word is a hang (copy at once) only after 1 s, before that the swap waits
+# the bound and is skipped, (c) swap-to-retire latency buckets (FT) and the backlog at each swap's first poll (FD). The G7f-2c milestone.
+builder = "scripts/log/build-gpu-g7f2a.py"
+adreno_src = "NativeAdreno-e999be7"
+script = "~/unixnu/verify-g7f2c2/build-g7f2c2.sh"
+archive_log = "~/unixnu/verify-g7f2c2/archive-build.log"
+build_log = "~/unixnu/log-m5-g7f2c2-build.log"
+image = "~/unixnu/boot-m5-g7f2c2.img"
+logdir = "~/unixnu/logs/m5-gpu-g7f2c2"
+report = "~/unixnu/REPORT-boot-m5-g7f2c2-2026-12-05.md"
+milestone_name = "g7f2c2-skip-late-present"
+boot = "offset"
+expect = [
+  "(clock set)",
+  "(offset 1796399935 + counter ",
+  "amethyst-gpu-live=1: G7f-1",
+  "g7f1 board context handed over: 0; clock real",
+  "g7d3 publish status 0 service 1 switching 0; ok steps=",
+  "g7d3 rounds 4 4 burst 32 fences 41 42 74;",
+  "g7f1 self-test: ignored (TTBR0 unchanged);",
+  "g7f0 verdict=1",
+  "g7f1 forwarding backboardd's opens to the driver",
+  "g7f1h display copy: waits for the swap's fence (native_adreno_fences)",
+  "g7f1 live hold: GX stays on at 264000 kHz until reboot, verdict at 300 s",
+  "g7f1b dump t=0 s",
+  "g7f1c health: ring poisoned 0 submit poisoned 0;",
+  "g7f1d wptr: early kicks ",
+  "g7f1d clients: teardown failed ",
+  "g7f1e power readings: at the driver's hook",
+  "g7f1e bo sizes (count/MiB) ",
+  "g7f1e vm (MiB): free ",
+  "g7f1f map waits ",
+  "g7f1g map waits: own idle (no 50 ms merge",
+  "g7f1g refused map waits (ms, newest ",
+  " mapped=1 tries ",
+  "g7f1b dump t=300 s (window end)",
+  "g7f1 verdict=1 at 300 s",
+  "amethyst-home: Home press 1 of 5 requested",
+  "AMETHYST M0: color t=",
+  "g7f2a map waits outside the lock ",
+]
+forbid = ["panic(", " STOP", "REFUSED first", "g6c FAILED", "G7D3 FAIL", "g7f0 verdict=-", "g7f1 verdict=-", "G7F1 FAIL", "g7f1 service closed",
+          "g7f1 no table switching", "g7f1 not forwarding", "amethyst-gpu-hold=300 refused", "below the learned floor",
+          "g7f1c ring dead", "ring poisoned 1", "submit poisoned 1", "g7f1 stuck job",
+          "g7f1d dead client leak", "g7f1e power readings: none", "amethyst-gpu-wptr-twice=", "g7f1h display copy: copies at once",
+          "AMETHYST D0: uefi map: absent", "AMETHYST D0: uefi map: placeholder not filled", "AMETHYST D0: uefi map: no /chosen"]
+slot_expect = ["W0 [gpu] t", " v1 p00 ", "W1 [gpu] t", " wired", "W0 [pwr] t", "W1 [mem] t", " mw", "F read ", "FW n ", " queued ", "FL skip ", "FT lat ", "FD depth "]
+slot_forbid = [" v-2"]
+slot_last_re = ["^FW n [1-9][0-9]* .* refused 0$"]

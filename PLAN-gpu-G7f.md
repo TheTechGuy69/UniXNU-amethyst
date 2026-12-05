@@ -796,3 +796,9 @@ Details are in ~/unixnu/REPORT-boot-m5-g7f1e-2026-12-04.md. In short:
 2. **G7f-2e clock:** 492 MHz fixed. Alt: 615 MHz; or the full DCVS range (larger change, later).
 3. **Order:** G7f-2c-2 → G7f-2e → G7f-2d, with M1 slotted in when the add-on arrives. Alt: G7f-2d before the clock.
 4. **The G7f-2c milestone:** recorded only after G7f-2c-2 passes (that image carries the same change).
+
+## 44. Owner decisions on section 43 (2026-12-05)
+1. G7f-2c-2 carries all three fixes: (a) the FL line, (b) stalled = skip unless the word has not moved for 1 s, (c) the latency histogram.
+2. G7f-2e: GX fixed at 492 MHz, back to 264 MHz above 70 C; temperatures logged under load, so a higher level can be tried later.
+3. Order: G7f-2c-2 → G7f-2e → G7f-2d; M1 when the add-on arrives.
+4. The G7f-2c milestone is recorded when G7f-2c-2 passes.

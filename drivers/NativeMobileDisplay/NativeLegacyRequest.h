@@ -226,12 +226,17 @@ static inline uint64_t native_legacy_copy_diff(volatile void *destination,
 //   GAVE_UP  bound_us passed without the target retiring: copy anyway, and remember the fence word;
 //   STALLED  the word has not moved since the last give-up (a hung GPU): copy at once instead of waiting the bound for every frame.
 // A reading that turns unknown after the first poll keeps polling up to the bound (a busy lock is not completion).
+// G7f-2c-2 (sections 43-44): hang_us > 0 returns STALLED only once the word has not moved for hang_us since the give-up that first saw it
+// standing (a slow GPU with a deep backlog otherwise looked hung after every give-up: 243 half-drawn copies in G7f-2c); before that the
+// swap waits the bound like any other. hang_us 0: STALLED at once (G7f-1h).
 enum {NATIVE_LEGACY_FENCE_READY=0,NATIVE_LEGACY_FENCE_UNKNOWN=1,NATIVE_LEGACY_FENCE_GAVE_UP=2,NATIVE_LEGACY_FENCE_STALLED=3,NATIVE_LEGACY_FENCE_POLL=4};
 struct native_legacy_fence_state {
     const void *request;   // the swap being waited for; null between swaps
     uint64_t since_us;     // its first poll
     uint32_t target,last_retired,stalled_at;
     uint8_t captured,stalled,seen;
+    uint64_t hang_us;      // G7f-2c-2: see above (0: G7f-1h behaviour)
+    uint64_t stalled_since_us;
 };
 static inline int native_legacy_fence_step(struct native_legacy_fence_state *s, const void *request, int known,
     uint32_t submitted, uint32_t retired, uint64_t now_us, uint64_t bound_us, uint64_t *waited_us) {
@@ -240,11 +245,14 @@ static inline int native_legacy_fence_step(struct native_legacy_fence_state *s, 
     if (known) {s->last_retired=retired;s->seen=1;}
     if (!s->captured) {
         if (!known) {s->request=0;return NATIVE_LEGACY_FENCE_UNKNOWN;}
-        if (s->stalled && retired == s->stalled_at) {s->request=0;return NATIVE_LEGACY_FENCE_STALLED;}
+        if (s->stalled && retired == s->stalled_at && now_us - s->stalled_since_us >= s->hang_us) {s->request=0;return NATIVE_LEGACY_FENCE_STALLED;}
+        if (s->stalled && retired == s->stalled_at) {s->target=submitted;s->captured=1;goto captured;}   // standing, not yet a hang: keep stalled
         s->stalled=0;s->target=submitted;s->captured=1;
     }
+captured:
     if (known && (int32_t)(retired-s->target) >= 0) {s->request=0;return NATIVE_LEGACY_FENCE_READY;}
     if (*waited_us >= bound_us) {
+        if (!(s->stalled && s->stalled_at == s->last_retired)) s->stalled_since_us=now_us;
         s->request=0;s->stalled=s->seen;s->stalled_at=s->last_retired;
         return NATIVE_LEGACY_FENCE_GAVE_UP;
     }
@@ -276,6 +284,32 @@ static inline int native_legacy_late_step(const struct native_legacy_late *l, in
     if (known && (int32_t)(retired - l->target) >= 0) return NATIVE_LEGACY_LATE_PRESENT;
     if (now_us - l->since_us >= window_us) return NATIVE_LEGACY_LATE_LOST;
     return NATIVE_LEGACY_LATE_WAIT;
+}
+// G7f-2c-2 (sections 43-44): where the frame time goes. Each swap's fence target is tracked from its first poll until the fence word passes
+// it (seen at the next poll or late tick, so a value is an upper bound by at most one poll); the latency lands in hist (ms: <16 <33 <50
+// <100 <200 <500 <1000 >=1000) and the backlog at the first poll (submitted - retired) in depth (0 1 2 3 4 5+).
+struct native_legacy_lat {
+    uint32_t target[8]; uint64_t since_us[8]; uint32_t n;
+    uint32_t hist[8], max_ms, depth[6], overflow;
+};
+static inline void native_legacy_lat_resolve(struct native_legacy_lat *l, uint32_t retired, uint64_t now_us) {
+    static const uint32_t edge[7]={16,33,50,100,200,500,1000};
+    uint32_t k=0;
+    for (uint32_t i=0;i<l->n;++i) {
+        if ((int32_t)(retired-l->target[i]) >= 0) {
+            const uint64_t ms=(now_us-l->since_us[i])/1000; uint32_t b=0;
+            while (b<7 && ms>=edge[b]) ++b;
+            l->hist[b]++; if (ms>l->max_ms) l->max_ms=(uint32_t)(ms>0xffffffffu?0xffffffffu:ms);
+        } else {l->target[k]=l->target[i];l->since_us[k]=l->since_us[i];++k;}
+    }
+    l->n=k;
+}
+static inline void native_legacy_lat_add(struct native_legacy_lat *l, uint32_t target, uint32_t submitted, uint32_t retired, uint64_t now_us) {
+    const uint32_t d=submitted-retired; l->depth[d>5?5:d]++;
+    for (uint32_t i=0;i<l->n;++i) if (l->target[i]==target) return;   // the same GPU work (no new submission): tracked once
+    if (l->n>=8) {l->overflow++;return;}
+    l->target[l->n]=target;l->since_us[l->n]=now_us;l->n++;
+    native_legacy_lat_resolve(l,retired,now_us);
 }
 // G7f-1i (PLAN-gpu-G7f.md section 33): retire the pending head even when the client already queued the next swap behind it. G7f-1h boot 1:
 // W55 was queued while W54 sat in the copy's fence wait; the single-entry check refused W54's retirement, transferred stayed set, nothing

@@ -69,6 +69,9 @@ extern "C" uint64_t mach_continuous_time(void);
 // frames lost (the same surface queued again, the 250 ms window passed, or the copy refused).
 extern "C" bool native_adreno_fences(uint32_t *submitted,uint32_t *retired) __attribute__((weak));
 extern "C" {volatile uint32_t native_legacy_copy_fence[14];}
+// G7f-2c-2 (sections 43-44): native_legacy_lat (NativeLegacyRequest.h) for the probe: [0..7] swap-to-retire latency buckets (ms <16 <33 <50
+// <100 <200 <500 <1000 >=1000), [8] the longest (ms), [9..14] backlog at the first poll (0..4, 5+), [15] untracked (more than 8 open).
+extern "C" {volatile uint32_t native_legacy_copy_lat[16];}
 // 32-bit BGRA, plain ('BGRA') or in Apple's lossless-compressed spelling ('&BGA', one plane): the GPU that renders the surface here writes plain rows
 // either way (no compression is implemented), so the bytes are the same.
 static inline bool nativeBgra(uint32_t format,uint32_t planes) {
@@ -117,6 +120,7 @@ class NativeLegacyDisplay : public IOMobileFramebufferLegacy {
         if(!timer)return;
         if(loop->addEventSource(timer)!=kIOReturnSuccess){timer->release();return;}
         fenceBoundUs=uint64_t(ms)*1000;fenceTimer=timer;
+        fenceState.hang_us=1000000;   // G7f-2c-2: a standing fence word is a hang after 1 s
     }
     void stopFence() {
         if(!fenceTimer)return;
@@ -134,7 +138,14 @@ class NativeLegacyDisplay : public IOMobileFramebufferLegacy {
         const bool known=native_adreno_fences(&submitted,&retired);
         uint64_t ns=0;absolutetime_to_nanoseconds(mach_absolute_time(),&ns);
         uint64_t waited=0;
+        const bool newSwap=fenceState.request!=request;
         const int step=native_legacy_fence_step(&fenceState,request,known,submitted,retired,ns/1000,fenceBoundUs,&waited);
+        if(known) {
+            if(newSwap && step!=NATIVE_LEGACY_FENCE_UNKNOWN && step!=NATIVE_LEGACY_FENCE_STALLED)
+                native_legacy_lat_add(&latency,fenceState.target,submitted,retired,ns/1000);
+            else native_legacy_lat_resolve(&latency,retired,ns/1000);
+            publishLatency();
+        }
         if(step==NATIVE_LEGACY_FENCE_POLL){fenceTimer->setTimeoutUS(200);return 0;}
         volatile uint32_t *c=native_legacy_copy_fence;
         c[0]=c[0]+1;
@@ -147,6 +158,14 @@ class NativeLegacyDisplay : public IOMobileFramebufferLegacy {
     }
     // G7f-2c: the late frame (NativeLegacyRequest.h native_legacy_late_step); copiesDone counts frames that reached the scanout.
     native_legacy_late late={};
+    native_legacy_lat latency={};
+    void publishLatency() {
+        volatile uint32_t *o=native_legacy_copy_lat;
+        for(unsigned i=0;i<8;++i)o[i]=latency.hist[i];
+        o[8]=latency.max_ms;
+        for(unsigned i=0;i<6;++i)o[9+i]=latency.depth[i];
+        o[15]=latency.overflow;
+    }
     uint32_t copiesDone=0;
     void dropLate(unsigned counter) {
         if(!late.surface)return;
@@ -183,6 +202,7 @@ class NativeLegacyDisplay : public IOMobileFramebufferLegacy {
         OSObject *pendingSurface=nullptr;
         if(pending)memcpy(&pendingSurface,reinterpret_cast<const unsigned char *>(pending)+2624,sizeof(pendingSurface));
         uint64_t ns=0;absolutetime_to_nanoseconds(mach_absolute_time(),&ns);
+        if(known){native_legacy_lat_resolve(&latency,retired,ns/1000);publishLatency();}
         const int step=native_legacy_late_step(&late,known,submitted,retired,copiesDone,pending!=nullptr,pendingSurface,ns/1000,250000);
         if(step==NATIVE_LEGACY_LATE_WAIT){fenceTimer->setTimeoutUS(1000);return;}
         if(step==NATIVE_LEGACY_LATE_PRESENT) {

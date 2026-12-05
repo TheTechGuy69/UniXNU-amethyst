@@ -230,6 +230,7 @@ static SwapEvent swapEvents[64];static uint32_t swapEventCount;
 // behind at a copy's start, [4] swaps without a reading, [5] fences behind summed.
 extern "C" int amethyst_gpu_fence_now(uint32_t *submitted,uint32_t *retired) __attribute__((weak));
 extern "C" {volatile uint32_t native_legacy_present_fence[6];}
+extern "C" volatile uint32_t native_legacy_copy_lat[16] __attribute__((weak));   // G7f-2c-2
 extern "C" volatile uint32_t native_legacy_copy_fence[14] __attribute__((weak));   // G7f-1h (NativeLegacyDisplay.cpp); G7f-1i: [8] queued, [9] refused; G7f-2c: [10..13]
 static uint8_t presentFence(uint32_t *submitted,uint32_t *retired) {
     *submitted=*retired=0;
@@ -274,9 +275,16 @@ extern "C" unsigned native_legacy_swap_timeline(char *out,unsigned cap) {
     // before this wait, so it stays high; still-after-copy is what the wait should bring to 0.
     if(&native_legacy_copy_fence) {
         const volatile uint32_t *c=native_legacy_copy_fence;
-        // G7f-2c: skipped give-ups, late frames presented / dropped / lost, before "queued" (the check reads the line's end).
-        at+=snprintf(out+at,cap-at,"FW n %u waited %u ok %u gaveup %u unknown %u stalled %u max %uus sum %ums skip %u late %u drop %u lost %u queued %u refused %u\n",
-                     c[0],c[1],c[2],c[3],c[4],c[5],c[6],c[7],c[10],c[11],c[12],c[13],c[8],c[9]);
+        at+=snprintf(out+at,cap-at,"FW n %u waited %u ok %u gaveup %u unknown %u stalled %u max %uus sum %ums queued %u refused %u\n",c[0],c[1],c[2],c[3],
+                     c[4],c[5],c[6],c[7],c[8],c[9]);
+        // G7f-2c-2: its own line (G7f-2c's longer FW line was cut by the 120-byte slot): skipped give-ups, late frames presented / dropped / lost.
+        at+=snprintf(out+at,cap-at,"FL skip %u late %u drop %u lost %u\n",c[10],c[11],c[12],c[13]);
+    }
+    // G7f-2c-2: swap-to-retire latency (ms buckets) and the backlog at each swap's first poll (NativeLegacyDisplay.cpp native_legacy_copy_lat).
+    if(&native_legacy_copy_lat) {
+        const volatile uint32_t *l=native_legacy_copy_lat;
+        at+=snprintf(out+at,cap-at,"FT lat 16:%u 33:%u 50:%u 100:%u 200:%u 500:%u 1k:%u +:%u max %ums\n",l[0],l[1],l[2],l[3],l[4],l[5],l[6],l[7],l[8]);
+        at+=snprintf(out+at,cap-at,"FD depth 0:%u 1:%u 2:%u 3:%u 4:%u 5+:%u untracked %u\n",l[9],l[10],l[11],l[12],l[13],l[14],l[15]);
     }
     uint32_t total=swapEventCount,first=total>40?total-40:0;
     for(uint32_t i=first;i<total && at+110<cap;++i) {

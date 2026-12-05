@@ -166,6 +166,39 @@ int main(void) {
         assert(native_legacy_fence_step(&s,&a,1,40,39,5000,1000,&w)==NATIVE_LEGACY_FENCE_POLL && !s.stalled);
         assert(native_legacy_fence_step(&s,&b,1,41,40,5100,1000,&w)==NATIVE_LEGACY_FENCE_POLL && s.target==41 && w==0);
     }
+    {   // G7f-2c-2: a standing word is a hang only after hang_us
+        struct native_legacy_fence_state s;memset(&s,0,sizeof s);s.hang_us=1000000;
+        int a,b;uint64_t w;
+        assert(native_legacy_fence_step(&s,&a,1,20,15,0,50000,&w)==NATIVE_LEGACY_FENCE_POLL);
+        assert(native_legacy_fence_step(&s,&a,1,20,15,50000,50000,&w)==NATIVE_LEGACY_FENCE_GAVE_UP && s.stalled && s.stalled_since_us==50000);
+        // word still 15: not yet a hang, waits the bound again (skip), the standing time is kept
+        assert(native_legacy_fence_step(&s,&b,1,21,15,60000,50000,&w)==NATIVE_LEGACY_FENCE_POLL && s.target==21 && s.stalled);
+        assert(native_legacy_fence_step(&s,&b,1,21,15,110000,50000,&w)==NATIVE_LEGACY_FENCE_GAVE_UP && s.stalled_since_us==50000);
+        // 1 s after the first standing give-up: a hang, copy at once
+        assert(native_legacy_fence_step(&s,&a,1,22,15,1050000,50000,&w)==NATIVE_LEGACY_FENCE_STALLED);
+        // the word moves: normal again, and a later standing give-up restarts the clock
+        assert(native_legacy_fence_step(&s,&b,1,23,16,1060000,50000,&w)==NATIVE_LEGACY_FENCE_POLL && !s.stalled);
+        assert(native_legacy_fence_step(&s,&b,1,23,16,1110000,50000,&w)==NATIVE_LEGACY_FENCE_GAVE_UP && s.stalled_since_us==1110000);
+        assert(native_legacy_fence_step(&s,&a,1,24,16,1200000,50000,&w)==NATIVE_LEGACY_FENCE_POLL);
+        // a target that retires while standing-but-not-hung is READY
+        assert(native_legacy_fence_step(&s,&a,1,24,24,1200500,50000,&w)==NATIVE_LEGACY_FENCE_READY);
+    }
+    {   // G7f-2c-2 latency histogram
+        struct native_legacy_lat l;memset(&l,0,sizeof l);
+        native_legacy_lat_add(&l,10,10,7,0);          // depth 3
+        native_legacy_lat_add(&l,10,10,7,5000);       // same work: depth counted, tracked once
+        native_legacy_lat_add(&l,11,11,8,10000);
+        assert(l.n==2 && l.depth[3]==3);
+        native_legacy_lat_resolve(&l,9,20000); assert(l.n==2);
+        native_legacy_lat_resolve(&l,10,40000); assert(l.n==1 && l.hist[2]==1 && l.max_ms==40);   // 40 ms: <50
+        native_legacy_lat_resolve(&l,11,1510000); assert(l.n==0 && l.hist[7]==1 && l.max_ms==1500);
+        native_legacy_lat_add(&l,12,12,12,2000000); assert(l.n==0 && l.hist[0]==1 && l.depth[0]==1);  // already done: 0 ms
+        native_legacy_lat_add(&l,0xffffffffu,0xffffffffu,0xfffffff0u,0); assert(l.depth[5]==1);
+        native_legacy_lat_resolve(&l,2,16000); assert(l.n==0 && l.hist[1]==1);   // wrap; 16 ms: <33
+        for (uint32_t i=0;i<9;++i) native_legacy_lat_add(&l,100+i,100+i,0,0);
+        assert(l.n==8 && l.overflow==1);
+        uint32_t e[8]={0,1,1,0,0,0,0,1}; e[0]=1; for(int i=0;i<8;++i) assert(l.hist[i]==e[i]);
+    }
     {   // G7f-1i: retire the pending head, alone or with the next swap queued behind it (BSD TAILQ at +link)
         enum {L=2960};
         static unsigned char q[24],a[L+16],b[L+16],c[L+16];
