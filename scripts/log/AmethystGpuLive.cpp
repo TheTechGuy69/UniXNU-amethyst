@@ -52,6 +52,8 @@ extern volatile uint32_t native_adreno_bo_live[5][8];   // G7f-1e (NativeAdrenoU
 extern volatile uint32_t native_adreno_bo_size[2][8];   // G7f-1e: own BOs by size
 extern volatile uint32_t native_adreno_map_wait[4] __attribute__((weak));   // G7f-1f: waits, timeouts, longest ms, timed-out 1 ms slices
 extern volatile uint32_t native_adreno_map_refused_ms[8] __attribute__((weak));   // G7f-1g: each refused wait's length, the newest 8
+extern volatile uint32_t native_adreno_map_outer[3] __attribute__((weak));       // G7f-2a: map waits outside the lock: waited, slow passes, longest ms
+extern volatile uint32_t native_adreno_map_slow_ms[8] __attribute__((weak));    // G7f-2a: waits that passed after more than 500 ms, newest 8
 extern char boot_progress_ext_wide[2][112];              // BootLog: copied into every 2 s slot round (survives a wrapped msgbuf)
 extern volatile uint32_t native_adreno_stall[24];
 extern volatile uint32_t native_adreno_stall_mem[59];
@@ -272,6 +274,13 @@ void amethyst_gpu_g7i_diag(unsigned t, unsigned why) {
         for (uint32_t i = n - k; i < n && at + 8 < sizeof ms; ++i) at += snprintf(ms + at, sizeof ms - at, " %u", native_adreno_map_refused_ms[i % 8]);
         IOLog("AMETHYST GPU-CX: g7f1g refused map waits (ms, newest %u of %u):%s; map idle polls %u stops %u\n", k, n, k ? ms : " none", gG7lMapPolls,
               gG7lMapStops);
+    }
+    if (&native_adreno_map_outer && &native_adreno_map_slow_ms) {   // G7f-2a: the wait runs outside the lock; a refusal only after 2 s
+        const uint32_t n = native_adreno_map_outer[1], k = n < 8 ? n : 8;
+        char ms[80]; unsigned at = 0; ms[0] = 0;
+        for (uint32_t i = n - k; i < n && at + 8 < sizeof ms; ++i) at += snprintf(ms + at, sizeof ms - at, " %u", native_adreno_map_slow_ms[i % 8]);
+        IOLog("AMETHYST GPU-CX: g7f2a map waits outside the lock %u, longest %u ms; passed after >500 ms (refused before G7f-2a, newest %u of %u):%s\n",
+              native_adreno_map_outer[0], native_adreno_map_outer[2], k, n, k ? ms : " none");
     }
     g7iWords("unstick", native_adreno_unstick, 15);
     g7iWords("stall", native_adreno_stall, 24);
