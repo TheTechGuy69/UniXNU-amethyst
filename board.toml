@@ -113,7 +113,9 @@ chip_id = "207"
 unique_chip_id = "required"
 packed_data_ramdisk = true
 persistent_data = false
-owned_memory_size = "0x130000000"
+# D1a (PLAN-dram-map-D-2026-12-03.md section 11, owner 2026-12-05): 8 GiB, the generator's limit. D0 found the window at 0x8bf87c000 in a
+# 9224 MiB conventional run (to 0xb00000000); 8 GiB ends at 0xabf87c000, clear of Android's reserved tail (0xaeed00000). Was 0x130000000 (4.75 GiB).
+owned_memory_size = "0x200000000"
 # D0 survey (PLAN-dram-map-D-2026-12-03.md section 7): a zero-filled /chosen/amethyst-uefi-memory-map (32 + 24 x 128 bytes) that a loader with
 # UefiMapRecord.h fills with the UEFI map it hands over; older loaders and kernels ignore it.
 uefi_memory_map_records = 128

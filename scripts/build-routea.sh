@@ -51,9 +51,10 @@ args_new = args_new.replace(f'  "sheng-log={log}",\n', f'  "sheng-log={log}",\n'
 t = t.replace(args_old, args_new)
 assert 'size_mib = 80\n' in t
 t = t.replace('size_mib = 80\n', f'size_mib = {mib}\n')
-anchor = 'owned_memory_size = "0x130000000"\n'
-assert t.count(anchor) == 1
-t = t.replace(anchor, anchor + 'root_match_volume_uuid = "04769D26-2CA0-4825-B443-E2E5F88300F2"\n')
+import re  # D1a: the owned memory size is a board choice (4.75 GiB through D0, 8 GiB from D1a), so anchor on the line, not its value
+anchors = re.findall(r'^owned_memory_size = "0x[0-9a-fA-F]+"\n', t, re.M)
+assert len(anchors) == 1
+t = t.replace(anchors[0], anchors[0] + 'root_match_volume_uuid = "04769D26-2CA0-4825-B443-E2E5F88300F2"\n')
 open(p, 'w').write(t)
 PY
 cd "$UNIXNU"

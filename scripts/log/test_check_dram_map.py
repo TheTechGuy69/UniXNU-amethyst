@@ -70,6 +70,15 @@ class T(unittest.TestCase):
         ok, lines = self.judge(log(GOOD), android=([(0x8c0000000, 0xafffff000)], []))
         self.assertFalse(ok); self.assertIn('NOT inside one System RAM', '\n'.join(lines))
 
+    def test_d1a_8_gib_window_in_d0s_run(self):
+        # D0's real map (2026-12-05): one 9224 MiB run 0x8bf800000-0xb00000000; D1a's window is 8 GiB at the same base
+        base, size = 0x8bf87c000, 8 * GiB
+        recs = [(7, 0x8bf800000, 0x7c000), (1, base, size), (7, base + size, 0xb00000000 - base - size)]
+        ok, lines = self.judge(log(recs, window=base, size=size, kernel=(base, size)))
+        self.assertTrue(ok, lines); self.assertIn('8.00 GiB (loader)', '\n'.join(lines))
+        ok, lines = self.judge(log(recs, window=base, size=size, kernel=(base, 0x130000000)))
+        self.assertFalse(ok); self.assertIn('differ from the loader', '\n'.join(lines))
+
     def test_cli_and_real_iomem(self):
         with tempfile.TemporaryDirectory() as d:
             open(os.path.join(d, 'msgbuf.txt'), 'w').write(log(GOOD))
