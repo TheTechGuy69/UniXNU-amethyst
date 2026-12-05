@@ -852,3 +852,42 @@ Details are in ~/unixnu/REPORT-boot-m5-g7f1e-2026-12-04.md. In short:
   - generate_mipmaps is a blit chain (a compute filter where blits cannot filter).
   - So no bridge patch yet, and no add-on CI run.
   - Next suspects: the blur shader's own sample LOD (constexpr samplers or level()/bias() operands in the AIR to SPIR-V translation, which B4's runtime-sampler trace cannot see), and CoreAnimation choosing a level for a backdrop that is already tiny (32x8). Needs a shader-side look (the blur's pipeline functions) before any patch.
+
+## 49. G7f-2e booted (2026-12-05): 510 MHz PASS, milestone; DVFS + thermal plan; blur status
+- **Boot:** REPORT-boot-m5-g7f2e-2026-12-05.md. Check PASS, 0 resprings. milestone/g7f2e-gx-510 (local).
+  - 82% of frames ready (264 MHz: 34%); 14% skipped (64%).
+  - FT: 85% inside 50 ms, longest 346 ms (10.3 s). Backlog 0-1 for 423 of 474 frames.
+  - Peak 58.8 C during start-up and first use, then 43-50 C.
+
+**Level table:**
+- Built in: 264 (1), 510 (3), 763 (6), with vote, dependency and bandwidth rows verified against the firmware's acknowledged tables.
+- 895 (7), 960 (8), 1050 (9): their bandwidth rows are in the acknowledged table (indices 6, 7). Their vote and dependency words come from the same performance table the firmware acknowledged at start-up, re-derived as G7c did for 763, with a host test against the logged table.
+- One new level per boot, as the owner set: 763 → 895 → 960 → 1050.
+
+**G7f-2f (next boot): fixed 763 MHz.**
+- The hold accepts levels 1, 3, 6; amethyst-gpu-level=6.
+- The 70 C re-vote to 264 stays. The 10 s line shows the headroom.
+
+**G7f-2g: dynamic DVFS + thermal (needs 763 PASS first).**
+- **Guard:** the armed re-vote generalizes from "level 1 only" to "any level of the closed table at or below the boot's cap". Still one armed doorbell per vote; at most one vote per second.
+- **Load signal (1 s tick in the hold):** from the display's counters already in the kernel (FD backlog at each swap's first poll, give-ups) and the fence lag (submitted - retired).
+  - Up one level after 2 s with backlog >= 2 at most swaps or give-ups above 10%.
+  - Down one level after 5 s with backlog 0 and no give-ups.
+- **Thermal, on the hottest GPU sensor, overriding load:**
+  - At 70 C: one level down every 5 s while still at or above 70 C; no step up until below 65 C (5 C hysteresis).
+  - At 75 C: straight to 510.
+  - At 80 C: 264 and stay there (the cap).
+  - At 85 C: the service closes (Linux's first trip).
+- **Log:** each change as "g7f2g t=N s level A -> B kHz (load|heat) temps …", plus the 10 s line.
+- **Host tests:** the governor as a pure step function (load and heat traces in, levels out) with mutants; the guard with every level, the cap and the rate limit.
+
+**Blur:**
+- The section 46 patch idea does not apply: metal2vulkan already clamps NotMipmapped to level 0 and builds mipmaps correctly (section 48). There is no LOD-clamp patch to make, so no add-on CI run yet.
+- Next: find the blur's own sampling, via the shader functions CoreAnimation's blur pipelines use and how metal2vulkan-air translates their sample level()/bias()/min_lod_clamp operands.
+  - The bridge already names pipelines in its telemetry; the next diagnostic is a pipeline-name row for passes into the tiny targets (32x8, 64x128), with no hooks: the bridge's own counters.
+
+**Decisions for the owner (recommendation first):**
+1. Next boot G7f-2f = fixed 763 MHz. Alt: go straight to DVFS with cap 763.
+2. DVFS load signal = display backlog and give-ups. Alt: GPU busy time from the RBBM performance counters (more accurate, new reads).
+3. Thermal thresholds 70 / 75 / 80 / 85 C as above.
+4. The blur: a pipeline-name diagnostic (bridge counters, needs one add-on CI run). Alt: read the AIR translation first, without a boot.
