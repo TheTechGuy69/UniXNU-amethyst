@@ -576,3 +576,52 @@ Details are in ~/unixnu/REPORT-boot-m5-g7f1e-2026-12-04.md. In short:
   - The old match lines stay in scenarios.toml as retired_match (history, not checked). Keeping them as known-fail would have failed every gate forever on a fixed bug, and dropping them would have lost the guard.
   - Replay: 6 scenarios, 0 failed.
 - **Next: DRAM D0**, its own boot (~/unixnu/PLAN-dram-map-D-2026-12-03.md section 7).
+
+## 35. After D1a (2026-12-05): brown material and G7f-2. PROPOSED, nothing built
+- **D1a:**
+  - 8 GiB live, check PASS, milestone/d1a-dram-8g (local).
+  - The respring at 183 s had 3.3 GiB free: a Turnip NULL write on native-metal-encode at libvulkan_freedreno +0x59d48 (D0 +0x85c80).
+  - Memory is ruled out as the cause; this is a Turnip/bridge bug that low memory only made more frequent.
+
+**Brown material** (App Library, Today View, Control Center: every blur material; the D0 Control Center blur worked once).
+
+*What the logs give:*
+- The bridge warns: "a MTLPixelFormatRGB10A8_2P_XR10 texture of 1220x2712 over a surface's two planes...".
+  - 1220x2712 is the full panel.
+  - The device identity is an iPad Pro with an XDR panel, so CoreAnimation captures backdrops in extended range: a 10-bit RGB plane + an 8-bit alpha plane, values biased (384 = 0.0, 894 = 1.0).
+- A second warning: a compute kernel whose translation records lowered precision ("`Precisi...").
+- Both rows are cut by the kernel at 95 characters: NativeAdreno native_adreno_metal_rows[48][96]. The plugin sends the whole text, two characters per open marker.
+
+*Hypotheses:*
+- **H1 (likely):** the XR10 two-plane backdrop is read or written as a one-plane format without the XR10 bias/scale, or with only one plane. The result is a lifted, desaturated, warm-shifted backdrop that the material's tint turns brown.
+- **H2:** an R/B swap in the backdrop copy (BGRA vs RGBA). A blue wallpaper turns orange-brown.
+- **H3:** reduced-precision blur. It would give banding, not a colour cast, so it is the least likely.
+
+*Stages:*
+- **M0 (diagnosis, kernel only, one boot):**
+  - NativeAdreno keeps full rows: [48][96] becomes [48][384]; the log prints %.384s.
+  - Plus one line per IOSurface backboardd creates at panel size: pixel format FourCC, planes, bytes per row.
+  - No add-on rebuild. Settles H1 against H2 from the full warning text and the surface formats.
+- **M1 (fix, chosen after M0):**
+  - (a) Workaround, kernel only: the display stops claiming extended range / wide colour (the NativeLegacyDisplay properties CoreAnimation reads), so backdrops are BGRA8. It fixes H1 without touching the bridge.
+  - (b) Proper fix: metal2vulkan maps RGB10A8_2P_XR10 as two Vulkan images with the bias/scale in the generated shader. This needs a translator patch and the gpu-addon CI build (the owner runs gh).
+  - (c) For H2: swap the component mapping of that view in the bridge (also CI).
+
+**Turnip NULL write (blocks a clean G7f-2):**
+- The add-on is packed and its dylib is stripped here, so +0x59d48 and +0x85c80 cannot be named.
+- The gpu-addon CI run can keep an unstripped libvulkan_freedreno.dylib (or its symbol map) as an artifact.
+- With it, both sites can be symbolized before G7f-2 adds clients.
+
+**G7f-2 (all clients):**
+- Drop the backboardd-only forward (AmethystGpuAccelerator.cpp: `!strcmp(name, "backboardd")`).
+- Grant the sandbox to the plugin's NativeAdrenoMetal.clients list (SpringBoard, Preferences, Spotlight, as V52) instead of NativeSandboxGrantProcess=backboardd.
+- Keep the per-client slots, the D1a memory and the G7f-1i display path.
+- PASS (§12): every listed client served, 0 stuck jobs, 0 faults, the crash list no longer than G7f-1's, max temperature logged.
+
+**Decisions for the owner (recommendation first):**
+1. **Order:** M0 → M1 → G7f-2, one change per boot. Alt: G7f-2 first (brown is cosmetic) and the material work after.
+2. **M1 route:** decide after M0. If H1, take (a) the kernel workaround first, then (b) as the lasting fix. Alt: go straight to (b) in CI.
+3. **Turnip symbols:** you run the gpu-addon workflow once with an unstripped dylib/symbol-map artifact and download it, so I can name the crash sites before G7f-2. Alt: G7f-2 without symbols.
+4. **G7f-2 entry rule (§13.4 asked 600 s):** accept D1a/G7f-1i (300 s, respawn survived, 0 stuck jobs) as enough. Alt: one 600 s backboardd-only run first.
+5. **G7f-2 crash allowance:** at most 1 respring per client in 300 s, counted against G7f-1i's list. Alt: 0 resprings (blocked until the Turnip bug is fixed).
+6. **Push:** milestones g7f1i and d1a stay local until you say to push. Alt: push both now (images stay local; they hold the trust bundle).
