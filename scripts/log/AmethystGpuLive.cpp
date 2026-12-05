@@ -143,6 +143,25 @@ static void g7kMemRead(g7kMem *m) {   // the five slots summed (the peak: the hi
     get_zone_map_size(&m->zone_map, &m->zone_cap);
     get_largest_zone_info(m->zname, sizeof m->zname, &m->zone);
 }
+// G7f-2i (PLAN-gpu-G7f.md section 53): GPU memory by client at 30/120/300 s: each stats slot (0 the render server, 1..3 the next live
+// connections, named from the driver's client log) and the shared overflow row 4 (every connection past the third), pool + system + imported
+// MiB live and the slot's peak; the total; and the board's client records past the 8th are not named (the opener lines are).
+extern "C" void amethyst_gpu_g7f2i_memory(unsigned t) {
+    char line[5 * 44 + 1] = {};
+    size_t used = 0;
+    uint64_t total = 0;
+    for (unsigned i = 0; i < 5; ++i) {
+        const volatile uint32_t *b = native_adreno_bo_live[i];
+        const uint64_t kib = static_cast<uint64_t>(b[0]) + b[1] + b[2];
+        total += kib;
+        const char *who = i == 4 ? "overflow" : "-";
+        for (const NativeAdrenoClientRecord &c : native_adreno_client_log) if (i < 4 && c.name[0] && c.slot == i) who = c.name;
+        const int n = snprintf(line + used, sizeof line - used, " %u:%.16s %u/%u", i, who, g7kKiBtoMiB(kib), g7kKiBtoMiB(b[3]));
+        if (n < 0 || static_cast<size_t>(n) >= sizeof line - used) break;
+        used += static_cast<size_t>(n);
+    }
+    IOLog("AMETHYST GPU-CX: g7f2i t=%u s gpu memory MiB (live/peak):%s; total %u\n", t, line, g7kKiBtoMiB(total));
+}
 void amethyst_gpu_g7i_slot(const ag7i_live *l, unsigned t, int verdict, const volatile unsigned *sync, const volatile unsigned *twice) {
     uint32_t h[8];
     native_adreno_health(h);

@@ -2548,6 +2548,8 @@ extern "C" {volatile uint32_t amethyst_gpu_g7e_drop[7];}
 // Weak: the accelerator lives in another object (absent from the host chain harness: then the line says "absent").
 extern "C" struct ag7f2h_refused amethyst_accel_refused __attribute__((weak));
 extern "C" volatile uint8_t amethyst_accel_refused_lock __attribute__((weak));
+extern "C" struct ag7f2i_openers amethyst_accel_openers __attribute__((weak));   // G7f-2i
+extern "C" void amethyst_gpu_g7f2i_memory(unsigned) __attribute__((weak));   // G7f-2i (AmethystGpuLive.cpp)
 static void g7f2hRefused(unsigned seconds) {
     if (!&amethyst_accel_refused || !&amethyst_accel_refused_lock) {IOLog("AMETHYST GPU-CX: g7f2h t=%u s refused openers: absent\n", seconds); return;}
     struct ag7f2h_refused r;
@@ -2562,6 +2564,24 @@ static void g7f2hRefused(unsigned seconds) {
         at += static_cast<size_t>(n);
     }
     IOLog("AMETHYST GPU-CX: g7f2h t=%u s refused openers:%s; other %u\n", seconds, at ? line : " none", r.other);
+    if (&amethyst_accel_openers) {   // G7f-2i: the forwarded openers (refused = the driver's answers, the plugin's marker opens included)
+        struct ag7f2i_openers o;
+        while (__atomic_test_and_set(&amethyst_accel_refused_lock, __ATOMIC_ACQUIRE)) {}
+        memcpy(&o, const_cast<const struct ag7f2i_openers *>(&amethyst_accel_openers), sizeof o);
+        __atomic_clear(&amethyst_accel_refused_lock, __ATOMIC_RELEASE);
+        for (unsigned half = 0; half < 2; ++half) {   // two lines of 8 names: each stays well under IOLog's line
+            char row[8 * 36 + 1] = {};
+            size_t used = 0;
+            for (unsigned i = half * 8; i < half * 8 + 8 && o.name[i][0]; ++i) {
+                const int n = snprintf(row + used, sizeof row - used, " %s %u/%u", o.name[i], o.opens[i], o.refused[i]);
+                if (n < 0 || static_cast<size_t>(n) >= sizeof row - used) break;
+                used += static_cast<size_t>(n);
+            }
+            if (half == 0 || used) IOLog("AMETHYST GPU-CX: g7f2i t=%u s openers %u (opens/refused):%s\n", seconds, half + 1, used ? row : " none");
+        }
+        if (o.other) IOLog("AMETHYST GPU-CX: g7f2i t=%u s openers: %u more opens by names past 16\n", seconds, o.other);
+    }
+    if (amethyst_gpu_g7f2i_memory) amethyst_gpu_g7f2i_memory(seconds);
 }
 static bool g7eDrop() {
     volatile uint32_t *r = amethyst_gpu_g7e_drop;
@@ -2645,7 +2665,7 @@ unsigned g7iHold() {
             g7eDeci(m0, sizeof m0, s.max[0]); g7eDeci(m1, sizeof m1, s.max[1]);
             IOLog("AMETHYST GPU-CX: g7f2e t=%u s level %u kHz temps %s C %s C max %s C %s C\n", s.seconds, gAgLevel->khz, a, b, m0, m1);
         }
-        if (s.seconds == 30u || s.seconds == 300u) g7f2hRefused(s.seconds);   // G7f-2h: who was refused a device, by name
+        if (s.seconds == 30u || s.seconds == 120u || s.seconds == 300u) g7f2hRefused(s.seconds);   // G7f-2h: refused openers; G7f-2i: openers, memory
         if (!(s.seconds % AG7D_LOG_EVERY)) {
             ++s.rows;
             IOLog("AMETHYST GPU-CX: g7d t=%u s temps %s C %s C raw %08x %08x gx=%08x rbbm=%08x fsr=%08x gfsr=%08x\n", s.seconds, a, b, raw[0], raw[1], s.gx,

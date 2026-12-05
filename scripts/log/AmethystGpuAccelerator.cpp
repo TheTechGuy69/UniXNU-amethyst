@@ -29,6 +29,7 @@ volatile uint32_t amethyst_accel_forwarded[2];
 char amethyst_accel_opener[AG7G_OPENS][17];
 struct ag7f2h_refused amethyst_accel_refused;   // G7f-2h: refused openers by name (AmethystGpuG7d.h ag7f2h_note)
 volatile uint8_t amethyst_accel_refused_lock;
+struct ag7f2i_openers amethyst_accel_openers;   // G7f-2i: forwarded openers by name (under amethyst_accel_refused_lock)
 uint32_t amethyst_accel_open_type[AG7G_OPENS];
 }
 
@@ -55,6 +56,9 @@ IOReturn AGXAccelerator::newUserClient(task_t owningTask, void *securityID, UInt
         const IOReturn forwarded = native_adreno_new_user_client(this, owningTask, securityID, type, properties, handler, 0);
         if (forwarded == kIOReturnSuccess) __atomic_fetch_add(&amethyst_accel_opens[1], 1u, __ATOMIC_RELAXED);
         else __atomic_fetch_add(&amethyst_accel_forwarded[1], 1u, __ATOMIC_RELAXED);
+        while (__atomic_test_and_set(&amethyst_accel_refused_lock, __ATOMIC_ACQUIRE)) {}   // G7f-2i
+        ag7f2i_note(&amethyst_accel_openers, name, forwarded != kIOReturnSuccess);
+        __atomic_clear(&amethyst_accel_refused_lock, __ATOMIC_RELEASE);
         return forwarded;
     }
     while (__atomic_test_and_set(&amethyst_accel_refused_lock, __ATOMIC_ACQUIRE)) {}   // G7f-2h

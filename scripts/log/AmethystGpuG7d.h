@@ -220,8 +220,13 @@ static const char *const ag7g_props[AG7G_PROPS][2] = {
 // both the accelerator's forward and the sandbox grant (the zzw patch's comma-separated list). G7f-2h (sections 51-52): =4 adds iconservicesagent
 // and Preferences. Any other value: 1, as before. Names match as the zzw grant matches them: a process name holds 16 characters, so an entry of
 // 16 or more ("iconservicesagent", 17) is compared by its first 16 ("iconservicesagen"); a shorter one must match whole.
-static inline unsigned ag7f2d_clients(int given, unsigned value) {return given && (value == 2u || value == 4u) ? value : 1u;}
+// G7f-2i (section 53): =9 forwards every process (all apps); the grant then lists the system processes seen asking (V47, G7f-2h), as the zzw
+// patch has no wildcard (the v47 lesson); apps open through their own profiles.
+#define AG7F2I_ALL 9u
+static inline unsigned ag7f2d_clients(int given, unsigned value) {return given && (value == 2u || value == 4u || value == AG7F2I_ALL) ? value : 1u;}
 static inline const char *ag7f2d_grant(unsigned clients) {
+    if (clients == AG7F2I_ALL)
+        return "backboardd,SpringBoard,iconservicesagent,Preferences,Spotlight,mediaserverd,WidgetRenderer_D,CollectionsPoste,PhotosPosterProv";
     return clients == 4u ? "backboardd,SpringBoard,iconservicesagent,Preferences" : clients == 2u ? "backboardd,SpringBoard" : "backboardd";
 }
 static inline int ag7f2d_name_is(const char *name, const char *entry) {
@@ -232,6 +237,7 @@ static inline int ag7f2d_name_is(const char *name, const char *entry) {
 static inline int ag7f2d_forwarded(const char *name, unsigned clients) {
     static const char *const all[4] = {"backboardd", "SpringBoard", "iconservicesagent", "Preferences"};
     if (!name) return 0;
+    if (clients == AG7F2I_ALL) return name[0] != 0;   // G7f-2i: every named process
     const unsigned n = clients == 4u ? 4u : clients == 2u ? 2u : 1u;
     for (unsigned i = 0; i < n; ++i) if (ag7f2d_name_is(name, all[i])) return 1;
     return 0;
@@ -247,6 +253,18 @@ static inline void ag7f2h_note(struct ag7f2h_refused *r, const char *name) {
         if (!strncmp(r->name[i], name, 16)) {++r->count[i]; return;}
     }
     ++r->other;
+}
+// G7f-2i: every forwarded opener by name (the driver's own client log holds 8 names): up to AG7F2I_NAMES names with opens and driver refusals;
+// later new names only count in other. The caller serializes (the accelerator's spin flag).
+#define AG7F2I_NAMES 16u
+struct ag7f2i_openers {char name[AG7F2I_NAMES][17]; uint32_t opens[AG7F2I_NAMES], refused[AG7F2I_NAMES]; uint32_t other;};
+static inline void ag7f2i_note(struct ag7f2i_openers *o, const char *name, int refused) {
+    if (!name || !name[0]) name = "?";
+    for (unsigned i = 0; i < AG7F2I_NAMES; ++i) {
+        if (!o->name[i][0]) {unsigned k = 0; for (; k < 16u && name[k]; ++k) o->name[i][k] = name[k]; o->name[i][k] = 0; o->opens[i] = 1; o->refused[i] = refused ? 1u : 0u; return;}
+        if (!strncmp(o->name[i], name, 16)) {++o->opens[i]; if (refused) ++o->refused[i]; return;}
+    }
+    ++o->other;
 }
 // Decision 2: the answer to every open of the accelerator, whatever its type (the plugin's 0x4147 included). G7f replaces this.
 static inline int ag7g_open_answer(uint32_t type) {(void)type; return AG7G_UNSUPPORTED;}

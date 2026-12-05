@@ -926,3 +926,18 @@ Details are in ~/unixnu/REPORT-boot-m5-g7f1e-2026-12-04.md. In short:
 - G7f-2h: both parts in one boot (refused-opener names + amethyst-gpu-clients=4: backboardd, SpringBoard, iconservicesagent [16-character match], Preferences). The driver's connection limit is confirmed first. Built before the touch preset.
 - Touch preset (PLAN-touch-preset.md): 1 sheng-touch-hid=1 stays explicit (saves 143 bytes, no UniXNU change); 2 explicit arguments override the preset; 3 order G7f-2h → touch preset → G7f-2g.
 - Push the g7f2e/g7f2f/g7f2d milestones (scan, no force).
+
+## 53. G7f-2h booted (2026-12-05) + G7f-2i: every process on the GPU
+- **G7f-2h:** REPORT-boot-m5-g7f2h-2026-12-05.md. Check PASS, Accessibility opens, icons still missing.
+  - iconservicesagent never opened.
+  - Refused: mediaserverd, WidgetRenderer_D, CollectionsPoste, PhotosPosterProv.
+- **G7f-2i (owner request):** amethyst-gpu-clients=9 forwards every named process.
+  - **Grant:** the zzw patch has no wildcard (the v47 lesson), so the grant lists the system askers: backboardd, SpringBoard, iconservicesagent, Preferences, Spotlight, mediaserverd, WidgetRenderer_D, CollectionsPoste, PhotosPosterProv. Apps open through their own profiles (as SpringBoard and Preferences did on V47).
+  - **Limits checked:**
+    - no connection cap (sheng-gpu-metal-opens unset);
+    - an address space per connection (65536 ASIDs);
+    - queue ranges 4 GiB each, by a 32-bit counter;
+    - 4 memory rows plus a shared overflow row;
+    - 8 named client records (null when full; every caller checks).
+    - Overflow therefore degrades to shared rows and unnamed records, never a refusal or a write past a table.
+  - **Telemetry at 30/120/300 s:** forwarded openers by name (16 names, opens/refusals, the plugin's marker opens included); GPU memory per slot (named) + overflow, live/peak MiB, total; refused openers (expected: none).
