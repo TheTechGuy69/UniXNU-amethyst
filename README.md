@@ -15,18 +15,20 @@ iPadOS 17.7.11 running on the Xiaomi Redmi Note 14 Pro+ 5G (`amethyst`, SM7635),
 | Branch | `log-routea` (development) |
 | Maintainer | [TheTechGuy69](https://github.com/TheTechGuy69) |
 
-## Status (2026-12-03)
+## Status (2026-12-05)
 
 | Area | Status | Notes |
 |---|---|---|
 | Boot to SpringBoard | ✅ | home screen in about 2 min |
-| Display | ✅ CPU | CPU presentation, write-combined framebuffer |
+| Display | ✅ | backboardd composites on the GPU; CPU copy to the panel waits for the GPU fence (most flicker gone) |
 | Touch | ✅ | Goodix, single finger; keyboard, Control Center, Spotlight work |
 | SMP | ✅ | 8/8 cores |
-| GPU (Adreno 810) | 🟡 in progress | backboardd composites on the GPU and gets it back after respawns (G7f-1c); fixing missed doorbells and a memory leak (G7f-1d) |
+| Memory | ✅ | 8 GiB usable (was 4.75 GiB), in-memory compressor on |
+| GPU (Adreno 810) | 🟡 in progress | backboardd on the GPU: blur, touch and redraw work (G7f-1i); other apps next (G7f-2) |
 | Date/time | ✅ | set at boot from the PMIC RTC counter + a saved offset (or a PC stamp); refused safely if the counter resets |
 | Time zone | 🟡 | defaults to US/Pacific; local time zone comes with the next seed |
-| Icons / blur | ❌ | need the GPU (CoreImage/Metal) |
+| Blur | 🟡 | visible, but collapses to one colour (brown); fix in progress (M1) |
+| Icons | ❌ | need SpringBoard on the GPU (G7f-2) |
 | Shut down / reboot | ❌ | hangs at "shutting down"; force reboot for now |
 | Persistence | ❌ | Data lives in RAM |
 | Wi-Fi | 🔜 soon | WCN6750; same chip already works on another SM7635 port, see below |
@@ -53,8 +55,13 @@ iPadOS 17.7.11 running on the Xiaomi Redmi Note 14 Pro+ 5G (`amethyst`, SM7635),
 | G7f-1 | **backboardd's first GPU jobs** (page-table switching on, firmware ignores unsafe table changes); one stuck job, backboardd falls back after a respawn 🟡 partial |
 | G7f-1b | stall diagnostics: caught the stuck job (-230 as designed) ✅ |
 | G7f-1c | backboardd regains the GPU after respawns (BB 27), first visible GPU compositing (with glitches) 🟡 |
-| G7f-1d | missed write-pointer doorbell, dead-client cleanup, memory accounting 🔜 |
-| G7f-2 | GPU access for all apps (icons, blur) 🔜 |
+| G7f-1d–1g | write-pointer re-kick, dead-client cleanup, memory accounting, map-wait fixes: resprings 9 → 1–3 ✅ |
+| G7f-1h | present waits for the GPU fence: **flicker fixed, blur visible** ✅ |
+| G7f-1i | display queue fix: touch and redraw keep working on the GPU ✅ (milestone) |
+| D0–D1a | memory survey, then **8 GiB** (early page-table pool raised) ✅ (milestone) |
+| M0 | colour probe: brown blur is the material collapsing to the wallpaper's average colour ✅ |
+| G7f-2a | map wait no longer holds the driver's global lock 🔜 |
+| G7f-2 | GPU access for all apps (icons) 🔜 |
 | G8 | GPU presenter: GPU-accelerated iPadOS UI (smooth, icons, blur) 🎯 |
 
 Every hardware stage runs behind its own boot argument, a store guard, bounded waits and a host-side chain test (fault runs + mutants) before it ever touches the phone. Each passing stage is kept as a `milestone/*` tag.
@@ -82,7 +89,7 @@ Every hardware stage runs behind its own boot argument, a store guard, bounded w
 | A1–A4 | audio | medium |
 | SEN1–SEN4 | sensors | medium-hard |
 | P1–P6 | persistence (Data volume on flash) | hard |
-| — | dual boot without a PC, UniXNU Explorer, 12 GB memory map | medium |
+| — | dual boot without a PC, UniXNU Explorer | medium |
 | C1–C11 | cellular data (research; [UniXNU/QcomBaseband](https://github.com/UniXNU/QcomBaseband) as reference) | hard |
 | — | camera, SMS, calls | research only |
 
