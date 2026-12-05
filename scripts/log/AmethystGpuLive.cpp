@@ -162,6 +162,51 @@ extern "C" void amethyst_gpu_g7f2i_memory(unsigned t) {
     }
     IOLog("AMETHYST GPU-CX: g7f2i t=%u s gpu memory MiB (live/peak):%s; total %u\n", t, line, g7kKiBtoMiB(total));
 }
+// G7f-2k (PLAN-gpu-G7f.md section 57): are a finished client's GPU buffers freed? Once a second: each named client record's row while it is
+// live (the driver sets the row to 0xff when the close finishes, so it is remembered here). When its close count grows, the row's live KiB and
+// made/freed counts are logged at once and 5 s later; a row another live client took meanwhile, or the shared row 4, is marked so. At 300 s a
+// summary: closes seen, rows that drained to 0, and the KiB the rest kept. Memory reads only.
+static uint32_t g7f2kRowLive(unsigned row) {
+    const volatile uint32_t *b = native_adreno_bo_live[row < 4 ? row : 4];
+    return b[0] + b[1] + b[2];
+}
+static const char *g7f2kRowOwner(unsigned row, unsigned except) {
+    for (unsigned i = 0; i < 8; ++i) if (i != except && native_adreno_client_log[i].name[0] && native_adreno_client_log[i].slot == row) return native_adreno_client_log[i].name;
+    return nullptr;
+}
+extern "C" void amethyst_gpu_g7f2k_closes(unsigned t) {
+    static ag7f2k_rec rec[8];
+    static uint32_t atClose[8];
+    static bool ready;
+    static unsigned seen, drained, kept, keptKiB;
+    if (!ready) {for (ag7f2k_rec &r : rec) ag7f2k_init(&r); ready = true;}
+    for (unsigned i = 0; i < 8; ++i) {
+        const NativeAdrenoClientRecord &c = native_adreno_client_log[i];
+        if (!c.name[0]) continue;
+        uint32_t r = AG7F2K_UNSEEN;
+        if (ag7f2k_close(&rec[i], c.slot, c.closes, t, &r)) {
+            ++seen;
+            if (r <= 4u) {
+                const volatile uint32_t *b = native_adreno_bo_live[r];
+                atClose[i] = g7f2kRowLive(r);
+                const char *other = r < 4u ? g7f2kRowOwner(r, i) : nullptr;
+                IOLog("AMETHYST GPU-CX: g7f2k close: %.16s row %u at t=%u s: live %u KiB (pool %u system %u imported %u); made %u freed %u, imports %u freed %u%s%.16s\n",
+                      c.name, r, t, atClose[i], b[0], b[1], b[2], b[4], b[5], b[6], b[7], r == 4u ? "; shared row" : other ? "; row taken by " : "", other ? other : "");
+            } else {
+                IOLog("AMETHYST GPU-CX: g7f2k close: %.16s at t=%u s, row not seen while live\n", c.name, t);
+            }
+        }
+        if (ag7f2k_due(&rec[i], t, &r)) {
+            const uint32_t live = g7f2kRowLive(r);
+            const char *other = r < 4u ? g7f2kRowOwner(r, 0xffu) : nullptr;
+            const volatile uint32_t *b = native_adreno_bo_live[r];
+            IOLog("AMETHYST GPU-CX: g7f2k close +5 s: %.16s row %u live %u KiB (was %u); made %u freed %u%s%.16s\n", c.name, r, live, atClose[i], b[4], b[5],
+                  r == 4u ? "; shared row" : other ? "; owner now " : "; row unowned", other ? other : "");
+            if (r < 4u && !other) {if (live == 0) ++drained; else {++kept; keptKiB += live;}}
+        }
+    }
+    if (t == 300u) IOLog("AMETHYST GPU-CX: g7f2k closes t=300 s: %u seen; unowned rows drained to 0: %u; kept: %u rows %u KiB\n", seen, drained, kept, keptKiB);
+}
 void amethyst_gpu_g7i_slot(const ag7i_live *l, unsigned t, int verdict, const volatile unsigned *sync, const volatile unsigned *twice) {
     uint32_t h[8];
     native_adreno_health(h);

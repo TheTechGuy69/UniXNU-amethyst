@@ -49,6 +49,28 @@ def report(text, names):
             out.append(f'  sandbox denials {total}: ' + ', '.join(f'{op} {n}' for op, n in byop.most_common()))
             for (op, target), n in denies[name].most_common(8):
                 out.append(f'    {n:5d} {op} {target}'.rstrip())
+    # G7f-2k (amethyst-exc-log bits 2 and 4, patches/xnu/amethyst-icon-watch.patch): the MIG filter refusals by msgh_id, footprint over time; launchd spawn failures
+    mig, foot, spawn = collections.defaultdict(dict), collections.defaultdict(list), []
+    for line in text.splitlines():
+        for m in re.finditer(r'amethyst-mig-deny: pid (\d+) \(([^)]{0,32})\) msgh_id (-?\d+) filter idx (-?\d+) kotype (\d+) kr (0x[0-9a-f]+); this pair (\d+), all (\d+)[^;]*; footprint (\d+) KiB', line):
+            t = TIME.search(line[:m.start()][-40:] or line)
+            when = float(t.group(1)) if t else -1.0
+            name, msgid = m.group(2), int(m.group(3))
+            first = mig[name].setdefault(msgid, [when, int(m.group(4)), int(m.group(5)), m.group(6), 0])
+            first[4] = max(first[4], int(m.group(7)))
+            foot[name].append((when, int(m.group(9))))
+        for m in re.finditer(r'amethyst-spawn-fail: launchd spawn of (\S{0,160}) failed errno (\d+)', line):
+            spawn.append((m.group(1), int(m.group(2))))
+    if mig:
+        out.append('MIG filter refusals (msgh_id: first at, filter idx, kotype, kr, at least N):')
+        for name in sorted(mig):
+            for msgid, (w, idx, kot, kr, n) in sorted(mig[name].items()):
+                out.append(f'  {name}: msgh_id {msgid} first {w:.1f} s idx {idx} kotype {kot} kr {kr} n>={n}')
+            f = foot[name]
+            if f: out.append(f'  {name}: footprint ' + ' '.join(f'{w:.0f}s:{k // 1024}M' for w, k in f[:12]))
+    else:
+        out.append('MIG filter refusals: no amethyst-mig-deny line (amethyst-exc-log bit 2 off, or none)')
+    out.append('launchd spawn failures: ' + ('; '.join(f'{p} errno {e}' for p, e in spawn[:20]) if spawn else 'none logged (bit 4 off, or none)'))
     return out
 
 

@@ -436,4 +436,28 @@ static inline int ag7i_verdict(const struct ag7i_live *l, unsigned refused) {
     if (!l->served) return -225;
     return l->switches_cpu ? 1 : -226;
 }
+// G7f-2k (PLAN-gpu-G7f.md section 57): are a closed client's GPU buffers freed? The driver's client record keeps its row (0..3, 4 the shared
+// row) only while the connection is live and sets 0xff when the close finishes, so the probe remembers the row each second. A close (the record's
+// close count grew) reports the row it had (AG7F2K_UNSEEN if the record never showed one) and arms a follow-up read 5 s later.
+#define AG7F2K_UNSEEN 0xffu
+#define AG7F2K_AFTER_S 5u
+struct ag7f2k_rec {uint32_t row, closes, due, due_row;};
+static inline void ag7f2k_init(struct ag7f2k_rec *r) {r->row = AG7F2K_UNSEEN; r->closes = 0; r->due = 0; r->due_row = AG7F2K_UNSEEN;}
+// One second of one record (slot: the driver's row now; closes: its close count). 1 = a close landed, *row_out its row.
+static inline int ag7f2k_close(struct ag7f2k_rec *r, uint32_t slot, uint32_t closes, unsigned t, uint32_t *row_out) {
+    int closed = 0;
+    if (closes != r->closes) {
+        r->closes = closes; *row_out = r->row; closed = 1;
+        if (r->row <= 4u) {r->due = t + AG7F2K_AFTER_S; r->due_row = r->row;}
+        r->row = AG7F2K_UNSEEN;
+    }
+    if (slot <= 4u) r->row = slot;   // a reopen in the same second: its new row
+    return closed;
+}
+// 1 = the follow-up of the last close is due now, *row_out its row (once).
+static inline int ag7f2k_due(struct ag7f2k_rec *r, unsigned t, uint32_t *row_out) {
+    if (!r->due || t < r->due) return 0;
+    *row_out = r->due_row; r->due = 0;
+    return 1;
+}
 #endif

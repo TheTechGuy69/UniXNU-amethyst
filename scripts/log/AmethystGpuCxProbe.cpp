@@ -2578,6 +2578,7 @@ static void g7f2jWatch(unsigned seconds) {
     }
 }
 extern "C" void amethyst_gpu_g7f2i_memory(unsigned) __attribute__((weak));   // G7f-2i (AmethystGpuLive.cpp)
+extern "C" void amethyst_gpu_g7f2k_closes(unsigned) __attribute__((weak));   // G7f-2k (AmethystGpuLive.cpp)
 static void g7f2hRefused(unsigned seconds) {
     if (!&amethyst_accel_refused || !&amethyst_accel_refused_lock) {IOLog("AMETHYST GPU-CX: g7f2h t=%u s refused openers: absent\n", seconds); return;}
     struct ag7f2h_refused r;
@@ -2694,6 +2695,7 @@ unsigned g7iHold() {
             IOLog("AMETHYST GPU-CX: g7f2e t=%u s level %u kHz temps %s C %s C max %s C %s C\n", s.seconds, gAgLevel->khz, a, b, m0, m1);
         }
         g7f2jWatch(s.seconds);   // G7f-2j: render server / SpringBoard exits
+        if (amethyst_gpu_g7f2k_closes) amethyst_gpu_g7f2k_closes(s.seconds);   // G7f-2k: are a closed client's buffers freed
         if (s.seconds == 30u || s.seconds == 120u || s.seconds == 300u) g7f2hRefused(s.seconds);   // G7f-2h: refused openers; G7f-2i: openers, memory
         if (!(s.seconds % AG7D_LOG_EVERY)) {
             ++s.rows;

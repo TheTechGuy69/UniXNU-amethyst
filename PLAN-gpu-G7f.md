@@ -1011,3 +1011,28 @@ Details are in ~/unixnu/REPORT-boot-m5-g7f1e-2026-12-04.md. In short:
 1. Icons first as planned, or WidgetRenderer first (it is one plugin change with a known crash, so the boot is cheaper)?
 2. 1b fallback: allow a debug-only lsd memory-limit raise if 1a doesn't explain the growth?
 3. Can 1c (launchd lookup probe) ride in the same boot as 2 (one image, two independent probes)?
+
+## 57. G7f-2k built (2026-12-05): owner decisions on section 56
+**Decisions:** 1 icons first (G7f-2k, kernel/log only); 2 yes, a debug-only lsd memory-limit raise, but only if the denials don't explain the growth (a later stage, not in G7f-2k); 3 separate images (WidgetRenderer back on the GPU changes behaviour: G7f-2l on its own). Added: G7f-2k logs whether a closed client's GPU buffers are freed.
+
+**Offline findings (no phone):**
+- The stock root (044-76040-038.dmg) has /System/Library/CoreServices/iconservicesagent, plus `_iconservices` (uid/gid 276) in passwd and group.
+- LaunchDaemons/com.apple.iconservices.iconservicesagent.plist: MachServices com.apple.iconservices, RunAtLoad false, UserName _iconservices. So launchd starts it only on the first lookup of com.apple.iconservices.
+- In G7f-2j's slots, BO "made" is a running total. Live at 300 s was 643 MiB (backboardd 491), and backboardd's row alone had made 1850, freed 343. So the 1852/2661 MiB figure is creations, not live memory. What remains open is whether a closed client's row drains.
+
+**G7f-2k (image boot-m5-g7f2k.img, G7f-2j otherwise unchanged, cmdline 995 bytes):**
+1. **Kernel patch patches/xnu/amethyst-icon-watch.patch.** No new boot argument: it reads bits of amethyst-exc-log, which goes from 1 to 7 (bit 1 is the old exception log).
+   - Bit 2 is in osfmk/kern/ipc_kobject.c, where mac_task_kobj_msg_evaluate refuses a kobject MIG call (this is what makes the Protobox "syscall-mig N" line). It logs `amethyst-mig-deny: pid (name) msgh_id M filter idx I kotype K kr X; this pair n, all N; footprint KiB` for the 1st, 2nd, 4th, 8th ... refusal of each (msgh_id, name), 32 pairs.
+   - Bit 4 is in bsd/kern/kern_exec.c: every failed posix_spawn by launchd (pid 1) gives `amethyst-spawn-fail: launchd spawn of PATH failed errno E`. First 64, then every 64th.
+2. **GPU probe (archive libAmethystGpuG7f2k.a, NativeAdreno fe5f340 unchanged):** `g7f2k close` lines.
+   - The row each client record had while live; at the close, that row's live KiB and made/freed; the same 5 s later, with "row unowned" or the new owner.
+   - At 300 s: `g7f2k closes t=300 s: N seen; unowned rows drained to 0: D; kept: K rows X KiB`.
+   - Host test check-gpu-g7f2k.c (ag7f2k_* in AmethystGpuG7d.h).
+3. **icon-report.py** groups the new lines: MIG refusals by msgh_id with first time, idx, kotype and count; lsd's footprint at each logged refusal; launchd spawn failures.
+
+**How to read G7f-2k:**
+- lsd msgh_id: 3400s = task, 200s = host, 4800s = mach_vm, 2800s = io_* (IOKit), 3200s = mach_port. The kotype says which object.
+- Footprint climbing with the refusal count means the denials drive lsd's growth, so fix the refusal and the limit goes away. If the footprint is flat but the limit is still reached, decision 2 applies (debug-only lsd limit raise, its own stage).
+- An `amethyst-spawn-fail` for iconservicesagent means launchd tried and the kernel refused. No such line and no start means nobody asked, which points back at lsd.
+- No amethyst-mig-deny line at all, while Protobox lines still appear, means the refusal comes from another path (not the kobject filter): the hook moves next time.
+- Buffers: "kept" > 0 for an unowned row = a closed client's BOs never freed (driver fix). "drained 0 ... kept 0" = freed; then the wired gap is the render server's own 1500 live BOs.

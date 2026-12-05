@@ -1,0 +1,121 @@
+--- a/osfmk/kern/ipc_kobject.c
++++ b/osfmk/kern/ipc_kobject.c
+@@ -476,6 +476,62 @@
+ }
+ 
+ /*
++ * Amethyst diagnostic (boot-arg amethyst-exc-log, bit 2; default off; bit 1 is the user exception log in osfmk/vm/bsd_vm.c): one msgbuf
++ * line when the sandbox's kobject MIG filter refuses a call (the "Protobox: name(pid) deny(1) syscall-mig <idx>" reports): the caller,
++ * msgh_id (the MIG routine: e.g. 3400s task, 200s host, 4800s mach_vm), the filter index the Protobox line prints, the destination's
++ * kobject type, the refusal and the caller's phys_footprint. Per (msgh_id, process name) the 1st, 2nd, 4th, 8th ... refusal is printed
++ * (32 pairs, then only the total). Prints only: the refusal itself is unchanged.
++ */
++#include <kern/startup.h>
++#include <kern/locks.h>
++static TUNABLE(unsigned, amethyst_mig_deny_log, "amethyst-exc-log", 0);
++static LCK_GRP_DECLARE(amethyst_mig_deny_grp, "amethyst-mig-deny");
++static LCK_MTX_DECLARE(amethyst_mig_deny_lock, &amethyst_mig_deny_grp);
++static struct {
++	int      msgid;
++	char     name[17];
++	uint32_t count;
++} amethyst_mig_deny_seen[32];
++static uint32_t amethyst_mig_deny_total, amethyst_mig_deny_unlisted;
++extern int proc_pid(struct proc *);
++extern char *proc_name_address(struct proc *);
++extern uint64_t get_task_phys_footprint(task_t);
++
++static void
++amethyst_mig_deny(task_t task, struct proc *p, ipc_port_t port, int msgid, int idx, kern_return_t kr)
++{
++	const char *name = p ? proc_name_address(p) : "?";
++	uint32_t n = 0;
++	bool listed = false;
++
++	lck_mtx_lock(&amethyst_mig_deny_lock);
++	amethyst_mig_deny_total++;
++	for (unsigned i = 0; i < 32; i++) {
++		if (amethyst_mig_deny_seen[i].count == 0) {
++			amethyst_mig_deny_seen[i].msgid = msgid;
++			strlcpy(amethyst_mig_deny_seen[i].name, name, sizeof(amethyst_mig_deny_seen[i].name));
++		} else if (amethyst_mig_deny_seen[i].msgid != msgid ||
++		    strncmp(amethyst_mig_deny_seen[i].name, name, sizeof(amethyst_mig_deny_seen[i].name) - 1) != 0) {
++			continue;
++		}
++		n = ++amethyst_mig_deny_seen[i].count;
++		listed = true;
++		break;
++	}
++	if (!listed) {
++		amethyst_mig_deny_unlisted++;
++	}
++	const uint32_t total = amethyst_mig_deny_total, unlisted = amethyst_mig_deny_unlisted;
++	lck_mtx_unlock(&amethyst_mig_deny_lock);
++
++	if (listed ? (n & (n - 1)) == 0 : (unlisted & (unlisted - 1)) == 0) {
++		printf("amethyst-mig-deny: pid %d (%s) msgh_id %d filter idx %d kotype %u kr 0x%x; this pair %u, all %u (unlisted %u); footprint %llu KiB\n",
++		    p ? proc_pid(p) : -1, name, msgid, idx, IP_VALID(port) ? (unsigned)ip_kotype(port) : 0u, kr, n, total, unlisted,
++		    task ? get_task_phys_footprint(task) >> 10 : 0ull);
++	}
++}
++
++/*
+  *	Routine:	ipc_kobject_server_internal
+  *	Purpose:
+  *		Handle a message sent to the kernel.
+@@ -601,6 +657,9 @@
+ 		kern_return_t kr = mac_task_kobj_msg_evaluate(curproc,
+ 		    request_msgh_id, idx);
+ 		if (kr != KERN_SUCCESS) {
++			if (amethyst_mig_deny_log & 2) {
++				amethyst_mig_deny(curtask, curproc, port, request_msgh_id, idx, kr);
++			}
+ 			ipc_kobject_set_reply_error_status(reply, kr);
+ 			goto skip_kobjcall;
+ 		}
+--- a/bsd/kern/kern_exec.c
++++ b/bsd/kern/kern_exec.c
+@@ -3541,6 +3541,32 @@
+  *		Handle posix_spawnattr_t
+  *		Handle posix_spawn_file_actions_t
+  */
++/*
++ * Amethyst diagnostic (boot-arg amethyst-exc-log, bit 4; default off): one msgbuf line per posix_spawn by launchd (pid 1) that fails, with
++ * the path and errno, so a demand launch that never starts (for example iconservicesagent on its first com.apple.iconservices lookup) shows
++ * whether launchd tried and the kernel refused. First 64 failures, then every 64th. Prints only: the spawn's result is unchanged.
++ */
++static TUNABLE(unsigned, amethyst_spawn_log, "amethyst-exc-log", 0);
++static uint32_t amethyst_spawn_fails;
++
++static void
++amethyst_spawn_failed(user_addr_t upath, int error)
++{
++	char path[160];
++	size_t len = 0;
++	const uint32_t n = os_atomic_inc(&amethyst_spawn_fails, relaxed);
++
++	if (n > 64 && (n % 64) != 0) {
++		return;
++	}
++	path[0] = '\0';
++	if (copyinstr(upath, path, sizeof(path), &len) != 0 && len == 0) {
++		strlcpy(path, "(unreadable)", sizeof(path));
++	}
++	path[sizeof(path) - 1] = '\0';
++	printf("amethyst-spawn-fail: launchd spawn of %s failed errno %d (failure %u)\n", path, error, n);
++}
++
+ int
+ posix_spawn(proc_t ap, struct posix_spawn_args *uap, int32_t *retval)
+ {
+@@ -4902,6 +4928,10 @@
+ 	}
+ #endif
+ 
++	if ((amethyst_spawn_log & 4) && error != 0 && proc_getpid(ap) == 1) {
++		amethyst_spawn_failed(uap->path, error);
++	}
++
+ 	assert(spawn_no_exec || exec_failure_reason == NULL);
+ 	return error;
+ }
