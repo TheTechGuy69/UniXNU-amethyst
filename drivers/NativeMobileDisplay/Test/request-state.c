@@ -80,6 +80,24 @@ int main(void) {
         assert(native_legacy_frame_colors(image,sizeof(image),16,4,4,colors,counts,&other));
         assert(counts[0]+counts[1]+counts[2]+counts[3]+other==16&&counts[0]==1&&counts[3]==1&&other==2+10);
         assert(!native_legacy_frame_colors(image,sizeof(image)-1,16,4,4,colors,counts,&other)&&!counts[0]&&!other);
+        {   // G7f-2c late frame
+            int A=1,B=2; struct native_legacy_late l={&A,100,7,100,1000};
+            assert(native_legacy_late_step(&l,1,100,99,7,0,0,2000,250000)==NATIVE_LEGACY_LATE_WAIT);        // fence not yet
+            assert(native_legacy_late_step(&l,1,100,100,7,0,0,2000,250000)==NATIVE_LEGACY_LATE_PRESENT);    // fence passed
+            {struct native_legacy_late w={&A,5,7,5,1000},v={&A,0xfffffffeu,7,0xfffffffeu,1000};   // fence numbers wrap
+             assert(native_legacy_late_step(&w,1,5,0xffffffffu,7,0,0,2000,250000)==NATIVE_LEGACY_LATE_WAIT);
+             assert(native_legacy_late_step(&v,1,0xfffffffeu,1,7,0,0,2000,250000)==NATIVE_LEGACY_LATE_PRESENT);}
+            assert(native_legacy_late_step(&l,0,100,100,7,0,0,2000,250000)==NATIVE_LEGACY_LATE_WAIT);       // no reading: never presented on faith
+            assert(native_legacy_late_step(&l,1,100,100,8,0,0,2000,250000)==NATIVE_LEGACY_LATE_DROP);       // a newer frame reached the screen
+            assert(native_legacy_late_step(&l,1,100,100,7,1,&B,2000,250000)==NATIVE_LEGACY_LATE_DROP);      // a newer swap is pending
+            assert(native_legacy_late_step(&l,1,100,100,7,1,&A,2000,250000)==NATIVE_LEGACY_LATE_LOST);      // the same surface queued again
+            assert(native_legacy_late_step(&l,1,100,99,7,0,0,251000,250000)==NATIVE_LEGACY_LATE_LOST);      // window passed
+            assert(native_legacy_late_step(&l,1,100,100,7,0,0,251000,250000)==NATIVE_LEGACY_LATE_PRESENT);  // passed fence wins over the window
+            assert(native_legacy_late_step(&l,1,101,100,7,0,0,2000,250000)==NATIVE_LEGACY_LATE_DROP);    // new GPU work since the give-up
+            assert(native_legacy_late_step(&l,0,101,99,7,0,0,2000,250000)==NATIVE_LEGACY_LATE_WAIT);     // no reading: no verdict on new work
+            struct native_legacy_late none={0,0,0,0,0};
+            assert(native_legacy_late_step(&none,1,100,100,7,0,0,2000,250000)==NATIVE_LEGACY_LATE_LOST);
+        }
         {   // M0 grid: a 6x6 BGRA frame, left third blue (B=0xc0), middle green (G=0x80), right red (R=0x40); bottom band brighter by 0x10
             unsigned char frame[6*6*4];uint32_t rgb[9];
             for(unsigned y=0;y<6;++y)for(unsigned x=0;x<6;++x){unsigned char *p=frame+(y*6+x)*4;unsigned char k=y>=4?0x10:0;

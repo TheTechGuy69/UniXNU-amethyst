@@ -250,6 +250,33 @@ static inline int native_legacy_fence_step(struct native_legacy_fence_state *s, 
     }
     return NATIVE_LEGACY_FENCE_POLL;
 }
+// G7f-2c (PLAN-gpu-G7f.md sections 41-42): a swap whose GPU work missed the bound is not copied (the scanout keeps the last completed
+// frame) but is retired as before, so the client never blocks. If no newer swap was queued behind it, its surface and fence target are kept as
+// the late frame, and each fence tick decides what happens to it:
+//   PRESENT  its fence passed, no frame reached the screen since, and no swap is pending: copy it now (an animation's last frame is not lost);
+//   DROP     a newer frame reached the screen, a newer swap is pending (that one is presented instead), or the GPU took new work since the
+//            give-up (after retirement the client may be drawing into this very surface; the newer work's swap follows);
+//   LOST     the client queued the same surface again (it may be drawing into it), or window_us passed (it may be reused unseen);
+//   WAIT     poll again.
+enum {NATIVE_LEGACY_LATE_WAIT=0,NATIVE_LEGACY_LATE_PRESENT=1,NATIVE_LEGACY_LATE_DROP=2,NATIVE_LEGACY_LATE_LOST=3};
+struct native_legacy_late {
+    const void *surface;   // null: no late frame
+    uint32_t target;       // the swap's fence target (native_legacy_fence_state.target at the give-up)
+    uint32_t copies_at;    // frames on screen when it was skipped
+    uint32_t submitted_at; // the newest fence handed out at the give-up
+    uint64_t since_us;     // the give-up
+};
+static inline int native_legacy_late_step(const struct native_legacy_late *l, int known, uint32_t submitted, uint32_t retired, uint32_t copies_now,
+    int pending, const void *pending_surface, uint64_t now_us, uint64_t window_us) {
+    if (!l->surface) return NATIVE_LEGACY_LATE_LOST;
+    if (copies_now != l->copies_at) return NATIVE_LEGACY_LATE_DROP;
+    if (pending && pending_surface == l->surface) return NATIVE_LEGACY_LATE_LOST;
+    if (pending) return NATIVE_LEGACY_LATE_DROP;
+    if (known && submitted != l->submitted_at) return NATIVE_LEGACY_LATE_DROP;
+    if (known && (int32_t)(retired - l->target) >= 0) return NATIVE_LEGACY_LATE_PRESENT;
+    if (now_us - l->since_us >= window_us) return NATIVE_LEGACY_LATE_LOST;
+    return NATIVE_LEGACY_LATE_WAIT;
+}
 // G7f-1i (PLAN-gpu-G7f.md section 33): retire the pending head even when the client already queued the next swap behind it. G7f-1h boot 1:
 // W55 was queued while W54 sat in the copy's fence wait; the single-entry check refused W54's retirement, transferred stayed set, nothing
 // kicked the queue again, and every later swap waited forever (no frame after t=95 s, touch delivered but never drawn).

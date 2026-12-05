@@ -756,3 +756,10 @@ Details are in ~/unixnu/REPORT-boot-m5-g7f1e-2026-12-04.md. In short:
 3. **No fence reading (STALLED/UNKNOWN):** copy at once as today. Alt: skip as well.
 4. **G7f-2d first list:** backboardd + SpringBoard only. Alt: + Preferences + Spotlight at once (V52's list).
 5. **Order:** M1 (when the CI add-on is in) → G7f-2c → G7f-2d. Alt: G7f-2c now, without waiting for CI.
+
+## 42. Owner decisions on section 41 (2026-12-05)
+1. Skip + late present + drop on a newer swap.
+2. The bound stays 50 ms.
+3. No fence reading: copy at once (as today).
+4. G7f-2d starts with backboardd + SpringBoard.
+5. Build G7f-2c now; M1 when the CI add-on arrives; then G7f-2d.

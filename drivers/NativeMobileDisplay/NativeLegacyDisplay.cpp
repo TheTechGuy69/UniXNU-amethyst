@@ -64,9 +64,11 @@ extern "C" uint64_t mach_continuous_time(void);
 // the work loop, at most sheng-fb-fence=<ms> (G7f-1i default 50, was 500; 0: off). native_legacy_copy_fence: [0] swaps decided, [1] of them
 // waited at least one poll, [2] ready, [3] gave up at the bound, [4] no reading (copied at once), [5] stalled (copied at once after a
 // give-up), [6] the longest wait in us, [7] all waits in ms; G7f-1i: [8] retired with the next swap already queued, [9] retirement refused
-// (queue shape not as expected: the queue stays held, as every retirement refusal did before).
+// (queue shape not as expected: the queue stays held, as every retirement refusal did before). G7f-2c (sections 41-42): [10] given-up swaps
+// skipped (not copied; [3] still counts the give-up), [11] late frames presented, [12] late frames dropped (a newer frame or swap), [13] late
+// frames lost (the same surface queued again, the 250 ms window passed, or the copy refused).
 extern "C" bool native_adreno_fences(uint32_t *submitted,uint32_t *retired) __attribute__((weak));
-extern "C" {volatile uint32_t native_legacy_copy_fence[10];}
+extern "C" {volatile uint32_t native_legacy_copy_fence[14];}
 // 32-bit BGRA, plain ('BGRA') or in Apple's lossless-compressed spelling ('&BGA', one plane): the GPU that renders the surface here writes plain rows
 // either way (no compression is implemented), so the bytes are the same.
 static inline bool nativeBgra(uint32_t format,uint32_t planes) {
@@ -120,19 +122,20 @@ class NativeLegacyDisplay : public IOMobileFramebufferLegacy {
         if(!fenceTimer)return;
         fenceTimer->cancelTimeout();
         if(IOWorkLoop *loop=getWorkLoop())loop->removeEventSource(fenceTimer);
-        OSSafeReleaseNULL(fenceTimer);fenceState={};
+        OSSafeReleaseNULL(fenceTimer);fenceState={};dropLate(13);
     }
     static void fenceFired(OSObject *owner,IOTimerEventSource *) {static_cast<NativeLegacyDisplay *>(owner)->fenceTick();}
-    void fenceTick() {transferred=false;kickSwapQueue();}
-    // True: copy now. False: the swap's GPU work is still running; polled again in 200 us (transferred holds the queue meanwhile).
-    bool gpuWrote(const OriginalLegacySwapRequest *request) {
-        if(!fenceTimer)return true;
+    void fenceTick() {lateTick();transferred=false;kickSwapQueue();}
+    // 1: copy now. 0: the swap's GPU work is still running; polled again in 200 us (transferred holds the queue meanwhile). G7f-2c: 2 = the
+    // bound passed (GAVE_UP): skip the copy. No reading or a stalled GPU still copies at once (owner decision 3).
+    int gpuWrote(const OriginalLegacySwapRequest *request) {
+        if(!fenceTimer)return 1;
         uint32_t submitted=0,retired=0;
         const bool known=native_adreno_fences(&submitted,&retired);
         uint64_t ns=0;absolutetime_to_nanoseconds(mach_absolute_time(),&ns);
         uint64_t waited=0;
         const int step=native_legacy_fence_step(&fenceState,request,known,submitted,retired,ns/1000,fenceBoundUs,&waited);
-        if(step==NATIVE_LEGACY_FENCE_POLL){fenceTimer->setTimeoutUS(200);return false;}
+        if(step==NATIVE_LEGACY_FENCE_POLL){fenceTimer->setTimeoutUS(200);return 0;}
         volatile uint32_t *c=native_legacy_copy_fence;
         c[0]=c[0]+1;
         if(waited)c[1]=c[1]+1;
@@ -140,7 +143,54 @@ class NativeLegacyDisplay : public IOMobileFramebufferLegacy {
         c[at]=c[at]+1;
         if(waited>c[6])c[6]=uint32_t(waited>UINT32_MAX?UINT32_MAX:waited);
         c[7]=c[7]+uint32_t(waited/1000);
-        return true;
+        return step==NATIVE_LEGACY_FENCE_GAVE_UP?2:1;
+    }
+    // G7f-2c: the late frame (NativeLegacyRequest.h native_legacy_late_step); copiesDone counts frames that reached the scanout.
+    native_legacy_late late={};
+    uint32_t copiesDone=0;
+    void dropLate(unsigned counter) {
+        if(!late.surface)return;
+        if(counter<14)native_legacy_copy_fence[counter]=native_legacy_copy_fence[counter]+1;
+        const_cast<OSObject *>(static_cast<const OSObject *>(late.surface))->release();late={};
+    }
+    // The CPU copy of a surface into the scanout, with kickOnce's checks; for the late frame (its swap is already retired, so no observers).
+    bool lateCopy(OSObject *surface) {
+        if(!surface || !surface->metaCast("IOSurface") || !bootMapping)return false;
+        IOMemoryDescriptor *memory=native_legacy_surface_descriptor(surface);
+        PE_Video video={};
+        uint32_t width=0,height=0;getDisplayDimensions(&width,&height);
+        const uint64_t sourceStride=native_legacy_surface_stride(surface),allocation=native_legacy_surface_allocation(surface);
+        if(!memory || !memory->metaCast("IOMemoryDescriptor") || !native_legacy_surface_bounds(width,height,sourceStride,allocation,memory->getLength()) ||
+           native_legacy_surface_width(surface)<width || native_legacy_surface_height(surface)<height ||
+           !nativeBgra(native_legacy_surface_format(surface),native_legacy_surface_planes(surface)) ||
+           PE_current_console(&video) || video.v_baseAddr!=bootMapping->getPhysicalAddress() ||
+           video.v_width!=width || video.v_height!=height || video.v_depth!=32 || video.v_rotate ||
+           !native_legacy_surface_bounds(width,height,video.v_rowBytes,bootMapping->getLength(),bootMapping->getLength()))return false;
+        if(!native_legacy_prepare_scanout())return false;
+        IOMemoryMap *source=memory->map(kIOMapAnywhere|kIOMapReadOnly);
+        if(!source || !source->getVirtualAddress() || source->getLength()<allocation){OSSafeReleaseNULL(source);return false;}
+        const bool ok=native_legacy_copy_pixels(reinterpret_cast<volatile void *>(bootMapping->getVirtualAddress()),bootMapping->getLength(),
+            video.v_rowBytes,reinterpret_cast<const void *>(source->getVirtualAddress()),source->getLength(),sourceStride,width,height);
+        __asm__ volatile("dsb sy" ::: "memory");
+        OSSafeReleaseNULL(source);shadowValid=false;
+        return ok;
+    }
+    void lateTick() {
+        if(!late.surface || !fenceTimer)return;
+        uint32_t submitted=0,retired=0;
+        const bool known=&native_adreno_fences && native_adreno_fences(&submitted,&retired);
+        const OriginalLegacySwapRequest *pending=pendingSwapRequest();
+        OSObject *pendingSurface=nullptr;
+        if(pending)memcpy(&pendingSurface,reinterpret_cast<const unsigned char *>(pending)+2624,sizeof(pendingSurface));
+        uint64_t ns=0;absolutetime_to_nanoseconds(mach_absolute_time(),&ns);
+        const int step=native_legacy_late_step(&late,known,submitted,retired,copiesDone,pending!=nullptr,pendingSurface,ns/1000,250000);
+        if(step==NATIVE_LEGACY_LATE_WAIT){fenceTimer->setTimeoutUS(1000);return;}
+        if(step==NATIVE_LEGACY_LATE_PRESENT) {
+            if(lateCopy(const_cast<OSObject *>(static_cast<const OSObject *>(late.surface)))){++copiesDone;dropLate(11);}
+            else dropLate(13);
+            return;
+        }
+        dropLate(step==NATIVE_LEGACY_LATE_DROP?12:13);
     }
     bool vsyncWanted() const {
         const void *head=nullptr;memcpy(&head,reinterpret_cast<const unsigned char *>(this)+5592,sizeof(head));return head;
@@ -322,13 +372,35 @@ public:
             native_legacy_frame_observed(1,0,0,0,0,0);
             {const uint32_t colors[4]={0xff000000U,0,0,0};const uint64_t counts[4]={(uint64_t)bw*bh,0,0,0};native_legacy_frame_colors_observed(colors,counts,0);}
             native_legacy_transfer_observed(kIOReturnSuccess,request,blankLength);
+            ++copiesDone;
             finishTransfer(request);
             return;
         }
         if(!surface->metaCast("IOSurface"))return;
         // G7f-1h: the copy reads what the GPU writes: wait for the swap's fence before anything else, so a poll costs one fence read (no
         // validation, no scanout claim). The amethyst display-only build has no GPU offer, so every surface frame takes the CPU copy.
-        if(!gpuWrote(request)) {transferred=true;return;}
+        const int wrote=gpuWrote(request);
+        if(!wrote) {transferred=true;return;}
+        if(wrote==2) {
+            // G7f-2c: the GPU missed the bound. Copying now put half-drawn frames on screen (the app-opening flicker): the scanout keeps the
+            // last completed frame instead and the swap is retired as before. Its surface becomes the late frame unless a newer swap is
+            // already queued behind it (that one is presented instead).
+            const void *next=nullptr;memcpy(&next,reinterpret_cast<const unsigned char *>(request)+2960,sizeof(next));
+            native_legacy_copy_fence[10]=native_legacy_copy_fence[10]+1;
+            dropLate(12);
+            if(next)native_legacy_copy_fence[12]=native_legacy_copy_fence[12]+1;
+            else {
+                surface->retain();
+                uint64_t ns=0;absolutetime_to_nanoseconds(mach_absolute_time(),&ns);
+                uint32_t submittedNow=fenceState.target,retiredNow=0;
+                if(&native_adreno_fences)native_adreno_fences(&submittedNow,&retiredNow);
+                late={surface,fenceState.target,copiesDone,submittedNow,ns/1000};
+                if(fenceTimer)fenceTimer->setTimeoutUS(1000);
+            }
+            transferred=true;
+            finishTransfer(request);
+            return;
+        }
         IOMemoryDescriptor *memory=native_legacy_surface_descriptor(surface);
         PE_Video video={};
         uint32_t width=0,height=0;getDisplayDimensions(&width,&height);
@@ -421,6 +493,7 @@ public:
         {uint64_t copyEnd;__asm__ volatile("isb\n\tmrs %0, cntpct_el0":"=r"(copyEnd));native_legacy_copy_timing_observed(copyEnd-copyStart,stored);}
         OSSafeReleaseNULL(source);transferred=true;
         native_legacy_transfer_observed(kIOReturnSuccess,request,length);
+        ++copiesDone;
         finishTransfer(request);
     }
     // The GPU client reported its copy (status 0) or lost it. Success retires the swap like a finished copy; anything else uses the CPU copy.

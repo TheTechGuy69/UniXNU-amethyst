@@ -230,7 +230,7 @@ static SwapEvent swapEvents[64];static uint32_t swapEventCount;
 // behind at a copy's start, [4] swaps without a reading, [5] fences behind summed.
 extern "C" int amethyst_gpu_fence_now(uint32_t *submitted,uint32_t *retired) __attribute__((weak));
 extern "C" {volatile uint32_t native_legacy_present_fence[6];}
-extern "C" volatile uint32_t native_legacy_copy_fence[10] __attribute__((weak));   // G7f-1h (NativeLegacyDisplay.cpp); G7f-1i: [8] queued, [9] refused
+extern "C" volatile uint32_t native_legacy_copy_fence[14] __attribute__((weak));   // G7f-1h (NativeLegacyDisplay.cpp); G7f-1i: [8] queued, [9] refused; G7f-2c: [10..13]
 static uint8_t presentFence(uint32_t *submitted,uint32_t *retired) {
     *submitted=*retired=0;
     return &amethyst_gpu_fence_now && amethyst_gpu_fence_now(submitted,retired)==0;
@@ -274,8 +274,9 @@ extern "C" unsigned native_legacy_swap_timeline(char *out,unsigned cap) {
     // before this wait, so it stays high; still-after-copy is what the wait should bring to 0.
     if(&native_legacy_copy_fence) {
         const volatile uint32_t *c=native_legacy_copy_fence;
-        at+=snprintf(out+at,cap-at,"FW n %u waited %u ok %u gaveup %u unknown %u stalled %u max %uus sum %ums queued %u refused %u\n",c[0],c[1],c[2],c[3],
-                     c[4],c[5],c[6],c[7],c[8],c[9]);
+        // G7f-2c: skipped give-ups, late frames presented / dropped / lost, before "queued" (the check reads the line's end).
+        at+=snprintf(out+at,cap-at,"FW n %u waited %u ok %u gaveup %u unknown %u stalled %u max %uus sum %ums skip %u late %u drop %u lost %u queued %u refused %u\n",
+                     c[0],c[1],c[2],c[3],c[4],c[5],c[6],c[7],c[10],c[11],c[12],c[13],c[8],c[9]);
     }
     uint32_t total=swapEventCount,first=total>40?total-40:0;
     for(uint32_t i=first;i<total && at+110<cap;++i) {
