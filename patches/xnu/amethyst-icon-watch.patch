@@ -1,6 +1,6 @@
 --- a/osfmk/kern/ipc_kobject.c
 +++ b/osfmk/kern/ipc_kobject.c
-@@ -476,6 +476,62 @@
+@@ -476,6 +476,75 @@
  }
  
  /*
@@ -10,29 +10,42 @@
 + * kobject type, the refusal and the caller's phys_footprint. Per (msgh_id, process name) the 1st, 2nd, 4th, 8th ... refusal is printed
 + * (32 pairs, then only the total). Prints only: the refusal itself is unchanged.
 + */
-+#include <kern/startup.h>
-+#include <kern/locks.h>
-+static TUNABLE(unsigned, amethyst_mig_deny_log, "amethyst-exc-log", 0);
-+static LCK_GRP_DECLARE(amethyst_mig_deny_grp, "amethyst-mig-deny");
-+static LCK_MTX_DECLARE(amethyst_mig_deny_lock, &amethyst_mig_deny_grp);
++#include <pexpert/pexpert.h>
++static uint32_t amethyst_mig_deny_flag;   /* a short spin flag: no startup-section lock declarations in this file */
 +static struct {
 +	int      msgid;
 +	char     name[17];
 +	uint32_t count;
 +} amethyst_mig_deny_seen[32];
 +static uint32_t amethyst_mig_deny_total, amethyst_mig_deny_unlisted;
-+extern int proc_pid(struct proc *);
-+extern char *proc_name_address(struct proc *);
 +extern uint64_t get_task_phys_footprint(task_t);
++/* read once from the boot arguments (a TUNABLE here lands in a section that conflicts with mig_e) */
++static unsigned
++amethyst_mig_deny_bits(void)
++{
++	static int done;
++	static unsigned bits;
++	if (!os_atomic_load(&done, acquire)) {
++		unsigned v = 0;
++		if (!PE_parse_boot_argn("amethyst-exc-log", &v, sizeof(v))) {
++			v = 0;
++		}
++		bits = v;
++		os_atomic_store(&done, 1, release);
++	}
++	return bits;
++}
 +
 +static void
 +amethyst_mig_deny(task_t task, struct proc *p, ipc_port_t port, int msgid, int idx, kern_return_t kr)
 +{
-+	const char *name = p ? proc_name_address(p) : "?";
++	const char *name = p ? proc_name_address((void *)p) : "?";
 +	uint32_t n = 0;
 +	bool listed = false;
 +
-+	lck_mtx_lock(&amethyst_mig_deny_lock);
++	while (!os_atomic_cmpxchg(&amethyst_mig_deny_flag, 0, 1, acquire)) {
++		/* spin: the holder only scans 32 entries */
++	}
 +	amethyst_mig_deny_total++;
 +	for (unsigned i = 0; i < 32; i++) {
 +		if (amethyst_mig_deny_seen[i].count == 0) {
@@ -50,7 +63,7 @@
 +		amethyst_mig_deny_unlisted++;
 +	}
 +	const uint32_t total = amethyst_mig_deny_total, unlisted = amethyst_mig_deny_unlisted;
-+	lck_mtx_unlock(&amethyst_mig_deny_lock);
++	os_atomic_store(&amethyst_mig_deny_flag, 0, release);
 +
 +	if (listed ? (n & (n - 1)) == 0 : (unlisted & (unlisted - 1)) == 0) {
 +		printf("amethyst-mig-deny: pid %d (%s) msgh_id %d filter idx %d kotype %u kr 0x%x; this pair %u, all %u (unlisted %u); footprint %llu KiB\n",
@@ -63,11 +76,11 @@
   *	Routine:	ipc_kobject_server_internal
   *	Purpose:
   *		Handle a message sent to the kernel.
-@@ -601,6 +657,9 @@
+@@ -601,6 +670,9 @@
  		kern_return_t kr = mac_task_kobj_msg_evaluate(curproc,
  		    request_msgh_id, idx);
  		if (kr != KERN_SUCCESS) {
-+			if (amethyst_mig_deny_log & 2) {
++			if (amethyst_mig_deny_bits() & 2) {
 +				amethyst_mig_deny(curtask, curproc, port, request_msgh_id, idx, kr);
 +			}
  			ipc_kobject_set_reply_error_status(reply, kr);
