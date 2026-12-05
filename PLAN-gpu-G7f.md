@@ -965,3 +965,23 @@ Details are in ~/unixnu/REPORT-boot-m5-g7f1e-2026-12-04.md. In short:
 **Decisions for the owner:**
 1. Build G7f-2j with fixes 1-4 in one boot (recommended), or the teardown fix alone first.
 2. The WidgetRenderer deny list (recommended), or keep it on the GPU to reproduce the crash.
+
+## 55. G7f-2j built (2026-12-05): owner decisions on section 54 (all four fixes, one boot)
+1. **Resumable teardown:** NativeAdreno fe5f340 (branch amethyst-g7f2j, local).
+   - The connection records the finished steps (released, forgotten); a retry resumes after them.
+   - Replay S5 reproduces G7f-2i: a second connection's forgetVm times out on another client's stuck job, then 20 hangcheck retries. With the old behaviour (mutant): RETRY_STEP 1, e00002d8, the phone's exact signature. Fixed: step 2, timeout until the job retires.
+   - teardown and nativeAdrenoReap are now pinned by hash, so the stand-in cannot drift.
+   - Remaining risk: forgetVm waits for every client's work (waitAll), and the retries get 1 ms, so under continuous load from many clients a retry can keep timing out. Watch "pending"/"oldest" in the g7f1d line.
+2. **amethyst-gpu-clients=8:** every process but WidgetRenderer_Default (16 characters: WidgetRenderer_D). Its grant drops the renderer.
+3. **Exit watch:**
+   - The accelerator records backboardd's and SpringBoard's pids at their opens. The probe checks proc_name(pid) every second and logs "g7f2j exit: NAME pid N gone by t=..., uptime ...". A respawn whose open lands before the check counts as an exit too.
+   - The signal itself needs a kernel hook (no XNU source here); an exception or exit-reason line just before means a crash or a reasoned exit, none a plain kill.
+4. **Icon processes:** scripts/log/icon-report.py (host) groups starts, corpses, EXC_RESOURCE, exit reasons and Sandbox/Protobox denials by operation.
+   - On G7f-2i: iconservicesagent never started.
+   - lsd: pid 89 from 79 s, a corpse at 117 s, ActiveSoft 16 MB at 118 s, 185 Protobox denials, 184 of them "syscall-mig 139" (a MIG message its protobox filter refuses).
+
+**WidgetRenderer crash decoded (for later):**
+- All 3 reports are identical: RenderBox (uuid 947fcce5-1883-3b77-8d1e-04625b7e8eb4) +0x29080 in RB::RenderFrame::encode, pc 0, x0 = 0 (the receiver), x1 = setDepthStencilState:.
+- RenderBox calls the encoder's setDepthStencilState: through an implementation pointer it took from the encoder's class; the encoder is nil, so the pointer is NULL.
+- So the bridge returned nil from the render-command-encoder creation for RenderBox's pass. The likely cause is a pass descriptor it refuses (a depth/stencil attachment: format, memoryless storage or MSAA). The missing piece is not setDepthStencilState: itself.
+- Next: the plugin's encoder-creation failure path should log the refused descriptor (one B row: attachments, formats, storage modes, sample count), with WidgetRenderer back on the GPU for that boot.
