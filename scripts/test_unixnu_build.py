@@ -282,6 +282,22 @@ forbid = []
         self.assertEqual(r.returncode, 2)
         self.assertIn("missing", r.stdout)
 
+    def test_check_slot_last_re(self):
+        # G7f-1i: slot_last_re matches only the last slot block (an early "FW n 0 " no longer fails a stage)
+        st = open(self.stages).read().replace('[fk]\n', '[fk]\nslot_last_re = ["^FW n [1-9][0-9]* .* refused 0$"]\n', 1)
+        open(self.stages, "w").write(st)
+        slots = os.path.join(self.untag, "slots.txt")
+        open(slots, "w").write("#slot 0 t=0s tag=\nFW n 0 waited 0 refused 0\n#slot 1 t=2s tag=\nFW n 7 waited 3 queued 1 refused 0\n")
+        r = self.c("check", "fk", self.logdir)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertIn("last slot: ", r.stdout)
+        open(slots, "a").write("#slot 2 t=4s tag=\nFW n 9 waited 3 queued 1 refused 1\n")
+        r = self.c("check", "fk", self.logdir)
+        self.assertEqual(r.returncode, 1)
+        self.assertIn("MISSING", r.stdout)
+        open(slots, "w").write("#slot 0 t=0s tag=\nFW n 0 waited 0 refused 0\n")
+        self.assertEqual(self.c("check", "fk", self.logdir).returncode, 1)
+
     def test_check_two_untagged_is_an_error(self):
         os.makedirs(os.path.join(self.logdir, "untagged-second"))
         open(os.path.join(self.logdir, "untagged-second", "msgbuf.txt"), "w").write("x")

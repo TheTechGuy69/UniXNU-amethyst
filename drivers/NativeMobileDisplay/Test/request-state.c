@@ -137,5 +137,52 @@ int main(void) {
         assert(native_legacy_fence_step(&s,&a,1,40,39,5000,1000,&w)==NATIVE_LEGACY_FENCE_POLL && !s.stalled);
         assert(native_legacy_fence_step(&s,&b,1,41,40,5100,1000,&w)==NATIVE_LEGACY_FENCE_POLL && s.target==41 && w==0);
     }
+    {   // G7f-1i: retire the pending head, alone or with the next swap queued behind it (BSD TAILQ at +link)
+        enum {L=2960};
+        static unsigned char q[24],a[L+16],b[L+16],c[L+16];
+        #define PUT(p,v) do{const void *x_=(v);memcpy((p),&x_,8);}while(0)
+        #define GET(p) ({const void *x_;memcpy(&x_,(p),8);x_;})
+        // one entry: as the original single-entry path
+        memset(q,0,24);memset(a,0,sizeof a);
+        PUT(q+8,a);PUT(q+16,a+L);PUT(a+L,0);PUT(a+L+8,q+8);
+        assert(native_legacy_take_head(q,a,L)==1);
+        assert(GET(q)==a && GET(q+8)==0 && GET(q+16)==q+8 && GET(a+L)==0 && GET(a+L+8)==q+8);
+        // busy (current set): refused, nothing written
+        unsigned char before[24];memcpy(before,q,24);
+        assert(native_legacy_take_head(q,a,L)==0 && !memcmp(before,q,24));
+        // two entries (G7f-1h boot 1: W55 queued during W54's wait): the follower becomes the head
+        memset(q,0,24);memset(a,0,sizeof a);memset(b,0,sizeof b);
+        PUT(q+8,a);PUT(a+L,b);PUT(a+L+8,q+8);PUT(b+L,0);PUT(b+L+8,a+L);PUT(q+16,b+L);
+        assert(native_legacy_take_head(q,a,L)==2);
+        assert(GET(q)==a && GET(q+8)==b && GET(q+16)==b+L && GET(b+L+8)==q+8 && GET(b+L)==0);
+        assert(GET(a+L)==0 && GET(a+L+8)==q+8);
+        // after completion (current cleared) the follower retires alone
+        PUT(q,0);
+        assert(native_legacy_take_head(q,b,L)==1 && GET(q)==b && GET(q+8)==0 && GET(q+16)==q+8);
+        // three entries: the tail stays on the last one
+        memset(q,0,24);memset(a,0,sizeof a);memset(b,0,sizeof b);memset(c,0,sizeof c);
+        PUT(q+8,a);PUT(a+L,b);PUT(a+L+8,q+8);PUT(b+L,c);PUT(b+L+8,a+L);PUT(c+L,0);PUT(c+L+8,b+L);PUT(q+16,c+L);
+        assert(native_legacy_take_head(q,a,L)==2 && GET(q+8)==b && GET(b+L+8)==q+8 && GET(q+16)==c+L && GET(b+L)==c);
+        // refusals leave everything untouched: not the head, a follower whose back link is wrong, a tail on the head with a follower,
+        // a head whose back link is not the head field, a lone head whose tail is elsewhere, no request
+        unsigned char sa[L+16],sb[L+16];
+        memset(q,0,24);memset(a,0,sizeof a);memset(b,0,sizeof b);
+        PUT(q+8,a);PUT(a+L,b);PUT(a+L+8,q+8);PUT(b+L,0);PUT(b+L+8,a+L);PUT(q+16,b+L);
+        memcpy(before,q,24);memcpy(sa,a,sizeof a);memcpy(sb,b,sizeof b);
+        assert(native_legacy_take_head(q,b,L)==0);
+        PUT(b+L+8,q+8);memcpy(sb,b,sizeof b);
+        assert(native_legacy_take_head(q,a,L)==0);
+        PUT(b+L+8,a+L);PUT(q+16,a+L);memcpy(before,q,24);memcpy(sb,b,sizeof b);
+        assert(native_legacy_take_head(q,a,L)==0);
+        assert(!memcmp(before,q,24) && !memcmp(sa,a,sizeof a) && !memcmp(sb,b,sizeof b));
+        PUT(q+16,b+L);PUT(a+L+8,b);memcpy(before,q,24);memcpy(sa,a,sizeof a);
+        assert(native_legacy_take_head(q,a,L)==0 && !memcmp(before,q,24) && !memcmp(sa,a,sizeof a));
+        memset(q,0,24);memset(a,0,sizeof a);
+        PUT(q+8,a);PUT(q+16,b+L);PUT(a+L,0);PUT(a+L+8,q+8);memcpy(before,q,24);
+        assert(native_legacy_take_head(q,a,L)==0 && !memcmp(before,q,24));
+        assert(native_legacy_take_head(q,0,L)==0 && !memcmp(before,q,24));
+        #undef PUT
+        #undef GET
+    }
     return 0;
 }

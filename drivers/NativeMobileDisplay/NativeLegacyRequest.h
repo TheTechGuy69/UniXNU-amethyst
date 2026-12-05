@@ -226,3 +226,32 @@ static inline int native_legacy_fence_step(struct native_legacy_fence_state *s, 
     }
     return NATIVE_LEGACY_FENCE_POLL;
 }
+// G7f-1i (PLAN-gpu-G7f.md section 33): retire the pending head even when the client already queued the next swap behind it. G7f-1h boot 1:
+// W55 was queued while W54 sat in the copy's fence wait; the single-entry check refused W54's retirement, transferred stayed set, nothing
+// kicked the queue again, and every later swap waited forever (no frame after t=95 s, touch delivered but never drawn).
+// queue = the family's object at +5472: [0] current, [8] head, [16] tail (address of the last entry's next field). Each request links at
+// +link: next, then +8 the address of the field that points to it (BSD TAILQ). The retired request is left in the shape the single-entry
+// path gave it (next null, previous = the head field), which is what the original completion body has run with on hardware.
+// Returns 1: taken, the queue is empty; 2: taken, the follower is the new head; 0: refused (nothing written).
+static inline int native_legacy_take_head(unsigned char *queue, const void *request, unsigned long link) {
+    const void *current=0,*head=0,*tail=0,*next=0,*previous=0,*empty=0;
+    __builtin_memcpy(&current,queue,8);__builtin_memcpy(&head,queue+8,8);__builtin_memcpy(&tail,queue+16,8);
+    if (!request || current || head!=request) return 0;
+    unsigned char *r=(unsigned char *)request;
+    __builtin_memcpy(&next,r+link,8);__builtin_memcpy(&previous,r+link+8,8);
+    const void *headField=queue+8,*ownNext=r+link;
+    if (previous!=headField) return 0;
+    if (!next) {
+        if (tail!=ownNext) return 0;
+        __builtin_memcpy(queue,&request,8);__builtin_memcpy(queue+8,&empty,8);__builtin_memcpy(queue+16,&headField,8);
+        return 1;
+    }
+    unsigned char *n=(unsigned char *)next;
+    const void *followerPrevious=0;__builtin_memcpy(&followerPrevious,n+link+8,8);
+    if (followerPrevious!=ownNext || tail==ownNext) return 0;
+    __builtin_memcpy(n+link+8,&headField,8);
+    __builtin_memcpy(queue+8,&next,8);
+    __builtin_memcpy(r+link,&empty,8);
+    __builtin_memcpy(queue,&request,8);
+    return 2;
+}

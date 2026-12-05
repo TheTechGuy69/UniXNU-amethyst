@@ -61,11 +61,12 @@ extern "C" void native_legacy_vsync_observed(unsigned event,unsigned hz);
 extern "C" uint64_t mach_continuous_time(void);
 // G7f-1h (PLAN-gpu-G7f.md section 32): the GPU's fences (NativeAdrenoPublish.cpp; weak: an image without the GPU driver copies at once, as
 // before). The CPU copy waits for the newest fence handed out when the swap reached it (native_legacy_fence_step), polling every 200 us on
-// the work loop, at most sheng-fb-fence=<ms> (default 500, 0: off). native_legacy_copy_fence: [0] swaps decided, [1] of them waited at
-// least one poll, [2] ready, [3] gave up at the bound, [4] no reading (copied at once), [5] stalled (copied at once after a give-up),
-// [6] the longest wait in us, [7] all waits in ms.
+// the work loop, at most sheng-fb-fence=<ms> (G7f-1i default 50, was 500; 0: off). native_legacy_copy_fence: [0] swaps decided, [1] of them
+// waited at least one poll, [2] ready, [3] gave up at the bound, [4] no reading (copied at once), [5] stalled (copied at once after a
+// give-up), [6] the longest wait in us, [7] all waits in ms; G7f-1i: [8] retired with the next swap already queued, [9] retirement refused
+// (queue shape not as expected: the queue stays held, as every retirement refusal did before).
 extern "C" bool native_adreno_fences(uint32_t *submitted,uint32_t *retired) __attribute__((weak));
-extern "C" {volatile uint32_t native_legacy_copy_fence[8];}
+extern "C" {volatile uint32_t native_legacy_copy_fence[10];}
 // 32-bit BGRA, plain ('BGRA') or in Apple's lossless-compressed spelling ('&BGA', one plane): the GPU that renders the surface here writes plain rows
 // either way (no compression is implemented), so the bytes are the same.
 static inline bool nativeBgra(uint32_t format,uint32_t planes) {
@@ -106,7 +107,7 @@ class NativeLegacyDisplay : public IOMobileFramebufferLegacy {
     native_legacy_fence_state fenceState={};
     uint64_t fenceBoundUs=0;
     void startFence() {
-        unsigned ms=500;PE_parse_boot_argn("sheng-fb-fence",&ms,sizeof(ms));
+        unsigned ms=50;PE_parse_boot_argn("sheng-fb-fence",&ms,sizeof(ms));
         if(!ms || ms>5000 || !&native_adreno_fences || !primary || !bootMapping || fenceTimer)return;
         IOWorkLoop *loop=getWorkLoop();
         if(!loop)return;
@@ -429,7 +430,10 @@ public:
             // waiters. This reports memory scanout completion, not a panel
             // vblank or hardware fence. Producer completion must precede
             // submission; this does not implement asynchronous GPU sync.
-            if(!activateOnlyPendingSwap(request))return;
+            // G7f-1i: also when the client queued the next swap during this one's fence wait (native_legacy_take_head).
+            const int taken=native_legacy_take_head(reinterpret_cast<unsigned char *>(this)+5472,request,2960);
+            if(!taken){native_legacy_copy_fence[9]=native_legacy_copy_fence[9]+1;return;}
+            if(taken==2)native_legacy_copy_fence[8]=native_legacy_copy_fence[8]+1;
             removeValidated(request);
             IOMobileFramebufferLegacy::completeCurrentSwap();
             native_legacy_retirement_observed(this);

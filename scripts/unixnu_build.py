@@ -285,7 +285,7 @@ def cmd_check(a):
         ok &= not hit
         rows.append((line, "present-forbidden" if hit else "absent (good)"))
     # G7f-1d: slot_expect / slot_forbid are matched against slots.txt next to the msgbuf (the 2 s slot rounds keep them when the msgbuf wraps)
-    if st.get("slot_expect") or st.get("slot_forbid"):
+    if st.get("slot_expect") or st.get("slot_forbid") or st.get("slot_last_re"):
         slots = os.path.join(os.path.dirname(msgbuf), "slots.txt")
         stext = open(slots, encoding="utf-8", errors="ignore").read() if os.path.isfile(slots) else ""
         if not stext:
@@ -299,6 +299,13 @@ def cmd_check(a):
             hit = line in stext
             ok &= not hit
             rows.append(("slots: " + line, "present-forbidden" if hit else "absent (good)"))
+        # G7f-1i: slot_last_re are regular expressions (multiline) that must match inside the LAST slot block (from its "#slot" line): a
+        # counter's end state, which a plain slot_forbid cannot express (G7f-1h: "FW n 0 " is in every slot before the first swap).
+        last = stext[stext.rfind("#slot "):] if "#slot " in stext else stext
+        for rx in st.get("slot_last_re", []):
+            hit = re.search(rx, last, re.M) is not None
+            ok &= hit
+            rows.append(("last slot: " + rx, "found" if hit else "MISSING"))
     print(f"stage {a.stage}, log {tilde(msgbuf)}")
     w = min(max(len(r[0]) for r in rows) if rows else 10, 90)
     for line, res in rows:
