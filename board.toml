@@ -114,3 +114,6 @@ unique_chip_id = "required"
 packed_data_ramdisk = true
 persistent_data = false
 owned_memory_size = "0x130000000"
+# D0 survey (PLAN-dram-map-D-2026-12-03.md section 7): a zero-filled /chosen/amethyst-uefi-memory-map (32 + 24 x 128 bytes) that a loader with
+# UefiMapRecord.h fills with the UEFI map it hands over; older loaders and kernels ignore it.
+uefi_memory_map_records = 128

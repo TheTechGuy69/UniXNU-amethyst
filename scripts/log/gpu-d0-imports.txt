@@ -1,0 +1,14 @@
+# D0 survey (AmethystDramSurvey.cpp): the kernel's physical memory globals, the VM's page count, the compressor's mode and segment count,
+# and the /chosen lookup (IORegistryEntry::fromPath in the device tree plane, OSData reads). Memory reads only.
+__ZN15IORegistryEntry8fromPathEPKcPK15IORegistryPlanePcPiPS_
+_gIODTPlane
+__ZN6OSData9metaClassE
+_mem_size
+_mem_actual
+_max_mem
+_sane_size
+_vm_first_phys
+_vm_last_phys
+_vm_page_pages
+_vm_compressor_mode
+_c_segment_count

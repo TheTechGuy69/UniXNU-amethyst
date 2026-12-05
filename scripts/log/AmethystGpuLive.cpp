@@ -185,7 +185,10 @@ static void g7iWords(const char *what, const volatile uint32_t *w, unsigned n) {
         IOLog("AMETHYST GPU-CX: g7f1b %s[%u]:%s\n", what, i, line);
     }
 }
+// D0 survey (AmethystDramSurvey.cpp, stage d0 only): this weak empty default keeps every other stage's archive behaving as before.
+extern "C" __attribute__((weak)) void amethyst_dram_survey(unsigned) {}
 void amethyst_gpu_g7i_diag(unsigned t, unsigned why) {
+    amethyst_dram_survey(t);
     static uint64_t last;
     static uint32_t last_rows = 0xffffffffu;
     const NativeAdrenoMetalDiag &d = native_adreno_metal_diag;
