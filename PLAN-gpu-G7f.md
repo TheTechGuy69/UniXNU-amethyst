@@ -724,3 +724,35 @@ Details are in ~/unixnu/REPORT-boot-m5-g7f1e-2026-12-04.md. In short:
 - **CI blocker found:** the workflow checks out submodules.
   - drivers/Adreno740 on the fork's log-routea pins 790834d, which IOS4Amethyst/NativeAdreno does not have, so the owner pushes branch amethyst-g7f2a there first.
   - Scanned 26c1da78..e999be7: clean, noreply author.
+
+## 41. G7f-2a booted (2026-12-05): check PASS, 0 resprings, milestone; plans for buffering (G7f-2c) and clients (G7f-2d)
+- **Boot:** aa31e1f3, --offset. Check PASS, verdict 1, BB 3 SW 3, 0 resprings, 0 crash reports; no freezes under heavy blur use.
+  - 29 map waits outside the lock, longest 632 ms. Two passed after >500 ms (632, 541): each was a respring before. 0 refused.
+  - milestone/g7f2a-map-wait-unlocked (local). Report: REPORT-boot-m5-g7f2a-2026-12-05.md.
+- **Still open:** severe flicker when an app opens; FW gave up 184 of 539 (34%).
+- **Order (alternating, one change per boot):** M1 = G7f-2b (needs the CI add-on) → G7f-2c (buffering) → G7f-2d (SpringBoard).
+
+**G7f-2c: buffering (display only; NativeLegacyDisplay).**
+- **Today:** the CPU copy waits for the swap's GPU fence up to sheng-fb-fence=50 ms. At the bound it copies anyway (GAVE_UP), so the scanout gets a half-drawn frame: the app-opening flicker.
+- **Change:**
+  1. **Give-up = skip:** a given-up swap is not copied. The scanout keeps the last completed frame (the boot framebuffer is the scanout, and the differential copy's shadow stays valid). The swap is still retired as now, so CoreAnimation never blocks (the G7f-1h lesson).
+  2. **Late present:** the skipped swap's surface and fence are remembered. If its fence passes before a newer swap is copied and the surface has not been queued again, it is copied then, from the fence timer. An animation's last frame is therefore never lost.
+  3. **Newer swap waiting = drop:** when a give-up finds the next swap already queued (G7f-1i's queue), the late frame is dropped and the newer one is waited for. Frames are skipped, not torn.
+  4. **"Triple-buffered" here means:** up to CoreAnimation's own three surfaces in flight. The scanout itself is one buffer (no page flip on this display path), so the copy only ever writes completed frames.
+- **Counters (FW slot line + dump):** skipped, late-presented, late-dropped (newer swap), late-lost (surface re-queued first).
+- **Host tests:** the fence state machine in NativeLegacyRequest.h (skip, late, drop, re-queue cases, with mutants).
+- **PASS:** check PASS; the owner sees no half-drawn frames when opening apps; late-presented > 0; 0 resprings.
+
+**G7f-2d: clients, SpringBoard first (icons; CoreImage needs the GPU).**
+- AmethystGpuAccelerator.cpp forwards only `backboardd`. It becomes a list, by default {backboardd, SpringBoard}.
+- Sandbox: NativeSandboxGrantProcess (one name today) becomes the same list.
+- Plugin: the NativeAdrenoMetal.clients file lists the same names.
+- NativeAdreno keeps 4 client windows (slots 0-3, then the shared overflow row 4): enough for backboardd + SpringBoard + 2.
+- **PASS (owner decision 5):** check PASS; both clients served; at most 1 respring per client in 300 s; 0 stuck jobs; icons drawn by the GPU (the Accessibility/icon CoreImage path).
+
+**Decisions for the owner (recommendation first):**
+1. **G7f-2c late present:** yes (skip + late present + drop on newer). Alt: skip only (simpler; an animation's last frame can stay stale until the next swap).
+2. **G7f-2c bound:** keep 50 ms. Alt: 33 ms (two frames at 60 Hz; more skips, less lag).
+3. **No fence reading (STALLED/UNKNOWN):** copy at once as today. Alt: skip as well.
+4. **G7f-2d first list:** backboardd + SpringBoard only. Alt: + Preferences + Spotlight at once (V52's list).
+5. **Order:** M1 (when the CI add-on is in) → G7f-2c → G7f-2d. Alt: G7f-2c now, without waiting for CI.
