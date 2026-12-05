@@ -1,0 +1,7899 @@
+{
+ "boot_id": 865795134,
+ "clients": [
+  {
+   "closes": 3,
+   "last_refusal": "0",
+   "name": "kernel_task",
+   "opens": 0,
+   "peak_mib": 512,
+   "refused": 0,
+   "slot": "-"
+  },
+  {
+   "closes": 1,
+   "last_refusal": "0",
+   "name": "backboardd",
+   "opens": 2,
+   "peak_mib": 4932,
+   "refused": 0,
+   "slot": "0"
+  }
+ ],
+ "fence_timeline": [
+  {
+   "completed": 42,
+   "submitted": 74,
+   "t": 14,
+   "timeouts": 3,
+   "wrote": 73
+  },
+  {
+   "completed": 75,
+   "submitted": 76,
+   "t": 40,
+   "timeouts": 4,
+   "wrote": 75
+  },
+  {
+   "completed": 80,
+   "submitted": 81,
+   "t": 42,
+   "timeouts": 534,
+   "wrote": 80
+  },
+  {
+   "completed": 85,
+   "submitted": 86,
+   "t": 87,
+   "timeouts": 1930,
+   "wrote": 85
+  },
+  {
+   "completed": 104,
+   "submitted": 105,
+   "t": 89,
+   "timeouts": 7249,
+   "wrote": 104
+  },
+  {
+   "completed": 130,
+   "submitted": 131,
+   "t": 91,
+   "timeouts": 14020,
+   "wrote": 130
+  },
+  {
+   "completed": 133,
+   "submitted": 134,
+   "t": 93,
+   "timeouts": 16366,
+   "wrote": 133
+  },
+  {
+   "completed": 134,
+   "submitted": 135,
+   "t": 95,
+   "timeouts": 17034,
+   "wrote": 134
+  },
+  {
+   "completed": 141,
+   "submitted": 142,
+   "t": 137,
+   "timeouts": 22542,
+   "wrote": 141
+  },
+  {
+   "completed": 162,
+   "submitted": 164,
+   "t": 139,
+   "timeouts": 42164,
+   "wrote": 162
+  },
+  {
+   "completed": 180,
+   "submitted": 181,
+   "t": 141,
+   "timeouts": 65370,
+   "wrote": 180
+  },
+  {
+   "completed": 214,
+   "submitted": 216,
+   "t": 143,
+   "timeouts": 88353,
+   "wrote": 214
+  },
+  {
+   "completed": 216,
+   "submitted": 217,
+   "t": 145,
+   "timeouts": 92060,
+   "wrote": 216
+  },
+  {
+   "completed": 223,
+   "submitted": 224,
+   "t": 147,
+   "timeouts": 101169,
+   "wrote": 223
+  },
+  {
+   "completed": 237,
+   "submitted": 238,
+   "t": 149,
+   "timeouts": 115650,
+   "wrote": 237
+  },
+  {
+   "completed": 249,
+   "submitted": 250,
+   "t": 151,
+   "timeouts": 127872,
+   "wrote": 249
+  },
+  {
+   "completed": 260,
+   "submitted": 261,
+   "t": 153,
+   "timeouts": 134213,
+   "wrote": 260
+  },
+  {
+   "completed": 277,
+   "submitted": 278,
+   "t": 155,
+   "timeouts": 157137,
+   "wrote": 277
+  },
+  {
+   "completed": 283,
+   "submitted": 284,
+   "t": 161,
+   "timeouts": 164726,
+   "wrote": 283
+  },
+  {
+   "completed": 303,
+   "submitted": 304,
+   "t": 163,
+   "timeouts": 189808,
+   "wrote": 303
+  },
+  {
+   "completed": 332,
+   "submitted": 333,
+   "t": 169,
+   "timeouts": 214973,
+   "wrote": 332
+  },
+  {
+   "completed": 333,
+   "submitted": 334,
+   "t": 215,
+   "timeouts": 215883,
+   "wrote": 333
+  },
+  {
+   "completed": 334,
+   "submitted": 335,
+   "t": 276,
+   "timeouts": 215979,
+   "wrote": 334
+  },
+  {
+   "completed": 335,
+   "submitted": 337,
+   "t": 334,
+   "timeouts": 216424,
+   "wrote": 335
+  },
+  {
+   "completed": 337,
+   "submitted": 338,
+   "t": 336,
+   "timeouts": 217972,
+   "wrote": 337
+  }
+ ],
+ "hangcheck": {
+  "faults": 0,
+  "hangs": 0,
+  "poisoned": 0,
+  "restarts": 0,
+  "submit_hangs": 0,
+  "ticks": 249654
+ },
+ "last_t": 366,
+ "log": "m5-m0",
+ "mount_fail": {
+  "n": 0,
+  "slot": 0,
+  "stage": 0,
+  "status": "0"
+ },
+ "opens": [
+  {
+   "n": 1,
+   "name": "kernel_task",
+   "result": "e00002c7",
+   "type": 4147
+  },
+  {
+   "n": 2,
+   "name": "kernel_task",
+   "result": "e00002c7",
+   "type": 4147
+  },
+  {
+   "n": 3,
+   "name": "kernel_task",
+   "result": "e00002c7",
+   "type": 4147
+  },
+  {
+   "n": 1,
+   "name": "kernel_task",
+   "result": "e00002c7",
+   "type": 4147
+  },
+  {
+   "n": 2,
+   "name": "kernel_task",
+   "result": "e00002c7",
+   "type": 4147
+  },
+  {
+   "n": 3,
+   "name": "kernel_task",
+   "result": "e00002c7",
+   "type": 4147
+  },
+  {
+   "n": 4,
+   "name": "backboardd",
+   "result": "e00002e2",
+   "type": 4147
+  },
+  {
+   "n": 5,
+   "name": "backboardd",
+   "result": "e00002e2",
+   "type": 4147
+  },
+  {
+   "n": 6,
+   "name": "backboardd",
+   "result": "e00002e2",
+   "type": 1
+  },
+  {
+   "n": 7,
+   "name": "backboardd",
+   "result": "e00002e2",
+   "type": 4148
+  },
+  {
+   "n": 1,
+   "name": "kernel_task",
+   "result": "e00002c7",
+   "type": 4147
+  },
+  {
+   "n": 2,
+   "name": "kernel_task",
+   "result": "e00002c7",
+   "type": 4147
+  },
+  {
+   "n": 3,
+   "name": "kernel_task",
+   "result": "e00002c7",
+   "type": 4147
+  },
+  {
+   "n": 4,
+   "name": "backboardd",
+   "result": "e00002e2",
+   "type": 4147
+  },
+  {
+   "n": 5,
+   "name": "backboardd",
+   "result": "e00002e2",
+   "type": 4147
+  },
+  {
+   "n": 6,
+   "name": "backboardd",
+   "result": "e00002e2",
+   "type": 1
+  },
+  {
+   "n": 7,
+   "name": "backboardd",
+   "result": "e00002e2",
+   "type": 4148
+  },
+  {
+   "n": 1,
+   "name": "kernel_task",
+   "result": "e00002c7",
+   "type": 4147
+  },
+  {
+   "n": 2,
+   "name": "kernel_task",
+   "result": "e00002c7",
+   "type": 4147
+  },
+  {
+   "n": 3,
+   "name": "kernel_task",
+   "result": "e00002c7",
+   "type": 4147
+  },
+  {
+   "n": 4,
+   "name": "backboardd",
+   "result": "e00002e2",
+   "type": 4147
+  },
+  {
+   "n": 5,
+   "name": "backboardd",
+   "result": "e00002e2",
+   "type": 4147
+  },
+  {
+   "n": 6,
+   "name": "backboardd",
+   "result": "e00002e2",
+   "type": 1
+  },
+  {
+   "n": 7,
+   "name": "backboardd",
+   "result": "e00002e2",
+   "type": 4148
+  },
+  {
+   "n": 1,
+   "name": "kernel_task",
+   "result": "e00002c7",
+   "type": 4147
+  },
+  {
+   "n": 2,
+   "name": "kernel_task",
+   "result": "e00002c7",
+   "type": 4147
+  },
+  {
+   "n": 3,
+   "name": "kernel_task",
+   "result": "e00002c7",
+   "type": 4147
+  },
+  {
+   "n": 4,
+   "name": "backboardd",
+   "result": "e00002e2",
+   "type": 4147
+  },
+  {
+   "n": 5,
+   "name": "backboardd",
+   "result": "e00002e2",
+   "type": 4147
+  },
+  {
+   "n": 6,
+   "name": "backboardd",
+   "result": "e00002e2",
+   "type": 1
+  },
+  {
+   "n": 7,
+   "name": "backboardd",
+   "result": "e00002e2",
+   "type": 4148
+  },
+  {
+   "n": 1,
+   "name": "kernel_task",
+   "result": "e00002c7",
+   "type": 4147
+  },
+  {
+   "n": 2,
+   "name": "kernel_task",
+   "result": "e00002c7",
+   "type": 4147
+  },
+  {
+   "n": 3,
+   "name": "kernel_task",
+   "result": "e00002c7",
+   "type": 4147
+  },
+  {
+   "n": 4,
+   "name": "backboardd",
+   "result": "e00002e2",
+   "type": 4147
+  },
+  {
+   "n": 5,
+   "name": "backboardd",
+   "result": "e00002e2",
+   "type": 4147
+  },
+  {
+   "n": 6,
+   "name": "backboardd",
+   "result": "e00002e2",
+   "type": 1
+  },
+  {
+   "n": 7,
+   "name": "backboardd",
+   "result": "e00002e2",
+   "type": 4148
+  },
+  {
+   "n": 1,
+   "name": "kernel_task",
+   "result": "e00002c7",
+   "type": 4147
+  },
+  {
+   "n": 2,
+   "name": "kernel_task",
+   "result": "e00002c7",
+   "type": 4147
+  },
+  {
+   "n": 3,
+   "name": "kernel_task",
+   "result": "e00002c7",
+   "type": 4147
+  },
+  {
+   "n": 4,
+   "name": "backboardd",
+   "result": "e00002e2",
+   "type": 4147
+  },
+  {
+   "n": 5,
+   "name": "backboardd",
+   "result": "e00002e2",
+   "type": 4147
+  },
+  {
+   "n": 6,
+   "name": "backboardd",
+   "result": "e00002e2",
+   "type": 1
+  },
+  {
+   "n": 7,
+   "name": "backboardd",
+   "result": "e00002e2",
+   "type": 4148
+  },
+  {
+   "n": 1,
+   "name": "kernel_task",
+   "result": "e00002c7",
+   "type": 4147
+  },
+  {
+   "n": 2,
+   "name": "kernel_task",
+   "result": "e00002c7",
+   "type": 4147
+  },
+  {
+   "n": 3,
+   "name": "kernel_task",
+   "result": "e00002c7",
+   "type": 4147
+  },
+  {
+   "n": 4,
+   "name": "backboardd",
+   "result": "e00002e2",
+   "type": 4147
+  },
+  {
+   "n": 5,
+   "name": "backboardd",
+   "result": "e00002e2",
+   "type": 4147
+  },
+  {
+   "n": 6,
+   "name": "backboardd",
+   "result": "e00002e2",
+   "type": 1
+  },
+  {
+   "n": 7,
+   "name": "backboardd",
+   "result": "e00002e2",
+   "type": 4148
+  },
+  {
+   "n": 1,
+   "name": "kernel_task",
+   "result": "e00002c7",
+   "type": 4147
+  },
+  {
+   "n": 2,
+   "name": "kernel_task",
+   "result": "e00002c7",
+   "type": 4147
+  },
+  {
+   "n": 3,
+   "name": "kernel_task",
+   "result": "e00002c7",
+   "type": 4147
+  },
+  {
+   "n": 4,
+   "name": "backboardd",
+   "result": "e00002e2",
+   "type": 4147
+  },
+  {
+   "n": 5,
+   "name": "backboardd",
+   "result": "e00002e2",
+   "type": 4147
+  },
+  {
+   "n": 6,
+   "name": "backboardd",
+   "result": "e00002e2",
+   "type": 1
+  },
+  {
+   "n": 7,
+   "name": "backboardd",
+   "result": "e00002e2",
+   "type": 4148
+  },
+  {
+   "n": 1,
+   "name": "kernel_task",
+   "result": "e00002c7",
+   "type": 4147
+  },
+  {
+   "n": 2,
+   "name": "kernel_task",
+   "result": "e00002c7",
+   "type": 4147
+  },
+  {
+   "n": 3,
+   "name": "kernel_task",
+   "result": "e00002c7",
+   "type": 4147
+  },
+  {
+   "n": 4,
+   "name": "backboardd",
+   "result": "e00002e2",
+   "type": 4147
+  },
+  {
+   "n": 5,
+   "name": "backboardd",
+   "result": "e00002e2",
+   "type": 4147
+  },
+  {
+   "n": 6,
+   "name": "backboardd",
+   "result": "e00002e2",
+   "type": 1
+  },
+  {
+   "n": 7,
+   "name": "backboardd",
+   "result": "e00002e2",
+   "type": 4148
+  },
+  {
+   "n": 1,
+   "name": "kernel_task",
+   "result": "e00002c7",
+   "type": 4147
+  },
+  {
+   "n": 2,
+   "name": "kernel_task",
+   "result": "e00002c7",
+   "type": 4147
+  },
+  {
+   "n": 3,
+   "name": "kernel_task",
+   "result": "e00002c7",
+   "type": 4147
+  },
+  {
+   "n": 4,
+   "name": "backboardd",
+   "result": "e00002e2",
+   "type": 4147
+  },
+  {
+   "n": 5,
+   "name": "backboardd",
+   "result": "e00002e2",
+   "type": 4147
+  },
+  {
+   "n": 6,
+   "name": "backboardd",
+   "result": "e00002e2",
+   "type": 1
+  },
+  {
+   "n": 7,
+   "name": "backboardd",
+   "result": "e00002e2",
+   "type": 4148
+  },
+  {
+   "n": 1,
+   "name": "kernel_task",
+   "result": "e00002c7",
+   "type": 4147
+  },
+  {
+   "n": 2,
+   "name": "kernel_task",
+   "result": "e00002c7",
+   "type": 4147
+  },
+  {
+   "n": 3,
+   "name": "kernel_task",
+   "result": "e00002c7",
+   "type": 4147
+  },
+  {
+   "n": 4,
+   "name": "backboardd",
+   "result": "e00002e2",
+   "type": 4147
+  },
+  {
+   "n": 5,
+   "name": "backboardd",
+   "result": "e00002e2",
+   "type": 4147
+  },
+  {
+   "n": 6,
+   "name": "backboardd",
+   "result": "e00002e2",
+   "type": 1
+  },
+  {
+   "n": 7,
+   "name": "backboardd",
+   "result": "e00002e2",
+   "type": 4148
+  },
+  {
+   "n": 1,
+   "name": "kernel_task",
+   "result": "e00002c7",
+   "type": 4147
+  },
+  {
+   "n": 2,
+   "name": "kernel_task",
+   "result": "e00002c7",
+   "type": 4147
+  },
+  {
+   "n": 3,
+   "name": "kernel_task",
+   "result": "e00002c7",
+   "type": 4147
+  },
+  {
+   "n": 4,
+   "name": "backboardd",
+   "result": "e00002e2",
+   "type": 4147
+  },
+  {
+   "n": 5,
+   "name": "backboardd",
+   "result": "e00002e2",
+   "type": 4147
+  },
+  {
+   "n": 6,
+   "name": "backboardd",
+   "result": "e00002e2",
+   "type": 1
+  },
+  {
+   "n": 7,
+   "name": "backboardd",
+   "result": "e00002e2",
+   "type": 4148
+  },
+  {
+   "n": 1,
+   "name": "kernel_task",
+   "result": "e00002c7",
+   "type": 4147
+  },
+  {
+   "n": 2,
+   "name": "kernel_task",
+   "result": "e00002c7",
+   "type": 4147
+  },
+  {
+   "n": 3,
+   "name": "kernel_task",
+   "result": "e00002c7",
+   "type": 4147
+  },
+  {
+   "n": 4,
+   "name": "backboardd",
+   "result": "e00002e2",
+   "type": 4147
+  },
+  {
+   "n": 5,
+   "name": "backboardd",
+   "result": "e00002e2",
+   "type": 4147
+  },
+  {
+   "n": 6,
+   "name": "backboardd",
+   "result": "e00002e2",
+   "type": 1
+  },
+  {
+   "n": 7,
+   "name": "backboardd",
+   "result": "e00002e2",
+   "type": 4148
+  },
+  {
+   "n": 1,
+   "name": "kernel_task",
+   "result": "e00002c7",
+   "type": 4147
+  },
+  {
+   "n": 2,
+   "name": "kernel_task",
+   "result": "e00002c7",
+   "type": 4147
+  },
+  {
+   "n": 3,
+   "name": "kernel_task",
+   "result": "e00002c7",
+   "type": 4147
+  },
+  {
+   "n": 4,
+   "name": "backboardd",
+   "result": "e00002e2",
+   "type": 4147
+  },
+  {
+   "n": 5,
+   "name": "backboardd",
+   "result": "e00002e2",
+   "type": 4147
+  },
+  {
+   "n": 6,
+   "name": "backboardd",
+   "result": "e00002e2",
+   "type": 1
+  },
+  {
+   "n": 7,
+   "name": "backboardd",
+   "result": "e00002e2",
+   "type": 4148
+  },
+  {
+   "n": 1,
+   "name": "kernel_task",
+   "result": "e00002c7",
+   "type": 4147
+  },
+  {
+   "n": 2,
+   "name": "kernel_task",
+   "result": "e00002c7",
+   "type": 4147
+  },
+  {
+   "n": 3,
+   "name": "kernel_task",
+   "result": "e00002c7",
+   "type": 4147
+  },
+  {
+   "n": 4,
+   "name": "backboardd",
+   "result": "e00002e2",
+   "type": 4147
+  },
+  {
+   "n": 5,
+   "name": "backboardd",
+   "result": "e00002e2",
+   "type": 4147
+  },
+  {
+   "n": 6,
+   "name": "backboardd",
+   "result": "e00002e2",
+   "type": 1
+  },
+  {
+   "n": 7,
+   "name": "backboardd",
+   "result": "e00002e2",
+   "type": 4148
+  },
+  {
+   "n": 1,
+   "name": "kernel_task",
+   "result": "e00002c7",
+   "type": 4147
+  },
+  {
+   "n": 2,
+   "name": "kernel_task",
+   "result": "e00002c7",
+   "type": 4147
+  },
+  {
+   "n": 3,
+   "name": "kernel_task",
+   "result": "e00002c7",
+   "type": 4147
+  },
+  {
+   "n": 4,
+   "name": "backboardd",
+   "result": "e00002e2",
+   "type": 4147
+  },
+  {
+   "n": 5,
+   "name": "backboardd",
+   "result": "e00002e2",
+   "type": 4147
+  },
+  {
+   "n": 6,
+   "name": "backboardd",
+   "result": "e00002e2",
+   "type": 1
+  },
+  {
+   "n": 7,
+   "name": "backboardd",
+   "result": "e00002e2",
+   "type": 4148
+  },
+  {
+   "n": 1,
+   "name": "kernel_task",
+   "result": "e00002c7",
+   "type": 4147
+  },
+  {
+   "n": 2,
+   "name": "kernel_task",
+   "result": "e00002c7",
+   "type": 4147
+  },
+  {
+   "n": 3,
+   "name": "kernel_task",
+   "result": "e00002c7",
+   "type": 4147
+  },
+  {
+   "n": 4,
+   "name": "backboardd",
+   "result": "e00002e2",
+   "type": 4147
+  },
+  {
+   "n": 5,
+   "name": "backboardd",
+   "result": "e00002e2",
+   "type": 4147
+  },
+  {
+   "n": 6,
+   "name": "backboardd",
+   "result": "e00002e2",
+   "type": 1
+  },
+  {
+   "n": 7,
+   "name": "backboardd",
+   "result": "e00002e2",
+   "type": 4148
+  },
+  {
+   "n": 1,
+   "name": "kernel_task",
+   "result": "e00002c7",
+   "type": 4147
+  },
+  {
+   "n": 2,
+   "name": "kernel_task",
+   "result": "e00002c7",
+   "type": 4147
+  },
+  {
+   "n": 3,
+   "name": "kernel_task",
+   "result": "e00002c7",
+   "type": 4147
+  },
+  {
+   "n": 4,
+   "name": "backboardd",
+   "result": "e00002e2",
+   "type": 4147
+  },
+  {
+   "n": 5,
+   "name": "backboardd",
+   "result": "e00002e2",
+   "type": 4147
+  },
+  {
+   "n": 6,
+   "name": "backboardd",
+   "result": "e00002e2",
+   "type": 1
+  },
+  {
+   "n": 7,
+   "name": "backboardd",
+   "result": "e00002e2",
+   "type": 4148
+  },
+  {
+   "n": 1,
+   "name": "kernel_task",
+   "result": "e00002c7",
+   "type": 4147
+  },
+  {
+   "n": 2,
+   "name": "kernel_task",
+   "result": "e00002c7",
+   "type": 4147
+  },
+  {
+   "n": 3,
+   "name": "kernel_task",
+   "result": "e00002c7",
+   "type": 4147
+  },
+  {
+   "n": 4,
+   "name": "backboardd",
+   "result": "e00002e2",
+   "type": 4147
+  },
+  {
+   "n": 5,
+   "name": "backboardd",
+   "result": "e00002e2",
+   "type": 4147
+  },
+  {
+   "n": 6,
+   "name": "backboardd",
+   "result": "e00002e2",
+   "type": 1
+  },
+  {
+   "n": 7,
+   "name": "backboardd",
+   "result": "e00002e2",
+   "type": 4148
+  },
+  {
+   "n": 1,
+   "name": "kernel_task",
+   "result": "e00002c7",
+   "type": 4147
+  },
+  {
+   "n": 2,
+   "name": "kernel_task",
+   "result": "e00002c7",
+   "type": 4147
+  },
+  {
+   "n": 3,
+   "name": "kernel_task",
+   "result": "e00002c7",
+   "type": 4147
+  },
+  {
+   "n": 4,
+   "name": "backboardd",
+   "result": "e00002e2",
+   "type": 4147
+  },
+  {
+   "n": 5,
+   "name": "backboardd",
+   "result": "e00002e2",
+   "type": 4147
+  },
+  {
+   "n": 6,
+   "name": "backboardd",
+   "result": "e00002e2",
+   "type": 1
+  },
+  {
+   "n": 7,
+   "name": "backboardd",
+   "result": "e00002e2",
+   "type": 4148
+  },
+  {
+   "n": 1,
+   "name": "kernel_task",
+   "result": "e00002c7",
+   "type": 4147
+  },
+  {
+   "n": 2,
+   "name": "kernel_task",
+   "result": "e00002c7",
+   "type": 4147
+  },
+  {
+   "n": 3,
+   "name": "kernel_task",
+   "result": "e00002c7",
+   "type": 4147
+  },
+  {
+   "n": 4,
+   "name": "backboardd",
+   "result": "e00002e2",
+   "type": 4147
+  },
+  {
+   "n": 5,
+   "name": "backboardd",
+   "result": "e00002e2",
+   "type": 4147
+  },
+  {
+   "n": 6,
+   "name": "backboardd",
+   "result": "e00002e2",
+   "type": 1
+  },
+  {
+   "n": 7,
+   "name": "backboardd",
+   "result": "e00002e2",
+   "type": 4148
+  },
+  {
+   "n": 1,
+   "name": "kernel_task",
+   "result": "e00002c7",
+   "type": 4147
+  },
+  {
+   "n": 2,
+   "name": "kernel_task",
+   "result": "e00002c7",
+   "type": 4147
+  },
+  {
+   "n": 3,
+   "name": "kernel_task",
+   "result": "e00002c7",
+   "type": 4147
+  },
+  {
+   "n": 4,
+   "name": "backboardd",
+   "result": "e00002e2",
+   "type": 4147
+  },
+  {
+   "n": 5,
+   "name": "backboardd",
+   "result": "e00002e2",
+   "type": 4147
+  },
+  {
+   "n": 6,
+   "name": "backboardd",
+   "result": "e00002e2",
+   "type": 1
+  },
+  {
+   "n": 7,
+   "name": "backboardd",
+   "result": "e00002e2",
+   "type": 4148
+  },
+  {
+   "n": 1,
+   "name": "kernel_task",
+   "result": "e00002c7",
+   "type": 4147
+  },
+  {
+   "n": 2,
+   "name": "kernel_task",
+   "result": "e00002c7",
+   "type": 4147
+  },
+  {
+   "n": 3,
+   "name": "kernel_task",
+   "result": "e00002c7",
+   "type": 4147
+  },
+  {
+   "n": 4,
+   "name": "backboardd",
+   "result": "e00002e2",
+   "type": 4147
+  },
+  {
+   "n": 5,
+   "name": "backboardd",
+   "result": "e00002e2",
+   "type": 4147
+  },
+  {
+   "n": 6,
+   "name": "backboardd",
+   "result": "e00002e2",
+   "type": 1
+  },
+  {
+   "n": 7,
+   "name": "backboardd",
+   "result": "e00002e2",
+   "type": 4148
+  },
+  {
+   "n": 1,
+   "name": "kernel_task",
+   "result": "e00002c7",
+   "type": 4147
+  },
+  {
+   "n": 2,
+   "name": "kernel_task",
+   "result": "e00002c7",
+   "type": 4147
+  },
+  {
+   "n": 3,
+   "name": "kernel_task",
+   "result": "e00002c7",
+   "type": 4147
+  },
+  {
+   "n": 4,
+   "name": "backboardd",
+   "result": "e00002e2",
+   "type": 4147
+  },
+  {
+   "n": 5,
+   "name": "backboardd",
+   "result": "e00002e2",
+   "type": 4147
+  },
+  {
+   "n": 6,
+   "name": "backboardd",
+   "result": "e00002e2",
+   "type": 1
+  },
+  {
+   "n": 7,
+   "name": "backboardd",
+   "result": "e00002e2",
+   "type": 4148
+  },
+  {
+   "n": 1,
+   "name": "kernel_task",
+   "result": "e00002c7",
+   "type": 4147
+  },
+  {
+   "n": 2,
+   "name": "kernel_task",
+   "result": "e00002c7",
+   "type": 4147
+  },
+  {
+   "n": 3,
+   "name": "kernel_task",
+   "result": "e00002c7",
+   "type": 4147
+  },
+  {
+   "n": 4,
+   "name": "backboardd",
+   "result": "e00002e2",
+   "type": 4147
+  },
+  {
+   "n": 5,
+   "name": "backboardd",
+   "result": "e00002e2",
+   "type": 4147
+  },
+  {
+   "n": 6,
+   "name": "backboardd",
+   "result": "e00002e2",
+   "type": 1
+  },
+  {
+   "n": 7,
+   "name": "backboardd",
+   "result": "e00002e2",
+   "type": 4148
+  },
+  {
+   "n": 1,
+   "name": "kernel_task",
+   "result": "e00002c7",
+   "type": 4147
+  },
+  {
+   "n": 2,
+   "name": "kernel_task",
+   "result": "e00002c7",
+   "type": 4147
+  },
+  {
+   "n": 3,
+   "name": "kernel_task",
+   "result": "e00002c7",
+   "type": 4147
+  },
+  {
+   "n": 4,
+   "name": "backboardd",
+   "result": "e00002e2",
+   "type": 4147
+  },
+  {
+   "n": 5,
+   "name": "backboardd",
+   "result": "e00002e2",
+   "type": 4147
+  },
+  {
+   "n": 6,
+   "name": "backboardd",
+   "result": "e00002e2",
+   "type": 1
+  },
+  {
+   "n": 7,
+   "name": "backboardd",
+   "result": "e00002e2",
+   "type": 4148
+  },
+  {
+   "n": 1,
+   "name": "kernel_task",
+   "result": "e00002c7",
+   "type": 4147
+  },
+  {
+   "n": 2,
+   "name": "kernel_task",
+   "result": "e00002c7",
+   "type": 4147
+  },
+  {
+   "n": 3,
+   "name": "kernel_task",
+   "result": "e00002c7",
+   "type": 4147
+  },
+  {
+   "n": 4,
+   "name": "backboardd",
+   "result": "e00002e2",
+   "type": 4147
+  },
+  {
+   "n": 5,
+   "name": "backboardd",
+   "result": "e00002e2",
+   "type": 4147
+  },
+  {
+   "n": 6,
+   "name": "backboardd",
+   "result": "e00002e2",
+   "type": 1
+  },
+  {
+   "n": 7,
+   "name": "backboardd",
+   "result": "e00002e2",
+   "type": 4148
+  },
+  {
+   "n": 1,
+   "name": "kernel_task",
+   "result": "e00002c7",
+   "type": 4147
+  },
+  {
+   "n": 2,
+   "name": "kernel_task",
+   "result": "e00002c7",
+   "type": 4147
+  },
+  {
+   "n": 3,
+   "name": "kernel_task",
+   "result": "e00002c7",
+   "type": 4147
+  },
+  {
+   "n": 4,
+   "name": "backboardd",
+   "result": "e00002e2",
+   "type": 4147
+  },
+  {
+   "n": 5,
+   "name": "backboardd",
+   "result": "e00002e2",
+   "type": 4147
+  },
+  {
+   "n": 6,
+   "name": "backboardd",
+   "result": "e00002e2",
+   "type": 1
+  },
+  {
+   "n": 7,
+   "name": "backboardd",
+   "result": "e00002e2",
+   "type": 4148
+  },
+  {
+   "n": 1,
+   "name": "kernel_task",
+   "result": "e00002c7",
+   "type": 4147
+  },
+  {
+   "n": 2,
+   "name": "kernel_task",
+   "result": "e00002c7",
+   "type": 4147
+  },
+  {
+   "n": 3,
+   "name": "kernel_task",
+   "result": "e00002c7",
+   "type": 4147
+  },
+  {
+   "n": 4,
+   "name": "backboardd",
+   "result": "e00002e2",
+   "type": 4147
+  },
+  {
+   "n": 5,
+   "name": "backboardd",
+   "result": "e00002e2",
+   "type": 4147
+  },
+  {
+   "n": 6,
+   "name": "backboardd",
+   "result": "e00002e2",
+   "type": 1
+  },
+  {
+   "n": 7,
+   "name": "backboardd",
+   "result": "e00002e2",
+   "type": 4148
+  },
+  {
+   "n": 1,
+   "name": "kernel_task",
+   "result": "e00002c7",
+   "type": 4147
+  },
+  {
+   "n": 2,
+   "name": "kernel_task",
+   "result": "e00002c7",
+   "type": 4147
+  },
+  {
+   "n": 3,
+   "name": "kernel_task",
+   "result": "e00002c7",
+   "type": 4147
+  },
+  {
+   "n": 4,
+   "name": "backboardd",
+   "result": "e00002e2",
+   "type": 4147
+  },
+  {
+   "n": 5,
+   "name": "backboardd",
+   "result": "e00002e2",
+   "type": 4147
+  },
+  {
+   "n": 6,
+   "name": "backboardd",
+   "result": "e00002e2",
+   "type": 1
+  },
+  {
+   "n": 7,
+   "name": "backboardd",
+   "result": "e00002e2",
+   "type": 4148
+  },
+  {
+   "n": 1,
+   "name": "kernel_task",
+   "result": "e00002c7",
+   "type": 4147
+  },
+  {
+   "n": 2,
+   "name": "kernel_task",
+   "result": "e00002c7",
+   "type": 4147
+  },
+  {
+   "n": 3,
+   "name": "kernel_task",
+   "result": "e00002c7",
+   "type": 4147
+  },
+  {
+   "n": 4,
+   "name": "backboardd",
+   "result": "e00002e2",
+   "type": 4147
+  },
+  {
+   "n": 5,
+   "name": "backboardd",
+   "result": "e00002e2",
+   "type": 4147
+  },
+  {
+   "n": 6,
+   "name": "backboardd",
+   "result": "e00002e2",
+   "type": 1
+  },
+  {
+   "n": 7,
+   "name": "backboardd",
+   "result": "e00002e2",
+   "type": 4148
+  },
+  {
+   "n": 1,
+   "name": "kernel_task",
+   "result": "e00002c7",
+   "type": 4147
+  },
+  {
+   "n": 2,
+   "name": "kernel_task",
+   "result": "e00002c7",
+   "type": 4147
+  },
+  {
+   "n": 3,
+   "name": "kernel_task",
+   "result": "e00002c7",
+   "type": 4147
+  },
+  {
+   "n": 4,
+   "name": "backboardd",
+   "result": "e00002e2",
+   "type": 4147
+  },
+  {
+   "n": 5,
+   "name": "backboardd",
+   "result": "e00002e2",
+   "type": 4147
+  },
+  {
+   "n": 6,
+   "name": "backboardd",
+   "result": "e00002e2",
+   "type": 1
+  },
+  {
+   "n": 7,
+   "name": "backboardd",
+   "result": "e00002e2",
+   "type": 4148
+  },
+  {
+   "n": 1,
+   "name": "kernel_task",
+   "result": "e00002c7",
+   "type": 4147
+  },
+  {
+   "n": 2,
+   "name": "kernel_task",
+   "result": "e00002c7",
+   "type": 4147
+  },
+  {
+   "n": 3,
+   "name": "kernel_task",
+   "result": "e00002c7",
+   "type": 4147
+  },
+  {
+   "n": 4,
+   "name": "backboardd",
+   "result": "e00002e2",
+   "type": 4147
+  },
+  {
+   "n": 5,
+   "name": "backboardd",
+   "result": "e00002e2",
+   "type": 4147
+  },
+  {
+   "n": 6,
+   "name": "backboardd",
+   "result": "e00002e2",
+   "type": 1
+  },
+  {
+   "n": 7,
+   "name": "backboardd",
+   "result": "e00002e2",
+   "type": 4148
+  }
+ ],
+ "respawn_t": null,
+ "slots": 183,
+ "sources": {
+  "latest.txt": "9b2f3448591ea49ea47f958011ed21509d334301cf6793e10019488ef807ab2f",
+  "msgbuf.txt": "070dd6b8e172b27bec5d2b3c4c5cffb4f76b04af9a5bcedbcacca9555af776c4",
+  "slots.txt": "78777cb6f2dd726d06ee183f9b9955968065537fa89a2ba2d6a5234f6356e941"
+ },
+ "stuck_fence": 338,
+ "stuck_first_t": 336,
+ "submissions": [
+  {
+   "complete": true,
+   "decode": "ok",
+   "fence": 1,
+   "first_t": 12,
+   "ib_record": null,
+   "ibs": [],
+   "ibs_exact": true,
+   "msgbuf_t": null,
+   "word_count": 17,
+   "words": "70970001 08000000 70c80007 0000014b 00000003 20000000 00000002 00301000 00000000 80000000 48082c01 00000001 70460004 88000031 00300004 00000000 00000001",
+   "words_recorded": 17
+  },
+  {
+   "complete": true,
+   "decode": "ok",
+   "fence": 2,
+   "first_t": 12,
+   "ib_record": null,
+   "ibs": [],
+   "ibs_exact": true,
+   "msgbuf_t": null,
+   "word_count": 9,
+   "words": "70100001 00000000 48082c01 00000002 70460004 88000031 00300004 00000000 00000002",
+   "words_recorded": 9
+  },
+  {
+   "complete": true,
+   "decode": "ok",
+   "fence": 3,
+   "first_t": 12,
+   "ib_record": null,
+   "ibs": [],
+   "ibs_exact": true,
+   "msgbuf_t": null,
+   "word_count": 11,
+   "words": "703d8003 00302000 00000000 05e9a810 48082c01 00000003 70460004 88000031 00300004 00000000 00000003",
+   "words_recorded": 11
+  },
+  {
+   "complete": true,
+   "decode": "ok",
+   "fence": 72,
+   "first_t": 14,
+   "ib_record": {
+    "bytes": 16,
+    "iova": 537133520
+   },
+   "ibs": [
+    {
+     "bytes": 16,
+     "dwords": 4,
+     "iova": 537133520
+    }
+   ],
+   "ibs_exact": true,
+   "msgbuf_t": 59.978999,
+   "word_count": 46,
+   "words": "70970001 80000001 70460001 00000032 70460001 00000033 70268000 70970001 00000003 70e50001 00000101 70bf8003 200401d0 00000000 00000004 48082c01 00000048 70970001 00000001 70460001 00000018 70460001 00000019 70970001 00000002 70460004 08000031 0030000c 00000000 00000048 70970001 00000001 70940004 00000000 0030000c 00000000 00000048 70460004 88000031 00300004 00000000 00000048 70970001 00000003 70e50001 00000100",
+   "words_recorded": 46
+  },
+  {
+   "complete": true,
+   "decode": "ok",
+   "fence": 73,
+   "first_t": 14,
+   "ib_record": {
+    "bytes": 16,
+    "iova": 537133536
+   },
+   "ibs": [
+    {
+     "bytes": 16,
+     "dwords": 4,
+     "iova": 537133536
+    }
+   ],
+   "ibs_exact": true,
+   "msgbuf_t": 60.02835,
+   "word_count": 46,
+   "words": "70970001 80000001 70460001 00000032 70460001 00000033 70268000 70970001 00000003 70e50001 00000101 70bf8003 200401e0 00000000 00000004 48082c01 00000049 70970001 00000001 70460001 00000018 70460001 00000019 70970001 00000002 70460004 08000031 0030000c 00000000 00000049 70970001 00000001 70940004 00000000 0030000c 00000000 00000049 70460004 88000031 00300004 00000000 00000049 70970001 00000003 70e50001 00000100",
+   "words_recorded": 46
+  },
+  {
+   "complete": true,
+   "decode": "ok",
+   "fence": 74,
+   "first_t": 14,
+   "ib_record": {
+    "bytes": 16,
+    "iova": 537133552
+   },
+   "ibs": [
+    {
+     "bytes": 16,
+     "dwords": 4,
+     "iova": 537133552
+    }
+   ],
+   "ibs_exact": true,
+   "msgbuf_t": 60.087582,
+   "word_count": 46,
+   "words": "70970001 80000001 70460001 00000032 70460001 00000033 70268000 70970001 00000003 70e50001 00000101 70bf8003 200401f0 00000000 00000004 48082c01 0000004a 70970001 00000001 70460001 00000018 70460001 00000019 70970001 00000002 70460004 08000031 0030000c 00000000 0000004a 70970001 00000001 70940004 00000000 0030000c 00000000 0000004a 70460004 88000031 00300004 00000000 0000004a 70970001 00000003 70e50001 00000100",
+   "words_recorded": 46
+  },
+  {
+   "complete": true,
+   "decode": "ok",
+   "fence": 75,
+   "first_t": 14,
+   "ib_record": {
+    "bytes": 20,
+    "iova": 3157760
+   },
+   "ibs": [
+    {
+     "bytes": 20,
+     "dwords": 5,
+     "iova": 3157760
+    }
+   ],
+   "ibs_exact": true,
+   "msgbuf_t": 60.146298,
+   "word_count": 46,
+   "words": "70970001 80000001 70460001 00000032 70460001 00000033 70268000 70970001 00000003 70e50001 00000101 70bf8003 00302f00 00000000 00000005 48082c01 0000004b 70970001 00000001 70460001 00000018 70460001 00000019 70970001 00000002 70460004 08000031 0030000c 00000000 0000004b 70970001 00000001 70940004 00000000 0030000c 00000000 0000004b 70460004 88000031 00300004 00000000 0000004b 70970001 00000003 70e50001 00000100",
+   "words_recorded": 46
+  },
+  {
+   "complete": true,
+   "decode": "ok",
+   "fence": 76,
+   "first_t": 40,
+   "ib_record": {
+    "bytes": 888,
+    "iova": 4295127040
+   },
+   "ibs": [
+    {
+     "bytes": 888,
+     "dwords": 222,
+     "iova": 4295127040
+    }
+   ],
+   "ibs_exact": true,
+   "msgbuf_t": null,
+   "word_count": 74,
+   "words": "70970001 80000001 70940004 00000000 00300004 00000000 0000004b 70970001 80000003 701f0001 0000000f 70970001 80000003 70460001 00000026 70970001 80000001 48044901 00000001 4805e801 00000001 70460001 00000031 70bc8006 00000003 0000019f 00000000 00000001 00000001 00000000 70460001 00000032 70460001 00000033 70268000 70970001 00000003 70e50001 00000101 70bf8003 00027000 00000001 000000de 48082c01 0000004c 70970001 00000001 70460001 00000018 70460001 00000019 70970001 00000002 70460004 08000031 0030000c 00000000 0000004c 70970001 00000001 70940004 00000000 0030000c 00000000 0000004c 70460004 88000031 00300004 00000000 0000004c 70970001 00000003 70e50001 00000100",
+   "words_recorded": 74
+  },
+  {
+   "complete": true,
+   "decode": "ok",
+   "fence": 78,
+   "first_t": 42,
+   "ib_record": {
+    "bytes": 764,
+    "iova": 4295266304
+   },
+   "ibs": [
+    {
+     "bytes": 764,
+     "dwords": 191,
+     "iova": 4295266304
+    },
+    {
+     "bytes": 748,
+     "dwords": 187,
+     "iova": 4357402624
+    },
+    {
+     "bytes": 964,
+     "dwords": 241,
+     "iova": 4357369856
+    },
+    {
+     "bytes": 16380,
+     "dwords": 4095,
+     "iova": 4308045824
+    },
+    {
+     "bytes": 10284,
+     "dwords": 2571,
+     "iova": 4295151616
+    }
+   ],
+   "ibs_exact": true,
+   "msgbuf_t": 120.303986,
+   "word_count": 62,
+   "words": "70970001 80000001 70460001 00000032 70460001 00000033 70268000 70970001 00000003 70e50001 00000101 70bf8003 00049000 00000001 000000bf 70bf8003 03b8b000 00000001 000000bb 70bf8003 03b83000 00000001 000000f1 70bf8003 00c79000 00000001 00000fff 70bf8003 0002d000 00000001 00000a0b 48082c01 0000004e 70970001 00000001 70460001 00000018 70460001 00000019 70970001 00000002 70460004 08000031 0030000c 00000000 0000004e 70970001 00000001 70940004 00000000 0030000c 00000000 0000004e 70460004 88000031 00300004 00000000 0000004e 70970001 00000003 70e50001 00000100",
+   "words_recorded": 62
+  },
+  {
+   "complete": true,
+   "decode": "ok",
+   "fence": 79,
+   "first_t": 42,
+   "ib_record": {
+    "bytes": 748,
+    "iova": 4357402624
+   },
+   "ibs": [
+    {
+     "bytes": 748,
+     "dwords": 187,
+     "iova": 4357402624
+    },
+    {
+     "bytes": 964,
+     "dwords": 241,
+     "iova": 4295151616
+    },
+    {
+     "bytes": 16380,
+     "dwords": 4095,
+     "iova": 4308029440
+    },
+    {
+     "bytes": 10284,
+     "dwords": 2571,
+     "iova": 4394528768
+    }
+   ],
+   "ibs_exact": true,
+   "msgbuf_t": 120.303999,
+   "word_count": 58,
+   "words": "70970001 80000001 70460001 00000032 70460001 00000033 70268000 70970001 00000003 70e50001 00000101 70bf8003 03b8b000 00000001 000000bb 70bf8003 0002d000 00000001 000000f1 70bf8003 00c75000 00000001 00000fff 70bf8003 05ef3000 00000001 00000a0b 48082c01 0000004f 70970001 00000001 70460001 00000018 70460001 00000019 70970001 00000002 70460004 08000031 0030000c 00000000 0000004f 70970001 00000001 70940004 00000000 0030000c 00000000 0000004f 70460004 88000031 00300004 00000000 0000004f 70970001 00000003 70e50001 00000100",
+   "words_recorded": 58
+  },
+  {
+   "complete": true,
+   "decode": "ok",
+   "fence": 80,
+   "first_t": 42,
+   "ib_record": {
+    "bytes": 748,
+    "iova": 4357402624
+   },
+   "ibs": [
+    {
+     "bytes": 748,
+     "dwords": 187,
+     "iova": 4357402624
+    },
+    {
+     "bytes": 964,
+     "dwords": 241,
+     "iova": 4394528768
+    },
+    {
+     "bytes": 16380,
+     "dwords": 4095,
+     "iova": 4307980288
+    },
+    {
+     "bytes": 10284,
+     "dwords": 2571,
+     "iova": 4394561536
+    }
+   ],
+   "ibs_exact": true,
+   "msgbuf_t": 130.310589,
+   "word_count": 58,
+   "words": "70970001 80000001 70460001 00000032 70460001 00000033 70268000 70970001 00000003 70e50001 00000101 70bf8003 03b8b000 00000001 000000bb 70bf8003 05ef3000 00000001 000000f1 70bf8003 00c69000 00000001 00000fff 70bf8003 05efb000 00000001 00000a0b 48082c01 00000050 70970001 00000001 70460001 00000018 70460001 00000019 70970001 00000002 70460004 08000031 0030000c 00000000 00000050 70970001 00000001 70940004 00000000 0030000c 00000000 00000050 70460004 88000031 00300004 00000000 00000050 70970001 00000003 70e50001 00000100",
+   "words_recorded": 58
+  },
+  {
+   "complete": true,
+   "decode": "ok",
+   "fence": 81,
+   "first_t": 42,
+   "ib_record": {
+    "bytes": 748,
+    "iova": 4357402624
+   },
+   "ibs": [
+    {
+     "bytes": 748,
+     "dwords": 187,
+     "iova": 4357402624
+    },
+    {
+     "bytes": 964,
+     "dwords": 241,
+     "iova": 4394561536
+    },
+    {
+     "bytes": 16380,
+     "dwords": 4095,
+     "iova": 4307963904
+    },
+    {
+     "bytes": 10284,
+     "dwords": 2571,
+     "iova": 4394610688
+    }
+   ],
+   "ibs_exact": true,
+   "msgbuf_t": 130.310603,
+   "word_count": 58,
+   "words": "70970001 80000001 70460001 00000032 70460001 00000033 70268000 70970001 00000003 70e50001 00000101 70bf8003 03b8b000 00000001 000000bb 70bf8003 05efb000 00000001 000000f1 70bf8003 00c65000 00000001 00000fff 70bf8003 05f07000 00000001 00000a0b 48082c01 00000051 70970001 00000001 70460001 00000018 70460001 00000019 70970001 00000002 70460004 08000031 0030000c 00000000 00000051 70970001 00000001 70940004 00000000 0030000c 00000000 00000051 70460004 88000031 00300004 00000000 00000051 70970001 00000003 70e50001 00000100",
+   "words_recorded": 58
+  },
+  {
+   "complete": false,
+   "decode": "truncated",
+   "fence": 82,
+   "first_t": null,
+   "ib_record": null,
+   "ibs": [
+    {
+     "bytes": 764,
+     "dwords": 191,
+     "iova": 4394610688
+    },
+    {
+     "bytes": 16380,
+     "dwords": 4095,
+     "iova": 4295225344
+    },
+    {
+     "bytes": 11292,
+     "dwords": 2823,
+     "iova": 4411420672
+    }
+   ],
+   "ibs_exact": true,
+   "msgbuf_t": 130.310615,
+   "word_count": 54,
+   "words": "70970001 80000001 70460001 00000032 70460001 00000033 70268000 70970001 00000003 70e50001 00000101 70bf8003 05f07000 00000001 000000bf 70bf8003 0003f000 00000001 00000fff 70bf8003 06f0f000 00000001 00000b07 48082c01 00000052 70970001 00000001 70460001 00000018 70460001 00000019 70970001 00000002 70460004 08000031 0030000c",
+   "words_recorded": 36
+  },
+  {
+   "complete": true,
+   "decode": "ok",
+   "fence": 83,
+   "first_t": 87,
+   "ib_record": {
+    "bytes": 764,
+    "iova": 4467347456
+   },
+   "ibs": [
+    {
+     "bytes": 764,
+     "dwords": 191,
+     "iova": 4467347456
+    },
+    {
+     "bytes": 16380,
+     "dwords": 4095,
+     "iova": 4307963904
+    },
+    {
+     "bytes": 11292,
+     "dwords": 2823,
+     "iova": 4467314688
+    }
+   ],
+   "ibs_exact": true,
+   "msgbuf_t": 130.310627,
+   "word_count": 54,
+   "words": "70970001 80000001 70460001 00000032 70460001 00000033 70268000 70970001 00000003 70e50001 00000101 70bf8003 0a465000 00000001 000000bf 70bf8003 00c65000 00000001 00000fff 70bf8003 0a45d000 00000001 00000b07 48082c01 00000053 70970001 00000001 70460001 00000018 70460001 00000019 70970001 00000002 70460004 08000031 0030000c 00000000 00000053 70970001 00000001 70940004 00000000 0030000c 00000000 00000053 70460004 88000031 00300004 00000000 00000053 70970001 00000003 70e50001 00000100",
+   "words_recorded": 54
+  },
+  {
+   "complete": false,
+   "decode": "truncated",
+   "fence": 84,
+   "first_t": 87,
+   "ib_record": {
+    "bytes": 2032,
+    "iova": 4493881344
+   },
+   "ibs": [
+    {
+     "bytes": 2032,
+     "dwords": 508,
+     "iova": 4493881344
+    },
+    {
+     "bytes": 748,
+     "dwords": 187,
+     "iova": 4493717504
+    },
+    {
+     "bytes": 964,
+     "dwords": 241,
+     "iova": 4467314688
+    },
+    {
+     "bytes": 1540,
+     "dwords": 385,
+     "iova": 4467347456
+    },
+    {
+     "bytes": 16356,
+     "dwords": 4089,
+     "iova": 4307963904
+    },
+    {
+     "bytes": 10212,
+     "dwords": 2553,
+     "iova": 4467482624
+    },
+    {
+     "bytes": 724,
+     "dwords": 181,
+     "iova": 4493733888
+    },
+    {
+     "bytes": 1504,
+     "dwords": 376,
+     "iova": 4467515392
+    },
+    {
+     "bytes": 724,
+     "dwords": 181,
+     "iova": 4493750272
+    },
+    {
+     "bytes": 1572,
+     "dwords": 393,
+     "iova": 4467564544
+    },
+    {
+     "bytes": 724,
+     "dwords": 181,
+     "iova": 4493766656
+    },
+    {
+     "bytes": 1504,
+     "dwords": 376,
+     "iova": 4492877824
+    },
+    {
+     "bytes": 740,
+     "dwords": 185,
+     "iova": 4493783040
+    },
+    {
+     "bytes": 1112,
+     "dwords": 278,
+     "iova": 4493029376
+    },
+    {
+     "bytes": 16356,
+     "dwords": 4089,
+     "iova": 4492988416
+    },
+    {
+     "bytes": 10212,
+     "dwords": 2553,
+     "iova": 4493053952
+    },
+    {
+     "bytes": 724,
+     "dwords": 181,
+     "iova": 4493799424
+    },
+    {
+     "bytes": 1504,
+     "dwords": 376,
+     "iova": 4493086720
+    },
+    {
+     "bytes": 724,
+     "dwords": 181,
+     "iova": 4493815808
+    },
+    {
+     "bytes": 1504,
+     "dwords": 376,
+     "iova": 4493135872
+    },
+    {
+     "bytes": 724,
+     "dwords": 181,
+     "iova": 4493832192
+    },
+    {
+     "bytes": 1504,
+     "dwords": 376,
+     "iova": 4493185024
+    },
+    {
+     "bytes": 724,
+     "dwords": 181,
+     "iova": 4493848576
+    },
+    {
+     "bytes": 5620,
+     "dwords": 1405,
+     "iova": 4493365248
+    },
+    {
+     "bytes": 740,
+     "dwords": 185,
+     "iova": 4493864960
+    }
+   ],
+   "ibs_exact": false,
+   "msgbuf_t": null,
+   "word_count": 150,
+   "words": "70970001 80000001 70460001 00000032 70460001 00000033 70268000 70970001 00000003 70e50001 00000101 70bf8003 0bdb3000 00000001 000001fc 70bf8003 0bd8b000 00000001 000000bb 70bf8003 0a45d000 00000001 000000f1 70bf8003 0a465000 00000001 00000181 70bf8003 00c65000 00000001 00000ff9 70bf8003 0a486000 00000001 000009f9 70bf8003 0bd8f000 00000001 000000b5 70bf8003 0a48e000 00000001 00000178 70bf8003 0bd93000 00000001 000000b5 70bf8003 0a49a000 00000001 00000189 70bf8003 0bd97000 00000001 000000b5 70bf8003 0bcbe000 00000001 00000178 70bf8003 0bd9b000 00000001 000000b9 70bf8003 0bce3000 00000001 00000116 70bf8003 0bcd9000 00000001 00000ff9 70bf8003 0bce9000 00000001 000009f9 70bf8003 0bd9f000 00000001 000000b5 70bf8003 0bcf1000 00000001 00000178 70bf8003 0bda3000 00000001 000000b5 70bf8003 0bcfd000 00000001 00000178 70bf8003 0bda7000 00000001 000000b5 70bf8003 0bd09000 00000001 00000178 70bf8003 0bdab000 00000001 000000b5 70bf8003 0bd35000 00000001 0000057d 70bf8003 0bdaf000 00000001 000000b9 70bf8003",
+   "words_recorded": 112
+  },
+  {
+   "complete": true,
+   "decode": "ok",
+   "fence": 85,
+   "first_t": 87,
+   "ib_record": {
+    "bytes": 764,
+    "iova": 4357369856
+   },
+   "ibs": [
+    {
+     "bytes": 764,
+     "dwords": 191,
+     "iova": 4357369856
+    },
+    {
+     "bytes": 748,
+     "dwords": 187,
+     "iova": 4357402624
+    },
+    {
+     "bytes": 964,
+     "dwords": 241,
+     "iova": 4411420672
+    },
+    {
+     "bytes": 1540,
+     "dwords": 385,
+     "iova": 4295249920
+    },
+    {
+     "bytes": 964,
+     "dwords": 241,
+     "iova": 4394561536
+    },
+    {
+     "bytes": 26568,
+     "dwords": 6642,
+     "iova": 4394610688
+    },
+    {
+     "bytes": 5620,
+     "dwords": 1405,
+     "iova": 4394528768
+    },
+    {
+     "bytes": 740,
+     "dwords": 185,
+     "iova": 4493783040
+    },
+    {
+     "bytes": 28352,
+     "dwords": 7088,
+     "iova": 4295151616
+    }
+   ],
+   "ibs_exact": true,
+   "msgbuf_t": null,
+   "word_count": 78,
+   "words": "70970001 80000001 70460001 00000032 70460001 00000033 70268000 70970001 00000003 70e50001 00000101 70bf8003 03b83000 00000001 000000bf 70bf8003 03b8b000 00000001 000000bb 70bf8003 06f0f000 00000001 000000f1 70bf8003 00045000 00000001 00000181 70bf8003 05efb000 00000001 000000f1 70bf8003 05f07000 00000001 000019f2 70bf8003 05ef3000 00000001 0000057d 70bf8003 0bd9b000 00000001 000000b9 70bf8003 0002d000 00000001 00001bb0 48082c01 00000055 70970001 00000001 70460001 00000018 70460001 00000019 70970001 00000002 70460004 08000031 0030000c 00000000 00000055 70970001 00000001 70940004 00000000 0030000c 00000000 00000055 70460004 88000031 00300004 00000000 00000055 70970001 00000003 70e50001 00000100",
+   "words_recorded": 78
+  },
+  {
+   "complete": false,
+   "decode": "truncated",
+   "fence": 86,
+   "first_t": 87,
+   "ib_record": {
+    "bytes": 748,
+    "iova": 4357402624
+   },
+   "ibs": [
+    {
+     "bytes": 748,
+     "dwords": 187,
+     "iova": 4357402624
+    },
+    {
+     "bytes": 964,
+     "dwords": 241,
+     "iova": 4295249920
+    },
+    {
+     "bytes": 1540,
+     "dwords": 385,
+     "iova": 4295266304
+    },
+    {
+     "bytes": 26568,
+     "dwords": 6642,
+     "iova": 4411420672
+    },
+    {
+     "bytes": 724,
+     "dwords": 181,
+     "iova": 4493733888
+    },
+    {
+     "bytes": 1504,
+     "dwords": 376,
+     "iova": 4394610688
+    },
+    {
+     "bytes": 724,
+     "dwords": 181,
+     "iova": 4493750272
+    },
+    {
+     "bytes": 1572,
+     "dwords": 393,
+     "iova": 4394561536
+    },
+    {
+     "bytes": 724,
+     "dwords": 181,
+     "iova": 4493766656
+    },
+    {
+     "bytes": 1504,
+     "dwords": 376,
+     "iova": 4394528768
+    },
+    {
+     "bytes": 740,
+     "dwords": 185,
+     "iova": 4493864960
+    },
+    {
+     "bytes": 1112,
+     "dwords": 278,
+     "iova": 4357369856
+    },
+    {
+     "bytes": 26568,
+     "dwords": 6642,
+     "iova": 4295151616
+    },
+    {
+     "bytes": 724,
+     "dwords": 181,
+     "iova": 4493799424
+    },
+    {
+     "bytes": 1504,
+     "dwords": 376,
+     "iova": 4494147584
+    },
+    {
+     "bytes": 724,
+     "dwords": 181,
+     "iova": 4493815808
+    },
+    {
+     "bytes": 1504,
+     "dwords": 376,
+     "iova": 4494196736
+    },
+    {
+     "bytes": 724,
+     "dwords": 181,
+     "iova": 4493832192
+    },
+    {
+     "bytes": 1504,
+     "dwords": 376,
+     "iova": 4494245888
+    },
+    {
+     "bytes": 724,
+     "dwords": 181,
+     "iova": 4493848576
+    },
+    {
+     "bytes": 5620,
+     "dwords": 1405,
+     "iova": 4494295040
+    },
+    {
+     "bytes": 740,
+     "dwords": 185,
+     "iova": 4493783040
+    },
+    {
+     "bytes": 16384,
+     "dwords": 4096,
+     "iova": 4494344192
+    },
+    {
+     "bytes": 11968,
+     "dwords": 2992,
+     "iova": 4494393344
+    }
+   ],
+   "ibs_exact": true,
+   "msgbuf_t": null,
+   "word_count": 138,
+   "words": "70970001 80000001 70460001 00000032 70460001 00000033 70268000 70970001 00000003 70e50001 00000101 70bf8003 03b8b000 00000001 000000bb 70bf8003 00045000 00000001 000000f1 70bf8003 00049000 00000001 00000181 70bf8003 06f0f000 00000001 000019f2 70bf8003 0bd8f000 00000001 000000b5 70bf8003 05f07000 00000001 00000178 70bf8003 0bd93000 00000001 000000b5 70bf8003 05efb000 00000001 00000189 70bf8003 0bd97000 00000001 000000b5 70bf8003 05ef3000 00000001 00000178 70bf8003 0bdaf000 00000001 000000b9 70bf8003 03b83000 00000001 00000116 70bf8003 0002d000 00000001 000019f2 70bf8003 0bd9f000 00000001 000000b5 70bf8003 0bdf4000 00000001 00000178 70bf8003 0bda3000 00000001 000000b5 70bf8003 0be00000 00000001 00000178 70bf8003 0bda7000 00000001 000000b5 70bf8003 0be0c000 00000001 00000178 70bf8003 0bdab000 00000001 000000b5 70bf8003 0be18000 00000001 0000057d 70bf8003 0bd9b000 00000001 000000b9 70bf8003 0be24000 00000001 00001000 70bf8003 0be30000 00000001 00000bb0 48082c01 00000056 70970001 00000001 70460001",
+   "words_recorded": 112
+  },
+  {
+   "complete": true,
+   "decode": "ok",
+   "fence": 102,
+   "first_t": 89,
+   "ib_record": {
+    "bytes": 748,
+    "iova": 4357402624
+   },
+   "ibs": [
+    {
+     "bytes": 748,
+     "dwords": 187,
+     "iova": 4357402624
+    },
+    {
+     "bytes": 1408,
+     "dwords": 352,
+     "iova": 4393062400
+    },
+    {
+     "bytes": 28416,
+     "dwords": 7104,
+     "iova": 4352569344
+    },
+    {
+     "bytes": 724,
+     "dwords": 181,
+     "iova": 4494196736
+    },
+    {
+     "bytes": 1504,
+     "dwords": 376,
+     "iova": 4394610688
+    },
+    {
+     "bytes": 740,
+     "dwords": 185,
+     "iova": 4351913984
+    },
+    {
+     "bytes": 964,
+     "dwords": 241,
+     "iova": 4352802816
+    },
+    {
+     "bytes": 26628,
+     "dwords": 6657,
+     "iova": 4351832064
+    },
+    {
+     "bytes": 20,
+     "dwords": 5,
+     "iova": 4493594624
+    }
+   ],
+   "ibs_exact": true,
+   "msgbuf_t": null,
+   "word_count": 78,
+   "words": "70970001 80000001 70460001 00000032 70460001 00000033 70268000 70970001 00000003 70e50001 00000101 70bf8003 03b8b000 00000001 000000bb 70bf8003 05d8d000 00000001 00000160 70bf8003 036ef000 00000001 00001bc0 70bf8003 0be00000 00000001 000000b5 70bf8003 05f07000 00000001 00000178 70bf8003 0364f000 00000001 000000b9 70bf8003 03728000 00000001 000000f1 70bf8003 0363b000 00000001 00001a01 70bf8003 0bd6d000 00000001 00000005 48082c01 00000066 70970001 00000001 70460001 00000018 70460001 00000019 70970001 00000002 70460004 08000031 0030000c 00000000 00000066 70970001 00000001 70940004 00000000 0030000c 00000000 00000066 70460004 88000031 00300004 00000000 00000066 70970001 00000003 70e50001 00000100",
+   "words_recorded": 78
+  },
+  {
+   "complete": true,
+   "decode": "ok",
+   "fence": 103,
+   "first_t": 89,
+   "ib_record": {
+    "bytes": 748,
+    "iova": 4357402624
+   },
+   "ibs": [
+    {
+     "bytes": 748,
+     "dwords": 187,
+     "iova": 4357402624
+    },
+    {
+     "bytes": 1408,
+     "dwords": 352,
+     "iova": 4352569344
+    },
+    {
+     "bytes": 28624,
+     "dwords": 7156,
+     "iova": 4351700992
+    },
+    {
+     "bytes": 20,
+     "dwords": 5,
+     "iova": 4493594624
+    }
+   ],
+   "ibs_exact": true,
+   "msgbuf_t": null,
+   "word_count": 58,
+   "words": "70970001 80000001 70460001 00000032 70460001 00000033 70268000 70970001 00000003 70e50001 00000101 70bf8003 03b8b000 00000001 000000bb 70bf8003 036ef000 00000001 00000160 70bf8003 0361b000 00000001 00001bf4 70bf8003 0bd6d000 00000001 00000005 48082c01 00000067 70970001 00000001 70460001 00000018 70460001 00000019 70970001 00000002 70460004 08000031 0030000c 00000000 00000067 70970001 00000001 70940004 00000000 0030000c 00000000 00000067 70460004 88000031 00300004 00000000 00000067 70970001 00000003 70e50001 00000100",
+   "words_recorded": 58
+  },
+  {
+   "complete": true,
+   "decode": "ok",
+   "fence": 104,
+   "first_t": 89,
+   "ib_record": {
+    "bytes": 748,
+    "iova": 4357402624
+   },
+   "ibs": [
+    {
+     "bytes": 748,
+     "dwords": 187,
+     "iova": 4357402624
+    },
+    {
+     "bytes": 1408,
+     "dwords": 352,
+     "iova": 4351700992
+    },
+    {
+     "bytes": 16380,
+     "dwords": 4095,
+     "iova": 4494147584
+    },
+    {
+     "bytes": 12096,
+     "dwords": 3024,
+     "iova": 4393422848
+    },
+    {
+     "bytes": 20,
+     "dwords": 5,
+     "iova": 4493594624
+    }
+   ],
+   "ibs_exact": true,
+   "msgbuf_t": null,
+   "word_count": 62,
+   "words": "70970001 80000001 70460001 00000032 70460001 00000033 70268000 70970001 00000003 70e50001 00000101 70bf8003 03b8b000 00000001 000000bb 70bf8003 0361b000 00000001 00000160 70bf8003 0bdf4000 00000001 00000fff 70bf8003 05de5000 00000001 00000bd0 70bf8003 0bd6d000 00000001 00000005 48082c01 00000068 70970001 00000001 70460001 00000018 70460001 00000019 70970001 00000002 70460004 08000031 0030000c 00000000 00000068 70970001 00000001 70940004 00000000 0030000c 00000000 00000068 70460004 88000031 00300004 00000000 00000068 70970001 00000003 70e50001 00000100",
+   "words_recorded": 62
+  },
+  {
+   "complete": true,
+   "decode": "ok",
+   "fence": 105,
+   "first_t": 89,
+   "ib_record": {
+    "bytes": 748,
+    "iova": 4357402624
+   },
+   "ibs": [
+    {
+     "bytes": 748,
+     "dwords": 187,
+     "iova": 4357402624
+    },
+    {
+     "bytes": 1408,
+     "dwords": 352,
+     "iova": 4393422848
+    },
+    {
+     "bytes": 28476,
+     "dwords": 7119,
+     "iova": 4357369856
+    },
+    {
+     "bytes": 20,
+     "dwords": 5,
+     "iova": 4493594624
+    }
+   ],
+   "ibs_exact": true,
+   "msgbuf_t": null,
+   "word_count": 58,
+   "words": "70970001 80000001 70460001 00000032 70460001 00000033 70268000 70970001 00000003 70e50001 00000101 70bf8003 03b8b000 00000001 000000bb 70bf8003 05de5000 00000001 00000160 70bf8003 03b83000 00000001 00001bcf 70bf8003 0bd6d000 00000001 00000005 48082c01 00000069 70970001 00000001 70460001 00000018 70460001 00000019 70970001 00000002 70460004 08000031 0030000c 00000000 00000069 70970001 00000001 70940004 00000000 0030000c 00000000 00000069 70460004 88000031 00300004 00000000 00000069 70970001 00000003 70e50001 00000100",
+   "words_recorded": 58
+  },
+  {
+   "complete": true,
+   "decode": "ok",
+   "fence": 128,
+   "first_t": 91,
+   "ib_record": {
+    "bytes": 748,
+    "iova": 4493717504
+   },
+   "ibs": [
+    {
+     "bytes": 748,
+     "dwords": 187,
+     "iova": 4493717504
+    },
+    {
+     "bytes": 1260,
+     "dwords": 315,
+     "iova": 4493897728
+    },
+    {
+     "bytes": 16380,
+     "dwords": 4095,
+     "iova": 4493881344
+    },
+    {
+     "bytes": 11636,
+     "dwords": 2909,
+     "iova": 4394405888
+    },
+    {
+     "bytes": 20,
+     "dwords": 5,
+     "iova": 4493594624
+    }
+   ],
+   "ibs_exact": true,
+   "msgbuf_t": null,
+   "word_count": 62,
+   "words": "70970001 80000001 70460001 00000032 70460001 00000033 70268000 70970001 00000003 70e50001 00000101 70bf8003 0bd8b000 00000001 000000bb 70bf8003 0bdb7000 00000001 0000013b 70bf8003 0bdb3000 00000001 00000fff 70bf8003 05ed5000 00000001 00000b5d 70bf8003 0bd6d000 00000001 00000005 48082c01 00000080 70970001 00000001 70460001 00000018 70460001 00000019 70970001 00000002 70460004 08000031 0030000c 00000000 00000080 70970001 00000001 70940004 00000000 0030000c 00000000 00000080 70460004 88000031 00300004 00000000 00000080 70970001 00000003 70e50001 00000100",
+   "words_recorded": 62
+  },
+  {
+   "complete": true,
+   "decode": "ok",
+   "fence": 129,
+   "first_t": 91,
+   "ib_record": {
+    "bytes": 764,
+    "iova": 4393586688
+   },
+   "ibs": [
+    {
+     "bytes": 764,
+     "dwords": 191,
+     "iova": 4393586688
+    },
+    {
+     "bytes": 748,
+     "dwords": 187,
+     "iova": 4493717504
+    },
+    {
+     "bytes": 1260,
+     "dwords": 315,
+     "iova": 4394405888
+    },
+    {
+     "bytes": 27956,
+     "dwords": 6989,
+     "iova": 4493684736
+    },
+    {
+     "bytes": 724,
+     "dwords": 181,
+     "iova": 4493815808
+    },
+    {
+     "bytes": 1504,
+     "dwords": 376,
+     "iova": 4493897728
+    },
+    {
+     "bytes": 724,
+     "dwords": 181,
+     "iova": 4493750272
+    },
+    {
+     "bytes": 1572,
+     "dwords": 393,
+     "iova": 4467314688
+    },
+    {
+     "bytes": 724,
+     "dwords": 181,
+     "iova": 4493766656
+    },
+    {
+     "bytes": 1504,
+     "dwords": 376,
+     "iova": 4352704512
+    },
+    {
+     "bytes": 740,
+     "dwords": 185,
+     "iova": 4493783040
+    },
+    {
+     "bytes": 2148,
+     "dwords": 537,
+     "iova": 4493414400
+    },
+    {
+     "bytes": 26628,
+     "dwords": 6657,
+     "iova": 4352770048
+    },
+    {
+     "bytes": 20,
+     "dwords": 5,
+     "iova": 4493594624
+    }
+   ],
+   "ibs_exact": true,
+   "msgbuf_t": null,
+   "word_count": 98,
+   "words": "70970001 80000001 70460001 00000032 70460001 00000033 70268000 70970001 00000003 70e50001 00000101 70bf8003 05e0d000 00000001 000000bf 70bf8003 0bd8b000 00000001 000000bb 70bf8003 05ed5000 00000001 0000013b 70bf8003 0bd83000 00000001 00001b4d 70bf8003 0bda3000 00000001 000000b5 70bf8003 0bdb7000 00000001 00000178 70bf8003 0bd93000 00000001 000000b5 70bf8003 0a45d000 00000001 00000189 70bf8003 0bd97000 00000001 000000b5 70bf8003 03710000 00000001 00000178 70bf8003 0bd9b000 00000001 000000b9 70bf8003 0bd41000 00000001 00000219 70bf8003 03720000 00000001 00001a01 70bf8003 0bd6d000 00000001 00000005 48082c01 00000081 70970001 00000001 70460001 00000018 70460001 00000019 70970001 00000002 70460004 08000031 0030000c 00000000 00000081 70970001 00000001 70940004 00000000 0030000c 00000000 00000081 70460004 88000031 00300004 00000000 00000081 70970001 00000003 70e50001 00000100",
+   "words_recorded": 98
+  },
+  {
+   "complete": false,
+   "decode": "ok",
+   "fence": 130,
+   "first_t": 91,
+   "ib_record": {
+    "bytes": 7296,
+    "iova": 4393259008
+   },
+   "ibs": [
+    {
+     "bytes": 7296,
+     "dwords": 1824,
+     "iova": 4393259008
+    },
+    {
+     "bytes": 748,
+     "dwords": 187,
+     "iova": 4493717504
+    },
+    {
+     "bytes": 1704,
+     "dwords": 426,
+     "iova": 4493684736
+    },
+    {
+     "bytes": 756,
+     "dwords": 189,
+     "iova": 4393586688
+    },
+    {
+     "bytes": 26800,
+     "dwords": 6700,
+     "iova": 4493447168
+    },
+    {
+     "bytes": 1440,
+     "dwords": 360,
+     "iova": 4493053952
+    },
+    {
+     "bytes": 712,
+     "dwords": 178,
+     "iova": 4394405888
+    },
+    {
+     "bytes": 724,
+     "dwords": 181,
+     "iova": 4493832192
+    },
+    {
+     "bytes": 1504,
+     "dwords": 376,
+     "iova": 4493897728
+    },
+    {
+     "bytes": 724,
+     "dwords": 181,
+     "iova": 4493750272
+    },
+    {
+     "bytes": 1572,
+     "dwords": 393,
+     "iova": 4467314688
+    },
+    {
+     "bytes": 724,
+     "dwords": 181,
+     "iova": 4493766656
+    },
+    {
+     "bytes": 1504,
+     "dwords": 376,
+     "iova": 4352704512
+    },
+    {
+     "bytes": 740,
+     "dwords": 185,
+     "iova": 4493864960
+    },
+    {
+     "bytes": 2148,
+     "dwords": 537,
+     "iova": 4493414400
+    },
+    {
+     "bytes": 26568,
+     "dwords": 6642,
+     "iova": 4352770048
+    },
+    {
+     "bytes": 772,
+     "dwords": 193,
+     "iova": 4351791104
+    },
+    {
+     "bytes": 20,
+     "dwords": 5,
+     "iova": 4493594624
+    }
+   ],
+   "ibs_exact": true,
+   "msgbuf_t": null,
+   "word_count": 114,
+   "words": "70970001 80000001 70460001 00000032 70460001 00000033 70268000 70970001 00000003 70e50001 00000101 70bf8003 05dbd000 00000001 00000720 70bf8003 0bd8b000 00000001 000000bb 70bf8003 0bd83000 00000001 000001aa 70bf8003 05e0d000 00000001 000000bd 70bf8003 0bd49000 00000001 00001a2c 70bf8003 0bce9000 00000001 00000168 70bf8003 05ed5000 00000001 000000b2 70bf8003 0bda7000 00000001 000000b5 70bf8003 0bdb7000 00000001 00000178 70bf8003 0bd93000 00000001 000000b5 70bf8003 0a45d000 00000001 00000189 70bf8003 0bd97000 00000001 000000b5 70bf8003 03710000 00000001 00000178 70bf8003 0bdaf000 00000001 000000b9 70bf8003 0bd41000 00000001 00000219 70bf8003 03720000 00000001 000019f2 70bf8003 03631000 00000001 000000c1 70bf8003 0bd6d000 00000001 00000005 48082c01 00000082 70970001 00000001 70460001 00000018 70460001 00000019 70970001 00000002 70460004 08000031 0030000c 00000000 00000082 70970001 00000001 70940004 00000000 0030000c 00000000 00000082 70460004 88000031 00300004 00000000 00000082 70970001 00000003",
+   "words_recorded": 112
+  },
+  {
+   "complete": true,
+   "decode": "ok",
+   "fence": 131,
+   "first_t": 91,
+   "ib_record": {
+    "bytes": 788,
+    "iova": 4351766528
+   },
+   "ibs": [
+    {
+     "bytes": 788,
+     "dwords": 197,
+     "iova": 4351766528
+    },
+    {
+     "bytes": 1260,
+     "dwords": 315,
+     "iova": 4393062400
+    },
+    {
+     "bytes": 27956,
+     "dwords": 6989,
+     "iova": 4352569344
+    },
+    {
+     "bytes": 740,
+     "dwords": 185,
+     "iova": 4467564544
+    },
+    {
+     "bytes": 1504,
+     "dwords": 376,
+     "iova": 4394610688
+    },
+    {
+     "bytes": 740,
+     "dwords": 185,
+     "iova": 4493365248
+    },
+    {
+     "bytes": 1572,
+     "dwords": 393,
+     "iova": 4351832064
+    },
+    {
+     "bytes": 740,
+     "dwords": 185,
+     "iova": 4351807488
+    },
+    {
+     "bytes": 1504,
+     "dwords": 376,
+     "iova": 4352802816
+    },
+    {
+     "bytes": 740,
+     "dwords": 185,
+     "iova": 4494360576
+    },
+    {
+     "bytes": 2148,
+     "dwords": 537,
+     "iova": 4351963136
+    },
+    {
+     "bytes": 26628,
+     "dwords": 6657,
+     "iova": 4352434176
+    },
+    {
+     "bytes": 20,
+     "dwords": 5,
+     "iova": 4295221248
+    }
+   ],
+   "ibs_exact": true,
+   "msgbuf_t": null,
+   "word_count": 94,
+   "words": "70970001 80000001 70460001 00000032 70460001 00000033 70268000 70970001 00000003 70e50001 00000101 70bf8003 0362b000 00000001 000000c5 70bf8003 05d8d000 00000001 0000013b 70bf8003 036ef000 00000001 00001b4d 70bf8003 0a49a000 00000001 000000b9 70bf8003 05f07000 00000001 00000178 70bf8003 0bd35000 00000001 000000b9 70bf8003 0363b000 00000001 00000189 70bf8003 03635000 00000001 000000b9 70bf8003 03728000 00000001 00000178 70bf8003 0be28000 00000001 000000b9 70bf8003 0365b000 00000001 00000219 70bf8003 036ce000 00000001 00001a01 70bf8003 0003e000 00000001 00000005 48082c01 00000083 70970001 00000001 70460001 00000018 70460001 00000019 70970001 00000002 70460004 08000031 0030000c 00000000 00000083 70970001 00000001 70940004 00000000 0030000c 00000000 00000083 70460004 88000031 00300004 00000000 00000083 70970001 00000003 70e50001 00000100",
+   "words_recorded": 94
+  },
+  {
+   "complete": true,
+   "decode": "ok",
+   "fence": 132,
+   "first_t": 93,
+   "ib_record": {
+    "bytes": 764,
+    "iova": 4352569344
+   },
+   "ibs": [
+    {
+     "bytes": 764,
+     "dwords": 191,
+     "iova": 4352569344
+    },
+    {
+     "bytes": 26664,
+     "dwords": 6666,
+     "iova": 4351700992
+    }
+   ],
+   "ibs_exact": true,
+   "msgbuf_t": 180.359154,
+   "word_count": 50,
+   "words": "70970001 80000001 70460001 00000032 70460001 00000033 70268000 70970001 00000003 70e50001 00000101 70bf8003 036ef000 00000001 000000bf 70bf8003 0361b000 00000001 00001a0a 48082c01 00000084 70970001 00000001 70460001 00000018 70460001 00000019 70970001 00000002 70460004 08000031 0030000c 00000000 00000084 70970001 00000001 70940004 00000000 0030000c 00000000 00000084 70460004 88000031 00300004 00000000 00000084 70970001 00000003 70e50001 00000100",
+   "words_recorded": 50
+  },
+  {
+   "complete": true,
+   "decode": "ok",
+   "fence": 133,
+   "first_t": 93,
+   "ib_record": {
+    "bytes": 764,
+    "iova": 4352569344
+   },
+   "ibs": [
+    {
+     "bytes": 764,
+     "dwords": 191,
+     "iova": 4352569344
+    },
+    {
+     "bytes": 748,
+     "dwords": 187,
+     "iova": 4357402624
+    },
+    {
+     "bytes": 1260,
+     "dwords": 315,
+     "iova": 4351700992
+    },
+    {
+     "bytes": 29200,
+     "dwords": 7300,
+     "iova": 4393422848
+    },
+    {
+     "bytes": 20,
+     "dwords": 5,
+     "iova": 4493594624
+    }
+   ],
+   "ibs_exact": true,
+   "msgbuf_t": 180.359167,
+   "word_count": 62,
+   "words": "70970001 80000001 70460001 00000032 70460001 00000033 70268000 70970001 00000003 70e50001 00000101 70bf8003 036ef000 00000001 000000bf 70bf8003 03b8b000 00000001 000000bb 70bf8003 0361b000 00000001 0000013b 70bf8003 05de5000 00000001 00001c84 70bf8003 0bd6d000 00000001 00000005 48082c01 00000085 70970001 00000001 70460001 00000018 70460001 00000019 70970001 00000002 70460004 08000031 0030000c 00000000 00000085 70970001 00000001 70940004 00000000 0030000c 00000000 00000085 70460004 88000031 00300004 00000000 00000085 70970001 00000003 70e50001 00000100",
+   "words_recorded": 62
+  },
+  {
+   "complete": true,
+   "decode": "ok",
+   "fence": 134,
+   "first_t": 93,
+   "ib_record": {
+    "bytes": 764,
+    "iova": 4493684736
+   },
+   "ibs": [
+    {
+     "bytes": 764,
+     "dwords": 191,
+     "iova": 4493684736
+    },
+    {
+     "bytes": 788,
+     "dwords": 197,
+     "iova": 4493185024
+    },
+    {
+     "bytes": 1556,
+     "dwords": 389,
+     "iova": 4493447168
+    },
+    {
+     "bytes": 26664,
+     "dwords": 6666,
+     "iova": 4393324544
+    }
+   ],
+   "ibs_exact": true,
+   "msgbuf_t": 180.35918,
+   "word_count": 58,
+   "words": "70970001 80000001 70460001 00000032 70460001 00000033 70268000 70970001 00000003 70e50001 00000101 70bf8003 0bd83000 00000001 000000bf 70bf8003 0bd09000 00000001 000000c5 70bf8003 0bd49000 00000001 00000185 70bf8003 05dcd000 00000001 00001a0a 48082c01 00000086 70970001 00000001 70460001 00000018 70460001 00000019 70970001 00000002 70460004 08000031 0030000c 00000000 00000086 70970001 00000001 70940004 00000000 0030000c 00000000 00000086 70460004 88000031 00300004 00000000 00000086 70970001 00000003 70e50001 00000100",
+   "words_recorded": 58
+  },
+  {
+   "complete": true,
+   "decode": "ok",
+   "fence": 135,
+   "first_t": 95,
+   "ib_record": {
+    "bytes": 764,
+    "iova": 4493447168
+   },
+   "ibs": [
+    {
+     "bytes": 764,
+     "dwords": 191,
+     "iova": 4493447168
+    },
+    {
+     "bytes": 748,
+     "dwords": 187,
+     "iova": 4493717504
+    },
+    {
+     "bytes": 1260,
+     "dwords": 315,
+     "iova": 4393324544
+    },
+    {
+     "bytes": 28312,
+     "dwords": 7078,
+     "iova": 4352671744
+    },
+    {
+     "bytes": 20,
+     "dwords": 5,
+     "iova": 4493594624
+    }
+   ],
+   "ibs_exact": true,
+   "msgbuf_t": 180.359192,
+   "word_count": 62,
+   "words": "70970001 80000001 70460001 00000032 70460001 00000033 70268000 70970001 00000003 70e50001 00000101 70bf8003 0bd49000 00000001 000000bf 70bf8003 0bd8b000 00000001 000000bb 70bf8003 05dcd000 00000001 0000013b 70bf8003 03708000 00000001 00001ba6 70bf8003 0bd6d000 00000001 00000005 48082c01 00000087 70970001 00000001 70460001 00000018 70460001 00000019 70970001 00000002 70460004 08000031 0030000c 00000000 00000087 70970001 00000001 70940004 00000000 0030000c 00000000 00000087 70460004 88000031 00300004 00000000 00000087 70970001 00000003 70e50001 00000100",
+   "words_recorded": 62
+  },
+  {
+   "complete": false,
+   "decode": "truncated",
+   "fence": 139,
+   "first_t": 137,
+   "ib_record": {
+    "bytes": 936,
+    "iova": 4352835584
+   },
+   "ibs": [
+    {
+     "bytes": 936,
+     "dwords": 234,
+     "iova": 4352835584
+    },
+    {
+     "bytes": 788,
+     "dwords": 197,
+     "iova": 4351766528
+    },
+    {
+     "bytes": 1260,
+     "dwords": 315,
+     "iova": 4357369856
+    },
+    {
+     "bytes": 27956,
+     "dwords": 6989,
+     "iova": 4295151616
+    },
+    {
+     "bytes": 740,
+     "dwords": 185,
+     "iova": 4467564544
+    },
+    {
+     "bytes": 1504,
+     "dwords": 376,
+     "iova": 4393422848
+    },
+    {
+     "bytes": 740,
+     "dwords": 185,
+     "iova": 4493365248
+    },
+    {
+     "bytes": 1572,
+     "dwords": 393,
+     "iova": 4351700992
+    },
+    {
+     "bytes": 740,
+     "dwords": 185,
+     "iova": 4351807488
+    },
+    {
+     "bytes": 1504,
+     "dwords": 376,
+     "iova": 4352569344
+    },
+    {
+     "bytes": 740,
+     "dwords": 185,
+     "iova": 4494360576
+    },
+    {
+     "bytes": 2148,
+     "dwords": 537,
+     "iova": 4394610688
+    },
+    {
+     "bytes": 26568,
+     "dwords": 6642,
+     "iova": 4393062400
+    },
+    {
+     "bytes": 740,
+     "dwords": 185,
+     "iova": 4307980288
+    },
+    {
+     "bytes": 1876,
+     "dwords": 469,
+     "iova": 4351832064
+    },
+    {
+     "bytes": 740,
+     "dwords": 185,
+     "iova": 4351864832
+    },
+    {
+     "bytes": 2276,
+     "dwords": 569,
+     "iova": 4352802816
+    },
+    {
+     "bytes": 724,
+     "dwords": 181,
+     "iova": 4493496320
+    },
+    {
+     "bytes": 1504,
+     "dwords": 376,
+     "iova": 4352434176
+    },
+    {
+     "bytes": 740,
+     "dwords": 185,
+     "iova": 4494393344
+    },
+    {
+     "bytes": 28128,
+     "dwords": 7032,
+     "iova": 4351963136
+    },
+    {
+     "bytes": 20,
+     "dwords": 5,
+     "iova": 4295221248
+    }
+   ],
+   "ibs_exact": true,
+   "msgbuf_t": null,
+   "word_count": 130,
+   "words": "70970001 80000001 70460001 00000032 70460001 00000033 70268000 70970001 00000003 70e50001 00000101 70bf8003 03730000 00000001 000000ea 70bf8003 0362b000 00000001 000000c5 70bf8003 03b83000 00000001 0000013b 70bf8003 0002d000 00000001 00001b4d 70bf8003 0a49a000 00000001 000000b9 70bf8003 05de5000 00000001 00000178 70bf8003 0bd35000 00000001 000000b9 70bf8003 0361b000 00000001 00000189 70bf8003 03635000 00000001 000000b9 70bf8003 036ef000 00000001 00000178 70bf8003 0be28000 00000001 000000b9 70bf8003 05f07000 00000001 00000219 70bf8003 05d8d000 00000001 000019f2 70bf8003 00c69000 00000001 000000b9 70bf8003 0363b000 00000001 000001d5 70bf8003 03643000 00000001 000000b9 70bf8003 03728000 00000001 00000239 70bf8003 0bd55000 00000001 000000b5 70bf8003 036ce000 00000001 00000178 70bf8003 0be30000 00000001 000000b9 70bf8003 0365b000 00000001 00001b78 70bf8003 0003e000 00000001 00000005 48082c01 0000008b 70970001 00000001 70460001 00000018 70460001 00000019 70970001 00000002 70460004 08000031 0030000c",
+   "words_recorded": 112
+  },
+  {
+   "complete": false,
+   "decode": "truncated",
+   "fence": 140,
+   "first_t": 137,
+   "ib_record": {
+    "bytes": 936,
+    "iova": 4393586688
+   },
+   "ibs": [
+    {
+     "bytes": 936,
+     "dwords": 234,
+     "iova": 4393586688
+    },
+    {
+     "bytes": 788,
+     "dwords": 197,
+     "iova": 4493086720
+    },
+    {
+     "bytes": 1260,
+     "dwords": 315,
+     "iova": 4393259008
+    },
+    {
+     "bytes": 16380,
+     "dwords": 4095,
+     "iova": 4494213120
+    },
+    {
+     "bytes": 11592,
+     "dwords": 2898,
+     "iova": 4492877824
+    },
+    {
+     "bytes": 740,
+     "dwords": 185,
+     "iova": 4494344192
+    },
+    {
+     "bytes": 1504,
+     "dwords": 376,
+     "iova": 4393160704
+    },
+    {
+     "bytes": 740,
+     "dwords": 185,
+     "iova": 4353122304
+    },
+    {
+     "bytes": 1572,
+     "dwords": 393,
+     "iova": 4352671744
+    },
+    {
+     "bytes": 740,
+     "dwords": 185,
+     "iova": 4493021184
+    },
+    {
+     "bytes": 1504,
+     "dwords": 376,
+     "iova": 4393324544
+    },
+    {
+     "bytes": 740,
+     "dwords": 185,
+     "iova": 4494106624
+    },
+    {
+     "bytes": 2148,
+     "dwords": 537,
+     "iova": 4493684736
+    },
+    {
+     "bytes": 26568,
+     "dwords": 6642,
+     "iova": 4493447168
+    },
+    {
+     "bytes": 740,
+     "dwords": 185,
+     "iova": 4748836864
+    },
+    {
+     "bytes": 1876,
+     "dwords": 469,
+     "iova": 4394405888
+    },
+    {
+     "bytes": 740,
+     "dwords": 185,
+     "iova": 4748853248
+    },
+    {
+     "bytes": 2276,
+     "dwords": 569,
+     "iova": 4493897728
+    },
+    {
+     "bytes": 724,
+     "dwords": 181,
+     "iova": 4352770048
+    },
+    {
+     "bytes": 1504,
+     "dwords": 376,
+     "iova": 4467314688
+    },
+    {
+     "bytes": 740,
+     "dwords": 185,
+     "iova": 4493414400
+    },
+    {
+     "bytes": 28128,
+     "dwords": 7032,
+     "iova": 4352704512
+    },
+    {
+     "bytes": 20,
+     "dwords": 5,
+     "iova": 4493594624
+    }
+   ],
+   "ibs_exact": true,
+   "msgbuf_t": null,
+   "word_count": 134,
+   "words": "70970001 80000001 70460001 00000032 70460001 00000033 70268000 70970001 00000003 70e50001 00000101 70bf8003 05e0d000 00000001 000000ea 70bf8003 0bcf1000 00000001 000000c5 70bf8003 05dbd000 00000001 0000013b 70bf8003 0be04000 00000001 00000fff 70bf8003 0bcbe000 00000001 00000b52 70bf8003 0be24000 00000001 000000b9 70bf8003 05da5000 00000001 00000178 70bf8003 03776000 00000001 000000b9 70bf8003 03708000 00000001 00000189 70bf8003 0bce1000 00000001 000000b9 70bf8003 05dcd000 00000001 00000178 70bf8003 0bdea000 00000001 000000b9 70bf8003 0bd83000 00000001 00000219 70bf8003 0bd49000 00000001 000019f2 70bf8003 1b0d8000 00000001 000000b9 70bf8003 05ed5000 00000001 000001d5 70bf8003 1b0dc000 00000001 000000b9 70bf8003 0bdb7000 00000001 00000239 70bf8003 03720000 00000001 000000b5 70bf8003 0a45d000 00000001 00000178 70bf8003 0bd41000 00000001 000000b9 70bf8003 03710000 00000001 00001b78 70bf8003 0bd6d000 00000001 00000005 48082c01 0000008c 70970001 00000001 70460001 00000018 70460001 00000019 70970001",
+   "words_recorded": 112
+  },
+  {
+   "complete": false,
+   "decode": "ok",
+   "fence": 141,
+   "first_t": 137,
+   "ib_record": {
+    "bytes": 788,
+    "iova": 4351766528
+   },
+   "ibs": [
+    {
+     "bytes": 788,
+     "dwords": 197,
+     "iova": 4351766528
+    },
+    {
+     "bytes": 1260,
+     "dwords": 315,
+     "iova": 4295151616
+    },
+    {
+     "bytes": 27956,
+     "dwords": 6989,
+     "iova": 4394528768
+    },
+    {
+     "bytes": 740,
+     "dwords": 185,
+     "iova": 4467564544
+    },
+    {
+     "bytes": 1504,
+     "dwords": 376,
+     "iova": 4357369856
+    },
+    {
+     "bytes": 740,
+     "dwords": 185,
+     "iova": 4493365248
+    },
+    {
+     "bytes": 1572,
+     "dwords": 393,
+     "iova": 4393422848
+    },
+    {
+     "bytes": 740,
+     "dwords": 185,
+     "iova": 4351807488
+    },
+    {
+     "bytes": 1504,
+     "dwords": 376,
+     "iova": 4351700992
+    },
+    {
+     "bytes": 740,
+     "dwords": 185,
+     "iova": 4494360576
+    },
+    {
+     "bytes": 2148,
+     "dwords": 537,
+     "iova": 4393062400
+    },
+    {
+     "bytes": 26568,
+     "dwords": 6642,
+     "iova": 4352569344
+    },
+    {
+     "bytes": 740,
+     "dwords": 185,
+     "iova": 4307980288
+    },
+    {
+     "bytes": 1876,
+     "dwords": 469,
+     "iova": 4394610688
+    },
+    {
+     "bytes": 740,
+     "dwords": 185,
+     "iova": 4351864832
+    },
+    {
+     "bytes": 2276,
+     "dwords": 569,
+     "iova": 4351832064
+    },
+    {
+     "bytes": 740,
+     "dwords": 185,
+     "iova": 4748869632
+    },
+    {
+     "bytes": 1504,
+     "dwords": 376,
+     "iova": 4352802816
+    },
+    {
+     "bytes": 740,
+     "dwords": 185,
+     "iova": 4351963136
+    },
+    {
+     "bytes": 28128,
+     "dwords": 7032,
+     "iova": 4352434176
+    },
+    {
+     "bytes": 20,
+     "dwords": 5,
+     "iova": 4295221248
+    }
+   ],
+   "ibs_exact": true,
+   "msgbuf_t": null,
+   "word_count": 126,
+   "words": "70970001 80000001 70460001 00000032 70460001 00000033 70268000 70970001 00000003 70e50001 00000101 70bf8003 0362b000 00000001 000000c5 70bf8003 0002d000 00000001 0000013b 70bf8003 05ef3000 00000001 00001b4d 70bf8003 0a49a000 00000001 000000b9 70bf8003 03b83000 00000001 00000178 70bf8003 0bd35000 00000001 000000b9 70bf8003 05de5000 00000001 00000189 70bf8003 03635000 00000001 000000b9 70bf8003 0361b000 00000001 00000178 70bf8003 0be28000 00000001 000000b9 70bf8003 05d8d000 00000001 00000219 70bf8003 036ef000 00000001 000019f2 70bf8003 00c69000 00000001 000000b9 70bf8003 05f07000 00000001 000001d5 70bf8003 03643000 00000001 000000b9 70bf8003 0363b000 00000001 00000239 70bf8003 1b0e0000 00000001 000000b9 70bf8003 03728000 00000001 00000178 70bf8003 0365b000 00000001 000000b9 70bf8003 036ce000 00000001 00001b78 70bf8003 0003e000 00000001 00000005 48082c01 0000008d 70970001 00000001 70460001 00000018 70460001 00000019 70970001 00000002 70460004 08000031 0030000c 00000000 0000008d 70970001 00000001",
+   "words_recorded": 112
+  },
+  {
+   "complete": true,
+   "decode": "ok",
+   "fence": 142,
+   "first_t": 137,
+   "ib_record": {
+    "bytes": 936,
+    "iova": 4394405888
+   },
+   "ibs": [
+    {
+     "bytes": 936,
+     "dwords": 234,
+     "iova": 4394405888
+    },
+    {
+     "bytes": 788,
+     "dwords": 197,
+     "iova": 4493086720
+    },
+    {
+     "bytes": 1260,
+     "dwords": 315,
+     "iova": 4492877824
+    },
+    {
+     "bytes": 29288,
+     "dwords": 7322,
+     "iova": 4493053952
+    },
+    {
+     "bytes": 740,
+     "dwords": 185,
+     "iova": 4494344192
+    },
+    {
+     "bytes": 1876,
+     "dwords": 469,
+     "iova": 4393259008
+    },
+    {
+     "bytes": 740,
+     "dwords": 185,
+     "iova": 4353122304
+    },
+    {
+     "bytes": 2276,
+     "dwords": 569,
+     "iova": 4393160704
+    },
+    {
+     "bytes": 724,
+     "dwords": 181,
+     "iova": 4493447168
+    },
+    {
+     "bytes": 1504,
+     "dwords": 376,
+     "iova": 4352671744
+    },
+    {
+     "bytes": 740,
+     "dwords": 185,
+     "iova": 4493684736
+    },
+    {
+     "bytes": 28128,
+     "dwords": 7032,
+     "iova": 4393324544
+    },
+    {
+     "bytes": 20,
+     "dwords": 5,
+     "iova": 4493594624
+    }
+   ],
+   "ibs_exact": true,
+   "msgbuf_t": null,
+   "word_count": 94,
+   "words": "70970001 80000001 70460001 00000032 70460001 00000033 70268000 70970001 00000003 70e50001 00000101 70bf8003 05ed5000 00000001 000000ea 70bf8003 0bcf1000 00000001 000000c5 70bf8003 0bcbe000 00000001 0000013b 70bf8003 0bce9000 00000001 00001c9a 70bf8003 0be24000 00000001 000000b9 70bf8003 05dbd000 00000001 000001d5 70bf8003 03776000 00000001 000000b9 70bf8003 05da5000 00000001 00000239 70bf8003 0bd49000 00000001 000000b5 70bf8003 03708000 00000001 00000178 70bf8003 0bd83000 00000001 000000b9 70bf8003 05dcd000 00000001 00001b78 70bf8003 0bd6d000 00000001 00000005 48082c01 0000008e 70970001 00000001 70460001 00000018 70460001 00000019 70970001 00000002 70460004 08000031 0030000c 00000000 0000008e 70970001 00000001 70940004 00000000 0030000c 00000000 0000008e 70460004 88000031 00300004 00000000 0000008e 70970001 00000003 70e50001 00000100",
+   "words_recorded": 94
+  },
+  {
+   "complete": false,
+   "decode": "ok",
+   "fence": 161,
+   "first_t": 139,
+   "ib_record": {
+    "bytes": 788,
+    "iova": 4351766528
+   },
+   "ibs": [
+    {
+     "bytes": 788,
+     "dwords": 197,
+     "iova": 4351766528
+    },
+    {
+     "bytes": 1260,
+     "dwords": 315,
+     "iova": 4351963136
+    },
+    {
+     "bytes": 27956,
+     "dwords": 6989,
+     "iova": 4352434176
+    },
+    {
+     "bytes": 740,
+     "dwords": 185,
+     "iova": 4749524992
+    },
+    {
+     "bytes": 1504,
+     "dwords": 376,
+     "iova": 4493496320
+    },
+    {
+     "bytes": 740,
+     "dwords": 185,
+     "iova": 4748853248
+    },
+    {
+     "bytes": 1572,
+     "dwords": 393,
+     "iova": 4494393344
+    },
+    {
+     "bytes": 740,
+     "dwords": 185,
+     "iova": 4748836864
+    },
+    {
+     "bytes": 1504,
+     "dwords": 376,
+     "iova": 4352835584
+    },
+    {
+     "bytes": 740,
+     "dwords": 185,
+     "iova": 4494106624
+    },
+    {
+     "bytes": 2148,
+     "dwords": 537,
+     "iova": 4411420672
+    },
+    {
+     "bytes": 26568,
+     "dwords": 6642,
+     "iova": 4352466944
+    },
+    {
+     "bytes": 740,
+     "dwords": 185,
+     "iova": 4494344192
+    },
+    {
+     "bytes": 1876,
+     "dwords": 469,
+     "iova": 4352503808
+    },
+    {
+     "bytes": 740,
+     "dwords": 185,
+     "iova": 4493365248
+    },
+    {
+     "bytes": 2276,
+     "dwords": 569,
+     "iova": 4394561536
+    },
+    {
+     "bytes": 740,
+     "dwords": 185,
+     "iova": 4351807488
+    },
+    {
+     "bytes": 1504,
+     "dwords": 376,
+     "iova": 4394528768
+    },
+    {
+     "bytes": 740,
+     "dwords": 185,
+     "iova": 4357369856
+    },
+    {
+     "bytes": 28128,
+     "dwords": 7032,
+     "iova": 4295151616
+    },
+    {
+     "bytes": 20,
+     "dwords": 5,
+     "iova": 4493594624
+    }
+   ],
+   "ibs_exact": true,
+   "msgbuf_t": null,
+   "word_count": 126,
+   "words": "70970001 80000001 70460001 00000032 70460001 00000033 70268000 70970001 00000003 70e50001 00000101 70bf8003 0362b000 00000001 000000c5 70bf8003 0365b000 00000001 0000013b 70bf8003 036ce000 00000001 00001b4d 70bf8003 1b180000 00000001 000000b9 70bf8003 0bd55000 00000001 00000178 70bf8003 1b0dc000 00000001 000000b9 70bf8003 0be30000 00000001 00000189 70bf8003 1b0d8000 00000001 000000b9 70bf8003 03730000 00000001 00000178 70bf8003 0bdea000 00000001 000000b9 70bf8003 06f0f000 00000001 00000219 70bf8003 036d6000 00000001 000019f2 70bf8003 0be24000 00000001 000000b9 70bf8003 036df000 00000001 000001d5 70bf8003 0bd35000 00000001 000000b9 70bf8003 05efb000 00000001 00000239 70bf8003 03635000 00000001 000000b9 70bf8003 05ef3000 00000001 00000178 70bf8003 03b83000 00000001 000000b9 70bf8003 0002d000 00000001 00001b78 70bf8003 0bd6d000 00000001 00000005 48082c01 000000a1 70970001 00000001 70460001 00000018 70460001 00000019 70970001 00000002 70460004 08000031 0030000c 00000000 000000a1 70970001 00000001",
+   "words_recorded": 112
+  },
+  {
+   "complete": false,
+   "decode": "ok",
+   "fence": 162,
+   "first_t": 139,
+   "ib_record": {
+    "bytes": 788,
+    "iova": 4493086720
+   },
+   "ibs": [
+    {
+     "bytes": 788,
+     "dwords": 197,
+     "iova": 4493086720
+    },
+    {
+     "bytes": 1260,
+     "dwords": 315,
+     "iova": 4394110976
+    },
+    {
+     "bytes": 27972,
+     "dwords": 6993,
+     "iova": 4493447168
+    },
+    {
+     "bytes": 740,
+     "dwords": 185,
+     "iova": 4467564544
+    },
+    {
+     "bytes": 1504,
+     "dwords": 376,
+     "iova": 4493684736
+    },
+    {
+     "bytes": 740,
+     "dwords": 185,
+     "iova": 4351864832
+    },
+    {
+     "bytes": 1572,
+     "dwords": 393,
+     "iova": 4394405888
+    },
+    {
+     "bytes": 740,
+     "dwords": 185,
+     "iova": 4307980288
+    },
+    {
+     "bytes": 1504,
+     "dwords": 376,
+     "iova": 4493897728
+    },
+    {
+     "bytes": 740,
+     "dwords": 185,
+     "iova": 4494360576
+    },
+    {
+     "bytes": 2148,
+     "dwords": 537,
+     "iova": 4352704512
+    },
+    {
+     "bytes": 26568,
+     "dwords": 6642,
+     "iova": 4467314688
+    },
+    {
+     "bytes": 740,
+     "dwords": 185,
+     "iova": 4494147584
+    },
+    {
+     "bytes": 1876,
+     "dwords": 469,
+     "iova": 4352770048
+    },
+    {
+     "bytes": 740,
+     "dwords": 185,
+     "iova": 4353122304
+    },
+    {
+     "bytes": 2276,
+     "dwords": 569,
+     "iova": 4493414400
+    },
+    {
+     "bytes": 740,
+     "dwords": 185,
+     "iova": 4748869632
+    },
+    {
+     "bytes": 1504,
+     "dwords": 376,
+     "iova": 4393586688
+    },
+    {
+     "bytes": 740,
+     "dwords": 185,
+     "iova": 4492877824
+    },
+    {
+     "bytes": 28128,
+     "dwords": 7032,
+     "iova": 4493053952
+    },
+    {
+     "bytes": 20,
+     "dwords": 5,
+     "iova": 4295221248
+    }
+   ],
+   "ibs_exact": true,
+   "msgbuf_t": null,
+   "word_count": 126,
+   "words": "70970001 80000001 70460001 00000032 70460001 00000033 70268000 70970001 00000003 70e50001 00000101 70bf8003 0bcf1000 00000001 000000c5 70bf8003 05e8d000 00000001 0000013b 70bf8003 0bd49000 00000001 00001b51 70bf8003 0a49a000 00000001 000000b9 70bf8003 0bd83000 00000001 00000178 70bf8003 03643000 00000001 000000b9 70bf8003 05ed5000 00000001 00000189 70bf8003 00c69000 00000001 000000b9 70bf8003 0bdb7000 00000001 00000178 70bf8003 0be28000 00000001 000000b9 70bf8003 03710000 00000001 00000219 70bf8003 0a45d000 00000001 000019f2 70bf8003 0bdf4000 00000001 000000b9 70bf8003 03720000 00000001 000001d5 70bf8003 03776000 00000001 000000b9 70bf8003 0bd41000 00000001 00000239 70bf8003 1b0e0000 00000001 000000b9 70bf8003 05e0d000 00000001 00000178 70bf8003 0bcbe000 00000001 000000b9 70bf8003 0bce9000 00000001 00001b78 70bf8003 0003e000 00000001 00000005 48082c01 000000a2 70970001 00000001 70460001 00000018 70460001 00000019 70970001 00000002 70460004 08000031 0030000c 00000000 000000a2 70970001 00000001",
+   "words_recorded": 112
+  },
+  {
+   "complete": false,
+   "decode": "ok",
+   "fence": 163,
+   "first_t": 139,
+   "ib_record": {
+    "bytes": 788,
+    "iova": 4351766528
+   },
+   "ibs": [
+    {
+     "bytes": 788,
+     "dwords": 197,
+     "iova": 4351766528
+    },
+    {
+     "bytes": 1260,
+     "dwords": 315,
+     "iova": 4352434176
+    },
+    {
+     "bytes": 27956,
+     "dwords": 6989,
+     "iova": 4352802816
+    },
+    {
+     "bytes": 740,
+     "dwords": 185,
+     "iova": 4749524992
+    },
+    {
+     "bytes": 1504,
+     "dwords": 376,
+     "iova": 4351963136
+    },
+    {
+     "bytes": 740,
+     "dwords": 185,
+     "iova": 4748853248
+    },
+    {
+     "bytes": 1572,
+     "dwords": 393,
+     "iova": 4493496320
+    },
+    {
+     "bytes": 740,
+     "dwords": 185,
+     "iova": 4493021184
+    },
+    {
+     "bytes": 1504,
+     "dwords": 376,
+     "iova": 4494393344
+    },
+    {
+     "bytes": 740,
+     "dwords": 185,
+     "iova": 4494106624
+    },
+    {
+     "bytes": 2148,
+     "dwords": 537,
+     "iova": 4352466944
+    },
+    {
+     "bytes": 26568,
+     "dwords": 6642,
+     "iova": 4352835584
+    },
+    {
+     "bytes": 740,
+     "dwords": 185,
+     "iova": 4494344192
+    },
+    {
+     "bytes": 1876,
+     "dwords": 469,
+     "iova": 4411420672
+    },
+    {
+     "bytes": 740,
+     "dwords": 185,
+     "iova": 4493365248
+    },
+    {
+     "bytes": 2276,
+     "dwords": 569,
+     "iova": 4352503808
+    },
+    {
+     "bytes": 740,
+     "dwords": 185,
+     "iova": 4748836864
+    },
+    {
+     "bytes": 1504,
+     "dwords": 376,
+     "iova": 4394561536
+    },
+    {
+     "bytes": 740,
+     "dwords": 185,
+     "iova": 4295151616
+    },
+    {
+     "bytes": 28128,
+     "dwords": 7032,
+     "iova": 4394528768
+    },
+    {
+     "bytes": 20,
+     "dwords": 5,
+     "iova": 4493594624
+    }
+   ],
+   "ibs_exact": true,
+   "msgbuf_t": null,
+   "word_count": 126,
+   "words": "70970001 80000001 70460001 00000032 70460001 00000033 70268000 70970001 00000003 70e50001 00000101 70bf8003 0362b000 00000001 000000c5 70bf8003 036ce000 00000001 0000013b 70bf8003 03728000 00000001 00001b4d 70bf8003 1b180000 00000001 000000b9 70bf8003 0365b000 00000001 00000178 70bf8003 1b0dc000 00000001 000000b9 70bf8003 0bd55000 00000001 00000189 70bf8003 0bce1000 00000001 000000b9 70bf8003 0be30000 00000001 00000178 70bf8003 0bdea000 00000001 000000b9 70bf8003 036d6000 00000001 00000219 70bf8003 03730000 00000001 000019f2 70bf8003 0be24000 00000001 000000b9 70bf8003 06f0f000 00000001 000001d5 70bf8003 0bd35000 00000001 000000b9 70bf8003 036df000 00000001 00000239 70bf8003 1b0d8000 00000001 000000b9 70bf8003 05efb000 00000001 00000178 70bf8003 0002d000 00000001 000000b9 70bf8003 05ef3000 00000001 00001b78 70bf8003 0bd6d000 00000001 00000005 48082c01 000000a3 70970001 00000001 70460001 00000018 70460001 00000019 70970001 00000002 70460004 08000031 0030000c 00000000 000000a3 70970001 00000001",
+   "words_recorded": 112
+  },
+  {
+   "complete": false,
+   "decode": "ok",
+   "fence": 164,
+   "first_t": 139,
+   "ib_record": {
+    "bytes": 788,
+    "iova": 4493086720
+   },
+   "ibs": [
+    {
+     "bytes": 788,
+     "dwords": 197,
+     "iova": 4493086720
+    },
+    {
+     "bytes": 1260,
+     "dwords": 315,
+     "iova": 4493447168
+    },
+    {
+     "bytes": 27972,
+     "dwords": 6993,
+     "iova": 4393324544
+    },
+    {
+     "bytes": 740,
+     "dwords": 185,
+     "iova": 4467564544
+    },
+    {
+     "bytes": 1504,
+     "dwords": 376,
+     "iova": 4394110976
+    },
+    {
+     "bytes": 740,
+     "dwords": 185,
+     "iova": 4351864832
+    },
+    {
+     "bytes": 1572,
+     "dwords": 393,
+     "iova": 4493684736
+    },
+    {
+     "bytes": 740,
+     "dwords": 185,
+     "iova": 4351807488
+    },
+    {
+     "bytes": 1504,
+     "dwords": 376,
+     "iova": 4394405888
+    },
+    {
+     "bytes": 740,
+     "dwords": 185,
+     "iova": 4494360576
+    },
+    {
+     "bytes": 2148,
+     "dwords": 537,
+     "iova": 4467314688
+    },
+    {
+     "bytes": 26568,
+     "dwords": 6642,
+     "iova": 4493897728
+    },
+    {
+     "bytes": 740,
+     "dwords": 185,
+     "iova": 4494147584
+    },
+    {
+     "bytes": 1876,
+     "dwords": 469,
+     "iova": 4352704512
+    },
+    {
+     "bytes": 740,
+     "dwords": 185,
+     "iova": 4353122304
+    },
+    {
+     "bytes": 2276,
+     "dwords": 569,
+     "iova": 4352770048
+    },
+    {
+     "bytes": 740,
+     "dwords": 185,
+     "iova": 4307980288
+    },
+    {
+     "bytes": 1504,
+     "dwords": 376,
+     "iova": 4493414400
+    },
+    {
+     "bytes": 740,
+     "dwords": 185,
+     "iova": 4493053952
+    },
+    {
+     "bytes": 28128,
+     "dwords": 7032,
+     "iova": 4393586688
+    },
+    {
+     "bytes": 20,
+     "dwords": 5,
+     "iova": 4295221248
+    }
+   ],
+   "ibs_exact": true,
+   "msgbuf_t": null,
+   "word_count": 126,
+   "words": "70970001 80000001 70460001 00000032 70460001 00000033 70268000 70970001 00000003 70e50001 00000101 70bf8003 0bcf1000 00000001 000000c5 70bf8003 0bd49000 00000001 0000013b 70bf8003 05dcd000 00000001 00001b51 70bf8003 0a49a000 00000001 000000b9 70bf8003 05e8d000 00000001 00000178 70bf8003 03643000 00000001 000000b9 70bf8003 0bd83000 00000001 00000189 70bf8003 03635000 00000001 000000b9 70bf8003 05ed5000 00000001 00000178 70bf8003 0be28000 00000001 000000b9 70bf8003 0a45d000 00000001 00000219 70bf8003 0bdb7000 00000001 000019f2 70bf8003 0bdf4000 00000001 000000b9 70bf8003 03710000 00000001 000001d5 70bf8003 03776000 00000001 000000b9 70bf8003 03720000 00000001 00000239 70bf8003 00c69000 00000001 000000b9 70bf8003 0bd41000 00000001 00000178 70bf8003 0bce9000 00000001 000000b9 70bf8003 05e0d000 00000001 00001b78 70bf8003 0003e000 00000001 00000005 48082c01 000000a4 70970001 00000001 70460001 00000018 70460001 00000019 70970001 00000002 70460004 08000031 0030000c 00000000 000000a4 70970001 00000001",
+   "words_recorded": 112
+  },
+  {
+   "complete": true,
+   "decode": "ok",
+   "fence": 178,
+   "first_t": 141,
+   "ib_record": {
+    "bytes": 788,
+    "iova": 4493086720
+   },
+   "ibs": [
+    {
+     "bytes": 788,
+     "dwords": 197,
+     "iova": 4493086720
+    },
+    {
+     "bytes": 1260,
+     "dwords": 315,
+     "iova": 4393586688
+    },
+    {
+     "bytes": 29348,
+     "dwords": 7337,
+     "iova": 4493414400
+    },
+    {
+     "bytes": 20,
+     "dwords": 5,
+     "iova": 4295221248
+    }
+   ],
+   "ibs_exact": true,
+   "msgbuf_t": null,
+   "word_count": 58,
+   "words": "70970001 80000001 70460001 00000032 70460001 00000033 70268000 70970001 00000003 70e50001 00000101 70bf8003 0bcf1000 00000001 000000c5 70bf8003 05e0d000 00000001 0000013b 70bf8003 0bd41000 00000001 00001ca9 70bf8003 0003e000 00000001 00000005 48082c01 000000b2 70970001 00000001 70460001 00000018 70460001 00000019 70970001 00000002 70460004 08000031 0030000c 00000000 000000b2 70970001 00000001 70940004 00000000 0030000c 00000000 000000b2 70460004 88000031 00300004 00000000 000000b2 70970001 00000003 70e50001 00000100",
+   "words_recorded": 58
+  },
+  {
+   "complete": true,
+   "decode": "ok",
+   "fence": 179,
+   "first_t": 141,
+   "ib_record": {
+    "bytes": 788,
+    "iova": 4351766528
+   },
+   "ibs": [
+    {
+     "bytes": 788,
+     "dwords": 197,
+     "iova": 4351766528
+    },
+    {
+     "bytes": 1260,
+     "dwords": 315,
+     "iova": 4357369856
+    },
+    {
+     "bytes": 27956,
+     "dwords": 6989,
+     "iova": 4295151616
+    },
+    {
+     "bytes": 724,
+     "dwords": 181,
+     "iova": 4494196736
+    },
+    {
+     "bytes": 1504,
+     "dwords": 376,
+     "iova": 4393422848
+    },
+    {
+     "bytes": 724,
+     "dwords": 181,
+     "iova": 4493750272
+    },
+    {
+     "bytes": 1572,
+     "dwords": 393,
+     "iova": 4351700992
+    },
+    {
+     "bytes": 732,
+     "dwords": 183,
+     "iova": 4351832064
+    },
+    {
+     "bytes": 1504,
+     "dwords": 376,
+     "iova": 4352569344
+    },
+    {
+     "bytes": 740,
+     "dwords": 185,
+     "iova": 4352802816
+    },
+    {
+     "bytes": 2148,
+     "dwords": 537,
+     "iova": 4394610688
+    },
+    {
+     "bytes": 26628,
+     "dwords": 6657,
+     "iova": 4393062400
+    },
+    {
+     "bytes": 20,
+     "dwords": 5,
+     "iova": 4493594624
+    }
+   ],
+   "ibs_exact": true,
+   "msgbuf_t": null,
+   "word_count": 94,
+   "words": "70970001 80000001 70460001 00000032 70460001 00000033 70268000 70970001 00000003 70e50001 00000101 70bf8003 0362b000 00000001 000000c5 70bf8003 03b83000 00000001 0000013b 70bf8003 0002d000 00000001 00001b4d 70bf8003 0be00000 00000001 000000b5 70bf8003 05de5000 00000001 00000178 70bf8003 0bd93000 00000001 000000b5 70bf8003 0361b000 00000001 00000189 70bf8003 0363b000 00000001 000000b7 70bf8003 036ef000 00000001 00000178 70bf8003 03728000 00000001 000000b9 70bf8003 05f07000 00000001 00000219 70bf8003 05d8d000 00000001 00001a01 70bf8003 0bd6d000 00000001 00000005 48082c01 000000b3 70970001 00000001 70460001 00000018 70460001 00000019 70970001 00000002 70460004 08000031 0030000c 00000000 000000b3 70970001 00000001 70940004 00000000 0030000c 00000000 000000b3 70460004 88000031 00300004 00000000 000000b3 70970001 00000003 70e50001 00000100",
+   "words_recorded": 94
+  },
+  {
+   "complete": false,
+   "decode": "truncated",
+   "fence": 180,
+   "first_t": 141,
+   "ib_record": {
+    "bytes": 1544,
+    "iova": 4494393344
+   },
+   "ibs": [
+    {
+     "bytes": 1544,
+     "dwords": 386,
+     "iova": 4494393344
+    },
+    {
+     "bytes": 748,
+     "dwords": 187,
+     "iova": 4357402624
+    },
+    {
+     "bytes": 1260,
+     "dwords": 315,
+     "iova": 4295151616
+    },
+    {
+     "bytes": 27956,
+     "dwords": 6989,
+     "iova": 4394528768
+    },
+    {
+     "bytes": 724,
+     "dwords": 181,
+     "iova": 4493815808
+    },
+    {
+     "bytes": 1504,
+     "dwords": 376,
+     "iova": 4357369856
+    },
+    {
+     "bytes": 724,
+     "dwords": 181,
+     "iova": 4493750272
+    },
+    {
+     "bytes": 1572,
+     "dwords": 393,
+     "iova": 4393422848
+    },
+    {
+     "bytes": 724,
+     "dwords": 181,
+     "iova": 4493766656
+    },
+    {
+     "bytes": 1504,
+     "dwords": 376,
+     "iova": 4351700992
+    },
+    {
+     "bytes": 740,
+     "dwords": 185,
+     "iova": 4493783040
+    },
+    {
+     "bytes": 1852,
+     "dwords": 463,
+     "iova": 4393062400
+    },
+    {
+     "bytes": 26568,
+     "dwords": 6642,
+     "iova": 4352569344
+    },
+    {
+     "bytes": 724,
+     "dwords": 181,
+     "iova": 4493832192
+    },
+    {
+     "bytes": 1504,
+     "dwords": 376,
+     "iova": 4394610688
+    },
+    {
+     "bytes": 724,
+     "dwords": 181,
+     "iova": 4352012288
+    },
+    {
+     "bytes": 1924,
+     "dwords": 481,
+     "iova": 4351832064
+    },
+    {
+     "bytes": 724,
+     "dwords": 181,
+     "iova": 4493152256
+    },
+    {
+     "bytes": 1504,
+     "dwords": 376,
+     "iova": 4352802816
+    },
+    {
+     "bytes": 740,
+     "dwords": 185,
+     "iova": 4493496320
+    },
+    {
+     "bytes": 1112,
+     "dwords": 278,
+     "iova": 4351963136
+    },
+    {
+     "bytes": 26628,
+     "dwords": 6657,
+     "iova": 4352434176
+    },
+    {
+     "bytes": 20,
+     "dwords": 5,
+     "iova": 4493594624
+    }
+   ],
+   "ibs_exact": true,
+   "msgbuf_t": null,
+   "word_count": 134,
+   "words": "70970001 80000001 70460001 00000032 70460001 00000033 70268000 70970001 00000003 70e50001 00000101 70bf8003 0be30000 00000001 00000182 70bf8003 03b8b000 00000001 000000bb 70bf8003 0002d000 00000001 0000013b 70bf8003 05ef3000 00000001 00001b4d 70bf8003 0bda3000 00000001 000000b5 70bf8003 03b83000 00000001 00000178 70bf8003 0bd93000 00000001 000000b5 70bf8003 05de5000 00000001 00000189 70bf8003 0bd97000 00000001 000000b5 70bf8003 0361b000 00000001 00000178 70bf8003 0bd9b000 00000001 000000b9 70bf8003 05d8d000 00000001 000001cf 70bf8003 036ef000 00000001 000019f2 70bf8003 0bda7000 00000001 000000b5 70bf8003 05f07000 00000001 00000178 70bf8003 03667000 00000001 000000b5 70bf8003 0363b000 00000001 000001e1 70bf8003 0bd01000 00000001 000000b5 70bf8003 03728000 00000001 00000178 70bf8003 0bd55000 00000001 000000b9 70bf8003 0365b000 00000001 00000116 70bf8003 036ce000 00000001 00001a01 70bf8003 0bd6d000 00000001 00000005 48082c01 000000b4 70970001 00000001 70460001 00000018 70460001 00000019 70970001",
+   "words_recorded": 112
+  },
+  {
+   "complete": true,
+   "decode": "ok",
+   "fence": 181,
+   "first_t": 141,
+   "ib_record": {
+    "bytes": 788,
+    "iova": 4493086720
+   },
+   "ibs": [
+    {
+     "bytes": 788,
+     "dwords": 197,
+     "iova": 4493086720
+    },
+    {
+     "bytes": 1260,
+     "dwords": 315,
+     "iova": 4493414400
+    },
+    {
+     "bytes": 28992,
+     "dwords": 7248,
+     "iova": 4352770048
+    },
+    {
+     "bytes": 740,
+     "dwords": 185,
+     "iova": 4493021184
+    },
+    {
+     "bytes": 1504,
+     "dwords": 376,
+     "iova": 4393586688
+    },
+    {
+     "bytes": 740,
+     "dwords": 185,
+     "iova": 4351864832
+    },
+    {
+     "bytes": 1924,
+     "dwords": 481,
+     "iova": 4493053952
+    },
+    {
+     "bytes": 740,
+     "dwords": 185,
+     "iova": 4352671744
+    },
+    {
+     "bytes": 1504,
+     "dwords": 376,
+     "iova": 4492877824
+    },
+    {
+     "bytes": 740,
+     "dwords": 185,
+     "iova": 4393324544
+    },
+    {
+     "bytes": 1112,
+     "dwords": 278,
+     "iova": 4393160704
+    },
+    {
+     "bytes": 26628,
+     "dwords": 6657,
+     "iova": 4393259008
+    },
+    {
+     "bytes": 20,
+     "dwords": 5,
+     "iova": 4295221248
+    }
+   ],
+   "ibs_exact": true,
+   "msgbuf_t": null,
+   "word_count": 94,
+   "words": "70970001 80000001 70460001 00000032 70460001 00000033 70268000 70970001 00000003 70e50001 00000101 70bf8003 0bcf1000 00000001 000000c5 70bf8003 0bd41000 00000001 0000013b 70bf8003 03720000 00000001 00001c50 70bf8003 0bce1000 00000001 000000b9 70bf8003 05e0d000 00000001 00000178 70bf8003 03643000 00000001 000000b9 70bf8003 0bce9000 00000001 000001e1 70bf8003 03708000 00000001 000000b9 70bf8003 0bcbe000 00000001 00000178 70bf8003 05dcd000 00000001 000000b9 70bf8003 05da5000 00000001 00000116 70bf8003 05dbd000 00000001 00001a01 70bf8003 0003e000 00000001 00000005 48082c01 000000b5 70970001 00000001 70460001 00000018 70460001 00000019 70970001 00000002 70460004 08000031 0030000c 00000000 000000b5 70970001 00000001 70940004 00000000 0030000c 00000000 000000b5 70460004 88000031 00300004 00000000 000000b5 70970001 00000003 70e50001 00000100",
+   "words_recorded": 94
+  },
+  {
+   "complete": true,
+   "decode": "ok",
+   "fence": 213,
+   "first_t": 143,
+   "ib_record": {
+    "bytes": 15656,
+    "iova": 4351700992
+   },
+   "ibs": [
+    {
+     "bytes": 15656,
+     "dwords": 3914,
+     "iova": 4351700992
+    },
+    {
+     "bytes": 32768,
+     "dwords": 8192,
+     "iova": 4393422848
+    },
+    {
+     "bytes": 65536,
+     "dwords": 16384,
+     "iova": 4969570304
+    },
+    {
+     "bytes": 131068,
+     "dwords": 32767,
+     "iova": 4969635840
+    },
+    {
+     "bytes": 262144,
+     "dwords": 65536,
+     "iova": 4969766912
+    },
+    {
+     "bytes": 440492,
+     "dwords": 110123,
+     "iova": 4970029056
+    }
+   ],
+   "ibs_exact": true,
+   "msgbuf_t": null,
+   "word_count": 66,
+   "words": "70970001 80000001 70460001 00000032 70460001 00000033 70268000 70970001 00000003 70e50001 00000101 70bf8003 0361b000 00000001 00000f4a 70bf8003 05de5000 00000001 00002000 70bf8003 2835a000 00000001 00004000 70bf8003 2836a000 00000001 00007fff 70bf8003 2838a000 00000001 00010000 70bf8003 283ca000 00000001 0001ae2b 48082c01 000000d5 70970001 00000001 70460001 00000018 70460001 00000019 70970001 00000002 70460004 08000031 0030000c 00000000 000000d5 70970001 00000001 70940004 00000000 0030000c 00000000 000000d5 70460004 88000031 00300004 00000000 000000d5 70970001 00000003 70e50001 00000100",
+   "words_recorded": 66
+  },
+  {
+   "complete": true,
+   "decode": "ok",
+   "fence": 214,
+   "first_t": 143,
+   "ib_record": {
+    "bytes": 1556,
+    "iova": 4352704512
+   },
+   "ibs": [
+    {
+     "bytes": 1556,
+     "dwords": 389,
+     "iova": 4352704512
+    },
+    {
+     "bytes": 2072,
+     "dwords": 518,
+     "iova": 4352770048
+    },
+    {
+     "bytes": 964,
+     "dwords": 241,
+     "iova": 4393586688
+    },
+    {
+     "bytes": 27400,
+     "dwords": 6850,
+     "iova": 4493414400
+    },
+    {
+     "bytes": 724,
+     "dwords": 181,
+     "iova": 4493832192
+    },
+    {
+     "bytes": 1504,
+     "dwords": 376,
+     "iova": 4493053952
+    },
+    {
+     "bytes": 724,
+     "dwords": 181,
+     "iova": 4352012288
+    },
+    {
+     "bytes": 1572,
+     "dwords": 393,
+     "iova": 4492877824
+    },
+    {
+     "bytes": 724,
+     "dwords": 181,
+     "iova": 4493152256
+    },
+    {
+     "bytes": 1504,
+     "dwords": 376,
+     "iova": 4393259008
+    },
+    {
+     "bytes": 740,
+     "dwords": 185,
+     "iova": 4393324544
+    },
+    {
+     "bytes": 1112,
+     "dwords": 278,
+     "iova": 4352671744
+    },
+    {
+     "bytes": 28128,
+     "dwords": 7032,
+     "iova": 4393160704
+    },
+    {
+     "bytes": 20,
+     "dwords": 5,
+     "iova": 4493594624
+    }
+   ],
+   "ibs_exact": true,
+   "msgbuf_t": 190.367941,
+   "word_count": 98,
+   "words": "70970001 80000001 70460001 00000032 70460001 00000033 70268000 70970001 00000003 70e50001 00000101 70bf8003 03710000 00000001 00000185 70bf8003 03720000 00000001 00000206 70bf8003 05e0d000 00000001 000000f1 70bf8003 0bd41000 00000001 00001ac2 70bf8003 0bda7000 00000001 000000b5 70bf8003 0bce9000 00000001 00000178 70bf8003 03667000 00000001 000000b5 70bf8003 0bcbe000 00000001 00000189 70bf8003 0bd01000 00000001 000000b5 70bf8003 05dbd000 00000001 00000178 70bf8003 05dcd000 00000001 000000b9 70bf8003 03708000 00000001 00000116 70bf8003 05da5000 00000001 00001b78 70bf8003 0bd6d000 00000001 00000005 48082c01 000000d6 70970001 00000001 70460001 00000018 70460001 00000019 70970001 00000002 70460004 08000031 0030000c 00000000 000000d6 70970001 00000001 70940004 00000000 0030000c 00000000 000000d6 70460004 88000031 00300004 00000000 000000d6 70970001 00000003 70e50001 00000100",
+   "words_recorded": 98
+  },
+  {
+   "complete": false,
+   "decode": "truncated",
+   "fence": 215,
+   "first_t": 143,
+   "ib_record": {
+    "bytes": 15656,
+    "iova": 4749410304
+   },
+   "ibs": [
+    {
+     "bytes": 15656,
+     "dwords": 3914,
+     "iova": 4749410304
+    },
+    {
+     "bytes": 1556,
+     "dwords": 389,
+     "iova": 4749426688
+    },
+    {
+     "bytes": 2072,
+     "dwords": 518,
+     "iova": 4748951552
+    },
+    {
+     "bytes": 1260,
+     "dwords": 315,
+     "iova": 4749033472
+    },
+    {
+     "bytes": 756,
+     "dwords": 189,
+     "iova": 4749262848
+    },
+    {
+     "bytes": 16356,
+     "dwords": 4089,
+     "iova": 4748935168
+    },
+    {
+     "bytes": 32756,
+     "dwords": 8189,
+     "iova": 5037719552
+    },
+    {
+     "bytes": 1936,
+     "dwords": 484,
+     "iova": 5037752320
+    },
+    {
+     "bytes": 1328,
+     "dwords": 332,
+     "iova": 4749328384
+    },
+    {
+     "bytes": 712,
+     "dwords": 178,
+     "iova": 4749066240
+    },
+    {
+     "bytes": 724,
+     "dwords": 181,
+     "iova": 4493848576
+    },
+    {
+     "bytes": 1504,
+     "dwords": 376,
+     "iova": 4749082624
+    },
+    {
+     "bytes": 724,
+     "dwords": 181,
+     "iova": 4493750272
+    },
+    {
+     "bytes": 1572,
+     "dwords": 393,
+     "iova": 4749180928
+    },
+    {
+     "bytes": 724,
+     "dwords": 181,
+     "iova": 4493766656
+    },
+    {
+     "bytes": 1504,
+     "dwords": 376,
+     "iova": 4749164544
+    },
+    {
+     "bytes": 740,
+     "dwords": 185,
+     "iova": 4749393920
+    },
+    {
+     "bytes": 1112,
+     "dwords": 278,
+     "iova": 4749246464
+    },
+    {
+     "bytes": 16356,
+     "dwords": 4089,
+     "iova": 4749213696
+    },
+    {
+     "bytes": 11728,
+     "dwords": 2932,
+     "iova": 5037850624
+    },
+    {
+     "bytes": 772,
+     "dwords": 193,
+     "iova": 4749295616
+    },
+    {
+     "bytes": 20,
+     "dwords": 5,
+     "iova": 4493594624
+    }
+   ],
+   "ibs_exact": true,
+   "msgbuf_t": 190.367954,
+   "word_count": 130,
+   "words": "70970001 80000001 70460001 00000032 70460001 00000033 70268000 70970001 00000003 70e50001 00000101 70bf8003 1b164000 00000001 00000f4a 70bf8003 1b168000 00000001 00000185 70bf8003 1b0f4000 00000001 00000206 70bf8003 1b108000 00000001 0000013b 70bf8003 1b140000 00000001 000000bd 70bf8003 1b0f0000 00000001 00000ff9 70bf8003 2c458000 00000001 00001ffd 70bf8003 2c460000 00000001 000001e4 70bf8003 1b150000 00000001 0000014c 70bf8003 1b110000 00000001 000000b2 70bf8003 0bdab000 00000001 000000b5 70bf8003 1b114000 00000001 00000178 70bf8003 0bd93000 00000001 000000b5 70bf8003 1b12c000 00000001 00000189 70bf8003 0bd97000 00000001 000000b5 70bf8003 1b128000 00000001 00000178 70bf8003 1b160000 00000001 000000b9 70bf8003 1b13c000 00000001 00000116 70bf8003 1b134000 00000001 00000ff9 70bf8003 2c478000 00000001 00000b74 70bf8003 1b148000 00000001 000000c1 70bf8003 0bd6d000 00000001 00000005 48082c01 000000d7 70970001 00000001 70460001 00000018 70460001 00000019 70970001 00000002 70460004 08000031 0030000c",
+   "words_recorded": 112
+  },
+  {
+   "complete": false,
+   "decode": "ok",
+   "fence": 216,
+   "first_t": 143,
+   "ib_record": {
+    "bytes": 788,
+    "iova": 4357337088
+   },
+   "ibs": [
+    {
+     "bytes": 788,
+     "dwords": 197,
+     "iova": 4357337088
+    },
+    {
+     "bytes": 1556,
+     "dwords": 389,
+     "iova": 4467314688
+    },
+    {
+     "bytes": 740,
+     "dwords": 185,
+     "iova": 4352671744
+    },
+    {
+     "bytes": 2072,
+     "dwords": 518,
+     "iova": 4352704512
+    },
+    {
+     "bytes": 740,
+     "dwords": 185,
+     "iova": 4393324544
+    },
+    {
+     "bytes": 1260,
+     "dwords": 315,
+     "iova": 4493414400
+    },
+    {
+     "bytes": 32764,
+     "dwords": 8191,
+     "iova": 4352770048
+    },
+    {
+     "bytes": 18268,
+     "dwords": 4567,
+     "iova": 5037957120
+    },
+    {
+     "bytes": 740,
+     "dwords": 185,
+     "iova": 4749524992
+    },
+    {
+     "bytes": 1504,
+     "dwords": 376,
+     "iova": 4393586688
+    },
+    {
+     "bytes": 740,
+     "dwords": 185,
+     "iova": 4493365248
+    },
+    {
+     "bytes": 1572,
+     "dwords": 393,
+     "iova": 4493053952
+    },
+    {
+     "bytes": 740,
+     "dwords": 185,
+     "iova": 4748836864
+    },
+    {
+     "bytes": 1504,
+     "dwords": 376,
+     "iova": 4492877824
+    },
+    {
+     "bytes": 740,
+     "dwords": 185,
+     "iova": 4493447168
+    },
+    {
+     "bytes": 1112,
+     "dwords": 278,
+     "iova": 4393160704
+    },
+    {
+     "bytes": 28128,
+     "dwords": 7032,
+     "iova": 4393259008
+    },
+    {
+     "bytes": 20,
+     "dwords": 5,
+     "iova": 4295221248
+    }
+   ],
+   "ibs_exact": true,
+   "msgbuf_t": 190.367967,
+   "word_count": 114,
+   "words": "70970001 80000001 70460001 00000032 70460001 00000033 70268000 70970001 00000003 70e50001 00000101 70bf8003 03b7b000 00000001 000000c5 70bf8003 0a45d000 00000001 00000185 70bf8003 03708000 00000001 000000b9 70bf8003 03710000 00000001 00000206 70bf8003 05dcd000 00000001 000000b9 70bf8003 0bd41000 00000001 0000013b 70bf8003 03720000 00000001 00001fff 70bf8003 2c492000 00000001 000011d7 70bf8003 1b180000 00000001 000000b9 70bf8003 05e0d000 00000001 00000178 70bf8003 0bd35000 00000001 000000b9 70bf8003 0bce9000 00000001 00000189 70bf8003 1b0d8000 00000001 000000b9 70bf8003 0bcbe000 00000001 00000178 70bf8003 0bd49000 00000001 000000b9 70bf8003 05da5000 00000001 00000116 70bf8003 05dbd000 00000001 00001b78 70bf8003 0003e000 00000001 00000005 48082c01 000000d8 70970001 00000001 70460001 00000018 70460001 00000019 70970001 00000002 70460004 08000031 0030000c 00000000 000000d8 70970001 00000001 70940004 00000000 0030000c 00000000 000000d8 70460004 88000031 00300004 00000000 000000d8 70970001 00000003",
+   "words_recorded": 112
+  },
+  {
+   "complete": true,
+   "decode": "ok",
+   "fence": 217,
+   "first_t": 145,
+   "ib_record": {
+    "bytes": 788,
+    "iova": 4750725120
+   },
+   "ibs": [
+    {
+     "bytes": 788,
+     "dwords": 197,
+     "iova": 4750725120
+    },
+    {
+     "bytes": 1556,
+     "dwords": 389,
+     "iova": 4357369856
+    },
+    {
+     "bytes": 740,
+     "dwords": 185,
+     "iova": 4352434176
+    },
+    {
+     "bytes": 2072,
+     "dwords": 518,
+     "iova": 4970029056
+    },
+    {
+     "bytes": 740,
+     "dwords": 185,
+     "iova": 4351963136
+    },
+    {
+     "bytes": 32768,
+     "dwords": 8192,
+     "iova": 4351700992
+    },
+    {
+     "bytes": 17020,
+     "dwords": 4255,
+     "iova": 5038022656
+    },
+    {
+     "bytes": 740,
+     "dwords": 185,
+     "iova": 4494344192
+    },
+    {
+     "bytes": 1504,
+     "dwords": 376,
+     "iova": 4352569344
+    },
+    {
+     "bytes": 740,
+     "dwords": 185,
+     "iova": 4351864832
+    },
+    {
+     "bytes": 1572,
+     "dwords": 393,
+     "iova": 4393062400
+    },
+    {
+     "bytes": 740,
+     "dwords": 185,
+     "iova": 4351807488
+    },
+    {
+     "bytes": 1504,
+     "dwords": 376,
+     "iova": 4394610688
+    },
+    {
+     "bytes": 740,
+     "dwords": 185,
+     "iova": 4493496320
+    },
+    {
+     "bytes": 1112,
+     "dwords": 278,
+     "iova": 4352802816
+    },
+    {
+     "bytes": 27832,
+     "dwords": 6958,
+     "iova": 4351832064
+    },
+    {
+     "bytes": 20,
+     "dwords": 5,
+     "iova": 4494233600
+    }
+   ],
+   "ibs_exact": true,
+   "msgbuf_t": 190.367979,
+   "word_count": 110,
+   "words": "70970001 80000001 70460001 00000032 70460001 00000033 70268000 70970001 00000003 70e50001 00000101 70bf8003 1b2a5000 00000001 000000c5 70bf8003 03b83000 00000001 00000185 70bf8003 036ce000 00000001 000000b9 70bf8003 283ca000 00000001 00000206 70bf8003 0365b000 00000001 000000b9 70bf8003 0361b000 00000001 00002000 70bf8003 2c4a2000 00000001 0000109f 70bf8003 0be24000 00000001 000000b9 70bf8003 036ef000 00000001 00000178 70bf8003 03643000 00000001 000000b9 70bf8003 05d8d000 00000001 00000189 70bf8003 03635000 00000001 000000b9 70bf8003 05f07000 00000001 00000178 70bf8003 0bd55000 00000001 000000b9 70bf8003 03728000 00000001 00000116 70bf8003 0363b000 00000001 00001b2e 70bf8003 0be09000 00000001 00000005 48082c01 000000d9 70970001 00000001 70460001 00000018 70460001 00000019 70970001 00000002 70460004 08000031 0030000c 00000000 000000d9 70970001 00000001 70940004 00000000 0030000c 00000000 000000d9 70460004 88000031 00300004 00000000 000000d9 70970001 00000003 70e50001 00000100",
+   "words_recorded": 110
+  },
+  {
+   "complete": false,
+   "decode": "truncated",
+   "fence": 221,
+   "first_t": 147,
+   "ib_record": {
+    "bytes": 788,
+    "iova": 4357337088
+   },
+   "ibs": [
+    {
+     "bytes": 788,
+     "dwords": 197,
+     "iova": 4357337088
+    },
+    {
+     "bytes": 1556,
+     "dwords": 389,
+     "iova": 4351750144
+    },
+    {
+     "bytes": 740,
+     "dwords": 185,
+     "iova": 4493447168
+    },
+    {
+     "bytes": 2072,
+     "dwords": 518,
+     "iova": 4493897728
+    },
+    {
+     "bytes": 740,
+     "dwords": 185,
+     "iova": 4394110976
+    },
+    {
+     "bytes": 1260,
+     "dwords": 315,
+     "iova": 4352704512
+    },
+    {
+     "bytes": 28956,
+     "dwords": 7239,
+     "iova": 4467314688
+    },
+    {
+     "bytes": 740,
+     "dwords": 185,
+     "iova": 4494344192
+    },
+    {
+     "bytes": 1504,
+     "dwords": 376,
+     "iova": 5037957120
+    },
+    {
+     "bytes": 740,
+     "dwords": 185,
+     "iova": 4353122304
+    },
+    {
+     "bytes": 1924,
+     "dwords": 481,
+     "iova": 4493414400
+    },
+    {
+     "bytes": 740,
+     "dwords": 185,
+     "iova": 4493684736
+    },
+    {
+     "bytes": 1504,
+     "dwords": 376,
+     "iova": 4393586688
+    },
+    {
+     "bytes": 732,
+     "dwords": 183,
+     "iova": 4394405888
+    },
+    {
+     "bytes": 26568,
+     "dwords": 6642,
+     "iova": 4493053952
+    },
+    {
+     "bytes": 740,
+     "dwords": 185,
+     "iova": 4467564544
+    },
+    {
+     "bytes": 1504,
+     "dwords": 376,
+     "iova": 4492877824
+    },
+    {
+     "bytes": 740,
+     "dwords": 185,
+     "iova": 4748853248
+    },
+    {
+     "bytes": 1572,
+     "dwords": 393,
+     "iova": 4393259008
+    },
+    {
+     "bytes": 740,
+     "dwords": 185,
+     "iova": 4748836864
+    },
+    {
+     "bytes": 1504,
+     "dwords": 376,
+     "iova": 4393160704
+    },
+    {
+     "bytes": 740,
+     "dwords": 185,
+     "iova": 4307996672
+    },
+    {
+     "bytes": 1112,
+     "dwords": 278,
+     "iova": 4393324544
+    },
+    {
+     "bytes": 28128,
+     "dwords": 7032,
+     "iova": 4352671744
+    },
+    {
+     "bytes": 20,
+     "dwords": 5,
+     "iova": 4295221248
+    }
+   ],
+   "ibs_exact": true,
+   "msgbuf_t": null,
+   "word_count": 142,
+   "words": "70970001 80000001 70460001 00000032 70460001 00000033 70268000 70970001 00000003 70e50001 00000101 70bf8003 03b7b000 00000001 000000c5 70bf8003 03627000 00000001 00000185 70bf8003 0bd49000 00000001 000000b9 70bf8003 0bdb7000 00000001 00000206 70bf8003 05e8d000 00000001 000000b9 70bf8003 03710000 00000001 0000013b 70bf8003 0a45d000 00000001 00001c47 70bf8003 0be24000 00000001 000000b9 70bf8003 2c492000 00000001 00000178 70bf8003 03776000 00000001 000000b9 70bf8003 0bd41000 00000001 000001e1 70bf8003 0bd83000 00000001 000000b9 70bf8003 05e0d000 00000001 00000178 70bf8003 05ed5000 00000001 000000b7 70bf8003 0bce9000 00000001 000019f2 70bf8003 0a49a000 00000001 000000b9 70bf8003 0bcbe000 00000001 00000178 70bf8003 1b0dc000 00000001 000000b9 70bf8003 05dbd000 00000001 00000189 70bf8003 1b0d8000 00000001 000000b9 70bf8003 05da5000 00000001 00000178 70bf8003 00c6d000 00000001 000000b9 70bf8003 05dcd000 00000001 00000116 70bf8003 03708000 00000001 00001b78 70bf8003 0003e000 00000001 00000005 48082c01",
+   "words_recorded": 112
+  },
+  {
+   "complete": false,
+   "decode": "truncated",
+   "fence": 222,
+   "first_t": 147,
+   "ib_record": {
+    "bytes": 788,
+    "iova": 4750725120
+   },
+   "ibs": [
+    {
+     "bytes": 788,
+     "dwords": 197,
+     "iova": 4750725120
+    },
+    {
+     "bytes": 1556,
+     "dwords": 389,
+     "iova": 4394561536
+    },
+    {
+     "bytes": 740,
+     "dwords": 185,
+     "iova": 4493496320
+    },
+    {
+     "bytes": 2072,
+     "dwords": 518,
+     "iova": 4394528768
+    },
+    {
+     "bytes": 740,
+     "dwords": 185,
+     "iova": 4494393344
+    },
+    {
+     "bytes": 1260,
+     "dwords": 315,
+     "iova": 4357369856
+    },
+    {
+     "bytes": 28956,
+     "dwords": 7239,
+     "iova": 4295151616
+    },
+    {
+     "bytes": 740,
+     "dwords": 185,
+     "iova": 4494147584
+    },
+    {
+     "bytes": 1504,
+     "dwords": 376,
+     "iova": 4970029056
+    },
+    {
+     "bytes": 740,
+     "dwords": 185,
+     "iova": 4493365248
+    },
+    {
+     "bytes": 1924,
+     "dwords": 481,
+     "iova": 5038022656
+    },
+    {
+     "bytes": 740,
+     "dwords": 185,
+     "iova": 4352835584
+    },
+    {
+     "bytes": 1504,
+     "dwords": 376,
+     "iova": 4352569344
+    },
+    {
+     "bytes": 732,
+     "dwords": 183,
+     "iova": 4352466944
+    },
+    {
+     "bytes": 26568,
+     "dwords": 6642,
+     "iova": 4393062400
+    },
+    {
+     "bytes": 740,
+     "dwords": 185,
+     "iova": 4749524992
+    },
+    {
+     "bytes": 1504,
+     "dwords": 376,
+     "iova": 4394610688
+    },
+    {
+     "bytes": 740,
+     "dwords": 185,
+     "iova": 4351864832
+    },
+    {
+     "bytes": 1572,
+     "dwords": 393,
+     "iova": 4351832064
+    },
+    {
+     "bytes": 740,
+     "dwords": 185,
+     "iova": 4351807488
+    },
+    {
+     "bytes": 1504,
+     "dwords": 376,
+     "iova": 4352802816
+    },
+    {
+     "bytes": 740,
+     "dwords": 185,
+     "iova": 4411420672
+    },
+    {
+     "bytes": 1112,
+     "dwords": 278,
+     "iova": 4351963136
+    },
+    {
+     "bytes": 28128,
+     "dwords": 7032,
+     "iova": 4352434176
+    },
+    {
+     "bytes": 20,
+     "dwords": 5,
+     "iova": 4493594624
+    }
+   ],
+   "ibs_exact": true,
+   "msgbuf_t": null,
+   "word_count": 142,
+   "words": "70970001 80000001 70460001 00000032 70460001 00000033 70268000 70970001 00000003 70e50001 00000101 70bf8003 1b2a5000 00000001 000000c5 70bf8003 05efb000 00000001 00000185 70bf8003 0bd55000 00000001 000000b9 70bf8003 05ef3000 00000001 00000206 70bf8003 0be30000 00000001 000000b9 70bf8003 03b83000 00000001 0000013b 70bf8003 0002d000 00000001 00001c47 70bf8003 0bdf4000 00000001 000000b9 70bf8003 283ca000 00000001 00000178 70bf8003 0bd35000 00000001 000000b9 70bf8003 2c4a2000 00000001 000001e1 70bf8003 03730000 00000001 000000b9 70bf8003 036ef000 00000001 00000178 70bf8003 036d6000 00000001 000000b7 70bf8003 05d8d000 00000001 000019f2 70bf8003 1b180000 00000001 000000b9 70bf8003 05f07000 00000001 00000178 70bf8003 03643000 00000001 000000b9 70bf8003 0363b000 00000001 00000189 70bf8003 03635000 00000001 000000b9 70bf8003 03728000 00000001 00000178 70bf8003 06f0f000 00000001 000000b9 70bf8003 0365b000 00000001 00000116 70bf8003 036ce000 00000001 00001b78 70bf8003 0bd6d000 00000001 00000005 48082c01",
+   "words_recorded": 112
+  },
+  {
+   "complete": false,
+   "decode": "truncated",
+   "fence": 223,
+   "first_t": 147,
+   "ib_record": {
+    "bytes": 788,
+    "iova": 4357337088
+   },
+   "ibs": [
+    {
+     "bytes": 788,
+     "dwords": 197,
+     "iova": 4357337088
+    },
+    {
+     "bytes": 1556,
+     "dwords": 389,
+     "iova": 4307996672
+    },
+    {
+     "bytes": 740,
+     "dwords": 185,
+     "iova": 4393324544
+    },
+    {
+     "bytes": 2072,
+     "dwords": 518,
+     "iova": 4351750144
+    },
+    {
+     "bytes": 740,
+     "dwords": 185,
+     "iova": 4493447168
+    },
+    {
+     "bytes": 1260,
+     "dwords": 315,
+     "iova": 4467314688
+    },
+    {
+     "bytes": 28956,
+     "dwords": 7239,
+     "iova": 4493897728
+    },
+    {
+     "bytes": 740,
+     "dwords": 185,
+     "iova": 4494344192
+    },
+    {
+     "bytes": 1504,
+     "dwords": 376,
+     "iova": 4352704512
+    },
+    {
+     "bytes": 740,
+     "dwords": 185,
+     "iova": 4353122304
+    },
+    {
+     "bytes": 1924,
+     "dwords": 481,
+     "iova": 5037957120
+    },
+    {
+     "bytes": 740,
+     "dwords": 185,
+     "iova": 4394110976
+    },
+    {
+     "bytes": 1504,
+     "dwords": 376,
+     "iova": 4493414400
+    },
+    {
+     "bytes": 732,
+     "dwords": 183,
+     "iova": 4493684736
+    },
+    {
+     "bytes": 26568,
+     "dwords": 6642,
+     "iova": 4393586688
+    },
+    {
+     "bytes": 740,
+     "dwords": 185,
+     "iova": 4467564544
+    },
+    {
+     "bytes": 1504,
+     "dwords": 376,
+     "iova": 4493053952
+    },
+    {
+     "bytes": 740,
+     "dwords": 185,
+     "iova": 4748853248
+    },
+    {
+     "bytes": 1572,
+     "dwords": 393,
+     "iova": 4492877824
+    },
+    {
+     "bytes": 740,
+     "dwords": 185,
+     "iova": 4307980288
+    },
+    {
+     "bytes": 1504,
+     "dwords": 376,
+     "iova": 4393259008
+    },
+    {
+     "bytes": 740,
+     "dwords": 185,
+     "iova": 4394405888
+    },
+    {
+     "bytes": 1112,
+     "dwords": 278,
+     "iova": 4352671744
+    },
+    {
+     "bytes": 28128,
+     "dwords": 7032,
+     "iova": 4393160704
+    },
+    {
+     "bytes": 20,
+     "dwords": 5,
+     "iova": 4295221248
+    }
+   ],
+   "ibs_exact": true,
+   "msgbuf_t": null,
+   "word_count": 142,
+   "words": "70970001 80000001 70460001 00000032 70460001 00000033 70268000 70970001 00000003 70e50001 00000101 70bf8003 03b7b000 00000001 000000c5 70bf8003 00c6d000 00000001 00000185 70bf8003 05dcd000 00000001 000000b9 70bf8003 03627000 00000001 00000206 70bf8003 0bd49000 00000001 000000b9 70bf8003 0a45d000 00000001 0000013b 70bf8003 0bdb7000 00000001 00001c47 70bf8003 0be24000 00000001 000000b9 70bf8003 03710000 00000001 00000178 70bf8003 03776000 00000001 000000b9 70bf8003 2c492000 00000001 000001e1 70bf8003 05e8d000 00000001 000000b9 70bf8003 0bd41000 00000001 00000178 70bf8003 0bd83000 00000001 000000b7 70bf8003 05e0d000 00000001 000019f2 70bf8003 0a49a000 00000001 000000b9 70bf8003 0bce9000 00000001 00000178 70bf8003 1b0dc000 00000001 000000b9 70bf8003 0bcbe000 00000001 00000189 70bf8003 00c69000 00000001 000000b9 70bf8003 05dbd000 00000001 00000178 70bf8003 05ed5000 00000001 000000b9 70bf8003 03708000 00000001 00000116 70bf8003 05da5000 00000001 00001b78 70bf8003 0003e000 00000001 00000005 48082c01",
+   "words_recorded": 112
+  },
+  {
+   "complete": false,
+   "decode": "truncated",
+   "fence": 224,
+   "first_t": 147,
+   "ib_record": {
+    "bytes": 788,
+    "iova": 4750725120
+   },
+   "ibs": [
+    {
+     "bytes": 788,
+     "dwords": 197,
+     "iova": 4750725120
+    },
+    {
+     "bytes": 1556,
+     "dwords": 389,
+     "iova": 4352503808
+    },
+    {
+     "bytes": 740,
+     "dwords": 185,
+     "iova": 4351963136
+    },
+    {
+     "bytes": 2072,
+     "dwords": 518,
+     "iova": 4394561536
+    },
+    {
+     "bytes": 740,
+     "dwords": 185,
+     "iova": 4493496320
+    },
+    {
+     "bytes": 1260,
+     "dwords": 315,
+     "iova": 4295151616
+    },
+    {
+     "bytes": 28956,
+     "dwords": 7239,
+     "iova": 4394528768
+    },
+    {
+     "bytes": 740,
+     "dwords": 185,
+     "iova": 4494147584
+    },
+    {
+     "bytes": 1504,
+     "dwords": 376,
+     "iova": 4357369856
+    },
+    {
+     "bytes": 740,
+     "dwords": 185,
+     "iova": 4493365248
+    },
+    {
+     "bytes": 1924,
+     "dwords": 481,
+     "iova": 4970029056
+    },
+    {
+     "bytes": 740,
+     "dwords": 185,
+     "iova": 4494393344
+    },
+    {
+     "bytes": 1504,
+     "dwords": 376,
+     "iova": 5038022656
+    },
+    {
+     "bytes": 732,
+     "dwords": 183,
+     "iova": 4352835584
+    },
+    {
+     "bytes": 26568,
+     "dwords": 6642,
+     "iova": 4352569344
+    },
+    {
+     "bytes": 740,
+     "dwords": 185,
+     "iova": 4749524992
+    },
+    {
+     "bytes": 1504,
+     "dwords": 376,
+     "iova": 4393062400
+    },
+    {
+     "bytes": 740,
+     "dwords": 185,
+     "iova": 4351864832
+    },
+    {
+     "bytes": 1572,
+     "dwords": 393,
+     "iova": 4394610688
+    },
+    {
+     "bytes": 740,
+     "dwords": 185,
+     "iova": 4748869632
+    },
+    {
+     "bytes": 1504,
+     "dwords": 376,
+     "iova": 4351832064
+    },
+    {
+     "bytes": 740,
+     "dwords": 185,
+     "iova": 4352466944
+    },
+    {
+     "bytes": 1112,
+     "dwords": 278,
+     "iova": 4352434176
+    },
+    {
+     "bytes": 28128,
+     "dwords": 7032,
+     "iova": 4352802816
+    },
+    {
+     "bytes": 20,
+     "dwords": 5,
+     "iova": 4493594624
+    }
+   ],
+   "ibs_exact": true,
+   "msgbuf_t": null,
+   "word_count": 142,
+   "words": "70970001 80000001 70460001 00000032 70460001 00000033 70268000 70970001 00000003 70e50001 00000101 70bf8003 1b2a5000 00000001 000000c5 70bf8003 036df000 00000001 00000185 70bf8003 0365b000 00000001 000000b9 70bf8003 05efb000 00000001 00000206 70bf8003 0bd55000 00000001 000000b9 70bf8003 0002d000 00000001 0000013b 70bf8003 05ef3000 00000001 00001c47 70bf8003 0bdf4000 00000001 000000b9 70bf8003 03b83000 00000001 00000178 70bf8003 0bd35000 00000001 000000b9 70bf8003 283ca000 00000001 000001e1 70bf8003 0be30000 00000001 000000b9 70bf8003 2c4a2000 00000001 00000178 70bf8003 03730000 00000001 000000b7 70bf8003 036ef000 00000001 000019f2 70bf8003 1b180000 00000001 000000b9 70bf8003 05d8d000 00000001 00000178 70bf8003 03643000 00000001 000000b9 70bf8003 05f07000 00000001 00000189 70bf8003 1b0e0000 00000001 000000b9 70bf8003 0363b000 00000001 00000178 70bf8003 036d6000 00000001 000000b9 70bf8003 036ce000 00000001 00000116 70bf8003 03728000 00000001 00001b78 70bf8003 0bd6d000 00000001 00000005 48082c01",
+   "words_recorded": 112
+  },
+  {
+   "complete": false,
+   "decode": "truncated",
+   "fence": 235,
+   "first_t": 149,
+   "ib_record": {
+    "bytes": 936,
+    "iova": 5037957120
+   },
+   "ibs": [
+    {
+     "bytes": 936,
+     "dwords": 234,
+     "iova": 5037957120
+    },
+    {
+     "bytes": 788,
+     "dwords": 197,
+     "iova": 4493086720
+    },
+    {
+     "bytes": 1260,
+     "dwords": 315,
+     "iova": 4393324544
+    },
+    {
+     "bytes": 27956,
+     "dwords": 6989,
+     "iova": 4352671744
+    },
+    {
+     "bytes": 740,
+     "dwords": 185,
+     "iova": 4749524992
+    },
+    {
+     "bytes": 1504,
+     "dwords": 376,
+     "iova": 4493447168
+    },
+    {
+     "bytes": 740,
+     "dwords": 185,
+     "iova": 4351864832
+    },
+    {
+     "bytes": 1572,
+     "dwords": 393,
+     "iova": 4394110976
+    },
+    {
+     "bytes": 740,
+     "dwords": 185,
+     "iova": 4351807488
+    },
+    {
+     "bytes": 1504,
+     "dwords": 376,
+     "iova": 4493684736
+    },
+    {
+     "bytes": 740,
+     "dwords": 185,
+     "iova": 4494106624
+    },
+    {
+     "bytes": 2148,
+     "dwords": 537,
+     "iova": 4467515392
+    },
+    {
+     "bytes": 26568,
+     "dwords": 6642,
+     "iova": 4394405888
+    },
+    {
+     "bytes": 724,
+     "dwords": 181,
+     "iova": 4493832192
+    },
+    {
+     "bytes": 7556,
+     "dwords": 1889,
+     "iova": 4393422848
+    },
+    {
+     "bytes": 740,
+     "dwords": 185,
+     "iova": 4352704512
+    },
+    {
+     "bytes": 964,
+     "dwords": 241,
+     "iova": 4467314688
+    },
+    {
+     "bytes": 26628,
+     "dwords": 6657,
+     "iova": 4493897728
+    },
+    {
+     "bytes": 20,
+     "dwords": 5,
+     "iova": 4295221248
+    }
+   ],
+   "ibs_exact": true,
+   "msgbuf_t": null,
+   "word_count": 118,
+   "words": "70970001 80000001 70460001 00000032 70460001 00000033 70268000 70970001 00000003 70e50001 00000101 70bf8003 2c492000 00000001 000000ea 70bf8003 0bcf1000 00000001 000000c5 70bf8003 05dcd000 00000001 0000013b 70bf8003 03708000 00000001 00001b4d 70bf8003 1b180000 00000001 000000b9 70bf8003 0bd49000 00000001 00000178 70bf8003 03643000 00000001 000000b9 70bf8003 05e8d000 00000001 00000189 70bf8003 03635000 00000001 000000b9 70bf8003 0bd83000 00000001 00000178 70bf8003 0bdea000 00000001 000000b9 70bf8003 0a48e000 00000001 00000219 70bf8003 05ed5000 00000001 000019f2 70bf8003 0bda7000 00000001 000000b5 70bf8003 05de5000 00000001 00000761 70bf8003 03710000 00000001 000000b9 70bf8003 0a45d000 00000001 000000f1 70bf8003 0bdb7000 00000001 00001a01 70bf8003 0003e000 00000001 00000005 48082c01 000000eb 70970001 00000001 70460001 00000018 70460001 00000019 70970001 00000002 70460004 08000031 0030000c 00000000 000000eb 70970001 00000001 70940004 00000000 0030000c 00000000 000000eb 70460004 88000031 00300004",
+   "words_recorded": 112
+  },
+  {
+   "complete": false,
+   "decode": "ok",
+   "fence": 236,
+   "first_t": 149,
+   "ib_record": {
+    "bytes": 936,
+    "iova": 4749246464
+   },
+   "ibs": [
+    {
+     "bytes": 936,
+     "dwords": 234,
+     "iova": 4749246464
+    },
+    {
+     "bytes": 788,
+     "dwords": 197,
+     "iova": 4351766528
+    },
+    {
+     "bytes": 1260,
+     "dwords": 315,
+     "iova": 4969570304
+    },
+    {
+     "bytes": 16380,
+     "dwords": 4095,
+     "iova": 4749393920
+    },
+    {
+     "bytes": 11576,
+     "dwords": 2894,
+     "iova": 4493950976
+    },
+    {
+     "bytes": 740,
+     "dwords": 185,
+     "iova": 4494344192
+    },
+    {
+     "bytes": 1504,
+     "dwords": 376,
+     "iova": 4749426688
+    },
+    {
+     "bytes": 740,
+     "dwords": 185,
+     "iova": 4353122304
+    },
+    {
+     "bytes": 1572,
+     "dwords": 393,
+     "iova": 4748951552
+    },
+    {
+     "bytes": 740,
+     "dwords": 185,
+     "iova": 4307980288
+    },
+    {
+     "bytes": 1504,
+     "dwords": 376,
+     "iova": 5037752320
+    },
+    {
+     "bytes": 740,
+     "dwords": 185,
+     "iova": 4494360576
+    },
+    {
+     "bytes": 1556,
+     "dwords": 389,
+     "iova": 5037719552
+    },
+    {
+     "bytes": 16356,
+     "dwords": 4089,
+     "iova": 4749033472
+    },
+    {
+     "bytes": 10212,
+     "dwords": 2553,
+     "iova": 4493983744
+    },
+    {
+     "bytes": 724,
+     "dwords": 181,
+     "iova": 4493848576
+    },
+    {
+     "bytes": 8040,
+     "dwords": 2010,
+     "iova": 4749082624
+    },
+    {
+     "bytes": 740,
+     "dwords": 185,
+     "iova": 5037850624
+    },
+    {
+     "bytes": 964,
+     "dwords": 241,
+     "iova": 4969603072
+    },
+    {
+     "bytes": 26628,
+     "dwords": 6657,
+     "iova": 4749180928
+    },
+    {
+     "bytes": 20,
+     "dwords": 5,
+     "iova": 4493594624
+    }
+   ],
+   "ibs_exact": true,
+   "msgbuf_t": null,
+   "word_count": 126,
+   "words": "70970001 80000001 70460001 00000032 70460001 00000033 70268000 70970001 00000003 70e50001 00000101 70bf8003 1b13c000 00000001 000000ea 70bf8003 0362b000 00000001 000000c5 70bf8003 2835a000 00000001 0000013b 70bf8003 1b160000 00000001 00000fff 70bf8003 0bdc4000 00000001 00000b4e 70bf8003 0be24000 00000001 000000b9 70bf8003 1b168000 00000001 00000178 70bf8003 03776000 00000001 000000b9 70bf8003 1b0f4000 00000001 00000189 70bf8003 00c69000 00000001 000000b9 70bf8003 2c460000 00000001 00000178 70bf8003 0be28000 00000001 000000b9 70bf8003 2c458000 00000001 00000185 70bf8003 1b108000 00000001 00000ff9 70bf8003 0bdcc000 00000001 000009f9 70bf8003 0bdab000 00000001 000000b5 70bf8003 1b114000 00000001 000007da 70bf8003 2c478000 00000001 000000b9 70bf8003 28362000 00000001 000000f1 70bf8003 1b12c000 00000001 00001a01 70bf8003 0bd6d000 00000001 00000005 48082c01 000000ec 70970001 00000001 70460001 00000018 70460001 00000019 70970001 00000002 70460004 08000031 0030000c 00000000 000000ec 70970001 00000001",
+   "words_recorded": 112
+  },
+  {
+   "complete": false,
+   "decode": "truncated",
+   "fence": 237,
+   "first_t": 149,
+   "ib_record": {
+    "bytes": 936,
+    "iova": 4352704512
+   },
+   "ibs": [
+    {
+     "bytes": 936,
+     "dwords": 234,
+     "iova": 4352704512
+    },
+    {
+     "bytes": 788,
+     "dwords": 197,
+     "iova": 4493086720
+    },
+    {
+     "bytes": 1260,
+     "dwords": 315,
+     "iova": 4352671744
+    },
+    {
+     "bytes": 27956,
+     "dwords": 6989,
+     "iova": 4393160704
+    },
+    {
+     "bytes": 740,
+     "dwords": 185,
+     "iova": 4467564544
+    },
+    {
+     "bytes": 1504,
+     "dwords": 376,
+     "iova": 4393324544
+    },
+    {
+     "bytes": 740,
+     "dwords": 185,
+     "iova": 4748853248
+    },
+    {
+     "bytes": 1572,
+     "dwords": 393,
+     "iova": 4493447168
+    },
+    {
+     "bytes": 740,
+     "dwords": 185,
+     "iova": 4748869632
+    },
+    {
+     "bytes": 1504,
+     "dwords": 376,
+     "iova": 4394110976
+    },
+    {
+     "bytes": 740,
+     "dwords": 185,
+     "iova": 4494106624
+    },
+    {
+     "bytes": 1556,
+     "dwords": 389,
+     "iova": 4394405888
+    },
+    {
+     "bytes": 26568,
+     "dwords": 6642,
+     "iova": 4493684736
+    },
+    {
+     "bytes": 724,
+     "dwords": 181,
+     "iova": 4493733888
+    },
+    {
+     "bytes": 9008,
+     "dwords": 2252,
+     "iova": 4467515392
+    },
+    {
+     "bytes": 740,
+     "dwords": 185,
+     "iova": 4467314688
+    },
+    {
+     "bytes": 964,
+     "dwords": 241,
+     "iova": 4493897728
+    },
+    {
+     "bytes": 26628,
+     "dwords": 6657,
+     "iova": 4393422848
+    },
+    {
+     "bytes": 20,
+     "dwords": 5,
+     "iova": 4295221248
+    }
+   ],
+   "ibs_exact": true,
+   "msgbuf_t": null,
+   "word_count": 118,
+   "words": "70970001 80000001 70460001 00000032 70460001 00000033 70268000 70970001 00000003 70e50001 00000101 70bf8003 03710000 00000001 000000ea 70bf8003 0bcf1000 00000001 000000c5 70bf8003 03708000 00000001 0000013b 70bf8003 05da5000 00000001 00001b4d 70bf8003 0a49a000 00000001 000000b9 70bf8003 05dcd000 00000001 00000178 70bf8003 1b0dc000 00000001 000000b9 70bf8003 0bd49000 00000001 00000189 70bf8003 1b0e0000 00000001 000000b9 70bf8003 05e8d000 00000001 00000178 70bf8003 0bdea000 00000001 000000b9 70bf8003 05ed5000 00000001 00000185 70bf8003 0bd83000 00000001 000019f2 70bf8003 0bd8f000 00000001 000000b5 70bf8003 0a48e000 00000001 000008cc 70bf8003 0a45d000 00000001 000000b9 70bf8003 0bdb7000 00000001 000000f1 70bf8003 05de5000 00000001 00001a01 70bf8003 0003e000 00000001 00000005 48082c01 000000ed 70970001 00000001 70460001 00000018 70460001 00000019 70970001 00000002 70460004 08000031 0030000c 00000000 000000ed 70970001 00000001 70940004 00000000 0030000c 00000000 000000ed 70460004 88000031 00300004",
+   "words_recorded": 112
+  },
+  {
+   "complete": false,
+   "decode": "truncated",
+   "fence": 238,
+   "first_t": 149,
+   "ib_record": {
+    "bytes": 936,
+    "iova": 5037850624
+   },
+   "ibs": [
+    {
+     "bytes": 936,
+     "dwords": 234,
+     "iova": 5037850624
+    },
+    {
+     "bytes": 788,
+     "dwords": 197,
+     "iova": 4351766528
+    },
+    {
+     "bytes": 1260,
+     "dwords": 315,
+     "iova": 4493950976
+    },
+    {
+     "bytes": 27956,
+     "dwords": 6989,
+     "iova": 4749328384
+    },
+    {
+     "bytes": 740,
+     "dwords": 185,
+     "iova": 4494147584
+    },
+    {
+     "bytes": 1504,
+     "dwords": 376,
+     "iova": 4969570304
+    },
+    {
+     "bytes": 740,
+     "dwords": 185,
+     "iova": 4493365248
+    },
+    {
+     "bytes": 1572,
+     "dwords": 393,
+     "iova": 4749426688
+    },
+    {
+     "bytes": 740,
+     "dwords": 185,
+     "iova": 4493021184
+    },
+    {
+     "bytes": 1504,
+     "dwords": 376,
+     "iova": 4748951552
+    },
+    {
+     "bytes": 740,
+     "dwords": 185,
+     "iova": 4494360576
+    },
+    {
+     "bytes": 1556,
+     "dwords": 389,
+     "iova": 4493983744
+    },
+    {
+     "bytes": 26568,
+     "dwords": 6642,
+     "iova": 5037752320
+    },
+    {
+     "bytes": 724,
+     "dwords": 181,
+     "iova": 4493799424
+    },
+    {
+     "bytes": 10460,
+     "dwords": 2615,
+     "iova": 5037719552
+    },
+    {
+     "bytes": 740,
+     "dwords": 185,
+     "iova": 4969603072
+    },
+    {
+     "bytes": 964,
+     "dwords": 241,
+     "iova": 4749180928
+    },
+    {
+     "bytes": 16356,
+     "dwords": 4089,
+     "iova": 4749082624
+    },
+    {
+     "bytes": 10272,
+     "dwords": 2568,
+     "iova": 4494016512
+    },
+    {
+     "bytes": 20,
+     "dwords": 5,
+     "iova": 4493594624
+    }
+   ],
+   "ibs_exact": true,
+   "msgbuf_t": null,
+   "word_count": 122,
+   "words": "70970001 80000001 70460001 00000032 70460001 00000033 70268000 70970001 00000003 70e50001 00000101 70bf8003 2c478000 00000001 000000ea 70bf8003 0362b000 00000001 000000c5 70bf8003 0bdc4000 00000001 0000013b 70bf8003 1b150000 00000001 00001b4d 70bf8003 0bdf4000 00000001 000000b9 70bf8003 2835a000 00000001 00000178 70bf8003 0bd35000 00000001 000000b9 70bf8003 1b168000 00000001 00000189 70bf8003 0bce1000 00000001 000000b9 70bf8003 1b0f4000 00000001 00000178 70bf8003 0be28000 00000001 000000b9 70bf8003 0bdcc000 00000001 00000185 70bf8003 2c460000 00000001 000019f2 70bf8003 0bd9f000 00000001 000000b5 70bf8003 2c458000 00000001 00000a37 70bf8003 28362000 00000001 000000b9 70bf8003 1b12c000 00000001 000000f1 70bf8003 1b114000 00000001 00000ff9 70bf8003 0bdd4000 00000001 00000a08 70bf8003 0bd6d000 00000001 00000005 48082c01 000000ee 70970001 00000001 70460001 00000018 70460001 00000019 70970001 00000002 70460004 08000031 0030000c 00000000 000000ee 70970001 00000001 70940004 00000000 0030000c 00000000",
+   "words_recorded": 112
+  },
+  {
+   "complete": false,
+   "decode": "truncated",
+   "fence": 247,
+   "first_t": 151,
+   "ib_record": {
+    "bytes": 936,
+    "iova": 5037719552
+   },
+   "ibs": [
+    {
+     "bytes": 936,
+     "dwords": 234,
+     "iova": 5037719552
+    },
+    {
+     "bytes": 788,
+     "dwords": 197,
+     "iova": 4351766528
+    },
+    {
+     "bytes": 1260,
+     "dwords": 315,
+     "iova": 4969963520
+    },
+    {
+     "bytes": 27956,
+     "dwords": 6989,
+     "iova": 5037850624
+    },
+    {
+     "bytes": 740,
+     "dwords": 185,
+     "iova": 4467564544
+    },
+    {
+     "bytes": 1504,
+     "dwords": 376,
+     "iova": 4969766912
+    },
+    {
+     "bytes": 740,
+     "dwords": 185,
+     "iova": 4748853248
+    },
+    {
+     "bytes": 1572,
+     "dwords": 393,
+     "iova": 4494049280
+    },
+    {
+     "bytes": 740,
+     "dwords": 185,
+     "iova": 4351807488
+    },
+    {
+     "bytes": 1504,
+     "dwords": 376,
+     "iova": 4749328384
+    },
+    {
+     "bytes": 740,
+     "dwords": 185,
+     "iova": 4494360576
+    },
+    {
+     "bytes": 2148,
+     "dwords": 537,
+     "iova": 4969570304
+    },
+    {
+     "bytes": 26568,
+     "dwords": 6642,
+     "iova": 4493950976
+    },
+    {
+     "bytes": 724,
+     "dwords": 181,
+     "iova": 4493848576
+    },
+    {
+     "bytes": 1876,
+     "dwords": 469,
+     "iova": 4969799680
+    },
+    {
+     "bytes": 740,
+     "dwords": 185,
+     "iova": 4493983744
+    },
+    {
+     "bytes": 964,
+     "dwords": 241,
+     "iova": 5037752320
+    },
+    {
+     "bytes": 26628,
+     "dwords": 6657,
+     "iova": 4748951552
+    },
+    {
+     "bytes": 20,
+     "dwords": 5,
+     "iova": 4493594624
+    }
+   ],
+   "ibs_exact": true,
+   "msgbuf_t": null,
+   "word_count": 118,
+   "words": "70970001 80000001 70460001 00000032 70460001 00000033 70268000 70970001 00000003 70e50001 00000101 70bf8003 2c458000 00000001 000000ea 70bf8003 0362b000 00000001 000000c5 70bf8003 283ba000 00000001 0000013b 70bf8003 2c478000 00000001 00001b4d 70bf8003 0a49a000 00000001 000000b9 70bf8003 2838a000 00000001 00000178 70bf8003 1b0dc000 00000001 000000b9 70bf8003 0bddc000 00000001 00000189 70bf8003 03635000 00000001 000000b9 70bf8003 1b150000 00000001 00000178 70bf8003 0be28000 00000001 000000b9 70bf8003 2835a000 00000001 00000219 70bf8003 0bdc4000 00000001 000019f2 70bf8003 0bdab000 00000001 000000b5 70bf8003 28392000 00000001 000001d5 70bf8003 0bdcc000 00000001 000000b9 70bf8003 2c460000 00000001 000000f1 70bf8003 1b0f4000 00000001 00001a01 70bf8003 0bd6d000 00000001 00000005 48082c01 000000f7 70970001 00000001 70460001 00000018 70460001 00000019 70970001 00000002 70460004 08000031 0030000c 00000000 000000f7 70970001 00000001 70940004 00000000 0030000c 00000000 000000f7 70460004 88000031 00300004",
+   "words_recorded": 112
+  },
+  {
+   "complete": false,
+   "decode": "truncated",
+   "fence": 248,
+   "first_t": 151,
+   "ib_record": {
+    "bytes": 936,
+    "iova": 4970029056
+   },
+   "ibs": [
+    {
+     "bytes": 936,
+     "dwords": 234,
+     "iova": 4970029056
+    },
+    {
+     "bytes": 788,
+     "dwords": 197,
+     "iova": 4494163968
+    },
+    {
+     "bytes": 1260,
+     "dwords": 315,
+     "iova": 4493496320
+    },
+    {
+     "bytes": 27956,
+     "dwords": 6989,
+     "iova": 4351963136
+    },
+    {
+     "bytes": 740,
+     "dwords": 185,
+     "iova": 4494147584
+    },
+    {
+     "bytes": 1504,
+     "dwords": 376,
+     "iova": 4494393344
+    },
+    {
+     "bytes": 740,
+     "dwords": 185,
+     "iova": 4493365248
+    },
+    {
+     "bytes": 1572,
+     "dwords": 393,
+     "iova": 4352835584
+    },
+    {
+     "bytes": 740,
+     "dwords": 185,
+     "iova": 4307980288
+    },
+    {
+     "bytes": 1504,
+     "dwords": 376,
+     "iova": 4352466944
+    },
+    {
+     "bytes": 740,
+     "dwords": 185,
+     "iova": 4494106624
+    },
+    {
+     "bytes": 2148,
+     "dwords": 537,
+     "iova": 4352503808
+    },
+    {
+     "bytes": 26568,
+     "dwords": 6642,
+     "iova": 4411420672
+    },
+    {
+     "bytes": 724,
+     "dwords": 181,
+     "iova": 4493733888
+    },
+    {
+     "bytes": 1504,
+     "dwords": 376,
+     "iova": 4394561536
+    },
+    {
+     "bytes": 740,
+     "dwords": 185,
+     "iova": 4357369856
+    },
+    {
+     "bytes": 964,
+     "dwords": 241,
+     "iova": 4295151616
+    },
+    {
+     "bytes": 26628,
+     "dwords": 6657,
+     "iova": 4394528768
+    },
+    {
+     "bytes": 20,
+     "dwords": 5,
+     "iova": 4295221248
+    }
+   ],
+   "ibs_exact": true,
+   "msgbuf_t": null,
+   "word_count": 118,
+   "words": "70970001 80000001 70460001 00000032 70460001 00000033 70268000 70970001 00000003 70e50001 00000101 70bf8003 283ca000 00000001 000000ea 70bf8003 0bdf8000 00000001 000000c5 70bf8003 0bd55000 00000001 0000013b 70bf8003 0365b000 00000001 00001b4d 70bf8003 0bdf4000 00000001 000000b9 70bf8003 0be30000 00000001 00000178 70bf8003 0bd35000 00000001 000000b9 70bf8003 03730000 00000001 00000189 70bf8003 00c69000 00000001 000000b9 70bf8003 036d6000 00000001 00000178 70bf8003 0bdea000 00000001 000000b9 70bf8003 036df000 00000001 00000219 70bf8003 06f0f000 00000001 000019f2 70bf8003 0bd8f000 00000001 000000b5 70bf8003 05efb000 00000001 00000178 70bf8003 03b83000 00000001 000000b9 70bf8003 0002d000 00000001 000000f1 70bf8003 05ef3000 00000001 00001a01 70bf8003 0003e000 00000001 00000005 48082c01 000000f8 70970001 00000001 70460001 00000018 70460001 00000019 70970001 00000002 70460004 08000031 0030000c 00000000 000000f8 70970001 00000001 70940004 00000000 0030000c 00000000 000000f8 70460004 88000031 00300004",
+   "words_recorded": 112
+  },
+  {
+   "complete": false,
+   "decode": "truncated",
+   "fence": 249,
+   "first_t": 151,
+   "ib_record": {
+    "bytes": 936,
+    "iova": 4394405888
+   },
+   "ibs": [
+    {
+     "bytes": 936,
+     "dwords": 234,
+     "iova": 4394405888
+    },
+    {
+     "bytes": 788,
+     "dwords": 197,
+     "iova": 4493086720
+    },
+    {
+     "bytes": 1260,
+     "dwords": 315,
+     "iova": 4393586688
+    },
+    {
+     "bytes": 27956,
+     "dwords": 6989,
+     "iova": 4493414400
+    },
+    {
+     "bytes": 740,
+     "dwords": 185,
+     "iova": 4749524992
+    },
+    {
+     "bytes": 1504,
+     "dwords": 376,
+     "iova": 4493053952
+    },
+    {
+     "bytes": 740,
+     "dwords": 185,
+     "iova": 4351864832
+    },
+    {
+     "bytes": 1572,
+     "dwords": 393,
+     "iova": 4492877824
+    },
+    {
+     "bytes": 740,
+     "dwords": 185,
+     "iova": 4748869632
+    },
+    {
+     "bytes": 1504,
+     "dwords": 376,
+     "iova": 4393259008
+    },
+    {
+     "bytes": 740,
+     "dwords": 185,
+     "iova": 4749410304
+    },
+    {
+     "bytes": 2148,
+     "dwords": 537,
+     "iova": 4352671744
+    },
+    {
+     "bytes": 26568,
+     "dwords": 6642,
+     "iova": 4393160704
+    },
+    {
+     "bytes": 724,
+     "dwords": 181,
+     "iova": 4493799424
+    },
+    {
+     "bytes": 1504,
+     "dwords": 376,
+     "iova": 4393324544
+    },
+    {
+     "bytes": 740,
+     "dwords": 185,
+     "iova": 4493684736
+    },
+    {
+     "bytes": 964,
+     "dwords": 241,
+     "iova": 4394110976
+    },
+    {
+     "bytes": 26628,
+     "dwords": 6657,
+     "iova": 4493447168
+    },
+    {
+     "bytes": 20,
+     "dwords": 5,
+     "iova": 4494233600
+    }
+   ],
+   "ibs_exact": true,
+   "msgbuf_t": null,
+   "word_count": 118,
+   "words": "70970001 80000001 70460001 00000032 70460001 00000033 70268000 70970001 00000003 70e50001 00000101 70bf8003 05ed5000 00000001 000000ea 70bf8003 0bcf1000 00000001 000000c5 70bf8003 05e0d000 00000001 0000013b 70bf8003 0bd41000 00000001 00001b4d 70bf8003 1b180000 00000001 000000b9 70bf8003 0bce9000 00000001 00000178 70bf8003 03643000 00000001 000000b9 70bf8003 0bcbe000 00000001 00000189 70bf8003 1b0e0000 00000001 000000b9 70bf8003 05dbd000 00000001 00000178 70bf8003 1b164000 00000001 000000b9 70bf8003 03708000 00000001 00000219 70bf8003 05da5000 00000001 000019f2 70bf8003 0bd9f000 00000001 000000b5 70bf8003 05dcd000 00000001 00000178 70bf8003 0bd83000 00000001 000000b9 70bf8003 05e8d000 00000001 000000f1 70bf8003 0bd49000 00000001 00001a01 70bf8003 0be09000 00000001 00000005 48082c01 000000f9 70970001 00000001 70460001 00000018 70460001 00000019 70970001 00000002 70460004 08000031 0030000c 00000000 000000f9 70970001 00000001 70940004 00000000 0030000c 00000000 000000f9 70460004 88000031 00300004",
+   "words_recorded": 112
+  },
+  {
+   "complete": true,
+   "decode": "ok",
+   "fence": 250,
+   "first_t": 151,
+   "ib_record": {
+    "bytes": 788,
+    "iova": 4351766528
+   },
+   "ibs": [
+    {
+     "bytes": 788,
+     "dwords": 197,
+     "iova": 4351766528
+    },
+    {
+     "bytes": 1260,
+     "dwords": 315,
+     "iova": 5037850624
+    },
+    {
+     "bytes": 27956,
+     "dwords": 6989,
+     "iova": 4969603072
+    },
+    {
+     "bytes": 740,
+     "dwords": 185,
+     "iova": 4494344192
+    },
+    {
+     "bytes": 1504,
+     "dwords": 376,
+     "iova": 4969963520
+    },
+    {
+     "bytes": 740,
+     "dwords": 185,
+     "iova": 4353122304
+    },
+    {
+     "bytes": 1572,
+     "dwords": 393,
+     "iova": 4969766912
+    },
+    {
+     "bytes": 740,
+     "dwords": 185,
+     "iova": 4493021184
+    },
+    {
+     "bytes": 1504,
+     "dwords": 376,
+     "iova": 4494049280
+    },
+    {
+     "bytes": 740,
+     "dwords": 185,
+     "iova": 4494360576
+    },
+    {
+     "bytes": 2148,
+     "dwords": 537,
+     "iova": 4493950976
+    },
+    {
+     "bytes": 26628,
+     "dwords": 6657,
+     "iova": 4749328384
+    },
+    {
+     "bytes": 20,
+     "dwords": 5,
+     "iova": 4493594624
+    }
+   ],
+   "ibs_exact": true,
+   "msgbuf_t": null,
+   "word_count": 94,
+   "words": "70970001 80000001 70460001 00000032 70460001 00000033 70268000 70970001 00000003 70e50001 00000101 70bf8003 0362b000 00000001 000000c5 70bf8003 2c478000 00000001 0000013b 70bf8003 28362000 00000001 00001b4d 70bf8003 0be24000 00000001 000000b9 70bf8003 283ba000 00000001 00000178 70bf8003 03776000 00000001 000000b9 70bf8003 2838a000 00000001 00000189 70bf8003 0bce1000 00000001 000000b9 70bf8003 0bddc000 00000001 00000178 70bf8003 0be28000 00000001 000000b9 70bf8003 0bdc4000 00000001 00000219 70bf8003 1b150000 00000001 00001a01 70bf8003 0bd6d000 00000001 00000005 48082c01 000000fa 70970001 00000001 70460001 00000018 70460001 00000019 70970001 00000002 70460004 08000031 0030000c 00000000 000000fa 70970001 00000001 70940004 00000000 0030000c 00000000 000000fa 70460004 88000031 00300004 00000000 000000fa 70970001 00000003 70e50001 00000100",
+   "words_recorded": 94
+  },
+  {
+   "complete": false,
+   "decode": "truncated",
+   "fence": 258,
+   "first_t": 153,
+   "ib_record": {
+    "bytes": 748,
+    "iova": 4357402624
+   },
+   "ibs": [
+    {
+     "bytes": 748,
+     "dwords": 187,
+     "iova": 4357402624
+    },
+    {
+     "bytes": 964,
+     "dwords": 241,
+     "iova": 5037719552
+    },
+    {
+     "bytes": 26604,
+     "dwords": 6651,
+     "iova": 4493983744
+    },
+    {
+     "bytes": 724,
+     "dwords": 181,
+     "iova": 4494196736
+    },
+    {
+     "bytes": 1504,
+     "dwords": 376,
+     "iova": 4494016512
+    },
+    {
+     "bytes": 724,
+     "dwords": 181,
+     "iova": 4493750272
+    },
+    {
+     "bytes": 1572,
+     "dwords": 393,
+     "iova": 4749180928
+    },
+    {
+     "bytes": 724,
+     "dwords": 181,
+     "iova": 4493766656
+    },
+    {
+     "bytes": 1504,
+     "dwords": 376,
+     "iova": 4969603072
+    },
+    {
+     "bytes": 740,
+     "dwords": 185,
+     "iova": 5037752320
+    },
+    {
+     "bytes": 1112,
+     "dwords": 278,
+     "iova": 4969963520
+    },
+    {
+     "bytes": 27400,
+     "dwords": 6850,
+     "iova": 5037850624
+    },
+    {
+     "bytes": 724,
+     "dwords": 181,
+     "iova": 4493815808
+    },
+    {
+     "bytes": 1520,
+     "dwords": 380,
+     "iova": 4969766912
+    },
+    {
+     "bytes": 740,
+     "dwords": 185,
+     "iova": 4493103104
+    },
+    {
+     "bytes": 27920,
+     "dwords": 6980,
+     "iova": 4494049280
+    },
+    {
+     "bytes": 724,
+     "dwords": 181,
+     "iova": 4493832192
+    },
+    {
+     "bytes": 1504,
+     "dwords": 376,
+     "iova": 4749328384
+    },
+    {
+     "bytes": 724,
+     "dwords": 181,
+     "iova": 4352012288
+    },
+    {
+     "bytes": 1572,
+     "dwords": 393,
+     "iova": 4493950976
+    },
+    {
+     "bytes": 724,
+     "dwords": 181,
+     "iova": 4493152256
+    },
+    {
+     "bytes": 1504,
+     "dwords": 376,
+     "iova": 4969570304
+    },
+    {
+     "bytes": 740,
+     "dwords": 185,
+     "iova": 4351913984
+    },
+    {
+     "bytes": 2148,
+     "dwords": 537,
+     "iova": 4748951552
+    },
+    {
+     "bytes": 26628,
+     "dwords": 6657,
+     "iova": 4969799680
+    }
+   ],
+   "ibs_exact": false,
+   "msgbuf_t": null,
+   "word_count": 146,
+   "words": "70970001 80000001 70460001 00000032 70460001 00000033 70268000 70970001 00000003 70e50001 00000101 70bf8003 03b8b000 00000001 000000bb 70bf8003 2c458000 00000001 000000f1 70bf8003 0bdcc000 00000001 000019fb 70bf8003 0be00000 00000001 000000b5 70bf8003 0bdd4000 00000001 00000178 70bf8003 0bd93000 00000001 000000b5 70bf8003 1b12c000 00000001 00000189 70bf8003 0bd97000 00000001 000000b5 70bf8003 28362000 00000001 00000178 70bf8003 2c460000 00000001 000000b9 70bf8003 283ba000 00000001 00000116 70bf8003 2c478000 00000001 00001ac2 70bf8003 0bda3000 00000001 000000b5 70bf8003 2838a000 00000001 0000017c 70bf8003 0bcf5000 00000001 000000b9 70bf8003 0bddc000 00000001 00001b44 70bf8003 0bda7000 00000001 000000b5 70bf8003 1b150000 00000001 00000178 70bf8003 03667000 00000001 000000b5 70bf8003 0bdc4000 00000001 00000189 70bf8003 0bd01000 00000001 000000b5 70bf8003 2835a000 00000001 00000178 70bf8003 0364f000 00000001 000000b9 70bf8003 1b0f4000 00000001 00000219 70bf8003 28392000 00000001 00001a01 70bf8003",
+   "words_recorded": 112
+  },
+  {
+   "complete": true,
+   "decode": "ok",
+   "fence": 259,
+   "first_t": 153,
+   "ib_record": {
+    "bytes": 788,
+    "iova": 4493086720
+   },
+   "ibs": [
+    {
+     "bytes": 788,
+     "dwords": 197,
+     "iova": 4493086720
+    },
+    {
+     "bytes": 1260,
+     "dwords": 315,
+     "iova": 4493897728
+    },
+    {
+     "bytes": 27436,
+     "dwords": 6859,
+     "iova": 4393422848
+    },
+    {
+     "bytes": 740,
+     "dwords": 185,
+     "iova": 5037957120
+    },
+    {
+     "bytes": 1520,
+     "dwords": 380,
+     "iova": 4467314688
+    },
+    {
+     "bytes": 740,
+     "dwords": 185,
+     "iova": 4493414400
+    },
+    {
+     "bytes": 29312,
+     "dwords": 7328,
+     "iova": 4352704512
+    },
+    {
+     "bytes": 20,
+     "dwords": 5,
+     "iova": 4295221248
+    }
+   ],
+   "ibs_exact": true,
+   "msgbuf_t": null,
+   "word_count": 74,
+   "words": "70970001 80000001 70460001 00000032 70460001 00000033 70268000 70970001 00000003 70e50001 00000101 70bf8003 0bcf1000 00000001 000000c5 70bf8003 0bdb7000 00000001 0000013b 70bf8003 05de5000 00000001 00001acb 70bf8003 2c492000 00000001 000000b9 70bf8003 0a45d000 00000001 0000017c 70bf8003 0bd41000 00000001 000000b9 70bf8003 03710000 00000001 00001ca0 70bf8003 0003e000 00000001 00000005 48082c01 00000103 70970001 00000001 70460001 00000018 70460001 00000019 70970001 00000002 70460004 08000031 0030000c 00000000 00000103 70970001 00000001 70940004 00000000 0030000c 00000000 00000103 70460004 88000031 00300004 00000000 00000103 70970001 00000003 70e50001 00000100",
+   "words_recorded": 74
+  },
+  {
+   "complete": true,
+   "decode": "ok",
+   "fence": 260,
+   "first_t": 153,
+   "ib_record": {
+    "bytes": 748,
+    "iova": 4357402624
+   },
+   "ibs": [
+    {
+     "bytes": 748,
+     "dwords": 187,
+     "iova": 4357402624
+    },
+    {
+     "bytes": 1260,
+     "dwords": 315,
+     "iova": 4493983744
+    },
+    {
+     "bytes": 16380,
+     "dwords": 4095,
+     "iova": 4493103104
+    },
+    {
+     "bytes": 12984,
+     "dwords": 3246,
+     "iova": 4764577792
+    },
+    {
+     "bytes": 20,
+     "dwords": 5,
+     "iova": 4493594624
+    }
+   ],
+   "ibs_exact": true,
+   "msgbuf_t": null,
+   "word_count": 62,
+   "words": "70970001 80000001 70460001 00000032 70460001 00000033 70268000 70970001 00000003 70e50001 00000101 70bf8003 03b8b000 00000001 000000bb 70bf8003 0bdcc000 00000001 0000013b 70bf8003 0bcf5000 00000001 00000fff 70bf8003 1bfdb000 00000001 00000cae 70bf8003 0bd6d000 00000001 00000005 48082c01 00000104 70970001 00000001 70460001 00000018 70460001 00000019 70970001 00000002 70460004 08000031 0030000c 00000000 00000104 70970001 00000001 70940004 00000000 0030000c 00000000 00000104 70460004 88000031 00300004 00000000 00000104 70970001 00000003 70e50001 00000100",
+   "words_recorded": 62
+  },
+  {
+   "complete": true,
+   "decode": "ok",
+   "fence": 261,
+   "first_t": 153,
+   "ib_record": {
+    "bytes": 788,
+    "iova": 4493086720
+   },
+   "ibs": [
+    {
+     "bytes": 788,
+     "dwords": 197,
+     "iova": 4493086720
+    },
+    {
+     "bytes": 1260,
+     "dwords": 315,
+     "iova": 4393422848
+    },
+    {
+     "bytes": 28016,
+     "dwords": 7004,
+     "iova": 4467515392
+    },
+    {
+     "bytes": 20,
+     "dwords": 5,
+     "iova": 4295221248
+    }
+   ],
+   "ibs_exact": true,
+   "msgbuf_t": null,
+   "word_count": 58,
+   "words": "70970001 80000001 70460001 00000032 70460001 00000033 70268000 70970001 00000003 70e50001 00000101 70bf8003 0bcf1000 00000001 000000c5 70bf8003 05de5000 00000001 0000013b 70bf8003 0a48e000 00000001 00001b5c 70bf8003 0003e000 00000001 00000005 48082c01 00000105 70970001 00000001 70460001 00000018 70460001 00000019 70970001 00000002 70460004 08000031 0030000c 00000000 00000105 70970001 00000001 70940004 00000000 0030000c 00000000 00000105 70460004 88000031 00300004 00000000 00000105 70970001 00000003 70e50001 00000100",
+   "words_recorded": 58
+  },
+  {
+   "complete": true,
+   "decode": "ok",
+   "fence": 275,
+   "first_t": 155,
+   "ib_record": {
+    "bytes": 788,
+    "iova": 4351766528
+   },
+   "ibs": [
+    {
+     "bytes": 788,
+     "dwords": 197,
+     "iova": 4351766528
+    },
+    {
+     "bytes": 1260,
+     "dwords": 315,
+     "iova": 4765020160
+    },
+    {
+     "bytes": 27956,
+     "dwords": 6989,
+     "iova": 4748951552
+    },
+    {
+     "bytes": 740,
+     "dwords": 185,
+     "iova": 4749524992
+    },
+    {
+     "bytes": 1504,
+     "dwords": 376,
+     "iova": 4764954624
+    },
+    {
+     "bytes": 740,
+     "dwords": 185,
+     "iova": 4748853248
+    },
+    {
+     "bytes": 1924,
+     "dwords": 481,
+     "iova": 4764872704
+    },
+    {
+     "bytes": 740,
+     "dwords": 185,
+     "iova": 5037719552
+    },
+    {
+     "bytes": 1504,
+     "dwords": 376,
+     "iova": 4764758016
+    },
+    {
+     "bytes": 740,
+     "dwords": 185,
+     "iova": 4494016512
+    },
+    {
+     "bytes": 26568,
+     "dwords": 6642,
+     "iova": 5037752320
+    },
+    {
+     "bytes": 740,
+     "dwords": 185,
+     "iova": 4749180928
+    },
+    {
+     "bytes": 1520,
+     "dwords": 380,
+     "iova": 4764577792
+    },
+    {
+     "bytes": 740,
+     "dwords": 185,
+     "iova": 4969603072
+    },
+    {
+     "bytes": 28204,
+     "dwords": 7051,
+     "iova": 4493983744
+    },
+    {
+     "bytes": 20,
+     "dwords": 5,
+     "iova": 4295221248
+    }
+   ],
+   "ibs_exact": true,
+   "msgbuf_t": 200.376371,
+   "word_count": 106,
+   "words": "70970001 80000001 70460001 00000032 70460001 00000033 70268000 70970001 00000003 70e50001 00000101 70bf8003 0362b000 00000001 000000c5 70bf8003 1c047000 00000001 0000013b 70bf8003 1b0f4000 00000001 00001b4d 70bf8003 1b180000 00000001 000000b9 70bf8003 1c037000 00000001 00000178 70bf8003 1b0dc000 00000001 000000b9 70bf8003 1c023000 00000001 000001e1 70bf8003 2c458000 00000001 000000b9 70bf8003 1c007000 00000001 00000178 70bf8003 0bdd4000 00000001 000000b9 70bf8003 2c460000 00000001 000019f2 70bf8003 1b12c000 00000001 000000b9 70bf8003 1bfdb000 00000001 0000017c 70bf8003 28362000 00000001 000000b9 70bf8003 0bdcc000 00000001 00001b8b 70bf8003 0003e000 00000001 00000005 48082c01 00000113 70970001 00000001 70460001 00000018 70460001 00000019 70970001 00000002 70460004 08000031 0030000c 00000000 00000113 70970001 00000001 70940004 00000000 0030000c 00000000 00000113 70460004 88000031 00300004 00000000 00000113 70970001 00000003 70e50001 00000100",
+   "words_recorded": 106
+  },
+  {
+   "complete": false,
+   "decode": "truncated",
+   "fence": 276,
+   "first_t": 155,
+   "ib_record": {
+    "bytes": 788,
+    "iova": 4765544448
+   },
+   "ibs": [
+    {
+     "bytes": 788,
+     "dwords": 197,
+     "iova": 4765544448
+    },
+    {
+     "bytes": 1260,
+     "dwords": 315,
+     "iova": 4765077504
+    },
+    {
+     "bytes": 16380,
+     "dwords": 4095,
+     "iova": 4764741632
+    },
+    {
+     "bytes": 11576,
+     "dwords": 2894,
+     "iova": 4765102080
+    },
+    {
+     "bytes": 740,
+     "dwords": 185,
+     "iova": 4494344192
+    },
+    {
+     "bytes": 1504,
+     "dwords": 376,
+     "iova": 4765151232
+    },
+    {
+     "bytes": 740,
+     "dwords": 185,
+     "iova": 4493365248
+    },
+    {
+     "bytes": 1924,
+     "dwords": 481,
+     "iova": 4765200384
+    },
+    {
+     "bytes": 740,
+     "dwords": 185,
+     "iova": 4765560832
+    },
+    {
+     "bytes": 1504,
+     "dwords": 376,
+     "iova": 4765216768
+    },
+    {
+     "bytes": 732,
+     "dwords": 183,
+     "iova": 4765577216
+    },
+    {
+     "bytes": 16356,
+     "dwords": 4089,
+     "iova": 4765265920
+    },
+    {
+     "bytes": 10212,
+     "dwords": 2553,
+     "iova": 4765315072
+    },
+    {
+     "bytes": 740,
+     "dwords": 185,
+     "iova": 4765593600
+    },
+    {
+     "bytes": 1520,
+     "dwords": 380,
+     "iova": 4765347840
+    },
+    {
+     "bytes": 740,
+     "dwords": 185,
+     "iova": 4765609984
+    },
+    {
+     "bytes": 16360,
+     "dwords": 4090,
+     "iova": 4765421568
+    },
+    {
+     "bytes": 11844,
+     "dwords": 2961,
+     "iova": 4765511680
+    },
+    {
+     "bytes": 20,
+     "dwords": 5,
+     "iova": 4493594624
+    }
+   ],
+   "ibs_exact": true,
+   "msgbuf_t": 200.37641,
+   "word_count": 118,
+   "words": "70970001 80000001 70460001 00000032 70460001 00000033 70268000 70970001 00000003 70e50001 00000101 70bf8003 1c0c7000 00000001 000000c5 70bf8003 1c055000 00000001 0000013b 70bf8003 1c003000 00000001 00000fff 70bf8003 1c05b000 00000001 00000b4e 70bf8003 0be24000 00000001 000000b9 70bf8003 1c067000 00000001 00000178 70bf8003 0bd35000 00000001 000000b9 70bf8003 1c073000 00000001 000001e1 70bf8003 1c0cb000 00000001 000000b9 70bf8003 1c077000 00000001 00000178 70bf8003 1c0cf000 00000001 000000b7 70bf8003 1c083000 00000001 00000ff9 70bf8003 1c08f000 00000001 000009f9 70bf8003 1c0d3000 00000001 000000b9 70bf8003 1c097000 00000001 0000017c 70bf8003 1c0d7000 00000001 000000b9 70bf8003 1c0a9000 00000001 00000ffa 70bf8003 1c0bf000 00000001 00000b91 70bf8003 0bd6d000 00000001 00000005 48082c01 00000114 70970001 00000001 70460001 00000018 70460001 00000019 70970001 00000002 70460004 08000031 0030000c 00000000 00000114 70970001 00000001 70940004 00000000 0030000c 00000000 00000114 70460004 88000031 00300004",
+   "words_recorded": 112
+  },
+  {
+   "complete": true,
+   "decode": "ok",
+   "fence": 277,
+   "first_t": 155,
+   "ib_record": {
+    "bytes": 788,
+    "iova": 4493086720
+   },
+   "ibs": [
+    {
+     "bytes": 788,
+     "dwords": 197,
+     "iova": 4493086720
+    },
+    {
+     "bytes": 1260,
+     "dwords": 315,
+     "iova": 4352671744
+    },
+    {
+     "bytes": 27956,
+     "dwords": 6989,
+     "iova": 4393160704
+    },
+    {
+     "bytes": 740,
+     "dwords": 185,
+     "iova": 4467564544
+    },
+    {
+     "bytes": 1504,
+     "dwords": 376,
+     "iova": 4764987392
+    },
+    {
+     "bytes": 740,
+     "dwords": 185,
+     "iova": 4494262272
+    },
+    {
+     "bytes": 1924,
+     "dwords": 481,
+     "iova": 4393324544
+    },
+    {
+     "bytes": 740,
+     "dwords": 185,
+     "iova": 4467515392
+    },
+    {
+     "bytes": 1504,
+     "dwords": 376,
+     "iova": 4493447168
+    },
+    {
+     "bytes": 740,
+     "dwords": 185,
+     "iova": 4393422848
+    },
+    {
+     "bytes": 26568,
+     "dwords": 6642,
+     "iova": 4394110976
+    },
+    {
+     "bytes": 740,
+     "dwords": 185,
+     "iova": 4493897728
+    },
+    {
+     "bytes": 1520,
+     "dwords": 380,
+     "iova": 4493684736
+    },
+    {
+     "bytes": 740,
+     "dwords": 185,
+     "iova": 4467314688
+    },
+    {
+     "bytes": 28204,
+     "dwords": 7051,
+     "iova": 4394405888
+    },
+    {
+     "bytes": 20,
+     "dwords": 5,
+     "iova": 4353118208
+    }
+   ],
+   "ibs_exact": true,
+   "msgbuf_t": 200.376422,
+   "word_count": 106,
+   "words": "70970001 80000001 70460001 00000032 70460001 00000033 70268000 70970001 00000003 70e50001 00000101 70bf8003 0bcf1000 00000001 000000c5 70bf8003 03708000 00000001 0000013b 70bf8003 05da5000 00000001 00001b4d 70bf8003 0a49a000 00000001 000000b9 70bf8003 1c03f000 00000001 00000178 70bf8003 0be10000 00000001 000000b9 70bf8003 05dcd000 00000001 000001e1 70bf8003 0a48e000 00000001 000000b9 70bf8003 0bd49000 00000001 00000178 70bf8003 05de5000 00000001 000000b9 70bf8003 05e8d000 00000001 000019f2 70bf8003 0bdb7000 00000001 000000b9 70bf8003 0bd83000 00000001 0000017c 70bf8003 0a45d000 00000001 000000b9 70bf8003 05ed5000 00000001 00001b8b 70bf8003 03775000 00000001 00000005 48082c01 00000115 70970001 00000001 70460001 00000018 70460001 00000019 70970001 00000002 70460004 08000031 0030000c 00000000 00000115 70970001 00000001 70940004 00000000 0030000c 00000000 00000115 70460004 88000031 00300004 00000000 00000115 70970001 00000003 70e50001 00000100",
+   "words_recorded": 106
+  },
+  {
+   "complete": true,
+   "decode": "ok",
+   "fence": 278,
+   "first_t": 155,
+   "ib_record": {
+    "bytes": 764,
+    "iova": 4393324544
+   },
+   "ibs": [
+    {
+     "bytes": 764,
+     "dwords": 191,
+     "iova": 4393324544
+    },
+    {
+     "bytes": 748,
+     "dwords": 187,
+     "iova": 4493717504
+    },
+    {
+     "bytes": 1260,
+     "dwords": 315,
+     "iova": 4393160704
+    },
+    {
+     "bytes": 27956,
+     "dwords": 6989,
+     "iova": 4393259008
+    },
+    {
+     "bytes": 724,
+     "dwords": 181,
+     "iova": 4493848576
+    },
+    {
+     "bytes": 1520,
+     "dwords": 380,
+     "iova": 4352671744
+    },
+    {
+     "bytes": 740,
+     "dwords": 185,
+     "iova": 4493864960
+    },
+    {
+     "bytes": 28204,
+     "dwords": 7051,
+     "iova": 4764987392
+    },
+    {
+     "bytes": 20,
+     "dwords": 5,
+     "iova": 4493594624
+    }
+   ],
+   "ibs_exact": true,
+   "msgbuf_t": 200.376434,
+   "word_count": 78,
+   "words": "70970001 80000001 70460001 00000032 70460001 00000033 70268000 70970001 00000003 70e50001 00000101 70bf8003 05dcd000 00000001 000000bf 70bf8003 0bd8b000 00000001 000000bb 70bf8003 05da5000 00000001 0000013b 70bf8003 05dbd000 00000001 00001b4d 70bf8003 0bdab000 00000001 000000b5 70bf8003 03708000 00000001 0000017c 70bf8003 0bdaf000 00000001 000000b9 70bf8003 1c03f000 00000001 00001b8b 70bf8003 0bd6d000 00000001 00000005 48082c01 00000116 70970001 00000001 70460001 00000018 70460001 00000019 70970001 00000002 70460004 08000031 0030000c 00000000 00000116 70970001 00000001 70940004 00000000 0030000c 00000000 00000116 70460004 88000031 00300004 00000000 00000116 70970001 00000003 70e50001 00000100",
+   "words_recorded": 78
+  },
+  {
+   "complete": false,
+   "decode": "truncated",
+   "fence": 281,
+   "first_t": 161,
+   "ib_record": {
+    "bytes": 1352,
+    "iova": 4467314688
+   },
+   "ibs": [
+    {
+     "bytes": 1352,
+     "dwords": 338,
+     "iova": 4467314688
+    },
+    {
+     "bytes": 788,
+     "dwords": 197,
+     "iova": 4493086720
+    },
+    {
+     "bytes": 1260,
+     "dwords": 315,
+     "iova": 4492877824
+    },
+    {
+     "bytes": 27956,
+     "dwords": 6989,
+     "iova": 4493053952
+    },
+    {
+     "bytes": 740,
+     "dwords": 185,
+     "iova": 4748836864
+    },
+    {
+     "bytes": 1504,
+     "dwords": 376,
+     "iova": 4393259008
+    },
+    {
+     "bytes": 740,
+     "dwords": 185,
+     "iova": 4351864832
+    },
+    {
+     "bytes": 1924,
+     "dwords": 481,
+     "iova": 4393160704
+    },
+    {
+     "bytes": 740,
+     "dwords": 185,
+     "iova": 4467515392
+    },
+    {
+     "bytes": 1504,
+     "dwords": 376,
+     "iova": 4352671744
+    },
+    {
+     "bytes": 732,
+     "dwords": 183,
+     "iova": 4393422848
+    },
+    {
+     "bytes": 26568,
+     "dwords": 6642,
+     "iova": 4764987392
+    },
+    {
+     "bytes": 724,
+     "dwords": 181,
+     "iova": 4493832192
+    },
+    {
+     "bytes": 1504,
+     "dwords": 376,
+     "iova": 4393324544
+    },
+    {
+     "bytes": 724,
+     "dwords": 181,
+     "iova": 4352012288
+    },
+    {
+     "bytes": 1572,
+     "dwords": 393,
+     "iova": 4493447168
+    },
+    {
+     "bytes": 724,
+     "dwords": 181,
+     "iova": 4494082048
+    },
+    {
+     "bytes": 1504,
+     "dwords": 376,
+     "iova": 4394110976
+    },
+    {
+     "bytes": 740,
+     "dwords": 185,
+     "iova": 4493897728
+    },
+    {
+     "bytes": 1852,
+     "dwords": 463,
+     "iova": 4394405888
+    },
+    {
+     "bytes": 26628,
+     "dwords": 6657,
+     "iova": 4493684736
+    },
+    {
+     "bytes": 20,
+     "dwords": 5,
+     "iova": 4295221248
+    }
+   ],
+   "ibs_exact": true,
+   "msgbuf_t": null,
+   "word_count": 130,
+   "words": "70970001 80000001 70460001 00000032 70460001 00000033 70268000 70970001 00000003 70e50001 00000101 70bf8003 0a45d000 00000001 00000152 70bf8003 0bcf1000 00000001 000000c5 70bf8003 0bcbe000 00000001 0000013b 70bf8003 0bce9000 00000001 00001b4d 70bf8003 1b0d8000 00000001 000000b9 70bf8003 05dbd000 00000001 00000178 70bf8003 03643000 00000001 000000b9 70bf8003 05da5000 00000001 000001e1 70bf8003 0a48e000 00000001 000000b9 70bf8003 03708000 00000001 00000178 70bf8003 05de5000 00000001 000000b7 70bf8003 1c03f000 00000001 000019f2 70bf8003 0bda7000 00000001 000000b5 70bf8003 05dcd000 00000001 00000178 70bf8003 03667000 00000001 000000b5 70bf8003 0bd49000 00000001 00000189 70bf8003 0bde4000 00000001 000000b5 70bf8003 05e8d000 00000001 00000178 70bf8003 0bdb7000 00000001 000000b9 70bf8003 05ed5000 00000001 000001cf 70bf8003 0bd83000 00000001 00001a01 70bf8003 0003e000 00000001 00000005 48082c01 00000119 70970001 00000001 70460001 00000018 70460001 00000019 70970001 00000002 70460004 08000031 0030000c",
+   "words_recorded": 112
+  },
+  {
+   "complete": false,
+   "decode": "truncated",
+   "fence": 282,
+   "first_t": 161,
+   "ib_record": {
+    "bytes": 1216,
+    "iova": 4765954048
+   },
+   "ibs": [
+    {
+     "bytes": 1216,
+     "dwords": 304,
+     "iova": 4765954048
+    },
+    {
+     "bytes": 788,
+     "dwords": 197,
+     "iova": 4765544448
+    },
+    {
+     "bytes": 1260,
+     "dwords": 315,
+     "iova": 4765626368
+    },
+    {
+     "bytes": 16380,
+     "dwords": 4095,
+     "iova": 4765593600
+    },
+    {
+     "bytes": 11576,
+     "dwords": 2894,
+     "iova": 4765822976
+    },
+    {
+     "bytes": 740,
+     "dwords": 185,
+     "iova": 4494147584
+    },
+    {
+     "bytes": 1504,
+     "dwords": 376,
+     "iova": 4765102080
+    },
+    {
+     "bytes": 740,
+     "dwords": 185,
+     "iova": 4353122304
+    },
+    {
+     "bytes": 1924,
+     "dwords": 481,
+     "iova": 4765077504
+    },
+    {
+     "bytes": 740,
+     "dwords": 185,
+     "iova": 4765577216
+    },
+    {
+     "bytes": 1504,
+     "dwords": 376,
+     "iova": 4765151232
+    },
+    {
+     "bytes": 732,
+     "dwords": 183,
+     "iova": 4765921280
+    },
+    {
+     "bytes": 16356,
+     "dwords": 4089,
+     "iova": 4765200384
+    },
+    {
+     "bytes": 10212,
+     "dwords": 2553,
+     "iova": 4765872128
+    },
+    {
+     "bytes": 724,
+     "dwords": 181,
+     "iova": 4493848576
+    },
+    {
+     "bytes": 1504,
+     "dwords": 376,
+     "iova": 4765716480
+    },
+    {
+     "bytes": 724,
+     "dwords": 181,
+     "iova": 4749656064
+    },
+    {
+     "bytes": 1572,
+     "dwords": 393,
+     "iova": 4765315072
+    },
+    {
+     "bytes": 740,
+     "dwords": 185,
+     "iova": 4351807488
+    },
+    {
+     "bytes": 1504,
+     "dwords": 376,
+     "iova": 4765782016
+    },
+    {
+     "bytes": 740,
+     "dwords": 185,
+     "iova": 4765937664
+    },
+    {
+     "bytes": 2148,
+     "dwords": 537,
+     "iova": 4765560832
+    },
+    {
+     "bytes": 26628,
+     "dwords": 6657,
+     "iova": 4765511680
+    },
+    {
+     "bytes": 20,
+     "dwords": 5,
+     "iova": 4493594624
+    }
+   ],
+   "ibs_exact": true,
+   "msgbuf_t": null,
+   "word_count": 138,
+   "words": "70970001 80000001 70460001 00000032 70460001 00000033 70268000 70970001 00000003 70e50001 00000101 70bf8003 1c12b000 00000001 00000130 70bf8003 1c0c7000 00000001 000000c5 70bf8003 1c0db000 00000001 0000013b 70bf8003 1c0d3000 00000001 00000fff 70bf8003 1c10b000 00000001 00000b4e 70bf8003 0bdf4000 00000001 000000b9 70bf8003 1c05b000 00000001 00000178 70bf8003 03776000 00000001 000000b9 70bf8003 1c055000 00000001 000001e1 70bf8003 1c0cf000 00000001 000000b9 70bf8003 1c067000 00000001 00000178 70bf8003 1c123000 00000001 000000b7 70bf8003 1c073000 00000001 00000ff9 70bf8003 1c117000 00000001 000009f9 70bf8003 0bdab000 00000001 000000b5 70bf8003 1c0f1000 00000001 00000178 70bf8003 1b1a0000 00000001 000000b5 70bf8003 1c08f000 00000001 00000189 70bf8003 03635000 00000001 000000b9 70bf8003 1c101000 00000001 00000178 70bf8003 1c127000 00000001 000000b9 70bf8003 1c0cb000 00000001 00000219 70bf8003 1c0bf000 00000001 00001a01 70bf8003 0bd6d000 00000001 00000005 48082c01 0000011a 70970001 00000001 70460001",
+   "words_recorded": 112
+  },
+  {
+   "complete": false,
+   "decode": "ok",
+   "fence": 283,
+   "first_t": 161,
+   "ib_record": {
+    "bytes": 788,
+    "iova": 4493086720
+   },
+   "ibs": [
+    {
+     "bytes": 788,
+     "dwords": 197,
+     "iova": 4493086720
+    },
+    {
+     "bytes": 1260,
+     "dwords": 315,
+     "iova": 4493053952
+    },
+    {
+     "bytes": 27956,
+     "dwords": 6989,
+     "iova": 4393586688
+    },
+    {
+     "bytes": 740,
+     "dwords": 185,
+     "iova": 4749524992
+    },
+    {
+     "bytes": 1504,
+     "dwords": 376,
+     "iova": 4492877824
+    },
+    {
+     "bytes": 740,
+     "dwords": 185,
+     "iova": 4748853248
+    },
+    {
+     "bytes": 1924,
+     "dwords": 481,
+     "iova": 4393259008
+    },
+    {
+     "bytes": 740,
+     "dwords": 185,
+     "iova": 4394405888
+    },
+    {
+     "bytes": 1504,
+     "dwords": 376,
+     "iova": 4393160704
+    },
+    {
+     "bytes": 732,
+     "dwords": 183,
+     "iova": 4467515392
+    },
+    {
+     "bytes": 26568,
+     "dwords": 6642,
+     "iova": 4352671744
+    },
+    {
+     "bytes": 740,
+     "dwords": 185,
+     "iova": 4494344192
+    },
+    {
+     "bytes": 1504,
+     "dwords": 376,
+     "iova": 4764987392
+    },
+    {
+     "bytes": 740,
+     "dwords": 185,
+     "iova": 4493365248
+    },
+    {
+     "bytes": 1572,
+     "dwords": 393,
+     "iova": 4393324544
+    },
+    {
+     "bytes": 740,
+     "dwords": 185,
+     "iova": 4307980288
+    },
+    {
+     "bytes": 1504,
+     "dwords": 376,
+     "iova": 4493447168
+    },
+    {
+     "bytes": 740,
+     "dwords": 185,
+     "iova": 4393422848
+    },
+    {
+     "bytes": 2148,
+     "dwords": 537,
+     "iova": 4493684736
+    },
+    {
+     "bytes": 26628,
+     "dwords": 6657,
+     "iova": 4394110976
+    },
+    {
+     "bytes": 20,
+     "dwords": 5,
+     "iova": 4295221248
+    }
+   ],
+   "ibs_exact": true,
+   "msgbuf_t": null,
+   "word_count": 126,
+   "words": "70970001 80000001 70460001 00000032 70460001 00000033 70268000 70970001 00000003 70e50001 00000101 70bf8003 0bcf1000 00000001 000000c5 70bf8003 0bce9000 00000001 0000013b 70bf8003 05e0d000 00000001 00001b4d 70bf8003 1b180000 00000001 000000b9 70bf8003 0bcbe000 00000001 00000178 70bf8003 1b0dc000 00000001 000000b9 70bf8003 05dbd000 00000001 000001e1 70bf8003 05ed5000 00000001 000000b9 70bf8003 05da5000 00000001 00000178 70bf8003 0a48e000 00000001 000000b7 70bf8003 03708000 00000001 000019f2 70bf8003 0be24000 00000001 000000b9 70bf8003 1c03f000 00000001 00000178 70bf8003 0bd35000 00000001 000000b9 70bf8003 05dcd000 00000001 00000189 70bf8003 00c69000 00000001 000000b9 70bf8003 0bd49000 00000001 00000178 70bf8003 05de5000 00000001 000000b9 70bf8003 0bd83000 00000001 00000219 70bf8003 05e8d000 00000001 00001a01 70bf8003 0003e000 00000001 00000005 48082c01 0000011b 70970001 00000001 70460001 00000018 70460001 00000019 70970001 00000002 70460004 08000031 0030000c 00000000 0000011b 70970001 00000001",
+   "words_recorded": 112
+  },
+  {
+   "complete": false,
+   "decode": "truncated",
+   "fence": 284,
+   "first_t": 161,
+   "ib_record": {
+    "bytes": 788,
+    "iova": 4765544448
+   },
+   "ibs": [
+    {
+     "bytes": 788,
+     "dwords": 197,
+     "iova": 4765544448
+    },
+    {
+     "bytes": 1260,
+     "dwords": 315,
+     "iova": 4765822976
+    },
+    {
+     "bytes": 16380,
+     "dwords": 4095,
+     "iova": 4765954048
+    },
+    {
+     "bytes": 11576,
+     "dwords": 2894,
+     "iova": 4765978624
+    },
+    {
+     "bytes": 740,
+     "dwords": 185,
+     "iova": 4467564544
+    },
+    {
+     "bytes": 1504,
+     "dwords": 376,
+     "iova": 4765626368
+    },
+    {
+     "bytes": 740,
+     "dwords": 185,
+     "iova": 4494262272
+    },
+    {
+     "bytes": 1924,
+     "dwords": 481,
+     "iova": 4765102080
+    },
+    {
+     "bytes": 740,
+     "dwords": 185,
+     "iova": 4765560832
+    },
+    {
+     "bytes": 1504,
+     "dwords": 376,
+     "iova": 4765077504
+    },
+    {
+     "bytes": 732,
+     "dwords": 183,
+     "iova": 4765577216
+    },
+    {
+     "bytes": 16356,
+     "dwords": 4089,
+     "iova": 4765151232
+    },
+    {
+     "bytes": 10212,
+     "dwords": 2553,
+     "iova": 4766011392
+    },
+    {
+     "bytes": 740,
+     "dwords": 185,
+     "iova": 4494147584
+    },
+    {
+     "bytes": 1504,
+     "dwords": 376,
+     "iova": 4765872128
+    },
+    {
+     "bytes": 740,
+     "dwords": 185,
+     "iova": 4351864832
+    },
+    {
+     "bytes": 1572,
+     "dwords": 393,
+     "iova": 4765716480
+    },
+    {
+     "bytes": 740,
+     "dwords": 185,
+     "iova": 4748869632
+    },
+    {
+     "bytes": 1504,
+     "dwords": 376,
+     "iova": 4765315072
+    },
+    {
+     "bytes": 740,
+     "dwords": 185,
+     "iova": 4765921280
+    },
+    {
+     "bytes": 2148,
+     "dwords": 537,
+     "iova": 4765511680
+    },
+    {
+     "bytes": 26628,
+     "dwords": 6657,
+     "iova": 4765782016
+    },
+    {
+     "bytes": 20,
+     "dwords": 5,
+     "iova": 4493594624
+    }
+   ],
+   "ibs_exact": true,
+   "msgbuf_t": null,
+   "word_count": 134,
+   "words": "70970001 80000001 70460001 00000032 70460001 00000033 70268000 70970001 00000003 70e50001 00000101 70bf8003 1c0c7000 00000001 000000c5 70bf8003 1c10b000 00000001 0000013b 70bf8003 1c12b000 00000001 00000fff 70bf8003 1c131000 00000001 00000b4e 70bf8003 0a49a000 00000001 000000b9 70bf8003 1c0db000 00000001 00000178 70bf8003 0be10000 00000001 000000b9 70bf8003 1c05b000 00000001 000001e1 70bf8003 1c0cb000 00000001 000000b9 70bf8003 1c055000 00000001 00000178 70bf8003 1c0cf000 00000001 000000b7 70bf8003 1c067000 00000001 00000ff9 70bf8003 1c139000 00000001 000009f9 70bf8003 0bdf4000 00000001 000000b9 70bf8003 1c117000 00000001 00000178 70bf8003 03643000 00000001 000000b9 70bf8003 1c0f1000 00000001 00000189 70bf8003 1b0e0000 00000001 000000b9 70bf8003 1c08f000 00000001 00000178 70bf8003 1c123000 00000001 000000b9 70bf8003 1c0bf000 00000001 00000219 70bf8003 1c101000 00000001 00001a01 70bf8003 0bd6d000 00000001 00000005 48082c01 0000011c 70970001 00000001 70460001 00000018 70460001 00000019 70970001",
+   "words_recorded": 112
+  },
+  {
+   "complete": true,
+   "decode": "ok",
+   "fence": 301,
+   "first_t": 163,
+   "ib_record": {
+    "bytes": 788,
+    "iova": 4766687232
+   },
+   "ibs": [
+    {
+     "bytes": 788,
+     "dwords": 197,
+     "iova": 4766687232
+    },
+    {
+     "bytes": 3480,
+     "dwords": 870,
+     "iova": 4766842880
+    },
+    {
+     "bytes": 16380,
+     "dwords": 4095,
+     "iova": 4766720000
+    },
+    {
+     "bytes": 10284,
+     "dwords": 2571,
+     "iova": 4766973952
+    }
+   ],
+   "ibs_exact": true,
+   "msgbuf_t": 210.386432,
+   "word_count": 58,
+   "words": "70970001 80000001 70460001 00000032 70460001 00000033 70268000 70970001 00000003 70e50001 00000101 70bf8003 1c1de000 00000001 000000c5 70bf8003 1c204000 00000001 00000366 70bf8003 1c1e6000 00000001 00000fff 70bf8003 1c224000 00000001 00000a0b 48082c01 0000012d 70970001 00000001 70460001 00000018 70460001 00000019 70970001 00000002 70460004 08000031 0030000c 00000000 0000012d 70970001 00000001 70940004 00000000 0030000c 00000000 0000012d 70460004 88000031 00300004 00000000 0000012d 70970001 00000003 70e50001 00000100",
+   "words_recorded": 58
+  },
+  {
+   "complete": true,
+   "decode": "ok",
+   "fence": 302,
+   "first_t": 163,
+   "ib_record": {
+    "bytes": 788,
+    "iova": 4493185024
+   },
+   "ibs": [
+    {
+     "bytes": 788,
+     "dwords": 197,
+     "iova": 4493185024
+    },
+    {
+     "bytes": 2444,
+     "dwords": 611,
+     "iova": 4766908416
+    },
+    {
+     "bytes": 16380,
+     "dwords": 4095,
+     "iova": 4766588928
+    },
+    {
+     "bytes": 10284,
+     "dwords": 2571,
+     "iova": 4767039488
+    }
+   ],
+   "ibs_exact": true,
+   "msgbuf_t": 210.386444,
+   "word_count": 58,
+   "words": "70970001 80000001 70460001 00000032 70460001 00000033 70268000 70970001 00000003 70e50001 00000101 70bf8003 0bd09000 00000001 000000c5 70bf8003 1c214000 00000001 00000263 70bf8003 1c1c6000 00000001 00000fff 70bf8003 1c234000 00000001 00000a0b 48082c01 0000012e 70970001 00000001 70460001 00000018 70460001 00000019 70970001 00000002 70460004 08000031 0030000c 00000000 0000012e 70970001 00000001 70940004 00000000 0030000c 00000000 0000012e 70460004 88000031 00300004 00000000 0000012e 70970001 00000003 70e50001 00000100",
+   "words_recorded": 58
+  },
+  {
+   "complete": true,
+   "decode": "ok",
+   "fence": 303,
+   "first_t": 163,
+   "ib_record": {
+    "bytes": 15656,
+    "iova": 4748951552
+   },
+   "ibs": [
+    {
+     "bytes": 15656,
+     "dwords": 3914,
+     "iova": 4748951552
+    },
+    {
+     "bytes": 32768,
+     "dwords": 8192,
+     "iova": 4969799680
+    },
+    {
+     "bytes": 65536,
+     "dwords": 16384,
+     "iova": 4767072256
+    },
+    {
+     "bytes": 131068,
+     "dwords": 32767,
+     "iova": 4767137792
+    },
+    {
+     "bytes": 262144,
+     "dwords": 65536,
+     "iova": 4767268864
+    },
+    {
+     "bytes": 440492,
+     "dwords": 110123,
+     "iova": 4767531008
+    }
+   ],
+   "ibs_exact": true,
+   "msgbuf_t": 210.386457,
+   "word_count": 66,
+   "words": "70970001 80000001 70460001 00000032 70460001 00000033 70268000 70970001 00000003 70e50001 00000101 70bf8003 1b0f4000 00000001 00000f4a 70bf8003 28392000 00000001 00002000 70bf8003 1c23c000 00000001 00004000 70bf8003 1c24c000 00000001 00007fff 70bf8003 1c26c000 00000001 00010000 70bf8003 1c2ac000 00000001 0001ae2b 48082c01 0000012f 70970001 00000001 70460001 00000018 70460001 00000019 70970001 00000002 70460004 08000031 0030000c 00000000 0000012f 70970001 00000001 70940004 00000000 0030000c 00000000 0000012f 70460004 88000031 00300004 00000000 0000012f 70970001 00000003 70e50001 00000100",
+   "words_recorded": 66
+  },
+  {
+   "complete": false,
+   "decode": "ok",
+   "fence": 304,
+   "first_t": 163,
+   "ib_record": {
+    "bytes": 15656,
+    "iova": 4494016512
+   },
+   "ibs": [
+    {
+     "bytes": 15656,
+     "dwords": 3914,
+     "iova": 4494016512
+    },
+    {
+     "bytes": 748,
+     "dwords": 187,
+     "iova": 4357402624
+    },
+    {
+     "bytes": 24964,
+     "dwords": 6241,
+     "iova": 4767531008
+    },
+    {
+     "bytes": 756,
+     "dwords": 189,
+     "iova": 4764577792
+    },
+    {
+     "bytes": 26800,
+     "dwords": 6700,
+     "iova": 4969570304
+    },
+    {
+     "bytes": 1392,
+     "dwords": 348,
+     "iova": 4493983744
+    },
+    {
+     "bytes": 712,
+     "dwords": 178,
+     "iova": 4748951552
+    },
+    {
+     "bytes": 724,
+     "dwords": 181,
+     "iova": 4493733888
+    },
+    {
+     "bytes": 1504,
+     "dwords": 376,
+     "iova": 4765020160
+    },
+    {
+     "bytes": 724,
+     "dwords": 181,
+     "iova": 4749656064
+    },
+    {
+     "bytes": 1572,
+     "dwords": 393,
+     "iova": 4764954624
+    },
+    {
+     "bytes": 724,
+     "dwords": 181,
+     "iova": 4493152256
+    },
+    {
+     "bytes": 1504,
+     "dwords": 376,
+     "iova": 4764872704
+    },
+    {
+     "bytes": 740,
+     "dwords": 185,
+     "iova": 5037719552
+    },
+    {
+     "bytes": 1704,
+     "dwords": 426,
+     "iova": 5037752320
+    },
+    {
+     "bytes": 26568,
+     "dwords": 6642,
+     "iova": 4764758016
+    },
+    {
+     "bytes": 772,
+     "dwords": 193,
+     "iova": 4749475840
+    },
+    {
+     "bytes": 20,
+     "dwords": 5,
+     "iova": 4493594624
+    }
+   ],
+   "ibs_exact": true,
+   "msgbuf_t": 210.386469,
+   "word_count": 114,
+   "words": "70970001 80000001 70460001 00000032 70460001 00000033 70268000 70970001 00000003 70e50001 00000101 70bf8003 0bdd4000 00000001 00000f4a 70bf8003 03b8b000 00000001 000000bb 70bf8003 1c2ac000 00000001 00001861 70bf8003 1bfdb000 00000001 000000bd 70bf8003 2835a000 00000001 00001a2c 70bf8003 0bdcc000 00000001 0000015c 70bf8003 1b0f4000 00000001 000000b2 70bf8003 0bd8f000 00000001 000000b5 70bf8003 1c047000 00000001 00000178 70bf8003 1b1a0000 00000001 000000b5 70bf8003 1c037000 00000001 00000189 70bf8003 0bd01000 00000001 000000b5 70bf8003 1c023000 00000001 00000178 70bf8003 2c458000 00000001 000000b9 70bf8003 2c460000 00000001 000001aa 70bf8003 1c007000 00000001 000019f2 70bf8003 1b174000 00000001 000000c1 70bf8003 0bd6d000 00000001 00000005 48082c01 00000130 70970001 00000001 70460001 00000018 70460001 00000019 70970001 00000002 70460004 08000031 0030000c 00000000 00000130 70970001 00000001 70940004 00000000 0030000c 00000000 00000130 70460004 88000031 00300004 00000000 00000130 70970001 00000003",
+   "words_recorded": 112
+  },
+  {
+   "complete": true,
+   "decode": "ok",
+   "fence": 330,
+   "first_t": 169,
+   "ib_record": {
+    "bytes": 28164,
+    "iova": 4393586688
+   },
+   "ibs": [
+    {
+     "bytes": 28164,
+     "dwords": 7041,
+     "iova": 4393586688
+    },
+    {
+     "bytes": 20,
+     "dwords": 5,
+     "iova": 4493594624
+    }
+   ],
+   "ibs_exact": true,
+   "msgbuf_t": 250.426329,
+   "word_count": 50,
+   "words": "70970001 80000001 70460001 00000032 70460001 00000033 70268000 70970001 00000003 70e50001 00000101 70bf8003 05e0d000 00000001 00001b81 70bf8003 0bd6d000 00000001 00000005 48082c01 0000014a 70970001 00000001 70460001 00000018 70460001 00000019 70970001 00000002 70460004 08000031 0030000c 00000000 0000014a 70970001 00000001 70940004 00000000 0030000c 00000000 0000014a 70460004 88000031 00300004 00000000 0000014a 70970001 00000003 70e50001 00000100",
+   "words_recorded": 50
+  },
+  {
+   "complete": true,
+   "decode": "ok",
+   "fence": 331,
+   "first_t": 169,
+   "ib_record": {
+    "bytes": 28164,
+    "iova": 4493414400
+   },
+   "ibs": [
+    {
+     "bytes": 28164,
+     "dwords": 7041,
+     "iova": 4493414400
+    },
+    {
+     "bytes": 20,
+     "dwords": 5,
+     "iova": 4493594624
+    }
+   ],
+   "ibs_exact": true,
+   "msgbuf_t": 310.483953,
+   "word_count": 50,
+   "words": "70970001 80000001 70460001 00000032 70460001 00000033 70268000 70970001 00000003 70e50001 00000101 70bf8003 0bd41000 00000001 00001b81 70bf8003 0bd6d000 00000001 00000005 48082c01 0000014b 70970001 00000001 70460001 00000018 70460001 00000019 70970001 00000002 70460004 08000031 0030000c 00000000 0000014b 70970001 00000001 70940004 00000000 0030000c 00000000 0000014b 70460004 88000031 00300004 00000000 0000014b 70970001 00000003 70e50001 00000100",
+   "words_recorded": 50
+  },
+  {
+   "complete": true,
+   "decode": "ok",
+   "fence": 332,
+   "first_t": 169,
+   "ib_record": {
+    "bytes": 28164,
+    "iova": 5037957120
+   },
+   "ibs": [
+    {
+     "bytes": 28164,
+     "dwords": 7041,
+     "iova": 5037957120
+    },
+    {
+     "bytes": 20,
+     "dwords": 5,
+     "iova": 4493594624
+    }
+   ],
+   "ibs_exact": true,
+   "msgbuf_t": 370.542834,
+   "word_count": 50,
+   "words": "70970001 80000001 70460001 00000032 70460001 00000033 70268000 70970001 00000003 70e50001 00000101 70bf8003 2c492000 00000001 00001b81 70bf8003 0bd6d000 00000001 00000005 48082c01 0000014c 70970001 00000001 70460001 00000018 70460001 00000019 70970001 00000002 70460004 08000031 0030000c 00000000 0000014c 70970001 00000001 70940004 00000000 0030000c 00000000 0000014c 70460004 88000031 00300004 00000000 0000014c 70970001 00000003 70e50001 00000100",
+   "words_recorded": 50
+  },
+  {
+   "complete": true,
+   "decode": "ok",
+   "fence": 333,
+   "first_t": 169,
+   "ib_record": {
+    "bytes": 748,
+    "iova": 4493717504
+   },
+   "ibs": [
+    {
+     "bytes": 748,
+     "dwords": 187,
+     "iova": 4493717504
+    },
+    {
+     "bytes": 964,
+     "dwords": 241,
+     "iova": 5037957120
+    },
+    {
+     "bytes": 28164,
+     "dwords": 7041,
+     "iova": 4352704512
+    },
+    {
+     "bytes": 20,
+     "dwords": 5,
+     "iova": 4493594624
+    }
+   ],
+   "ibs_exact": true,
+   "msgbuf_t": 370.542847,
+   "word_count": 58,
+   "words": "70970001 80000001 70460001 00000032 70460001 00000033 70268000 70970001 00000003 70e50001 00000101 70bf8003 0bd8b000 00000001 000000bb 70bf8003 2c492000 00000001 000000f1 70bf8003 03710000 00000001 00001b81 70bf8003 0bd6d000 00000001 00000005 48082c01 0000014d 70970001 00000001 70460001 00000018 70460001 00000019 70970001 00000002 70460004 08000031 0030000c 00000000 0000014d 70970001 00000001 70940004 00000000 0030000c 00000000 0000014d 70460004 88000031 00300004 00000000 0000014d 70970001 00000003 70e50001 00000100",
+   "words_recorded": 58
+  },
+  {
+   "complete": true,
+   "decode": "ok",
+   "fence": 334,
+   "first_t": 215,
+   "ib_record": {
+    "bytes": 936,
+    "iova": 5037957120
+   },
+   "ibs": [
+    {
+     "bytes": 936,
+     "dwords": 234,
+     "iova": 5037957120
+    },
+    {
+     "bytes": 748,
+     "dwords": 187,
+     "iova": 4493717504
+    },
+    {
+     "bytes": 964,
+     "dwords": 241,
+     "iova": 4352704512
+    },
+    {
+     "bytes": 28460,
+     "dwords": 7115,
+     "iova": 4467314688
+    },
+    {
+     "bytes": 20,
+     "dwords": 5,
+     "iova": 4493594624
+    }
+   ],
+   "ibs_exact": true,
+   "msgbuf_t": 370.542859,
+   "word_count": 62,
+   "words": "70970001 80000001 70460001 00000032 70460001 00000033 70268000 70970001 00000003 70e50001 00000101 70bf8003 2c492000 00000001 000000ea 70bf8003 0bd8b000 00000001 000000bb 70bf8003 03710000 00000001 000000f1 70bf8003 0a45d000 00000001 00001bcb 70bf8003 0bd6d000 00000001 00000005 48082c01 0000014e 70970001 00000001 70460001 00000018 70460001 00000019 70970001 00000002 70460004 08000031 0030000c 00000000 0000014e 70970001 00000001 70940004 00000000 0030000c 00000000 0000014e 70460004 88000031 00300004 00000000 0000014e 70970001 00000003 70e50001 00000100",
+   "words_recorded": 62
+  },
+  {
+   "complete": true,
+   "decode": "ok",
+   "fence": 335,
+   "first_t": 276,
+   "ib_record": {
+    "bytes": 764,
+    "iova": 4352704512
+   },
+   "ibs": [
+    {
+     "bytes": 764,
+     "dwords": 191,
+     "iova": 4352704512
+    },
+    {
+     "bytes": 748,
+     "dwords": 187,
+     "iova": 4493717504
+    },
+    {
+     "bytes": 1260,
+     "dwords": 315,
+     "iova": 4467314688
+    },
+    {
+     "bytes": 26664,
+     "dwords": 6666,
+     "iova": 4493897728
+    }
+   ],
+   "ibs_exact": true,
+   "msgbuf_t": 410.58061,
+   "word_count": 58,
+   "words": "70970001 80000001 70460001 00000032 70460001 00000033 70268000 70970001 00000003 70e50001 00000101 70bf8003 03710000 00000001 000000bf 70bf8003 0bd8b000 00000001 000000bb 70bf8003 0a45d000 00000001 0000013b 70bf8003 0bdb7000 00000001 00001a0a 48082c01 0000014f 70970001 00000001 70460001 00000018 70460001 00000019 70970001 00000002 70460004 08000031 0030000c 00000000 0000014f 70970001 00000001 70940004 00000000 0030000c 00000000 0000014f 70460004 88000031 00300004 00000000 0000014f 70970001 00000003 70e50001 00000100",
+   "words_recorded": 58
+  },
+  {
+   "complete": true,
+   "decode": "ok",
+   "fence": 336,
+   "first_t": 334,
+   "ib_record": {
+    "bytes": 764,
+    "iova": 4467314688
+   },
+   "ibs": [
+    {
+     "bytes": 764,
+     "dwords": 191,
+     "iova": 4467314688
+    },
+    {
+     "bytes": 748,
+     "dwords": 187,
+     "iova": 4493717504
+    },
+    {
+     "bytes": 964,
+     "dwords": 241,
+     "iova": 4493897728
+    },
+    {
+     "bytes": 28460,
+     "dwords": 7115,
+     "iova": 4393422848
+    },
+    {
+     "bytes": 20,
+     "dwords": 5,
+     "iova": 4493594624
+    }
+   ],
+   "ibs_exact": true,
+   "msgbuf_t": 410.580622,
+   "word_count": 62,
+   "words": "70970001 80000001 70460001 00000032 70460001 00000033 70268000 70970001 00000003 70e50001 00000101 70bf8003 0a45d000 00000001 000000bf 70bf8003 0bd8b000 00000001 000000bb 70bf8003 0bdb7000 00000001 000000f1 70bf8003 05de5000 00000001 00001bcb 70bf8003 0bd6d000 00000001 00000005 48082c01 00000150 70970001 00000001 70460001 00000018 70460001 00000019 70970001 00000002 70460004 08000031 0030000c 00000000 00000150 70970001 00000001 70940004 00000000 0030000c 00000000 00000150 70460004 88000031 00300004 00000000 00000150 70970001 00000003 70e50001 00000100",
+   "words_recorded": 62
+  },
+  {
+   "complete": true,
+   "decode": "ok",
+   "fence": 337,
+   "first_t": 334,
+   "ib_record": {
+    "bytes": 764,
+    "iova": 4493983744
+   },
+   "ibs": [
+    {
+     "bytes": 764,
+     "dwords": 191,
+     "iova": 4493983744
+    },
+    {
+     "bytes": 788,
+     "dwords": 197,
+     "iova": 4351766528
+    },
+    {
+     "bytes": 964,
+     "dwords": 241,
+     "iova": 4764577792
+    },
+    {
+     "bytes": 28460,
+     "dwords": 7115,
+     "iova": 5037752320
+    },
+    {
+     "bytes": 20,
+     "dwords": 5,
+     "iova": 4295221248
+    }
+   ],
+   "ibs_exact": true,
+   "msgbuf_t": 410.580634,
+   "word_count": 62,
+   "words": "70970001 80000001 70460001 00000032 70460001 00000033 70268000 70970001 00000003 70e50001 00000101 70bf8003 0bdcc000 00000001 000000bf 70bf8003 0362b000 00000001 000000c5 70bf8003 1bfdb000 00000001 000000f1 70bf8003 2c460000 00000001 00001bcb 70bf8003 0003e000 00000001 00000005 48082c01 00000151 70970001 00000001 70460001 00000018 70460001 00000019 70970001 00000002 70460004 08000031 0030000c 00000000 00000151 70970001 00000001 70940004 00000000 0030000c 00000000 00000151 70460004 88000031 00300004 00000000 00000151 70970001 00000003 70e50001 00000100",
+   "words_recorded": 62
+  },
+  {
+   "complete": true,
+   "decode": "ok",
+   "fence": 338,
+   "first_t": 336,
+   "ib_record": {
+    "bytes": 764,
+    "iova": 4764577792
+   },
+   "ibs": [
+    {
+     "bytes": 764,
+     "dwords": 191,
+     "iova": 4764577792
+    },
+    {
+     "bytes": 748,
+     "dwords": 187,
+     "iova": 4357402624
+    },
+    {
+     "bytes": 964,
+     "dwords": 241,
+     "iova": 5037752320
+    },
+    {
+     "bytes": 28460,
+     "dwords": 7115,
+     "iova": 4764758016
+    },
+    {
+     "bytes": 20,
+     "dwords": 5,
+     "iova": 4493594624
+    }
+   ],
+   "ibs_exact": true,
+   "msgbuf_t": 410.580646,
+   "word_count": 62,
+   "words": "70970001 80000001 70460001 00000032 70460001 00000033 70268000 70970001 00000003 70e50001 00000101 70bf8003 1bfdb000 00000001 000000bf 70bf8003 03b8b000 00000001 000000bb 70bf8003 2c460000 00000001 000000f1 70bf8003 1c007000 00000001 00001bcb 70bf8003 0bd6d000 00000001 00000005 48082c01 00000152 70970001 00000001 70460001 00000018 70460001 00000019 70970001 00000002 70460004 08000031 0030000c 00000000 00000152 70970001 00000001 70940004 00000000 0030000c 00000000 00000152 70460004 88000031 00300004 00000000 00000152 70970001 00000003 70e50001 00000100",
+   "words_recorded": 62
+  }
+ ]
+}

@@ -661,3 +661,32 @@ Details are in ~/unixnu/REPORT-boot-m5-g7f1e-2026-12-04.md. In short:
   - R and B exchanged against the wallpaper: H2.
   - Every channel pulled toward 0x60-0xdf (lifted blacks, dimmed whites, low saturation) plus a warm cast: H1, the XR10 bias not applied.
 - Stage m0: D1a with amethyst-color=1 in place of amethyst-dram-map=1 (951 bytes); the D0 FD and archive (survey gated off), 8 GiB.
+
+## 38. M0 booted (2026-12-05, --offset, f820d49c): check PASS, 0 resprings; H1 and H2 rejected
+- **Grid:** 18 samples (only CPU-copied frames, at most 1 per 2 s).
+  - Home (140 s): top row teal 4c6864 a8c2bb 6caa98, middle cream/orange e1cca3 f3daa3 fca36c, bottom pink ec4478 fb5a94 ec4e8b.
+  - Average R199 G143 B142, saturation 0.29.
+- **Full-screen material:**
+  - 188 s: all 9 cells bf9293 (R191 G146 B147, sat 0.24) = the wallpaper's average colour.
+  - 212 s: 7b504b-9a7571 (R134 G93 B88) = the darker home page's average (R163 G115 B111) dimmed by ~0.8.
+  - An R/B swap would give B≈199 (bluish): rejected. A missing XR10 bias would give R195 G167 B167, sat 0.15: rejected.
+- **H4 (new, matches every number):** the blur result is spatially constant. Every cell is the screen-wide mean, as if the blur sampled the smallest (1x1) mip level, or the downsample chain collapsed to one texel, and no saturation boost was applied.
+  - The stock wallpaper's mean is mauve-brown, hence "brown".
+  - 183 s: a dimmed but unblurred copy of the home (cells kept): a transition frame. 200 s: right-middle and bottom cells only: a partial panel.
+- **Suspects in the bridge:**
+  - sampler LOD (lodMinClamp/lodMaxClamp/mip filter/lod bias) or a texture view's level range translated so that the last level is read;
+  - generateMipmaps (blit) or the material's downsample passes writing every level from the smallest;
+  - the XR10 twin decode giving only level 0 / one texel.
+  The kernel workaround (M1a) does not apply: it is not XR10 colour.
+- **Respring chain:** 0 refused map waits (2 waits, longest 55 ms) and 0 resprings, consistent with section 37.
+- **Display:** FW n 259, gave up 112 (43%, against D1a's 16%), stalled 8, queued 116, refused 0. More give-ups on fewer frames, cause unknown; watched in the next boot.
+
+**M1 proposal (decisions for the owner, recommendation first):**
+1. **M1 = a diagnostic add-on build (CI, the owner runs gh):** the plugin's telemetry gains rows for CoreAnimation's blur chain:
+   - generateMipmaps calls (texture size, levels);
+   - samplers made (min/mag/mip filter, lodMin/lodMax, bias);
+   - texture views (level range);
+   - the render targets' sizes per pass in a material frame.
+   Rows stay at 90 characters (compact codes). Alt: patch a guessed fix (LOD clamp) blind in the same build.
+2. **The colour probe stays on (amethyst-color=1)** in every material boot until the material is fixed. Alt: off after M1.
+3. **G7f-2 waits for the material fix.** Alt: G7f-2 now (the respring chain is understood; brown is cosmetic) with the map-wait fix first.
