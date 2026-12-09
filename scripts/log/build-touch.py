@@ -34,7 +34,11 @@ FLAGS = ['-mgeneral-regs-only', '-Wall', '-Wextra', '-Werror', '-DAMETHYST_TOUCH
          '-I', str(TREE / '.cache/xnu-work/osfmk'), '-I', str(KIT), '-I', str(GENI)]
 SOURCES = [KIT / n for n in ('AmethystTouchSnapshot.cpp', 'AmethystTouchDma.cpp', 'AmethystTouchLoopbackStage.cpp',
                              'AmethystTouchLoopback.c', 'GoodixBerlinGeni.c', 'AmethystTouchGoodixStage.cpp',
-                             'AmethystTouchEvents.cpp', 'QcomRpmh.c', 'AmethystWifiW0.cpp')] + [GENI / 'GeniSpi.c']   # W0a: gated by amethyst-wifi=1
+                             'AmethystTouchEvents.cpp', 'QcomRpmh.c', 'AmethystWifiW0.cpp',   # W0a: gated by amethyst-wifi=1
+                             # W1 (PLAN-wifi.md 29-30): run by AmethystWifiW0.cpp only with amethyst-wifi=4; the Qcom C files are
+                             # filipnavara/UniXNU-asteroids 699a7b7 package/, unchanged
+                             'AmethystWifiW1.cpp', 'QcomSmem.c', 'QcomSmp2p.c', 'QcomQmp.c', 'QcomGlink.c', 'QcomQrtr.c',
+                             'QcomMdt.c')] + [GENI / 'GeniSpi.c']
 # The one symbol the rest of the kernel may call into this archive (BootLog.c); everything else is internal or data.
 ENTRY = '_amethyst_touch_snapshot'
 
@@ -86,7 +90,8 @@ def main():
     defined = sorted({l.split()[-1] for l in run(['llvm-nm', '-g', '--defined-only', archive]).splitlines() if len(l.split()) == 3})
     require(ENTRY in defined, 'entry point defined')
     (OUT / 'build-report.json').write_text(json.dumps(dict(
-        source_sha256={str(p): sha(p) for p in SOURCES + [Path(__file__), KIT / 'AmethystTouchPreset.h', KIT / 'AmethystWifiW0.h', KIT / 'AmethystWifiFat.h', KIT / 'AmethystWifiFwSurvey.h', KIT / 'AmethystWifiFwPins.h', KIT / 'AmethystSpmiWrite.h']},
+        source_sha256={str(p): sha(p) for p in SOURCES + [Path(__file__), KIT / 'AmethystTouchPreset.h', KIT / 'AmethystWifiW0.h', KIT / 'AmethystWifiFat.h', KIT / 'AmethystWifiFwSurvey.h', KIT / 'AmethystWifiFwPins.h', KIT / 'AmethystSpmiWrite.h', KIT / 'AmethystWifiW1.h', KIT / 'AmethystWifiW1Glue.h']
+                      + [KIT / f'Qcom{n}.h' for n in ('Smem', 'Smp2p', 'Qmp', 'Glink', 'Qrtr', 'Mdt', 'Scm')]},
         object_sha256={o.name: sha(o) for o in objects}, archive_sha256=sha(archive), defines=['AMETHYST_TOUCH_ROUTEA=1'],
         entry_point=ENTRY, defined_globals=defined, static_initializers=False), indent=2) + '\n')
     print(f'PASS build-touch: {archive} {sha(archive)[:16]}, {len(objects)} objects, {len(defined)} globals')

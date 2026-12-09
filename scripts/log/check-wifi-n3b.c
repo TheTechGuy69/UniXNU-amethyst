@@ -62,7 +62,7 @@ static void logx(void *c, const char *fmt, ...) {
     vsnprintf(lastlog + n, sizeof lastlog - n, fmt, ap); va_end(ap);
 }
 static An3bIo io_new(void) {
-    An3bIo io = {obs_base, obs_read, obs_write, chn_base, chn_read, chn_write, delay, sleep_ms, logx, 0, 0, 0, 0, 0};
+    An3bIo io = {obs_base, obs_read, obs_write, chn_base, chn_read, chn_write, delay, sleep_ms, logx, 0, 0, 0, 0, 0, 0};
     lastlog[0] = 0;
     return io;
 }
@@ -150,7 +150,31 @@ int main(void) {
     reset_model(); io = io_new();
     CHECK(an3b_write8(&io, 0x0bc, 22, 0x44, 0x02, &st) == 0); CHECK(regs[0x44] == 2);
 
+    // 8. W1 keep mode (an3b_set_keep, owner W1-1): 5 forward writes, no hold, no revert, the set state left; revert tuples refused; cap 5
+    reset_model(); io = io_new();
+    v = an3b_set_keep(&io, 1, 22, 0);
+    CHECK(v == 0); CHECK(io.keep == 1); CHECK(io.writes == 5); CHECK(io.reverts == 0); CHECK(sleeps_ms == 0); CHECK(writes_applied == 5);
+    CHECK(regs[0x40] == 1 && regs[0x41] == 0 && regs[0x42] == 5 && regs[0x44] == 2 && regs[0x46] == 0x80);
+    CHECK(strstr(lastlog, "w1 sleepclk set 80 01 00 05 02 80 = expected (kept for the boot)") != NULL);
+    CHECK(strstr(lastlog, "w1 sleepclk write 1 reg=40 value=01") && strstr(lastlog, "w1 sleepclk write 5 reg=46 value=80"));
+    CHECK(strstr(lastlog, "revert") == NULL);
+    CHECK(an3b_write8(&io, 0x0bc, 22, 0x44, 0x00, &st) == AN3B_REFUSED);   // a revert tuple: refused in keep mode
+    CHECK(an3b_write8(&io, 0x0bc, 22, 0x40, 0x00, &st) == AN3B_REFUSED);
+    CHECK(an3b_write8(&io, 0x0bc, 22, 0x41, 0x00, &st) == AN3B_REFUSED);   // forward, but past the cap of 5
+    CHECK(io.writes == 5);
+    reset_model(); io = io_new(); io.keep = 1;
+    CHECK(an3b_write8(&io, 0x0bc, 22, 0x42, 0x04, &st) == AN3B_REFUSED); CHECK(chn_stores == 0);
+    // keep-mode gates: wrong apid / owner / candidates / pre state: no store
+    reset_model(); io = io_new(); CHECK(an3b_set_keep(&io, 2, 22, 0) == AN3B_PRE); CHECK(stores == 0);
+    reset_model(); io = io_new(); CHECK(an3b_set_keep(&io, 1, 22, 4) == AN3B_PRE); CHECK(stores == 0);
+    reset_model(); io = io_new(); CHECK(an3b_set_keep(&io, 1, 56, 0) == AN3B_PRE); CHECK(stores == 0);
+    reset_model(); regs[0x40] = 1; io = io_new(); CHECK(an3b_set_keep(&io, 1, 22, 0) == AN3B_PRE); CHECK(chn_stores == 0);
+    // a keep-mode step failure stops there: no later write, no revert
+    reset_model(); f_timeout_at = 3; io = io_new(); v = an3b_set_keep(&io, 1, 22, 0);
+    CHECK(v == AN3B_TIMEOUT); CHECK(io.writes == 3); CHECK(io.reverts == 0); CHECK(strstr(lastlog, "w1 sleepclk write 4 ") == NULL);
+    reset_model(); f_clobber = 1; io = io_new(); v = an3b_set_keep(&io, 1, 22, 0); CHECK(v == AN3B_READBACK); CHECK(strstr(lastlog, "MISMATCH") != NULL);
+
     if (fails) {printf("check-wifi-n3b: %d failures\n", fails); return 1;}
-    printf("PASS check-wifi-n3b: happy path (10 writes, hold, reverts), 5 pre gates, 13 step failures reverted, status drop, clobber caught by the set read, hold change, revert failure, allow-list + cap\n");
+    printf("PASS check-wifi-n3b: happy path (10 writes, hold, reverts), 5 pre gates, 13 step failures reverted, status drop, clobber caught by the set read, hold change, revert failure, allow-list + cap; W1 keep mode (5 writes kept, revert tuples refused, cap 5, 4 gates, stop without revert)\n");
     return 0;
 }

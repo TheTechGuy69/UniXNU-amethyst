@@ -19,16 +19,28 @@ MUTANTS = [
     ('no status-register check', 'st != 0x80 ? AN3B_READBACK : ', ''),
     ('no write status error', '(*status & 0xeu) ? AN3B_STATUS : 0', '0'),
     ('no pre-state check', 'if (rc || !an3b_eq6(v, an3b_pre)) return AN3B_PRE;', ''),
-    ('no owner check', ' || owner != 0', ''),
-    ('no candidate check', 'candidates != 1 || ', ''),
-    ('allow-list widened', 'static inline int an3b_allowed(unsigned ppid, unsigned apid, uint8_t reg, uint8_t value) {',
-     'static inline int an3b_allowed(unsigned ppid, unsigned apid, uint8_t reg, uint8_t value) {\n    if (ppid || apid || reg || value) return 1;'),
-    ('no write cap', ' || io->writes >= AN3B_MAX_WRITES', ''),
+    ('no owner check', ' || owner != 0) {\n        io->log(io->ctx, "AMETHYST WIFI: n3b pre', ') {\n        io->log(io->ctx, "AMETHYST WIFI: n3b pre'),
+    ('no candidate check', 'if (candidates != 1 || apid != (int)AN3B_APID || owner != 0) {\n        io->log(io->ctx, "AMETHYST WIFI: n3b pre',
+     'if (apid != (int)AN3B_APID || owner != 0) {\n        io->log(io->ctx, "AMETHYST WIFI: n3b pre'),
+    ('allow-list widened', 'static inline int an3b_allowed(unsigned ppid, unsigned apid, uint8_t reg, uint8_t value, unsigned keep) {',
+     'static inline int an3b_allowed(unsigned ppid, unsigned apid, uint8_t reg, uint8_t value, unsigned keep) {\n    if (ppid || apid || reg || value || keep) return 1;'),
+    ('no write cap', ' || io->writes >= (io->keep ? 5u : AN3B_MAX_WRITES)', ''),
     ('no revert', 'for (unsigned k = done; k-- > 0;) {', 'for (unsigned k = 0; k > 0;) {'),
     ('failed write not reverted', '{verdict = rc; ++done; break;}', '{verdict = rc; break;}'),
     ('no hold check', 'if (!ok) verdict = AN3B_HOLD;', ''),
     ('revert failure not scored', 'if ((bad || *left_set) && verdict == AN3B_OK) verdict = AN3B_REVERT;', '(void)bad;'),
     ('no set-state check', 'if (rc || !an3b_eq6(v, an3b_set)) verdict = AN3B_READBACK;', ''),
+    # W1 keep mode (an3b_set_keep, PLAN-wifi.md 30)
+    ('keep allow-list not narrowed', '(keep ? 5u : AN3B_ALLOW_COUNT)', '(keep ? AN3B_ALLOW_COUNT : AN3B_ALLOW_COUNT)'),
+    ('keep cap not 5', '(io->keep ? 5u : AN3B_MAX_WRITES)', 'AN3B_MAX_WRITES'),
+    ('keep step failure ignored', 'if ((rc = an3b_step(io, "write", k + 1, an3b_forward[k].reg, an3b_forward[k].value))) return rc;',
+     'an3b_step(io, "write", k + 1, an3b_forward[k].reg, an3b_forward[k].value);'),
+    ('keep pre-state not checked', '    if (!pre) return AN3B_PRE;\n', ''),
+    ('keep set state not checked', 'return set ? 0 : rc ? AN3B_READ : AN3B_READBACK;', 'return 0;'),
+    ('keep candidates not checked', 'if (candidates != 1 || apid != (int)AN3B_APID || owner != 0) {\n        io->log(io->ctx, "AMETHYST WIFI: w1 sleepclk pre',
+     'if (apid != (int)AN3B_APID || owner != 0) {\n        io->log(io->ctx, "AMETHYST WIFI: w1 sleepclk pre'),
+    ('keep owner not checked', 'if (candidates != 1 || apid != (int)AN3B_APID || owner != 0) {\n        io->log(io->ctx, "AMETHYST WIFI: w1 sleepclk pre',
+     'if (candidates != 1 || apid != (int)AN3B_APID) {\n        io->log(io->ctx, "AMETHYST WIFI: w1 sleepclk pre'),
 ]
 
 def compile_run(src_dir, out):
@@ -60,13 +72,14 @@ with tempfile.TemporaryDirectory(dir=os.environ.get('TMPDIR')) as tmp:
     print(f'PASS check-wifi-n3b mutants: {caught}/{len(MUTANTS)} caught', flush=True)
 
 src = re.sub(r'//[^\n]*', '', (KIT / 'AmethystWifiW0.cpp').read_text())
+# W1 (PLAN-wifi.md 30) adds w1Sleepclk: one more observer map and one more channel page map, and one more An3bIo (keep = 1)
 writable = src.count('map(kIOMapAnywhere | kIOMapInhibitCache)')
-if writable != 3: raise SystemExit(f'AmethystWifiW0.cpp: {writable} writable maps, expected 3 (observer x2, channel page)')
-if 'withRange(AN3B_CHANNEL_PA, 0x1000)' not in src: raise SystemExit('the channel page is not AN3B_CHANNEL_PA + 0x1000')
-if src.count('chnWrite') != 2: raise SystemExit(f'chnWrite referenced {src.count("chnWrite")} times, expected 2 (definition, An3bIo)')
+if writable != 5: raise SystemExit(f'AmethystWifiW0.cpp: {writable} writable maps, expected 5 (observer x3, channel page x2)')
+if src.count('withRange(AN3B_CHANNEL_PA, 0x1000)') != 2: raise SystemExit('the channel page is not AN3B_CHANNEL_PA + 0x1000 (twice)')
+if src.count('chnWrite') != 3: raise SystemExit(f'chnWrite referenced {src.count("chnWrite")} times, expected 3 (definition, N3b and W1 An3bIo)')
 if src.count('"str %w0, [%1]') != 2: raise SystemExit('AmethystWifiW0.cpp: expected exactly 2 str sites')
 if '0x588' in (KIT / 'AmethystSpmiWrite.h').read_text().split('#define AN3B_PPID', 1)[1]: raise SystemExit('ppid 0x588 in the write header')
-print('PASS N3b source proof: 3 writable maps (observer x2, 0xc516000 page), chnWrite only via An3bIo, 2 str sites, no 0x588 in the write header', flush=True)
+print('PASS N3b source proof: 5 writable maps (observer x3, 0xc516000 page x2), chnWrite only via An3bIo (N3b, W1), 2 str sites, no 0x588 in the write header', flush=True)
 
 # W0b's host tests and proofs (FAT, mdt, pins header, touch checks), then the archive with a separate output folder
 subprocess.run([sys.executable, KIT / 'gen-wifi-fw-pins.py', '--check'], check=True)
@@ -91,8 +104,9 @@ with tempfile.TemporaryDirectory(dir=os.environ.get('TMPDIR')) as tmp:
 for check in ('check-touch-snapshot.py', 'check-touch-goodix.py'):
     subprocess.run([sys.executable, '-I', KIT / check], check=True, cwd=KIT)
     print(f'PASS {check}', flush=True)
-subprocess.run([sys.executable, KIT / 'build-touch.py'], check=True, env=dict(os.environ, AMETHYST_TOUCH_OUT='touch-build-n3b'))
-obj = KIT / 'touch-build-n3b/AmethystWifiW0.touch.o'
+TOUCH_OUT = os.environ.get('AMETHYST_TOUCH_OUT', 'touch-build-n3b')   # build-gpu-w1.py: touch-build-w1
+subprocess.run([sys.executable, KIT / 'build-touch.py'], check=True, env=dict(os.environ, AMETHYST_TOUCH_OUT=TOUCH_OUT))
+obj = KIT / TOUCH_OUT / 'AmethystWifiW0.touch.o'
 undef = set(subprocess.run(['llvm-nm', '-u', obj], capture_output=True, text=True, check=True).stdout.split())
 ufs = sorted(s for s in undef if 'native_ufs' in s)
 if ufs != ['_native_ufs_lun_read']: raise SystemExit(f'W0 object UFS imports {ufs}, expected only _native_ufs_lun_read')

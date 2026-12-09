@@ -54,10 +54,13 @@ typedef struct {
     void *ctx;
     // counters (results)
     unsigned writes, refused, reads, reverts;
+    // W1 (PLAN-wifi.md 29-30, owner W1-1): keep = 1 narrows the allow-list to the 5 forward tuples and the cap to 5 writes (the revert
+    // tuples become refused), and an3b_set_keep sets the clock with no hold and no revert. 0 (N3b, the default) leaves N3b unchanged.
+    unsigned keep;
 } An3bIo;
 
-static inline int an3b_allowed(unsigned ppid, unsigned apid, uint8_t reg, uint8_t value) {
-    for (unsigned i = 0; i < AN3B_ALLOW_COUNT; ++i)
+static inline int an3b_allowed(unsigned ppid, unsigned apid, uint8_t reg, uint8_t value, unsigned keep) {
+    for (unsigned i = 0; i < (keep ? 5u : AN3B_ALLOW_COUNT); ++i)
         if (an3b_allow[i].ppid == ppid && an3b_allow[i].apid == apid && an3b_allow[i].reg == reg && an3b_allow[i].value == value) return 1;
     return 0;
 }
@@ -65,7 +68,7 @@ static inline int an3b_allowed(unsigned ppid, unsigned apid, uint8_t reg, uint8_
 // One write command. 0 done; AN3B_REFUSED (no store made), AN3B_STATUS (error bits), AN3B_TIMEOUT.
 static inline int an3b_write8(An3bIo *io, unsigned ppid, unsigned apid, uint8_t reg, uint8_t value, uint32_t *status) {
     *status = 0;
-    if (!an3b_allowed(ppid, apid, reg, value) || io->writes >= AN3B_MAX_WRITES) {++io->refused; return AN3B_REFUSED;}
+    if (!an3b_allowed(ppid, apid, reg, value, io->keep) || io->writes >= (io->keep ? 5u : AN3B_MAX_WRITES)) {++io->refused; return AN3B_REFUSED;}
     ++io->writes;
     io->chn_write(io->chn, 0x10, value);                       // WDATA0
     io->chn_write(io->chn, 0x00, (0u << 27) | ((uint32_t)reg << 4) | 0u);               // CMD: EXT_WRITEL, 1 byte
@@ -95,7 +98,7 @@ static inline int an3b_step(An3bIo *io, const char *tag, unsigned n, uint8_t reg
     int rb = rc ? -1 : an3b_read(io, reg, &back);
     int rs = rc ? -1 : an3b_read(io, 0x08, &st);
     int verdict = rc ? rc : rb ? AN3B_READ : rs ? AN3B_READ : back != value ? AN3B_READBACK : st != 0x80 ? AN3B_READBACK : 0;
-    io->log(io->ctx, "AMETHYST WIFI: n3b %s %u reg=%02x value=%02x cmd_status=%08x readback=%02x sts=%02x %s\n", tag, n, reg, value, cmd, back, st,
+    io->log(io->ctx, "AMETHYST WIFI: %s %s %u reg=%02x value=%02x cmd_status=%08x readback=%02x sts=%02x %s\n", io->keep ? "w1 sleepclk" : "n3b", tag, n, reg, value, cmd, back, st,
             verdict == 0 ? "ok" : verdict == AN3B_REFUSED ? "REFUSED" : verdict == AN3B_STATUS ? "STATUS-ERROR" :
             verdict == AN3B_TIMEOUT ? "TIMEOUT" : verdict == AN3B_READ ? "READ-FAILED" : "MISMATCH");
     return verdict;
@@ -150,5 +153,29 @@ static inline int an3b_run(An3bIo *io, unsigned candidates, int apid, int owner,
             rc ? "READ-FAILED" : *left_set ? "NOT the pre state" : "= pre state");
     if ((bad || *left_set) && verdict == AN3B_OK) verdict = AN3B_REVERT;
     return verdict;
+}
+// W1 step "sleepclk" (owner W1-1: kept set for the boot): the N3b gate (one apid 22 owned by EE 0, pre state 80 00 00 04 00 80), the 5
+// forward writes each with read-back + status, the set read. A failure stops (W1's rule: nothing undone; the log names the step).
+// 0 set, or the N3b verdict code. Sets io->keep.
+static inline int an3b_set_keep(An3bIo *io, unsigned candidates, int apid, int owner) {
+    uint8_t v[6] = {0};
+    io->keep = 1;
+    if (candidates != 1 || apid != (int)AN3B_APID || owner != 0) {
+        io->log(io->ctx, "AMETHYST WIFI: w1 sleepclk pre ppid=%03x candidates=%u apid=%d owner=%d: not the one apid owned by EE 0, no write\n",
+                AN3B_PPID, candidates, apid, owner);
+        return AN3B_PRE;
+    }
+    int rc = an3b_read6(io, v);
+    const int pre = !rc && an3b_eq6(v, an3b_pre);
+    io->log(io->ctx, "AMETHYST WIFI: w1 sleepclk pre %02x %02x %02x %02x %02x %02x %s\n", v[0], v[1], v[2], v[3], v[4], v[5],
+            rc ? "READ-FAILED, no write" : pre ? "= expected, writing" : "NOT 80 00 00 04 00 80, no write");
+    if (!pre) return AN3B_PRE;
+    for (unsigned k = 0; k < 5; ++k)
+        if ((rc = an3b_step(io, "write", k + 1, an3b_forward[k].reg, an3b_forward[k].value))) return rc;
+    rc = an3b_read6(io, v);
+    const int set = !rc && an3b_eq6(v, an3b_set);
+    io->log(io->ctx, "AMETHYST WIFI: w1 sleepclk set %02x %02x %02x %02x %02x %02x %s (kept for the boot)\n", v[0], v[1], v[2], v[3], v[4], v[5],
+            rc ? "READ-FAILED" : set ? "= expected" : "MISMATCH");
+    return set ? 0 : rc ? AN3B_READ : AN3B_READBACK;
 }
 #endif

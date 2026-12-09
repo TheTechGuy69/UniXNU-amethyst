@@ -1077,3 +1077,45 @@ Check PASS, 0 resprings. All 10 writes and 5 reverts read back exactly, the hold
 - **W1-4:** 60 s post-ready watch before the done line (recommended). Alt: 300 s (longer boot), or done at ready.
 - **W1-5:** proxy votes (cx/mx 384, load_state on) left on after ready, as asteroids until its handover message (recommended). Alt: drop them after ready (risk: the WPSS loses power mid-start).
 - **Estimate:** 10-14 h of host work (port + tests), 1-3 boots.
+
+## 30. W1 decisions and build (owner 2026-12-09)
+**Decisions (all recommendations):**
+- **W1-1:** sleep clock kept set for the boot (no revert): `an3b_set_keep`. The allow-list is narrowed to N3b's 5 forward tuples, cap 5.
+- **W1-2:** doorbells polled every 1 ms; no interrupt attached.
+- **W1-3:** one firmware read from `image/qca6750` on sde6, no retries.
+- **W1-4:** 60 s watch after ready, then the done line.
+- **W1-5:** proxy votes (cx/mx 384, load_state on) left on after ready.
+
+**Build changes from §29:**
+- **Read-only work first.** Step 0 reads `wpss.b00..b12` (12 files) and `wpss.mdt` once and checks each file's size and SHA-256 against its pin. Step 1 runs all the read-only gates before the first write:
+  - carveout outside `gPhysBase..+gPhysSize`;
+  - the windows mapped;
+  - the APPS-WPSS partition;
+  - 617 not showing a running WPSS;
+  - cx.lvl/mx.lvl and level 384 in cmd-db;
+  - AOSS magic;
+  - mdt parsed, metadata copied into a contiguous page.
+
+  Engine order: firmware, gates, sleepclk, wlen, smem, smp2p, ipcc, qmp, arc, pas-init, pas-setup, pas-load, pas-auth, ready, glink, wlfw, watch (17 steps, `AmethystWifiW1.h`).
+- **GLINK items.** 478/479 are allocated (or reused) at the glink step, as asteroids does.
+- **IPCC.** The receive enables (24,2) and (24,0) are followed by the SMP2P kick (24,2), as asteroids does: §29.1 row 5 said (24,0).
+- **SPI 579 is not read in the watch.** The GIC distributor base is not verified on this tree (§14, `PLAN-wifi.md:441`). The watch uses the SMP2P fatal bit and the 617 state only.
+- **SCM.**
+  - x0 is taken only from `aw1_scm_fn` = {0x42000201, 0x42000202, 0x42000205}, after `aw1_scm_allowed(call, pas == 6)`.
+  - is_call_avail is not used.
+  - EBUSY: at most 20 tries, 30 ms apart; INTERRUPTED: resumed in its session (monitor protocol, not a firmware retry).
+  - The metadata page is kept after auth.
+- **Stop rule.** A failure stops the run; nothing is undone or shut down. From pas-init on, the run logs `DSP STATE UNKNOWN`. From pas-auth on, the crash reason (item 626) is read first.
+- **After the done line** the W1 thread ends. The WPSS keeps running unserviced: no GLINK/SMP2P answers until a later stage takes over. The IPCC receive enables stay on.
+
+**Files:**
+- `AmethystWifiW1.h` (engine + pure gates);
+- `AmethystWifiW1.cpp` (kernel glue);
+- `AmethystWifiW1Glue.h`;
+- W0 mode 4 hooks (`w1Sleepclk`, `w1Firmware`);
+- `AmethystSpmiWrite.h` keep mode;
+- the Qcom C files from asteroids 699a7b7, unchanged plus provenance lines;
+- `check-wifi-w1.c`;
+- `build-gpu-w1.py`;
+- `configs/w1.overlay`, `~/unixnu/verify-w1/build-w1.sh`;
+- stages.toml `[w1]` (boot offset, milestone `w1-wpss-wlfw`).
