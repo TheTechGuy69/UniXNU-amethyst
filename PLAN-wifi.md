@@ -795,3 +795,31 @@ Our own ADT (hardware.dtb, 2.9 KB) has no Wi-Fi nodes, so the runtime probe read
 **Icon re-check at W3 (owner, 2026-12-09):** G7f-2t showed lsd waiting for `IOServiceMatched IONetworkController` (PLAN-gpu-G7f.md §61). When W3 brings up en0, check the home-screen icons and lsd's `amethyst-mig-match` / mig-deny lines (keep amethyst-exc-log=15 in W3):
 - icons present → no stub is needed;
 - still absent with en0 up → plan the icon fix from what lsd then asks for.
+
+## 22. W0a booted (2026-12-09): check code 1, 0 resprings, BB 11 / SW 14, phone as G7f-2t
+Log: logs/m5-wifi-w0/untagged-3879edae. The survey ran at 109 s, took 8 ms, `verdict=1 reads=35259 mmio_stores=0 spmi_read_cmds=6`.
+
+**The check failed on two expects.** The PMR735B row was skipped, so 6 commands ran instead of 12. The probe also gave `verdict=1` for a skipped pin; W0b scores a skipped pin as a negative verdict.
+
+| Read | Result | Meaning |
+|---|---|---|
+| PMK8550 GPIO5 (ppid 0x0bc) | apid 22 (unique), rc 0: sts 80 mode 00 vin 00 pull 04 out 00 en 80 | Enabled, input with 10 µA pull-down, normal source: the sleep clock is **not driven** to the WCN yet. |
+| PMR735B GPIO1 (ppid 0x588) | **two APID-map entries**: skipped, no read | Not a hardware fault. The arbiter keeps one APID per owner EE. asteroids picks by the ownership table (cnfg 0xc42d000 + 4×apid, bits 2:0 == apps EE 0), else the first; W0a refused instead. |
+| SMEM | TOC v1, 15 entries; APPS-WPSS and global partitions ok; 478 = 32 B, 479 = 16 KiB present; 480, 616, 617 absent | 617 absent: **WPSS did not run** this power cycle. 478/479 already exist (bootloader or a warm boot), so W1 must look an item up before allocating it and must not assume it is absent. |
+| cmd-db | cx.lvl 30000/12, mx.lvl 30010/15, xo.lvl 300d0/4, lcx 30030/7, lmx 30040/7, smpb1 40000, smpb2 40100, smpb3 40200; smpj1 absent | Every RPMh resource W1/W2 vote on exists. S1J is not an RPMh rail, which matches the GPIO switch. |
+| AOSS | magic 4d41494c, ver 1, link words ffff | QMP message RAM is live. |
+| SMMU | 0x1400 and 0x1401: no SMR (unrouted); 114 SMRs, 72 banks, 109 free | W2 needs a new SMR+S2CR. No bootloader bank to re-point, so the N4 case doesn't arise. |
+| TLMM 44/45/53 | all GPIO function 0, input, pull-down, low | WL_EN is low: the WCN is held off, as expected before W1. |
+
+**N3b (writes allowed only after W0 confirms both pins): NO-GO as a whole.**
+- **PMK8550 GPIO5** (W1; 0x40=1, 0x41=0, 0x42=5, 0x44=2, 0x46=0x80): the data supports these writes.
+  - The APID is unique and the read is clean.
+  - 0x41 and 0x46 already hold their targets.
+  - 0x40 (input → output), 0x42 (pull-down → none) and 0x44 (normal → source 2, the clock) are the real change.
+- **PMR735B GPIO1** (W2; 0x40=1, 0x44=0x80, 0x46=0x80): unread, so forbidden. The two APIDs make the write target (which channel) unresolved.
+
+**Next:** W0b, read-only, one boot.
+- Log both 0x588 entries (raw map word, ownership-table owner). Pick as asteroids does (owner == EE 0, else first) and read the 6 registers through it.
+- Score a skipped pin as a negative verdict.
+- Then the firmware listing and hash pins: modem partition FAT, wpss.mdt parse, SHA-256 (R6/R7).
+- N3b is decided again on W0b's 0x588 row. After W0b: G8a.
