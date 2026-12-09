@@ -747,3 +747,13 @@ Unchanged: decisions 1, 2, 5, 7, W0-1..3, and the build gate (nothing is built u
 | N7 | **Firmware read in place from `modem` (decision 2); the Data-volume fallback only for files the modem lacks**, placed by the owner, never in git | |
 
 **Build gate (unchanged):** nothing is built until G7f-2 passes on hardware.
+
+## 20. Order and upstream refresh (owner, 2026-12-09)
+- **Order:** after G7f-2 (icon fix if simple, then touch preset), alternate Wi-Fi and G8: **W0** → G8a → **W1** → G8b → **W2** → G8c → **W3** → G8d → **W4** → **W5** (sub-stages as needed).
+- **Upstream refresh (2026-12-09, before W0):** ~/unixnu/.scratch/wifi2/fn-asteroids fast-forwarded 73838fd → 699a7b7 (25 commits; new branches audio-27, bluetooth-27 fetched, not used). Wi-Fi commits to fold into the port:
+  - 7edcfb9: xnu patch that posts large Wi-Fi kernel events (board-wifi-large-kernel-events.patch, 22 lines).
+  - 2a697e5: WCN6750 firmware crash investigation (wal_rx_fill_remote_pkt; nw_debug.c).
+  - 474d82e, 9f08c3c, 210679e: WPSS restart after a firmware crash, with GLINK edge indices reset and the association dropped (not restored).
+  - dc9a69a: passive scan leaves ssids NULL.
+  - Touched: nw_wifi.c (+143), AsteroidsWifi.cpp (+177), WpssProbe.cpp (+297), new tools/prepare-ath11k.sh, build-wifi-userspace.py, wifi_entry_points.py.
+  - W0's host port takes 699a7b7 as its base. The WPSS-restart path is W2+ material: our W1/W2 should keep upstream's restart hooks rather than write our own.

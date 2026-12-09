@@ -169,3 +169,9 @@ The G7f-1b command line was 918 bytes. The sum is ~966 plus whatever G7f-1c/G7f-
 8. Drop `amethyst-gpu-hold` in G8 pass boots if the command line runs short.
 9. --offset, 600 s, milestone + push request after each PASS (G8b, G8c, G8d).
 Build gate: nothing is built until G7f-2 passes on hardware.
+
+## 11. Order (owner, 2026-12-09)
+G8 alternates with Wi-Fi after G7f-2 (icon fix if simple, then touch preset): W0 → G8a → W1 → **G8b** → W2 → **G8c** → W3 → **G8d** → W4 → W5.
+- **G8b also takes the buffering improvements** left from G7f-2c/2c-2 (frame backlog, skipped frames, frame times), with the 60 Hz presenter. They are separate from the presenter's own gates, and their results are logged apart from it.
+- Parked until after W4 and G8d: WidgetRenderer encoder, brown blur, DVFS, GX clock above 763 MHz.
+- The build gate in section 10 ("nothing is built until G7f-2 passes") now means: after the touch preset closes G7f-2.

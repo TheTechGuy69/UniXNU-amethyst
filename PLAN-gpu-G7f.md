@@ -1036,3 +1036,12 @@ Details are in ~/unixnu/REPORT-boot-m5-g7f1e-2026-12-04.md. In short:
 - An `amethyst-spawn-fail` for iconservicesagent means launchd tried and the kernel refused. No such line and no start means nobody asked, which points back at lsd.
 - No amethyst-mig-deny line at all, while Protobox lines still appear, means the refusal comes from another path (not the kobject filter): the hook moves next time.
 - Buffers: "kept" > 0 for an unowned row = a closed client's BOs never freed (driver fix). "drained 0 ... kept 0" = freed; then the wired gap is the render server's own 1500 live BOs.
+
+## 58. Plan order from G7f-2k on (owner, 2026-12-09)
+1. **Finish G7f-2:** the icon fix (only if it is simple; it follows from G7f-2k's log), then the touch preset (PLAN-touch-preset.md).
+2. **Then alternate Wi-Fi and G8:** W0 → G8a → W1 → G8b → W2 → G8c → W3 → G8d → W4 → W5 (sub-stages as needed).
+   - G8a is host only, so the first boot after W0 is W1.
+   - Buffering improvements (G7f-2c/2c-2 backlog, skipped frames) go into **G8b**, together with the 60 Hz presenter.
+   - Before W0, pull filipnavara's latest asteroids Wi-Fi changes (done 2026-12-09: 73838fd → 699a7b7, PLAN-wifi.md section 20).
+3. **Parked until after W4 and G8d:** the WidgetRenderer encoder (G7f-2l), brown blur, DVFS (G7f-2g), and the clock climb above 763 MHz (895/960/1050).
+   This replaces the order in sections 50 and 56 where they differ.
