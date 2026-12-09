@@ -7,6 +7,7 @@
 #include <stdarg.h>
 #include <string.h>
 #include "AmethystTouchPreset.h"
+extern "C" void amethyst_wifi_w0_start(void);
 #include "AmethystTouchClock.h"
 #include "AmethystTouchDma.h"
 #include "AmethystTouchRoute.h"
@@ -300,6 +301,7 @@ extern "C" void amethyst_touch_snapshot(void) {
     static bool started=false;
     if(__atomic_exchange_n(&started,true,__ATOMIC_ACQ_REL))return;
     {char preset[192];amethyst_touch_preset_describe(preset,sizeof preset);if(preset[0])IOLog("AMETHYST TOUCH: %s\n",preset);}   // touch preset line
+    amethyst_wifi_w0_start();   // Wi-Fi W0a (AmethystWifiW0.cpp): returns at once without amethyst-wifi=1; else one read-only survey thread, 60 s later
     // gcc-volcano.c: wrap0 core2x/core/m-ahb/s-ahb/s0 and application vote.
     const uint32_t offsets[]={0x23018,0x23008,0x23000,0x23004,0x18004,0x52008};
     uint32_t clocks[6]={};

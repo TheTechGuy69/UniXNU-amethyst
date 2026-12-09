@@ -757,3 +757,41 @@ Unchanged: decisions 1, 2, 5, 7, W0-1..3, and the build gate (nothing is built u
   - dc9a69a: passive scan leaves ssids NULL.
   - Touched: nw_wifi.c (+143), AsteroidsWifi.cpp (+177), WpssProbe.cpp (+297), new tools/prepare-ath11k.sh, build-wifi-userspace.py, wifi_entry_points.py.
   - W0's host port takes 699a7b7 as its base. The WPSS-restart path is W2+ material: our W1/W2 should keep upstream's restart hooks rather than write our own.
+
+## 21. W0a built (2026-12-09): read-only detection, split from W0b
+**Owner (2026-12-09):** start W0 from filipnavara 699a7b7. Detection only: no PMIC write, no firmware load, no WPSS boot. Confirm the WCN6750/icnss2 nodes, the WPSS remoteproc, and the pins/regulators N3b depends on; log what exists.
+
+**Split:**
+- **W0a** (this image): the hardware-state reads.
+- **W0b** (later, its own boot): the modem-partition FAT listing, the wpss.mdt parse and the firmware SHA-256 pins (R6/R7). The owner's §11 listing does not exist yet, so there is nothing to pin against. W0b also takes the host-side work: compile asteroids against 10063, the Apple80211 layouts, and the Ath11k host tests.
+
+**Host-side confirmation (no phone):** amethyst live.dtb (the DTBO) has the icnss2 node `qcom,wcn6750`:
+- `qcom,rproc-handle` → `wpss_pas` (the WPSS remoteproc);
+- `qcom,wlan-msa-fixed-region`;
+- `qcom,icnss_cdev1/2`;
+- `qcom,smp2p-wpss` with the `wlan` in/out entries (§14.1).
+
+Our own ADT (hardware.dtb, 2.9 KB) has no Wi-Fi nodes, so the runtime probe reads the hardware instead.
+
+**Image boot-m5-w0.img** = G7f-2t + `amethyst-wifi=1` (cmdline 871 B).
+- scripts/log/AmethystWifiW0.cpp (+ AmethystWifiW0.h) runs in the touch archive (touch-build-w0), as one thread 60 s after the touch start. It reads:
+  - **R1 SMEM** (0x81d00000 + 2 MiB, read-only map): TOC; the APPS/WPSS (0/13) and global partitions; items 478/479/480/616/617; the SMP2P 617 header and every entry. "slave-kernel" is decoded as fatal/ready/handover/stop-ack, i.e. whether WPSS ran this power cycle.
+  - **R2 cmd-db:** cx.lvl, mx.lvl, xo.lvl, lcx.lvl, lmx.lvl, smpb1-3, smpj1 (the icnss2 rails), as address/levels.
+  - **R3 AOSS QMP RAM:** magic, version, the up words.
+  - **R4 apps SMMU:** every SMR matching 0x1400/0x1401, with its S2CR and bank (SCTLR, CBAR, TTBR0, FSR), plus the free SMRs.
+  - **R5 TLMM** 44/45/53: config and in/out, decoded.
+  - **R8 SPMI**, read protocol only: the APID map finds PMK8550 GPIO5 (ppid 0x0bc) and PMR735B GPIO1 (ppid 0x588); registers 08/40/41/42/44/46 are read and decoded (en/mode/func/level/pull/vin). That is 12 observer read commands, the only stores.
+- **Proofs:**
+  - check-wifi-w0.c under ASan: SMEM synthetic tables (uncached/cached, missing, corrupt canary, bad TOC/partition), SMR match, decoders. 6 mutants: 5 caught, 1 equivalent (the unreachable `at != end`).
+  - W0 object: no UFS/SMEM-alloc/RPMh-send/IPCC/SCM imports, and exactly one `dsb sy` store site (the observer command).
+  - Every other window is mapped kIOMapReadOnly.
+
+**PASS:**
+- check PASS: every `AMETHYST WIFI: w0` row present, both pins with an APID, `verdict=1`, `mmio_stores=0 spmi_read_cmds=12`, no SPMI rc -5/-110;
+- the G7f-2t rows unchanged;
+- home screen as in G7f-2t.
+- N3b's writes stay forbidden until both pin rows are read and the owner reviews them.
+
+**Icon re-check at W3 (owner, 2026-12-09):** G7f-2t showed lsd waiting for `IOServiceMatched IONetworkController` (PLAN-gpu-G7f.md §61). When W3 brings up en0, check the home-screen icons and lsd's `amethyst-mig-match` / mig-deny lines (keep amethyst-exc-log=15 in W3):
+- icons present → no stub is needed;
+- still absent with en0 up → plan the icon fix from what lsd then asks for.
