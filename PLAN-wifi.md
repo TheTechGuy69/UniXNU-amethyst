@@ -1131,3 +1131,72 @@ Check PASS, 0 resprings. All 10 writes and 5 reverts read back exactly, the hold
   - Milestone `w1-wpss-wlfw`.
 - **Handover seen (bit 2):** the WPSS holds its own votes from here. Asteroids drops the proxy votes at handover; W1 left them on (W1-5).
 - **Next: W2.** WCN supplies (S1J, VRMs), then the WLFW QMI handshake (ind_register, host_cap, BDF/caldata download, wlan_cfg/mode) through QRTR to 69:301. The WPSS must be serviced continuously from then on.
+
+## 32. W2 plan: WCN supplies, permanent WPSS servicing, WLFW handshake to FW_READY (not built; owner reviews, 2026-12-09)
+
+**Mode:** `amethyst-wifi=5`. W1's 16 steps run unchanged up to `wlfw` (WLFW 69:301 announced). The 60 s watch is replaced by W2's steps and a servicing loop that runs for the whole boot.
+**Reference:** asteroids 699a7b7 `AsteroidsWifi.cpp` (supplies, S1J, CPR/PDC), and Linux v7.0.14 ath11k `qmi.c`/`core.c` (the pin asteroids builds; WCN6750 hw_params: `fixed_fw_mem`, no M3, `fixed_bdf_addr=false` so the BDF goes over QMI, `supports_regdb`, hybrid bus, instance 3 = 0x301).
+**Stop point:** the firmware's FW_READY indication. Nothing after it: no wlan_cfg/wlan_mode, no register window mapped, no SMMU route, no DMA memory, no interrupts. Those are W3 (ath11k takes over).
+
+### 32.1 Steps after `wlfw` (stop rule as W1: first failure stops, nothing undone, nothing retried, no shutdown; DSP STATE UNKNOWN from here on)
+| # | Step | What | Pass |
+|---|---|---|---|
+| 16 | vrm | RPMh votes, as asteroids: smpb3 968 mV, smpb1 1872 mV, smpb2 1256 mV. Each rail gets mode 7 (HPM), then mV, then enable. cmd-db addresses 40200/40000/40100 (W0a), sent through W1's TCS 1 with polled completion | 9 commands, each completes |
+| 17 | s1j | PMR735B GPIO1, APID 56 (owner 0; W0b found two map entries and logs both). Pre-state must be `80 01 01 04 00 80` (W1b). Writes 0x40=01, 0x44=80, 0x46=80, read back after each. Only 0x44 actually changes (output level high). Kept on, like the sleep clock | read-back equal |
+| 18 | ind-register | QMI 0x20: client_id 0x4b4e454c; fw_ready, cal_done and fw_init_done enabled; request_mem not asked (`fixed_fw_mem`) | result 0 |
+| 19 | host-cap | QMI 0x34: num_clients 1, mem_cfg_mode 0, bdf_support 1, cal_done 0, nm_modem = 0x10 (PME_D3COLD) only; no M3 | result 0 |
+| 20 | cap | QMI 0x24: log chip_id, family, **board_id**, soc_id, fw_version, timestamp, build id, voltage_mv, eeprom_read_timeout | result 0, board_info valid |
+| 21 | device-info | QMI 0x4C: log bar_addr/bar_size (expect size 0x200000). **Not mapped** | result 0, size 0x200000 |
+| 22 | cpr | If voltage_mv is valid (600-1100): smpb3 at max(cpr, 968) through TCS 1, and AOP `{class: wlan_pdc, res: s3b.v, upval: max(cpr,950)}` over W1's QMP channel (asteroids/icnss2) | vote completes, QMP rc 0 |
+| 23 | regdb | QMI 0x25, type 4: `image/qca6750/regdb.bin` (pinned, 24278 B). As in ath11k, a refused regdb is logged and the run continues | logged |
+| 24 | bdf | QMI 0x25, type 0 (BIN): `image/qca6750/bdwlan.b%02x` (or `b%03x` from id 0x100), chosen by board_id (asteroids' name). 6144-byte segments with seg_id; `end` set on the last | each segment result 0 |
+| 25 | caldata | If eeprom_read_timeout is valid: type 3 (EEPROM), 64 zero bytes, so the firmware reads its own OTP (ath11k). Otherwise stop: no caldata file is pinned | result 0 |
+| 26 | fw-ready | Wait up to 10 s for indication 0x21; log 0x3E/0x38 (cal done / init done) if they arrive | 0x21 seen |
+
+Done line: `AMETHYST WIFI: w2 done verdict=1 step=fw-ready board=0x.. bdf=bdwlan.b.. chip=.. fw=.. cpr=..mV bar=..+200000 ...`. Servicing then continues.
+
+### 32.2 Servicing (the W1 thread no longer ends)
+- **What it does:** drains doorbells and serves GLINK rx/tx, QRTR control (hello, new/del server, bye) and QMI replies and indications. It watches the SMP2P fatal bit and slave-kernel (SMEM 617).
+- **Cadence:** 1 ms through the handshake, then (W2-6) for the rest of the boot.
+- **Logging:** a heartbeat line every 60 s (doorbells, GLINK in/out, QRTR rx, fatal). Lines are rate-limited.
+- **On fatal or 617 leaving 6:** log the crash reason (SMEM 626) and `DSP STATE UNKNOWN`. Keep only the fatal/617 watch, with no restart and no shutdown, and `w2 done verdict=-...` (if after the done line: a `w2 fault` line).
+- **Pass also needs:** heartbeats at 60/120/180 s with fatal=0. The check reads to 300 s like the GPU rows.
+
+### 32.3 Firmware (rule W1-3: read once, no retries, pins checked before any PAS call)
+- Before PAS, also read `regdb.bin` and every `bdwlan.b*` in the pins (25 files: b01..b20, b101, bin; 58180 B each). That is about 1.5 MB, all hashed against configs/wifi-fw-pins.txt. The board file is picked from that set after `cap` (W2-3).
+- A board id outside the pinned set, or 0xFF (not reported), stops at `bdf` (W2-4).
+
+### 32.4 Writes new in W2 (the full list)
+- **RSC TCS 1:** 9 VRM commands plus at most 1 CPR command, for smpb3/smpb1/smpb2 at the addresses above only. The store gate gets these addresses and values; W1's ARC entries stay.
+- **SPMI:** APID 56, regs 0x40/0x44/0x46 with the asteroids values (keep mode, cap 3). The ppid is checked against the APID-map word 01058800.
+- **QMP:** 1 message (wlan_pdc), on W1's channel.
+- **QRTR/GLINK:** QMI messages to 69:301 only. The BDF is about 10 segments of 6 KB; regdb is 4.
+- **Not in W2:** SMMU, the register window (bar), DMA memory, interrupts, any SCM call (the SCM table is unchanged, still 3 ids, still no shutdown).
+
+### 32.5 Host test and proofs (as W1's)
+- **check-wifi-w2.c**, built on a model WLFW server over the QRTR/GLINK loopback:
+  - decodes each request against the TLV layout taken from ath11k's ei tables (constants with a provenance line);
+  - answers with fixture replies, including board ids 0x01/0x101/0xFF/0x55, eeprom valid or not, and CPR absent, low or high;
+  - faults at every step;
+  - large-message GLINK tx (intent request).
+- **Mutants:** cover the store gate (TCS addresses, SPMI tuples), the board-id-to-name mapping, the segment split and the `end` flag, and the servicing fatal path.
+- **Source/object proofs:**
+  - still 1 SMC site with the same 3 ids, and 0x42000206 absent;
+  - store sites = W1's 4 plus none new (the VRM and S1J writes go through the existing rscStore/SPMI keep paths);
+  - no `IODeviceMemory` window for the bar, the SMMU or the GICD.
+- **Chain:** [w2] stage, `--full --no-cache`, then the boot command.
+
+### 32.6 Expectations and risks
+- **Timing:** ready at about 116 s (as W1b); handshake in under 2 s; FW_READY at about 118 s; done line before 2 min. Pull from 5 min.
+- **Board file:** a wrong board file can make the firmware assert after `bdf`. The result is fatal=1 with the crash reason logged and DSP STATE UNKNOWN; reboot.
+- **Supplies:** the VRMs are voted at asteroids' stock voltages and S1J drives only its enable pin. If the firmware asserts before FW_READY, the crash reason says where.
+- **GLINK:** 6 KB messages need a remote intent of that size. The asteroids GLINK library requests one, the same path ath11k used there; the host test covers it.
+- **CPU:** a permanent 1 ms poll wakes 1000 times a second (W2-6).
+
+### 32.7 Decisions (recommendation first)
+- **W2-1 QMI client.** Recommended: our own bounded client for these 8 messages (about 500 lines on the asteroids QRTR library). It needs no SMMU, DMA or register window, so W2 stays this small. ath11k's QMI replaces it in W3 (N1 holds from W3). Alt: bring the full Ath11kWifi module in W2 with a stop hook at FW_READY. That pulls in the SMMU route, the 48 MiB DMA arena, the Linux fetch and the shim now.
+- **W2-2 TCS for the VRMs.** Recommended: TCS 1, with polled completion (proven by W1's ARC votes). Alt: TCS 2 with fixed waits as asteroids does (touch uses TCS 2 at boot).
+- **W2-3 Board files.** Recommended: pre-read and hash all 25 `bdwlan.b*` plus regdb before PAS. Alt: read only the chosen one after `cap`, which is a read after PAS.
+- **W2-4 Unknown board id.** Recommended: stop. Alt: fall back to `bdwlan.bin`. (`.bNN` BIN files as asteroids, not the `.eNN` ELF set.)
+- **W2-5 CPR.** Recommended: apply it (smpb3 vote plus AOP wlan_pdc), as asteroids does. Alt: log it only and leave it to W3.
+- **W2-6 Servicing cadence after FW_READY.** Recommended: 10 ms until W3, since nothing is expected before then. Alt: 1 ms throughout, as asteroids.
