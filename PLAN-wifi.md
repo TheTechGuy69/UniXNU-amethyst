@@ -952,3 +952,33 @@ Log: logs/m5-wifi-w0b/untagged-2cb382e3 (owner's app bundle unixnu-logs-20261209
 
 ### 26.7 Before boot
 The w0b milestone (stamped boot) comes first, so N3b's log can carry the clock lines and pass the check.
+
+## 27. N3b built (2026-12-09): owner decisions D1-D4 as recommended
+**Owner (2026-12-09):**
+- D1: all 5 writes, asteroids order.
+- D2: 10 s hold.
+- D3: revert at the end.
+- D4: S1J stays in W2.
+- Skip the stamped W0b re-boot: N3b is booted stamped and covers W0b (full W0/W0b survey before the first write).
+- Wi-Fi stage timing: pass = the stage's done line + check PASS, with no 300 s GPU soak (G8 keeps it).
+
+**Image:** boot-m5-n3b.img bdd258d8 = W0b + `amethyst-wifi=3` (cmdline 871 B; touch archive touch-build-n3b; GPU archive G7f-2k).
+- **Code:**
+  - scripts/log/AmethystSpmiWrite.h: the engine, pure C.
+  - AmethystWifiW0.cpp mode 3: runN3b after `w0b done`; chnWrite is store site 2, on a single RW map of 0xc516000.
+  - Final line: `AMETHYST WIFI: n3b done verdict=.. pin_verdict=.. fw_verdict=.. left=.. spmi_cmds=.. t=.. ms (safe to shut down)`.
+- **Gates, as listed in §26:**
+  - pre state exactly `80 00 00 04 00 80`, one candidate, owner 0, apid 22, pin_verdict 1;
+  - read-back + 0x08 after every write;
+  - stop + revert on mismatch, error or timeout (1000 polls);
+  - allow-list of 8 tuples (ppid 0x0bc / apid 22 only), ≤ 10 write commands;
+  - set-state read, 10 s hold, revert, final read.
+- **Proofs (build-gpu-n3b.py):**
+  - check-wifi-n3b.c: 17 scenarios on a model arbiter;
+  - 13/13 mutants caught;
+  - source proof (3 writable maps, chnWrite only via An3bIo, 2 str sites);
+  - object proof (2 `dsb sy` sites, UFS import native_ufs_lun_read only);
+  - W0b's tests.
+- **Stage n3b:** boot stamped. The expects are the exact n3b lines (REPORT-boot-m5-n3b-2026-12-09.md), with no t=300 s lines. Forbids: n3b failure words, `left=SET`.
+- **Stage w0b:** its t=300 s expects were dropped too (the Wi-Fi timing rule). Its log still fails only on the RTC lines.
+- **Done line:** about 110 s of uptime (W0 thread at about 99 s, plus about 0.2 s, plus the 10 s hold). Safe to shut down 3 min after `fastboot boot` returns.

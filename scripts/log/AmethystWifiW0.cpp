@@ -13,6 +13,10 @@
 // Sources (read halves only, ported): asteroids filipnavara/UniXNU-asteroids 699a7b7 package/QcomSmem.c (qcom_smem_partition,
 // walk_uncached, qcom_smem_find) and QcomSmp2p.c (check_in, find_in, in_value), WpssProbe.cpp wlanEnable() decode (TLMM 44: config
 // bit 9 output enable, in/out bit 1 level), AsteroidsWifi.cpp pmicGpio register list. BSD-2-Clause-Patent.
+// N3b (amethyst-wifi=3, PLAN-wifi.md section 26): the whole W0b survey first (pins, reads, firmware, w0b done line), then the first PMIC
+// writes: PMK8550 GPIO5 only (ppid 0x0bc, apid 22), through AmethystSpmiWrite.h (allow-list of 8 tuples, <= 10 write commands, read-back +
+// status after each write, stop + revert on any failure, 10 s hold, revert to 80 00 00 04 00 80), on one RW page 0xc516000; final line
+// "AMETHYST WIFI: n3b done ...". Store sites: 2 (the observer read command, the channel write).
 // Deferred to W0b (its own boot): the modem partition FAT listing, the wpss.mdt parse and the firmware SHA-256 pins (R6/R7; the owner's
 // section 11 listing does not exist yet), and the host-side compile/layout checks.
 #include <IOKit/IODeviceMemory.h>
@@ -23,6 +27,8 @@
 #include <stdint.h>
 #include <string.h>
 #include "AmethystSpmiRead.h"
+#include "AmethystSpmiWrite.h"
+#include <stdarg.h>
 #include "AmethystWifiW0.h"
 #include "AmethystWifiFwSurvey.h"
 #include <libkern/crypto/sha2.h>
@@ -31,7 +37,9 @@ extern "C" int native_ufs_lun_read(unsigned lun, uint64_t lba, uint32_t blocks, 
 
 namespace {
 uint32_t gReads;        // MMIO and SPMI register reads
-uint32_t gSpmiCmds;     // SPMI observer read commands (the only stores)
+uint32_t gSpmiCmds;     // SPMI observer read commands
+// Per pin, from the read-only APID map (surveyPmic): candidates, the picked apid and its owner; N3b's gate uses pin 0 (ppid 0x0bc).
+struct PinFound {unsigned candidates; int apid, owner;} gPin[AW0_PIN_COUNT];
 
 uint32_t ld(uintptr_t a) {uint32_t v; __asm__ volatile("ldr %w0, [%1]" : "=r"(v) : "r"(a) : "memory"); ++gReads; return v;}
 
@@ -179,8 +187,8 @@ void surveyTlmm(int &verdict) {
 
 // ---- R8 SPMI: the two N3b pins (read protocol only)
 uint32_t obsRead(void *ctx, unsigned off) {return ld(reinterpret_cast<uintptr_t>(ctx) + off);}
-void obsWrite(void *ctx, unsigned off, uint32_t value) {
-    // The only store in this file: the observer channel's EXT_READL command (AmethystSpmiRead.h), checked there to be a read opcode.
+__attribute__((noinline)) void obsWrite(void *ctx, unsigned off, uint32_t value) {
+    // Store site 1 of 2: the observer channel's EXT_READL command (AmethystSpmiRead.h), checked there to be a read opcode.
     ++gSpmiCmds;
     __asm__ volatile("str %w0, [%1]\n\tdsb sy" :: "r"(value), "r"(reinterpret_cast<uintptr_t>(ctx) + off) : "memory");
 }
@@ -212,6 +220,7 @@ int surveyPmic(int &verdict) {
             IOLog("AMETHYST WIFI: w0 pmic %s ppid=%03x candidate apid=%u map=%08x owner=%d\n", pin.name, pin.ppid, i, e, o);
             if (apid < 0 || (o == 0 && owner != 0)) {apid = (int)i; owner = o;}
         }
+        gPin[k] = PinFound{found, apid, owner};
         if (apid < 0 || (unsigned)apid * 0x20u + 0x20u > 0x8000u) {
             IOLog("AMETHYST WIFI: w0 pmic %s ppid=%03x no apid: skipped, no commands\n", pin.name, pin.ppid); continue;
         }
@@ -309,32 +318,74 @@ int surveyFirmware() {
     return fv;
 }
 
+// ---- N3b (PLAN-wifi.md 26, amethyst-wifi=3): PMK8550 GPIO5 writes through AmethystSpmiWrite.h (allow-list, read-back, revert)
+uint32_t chnRead(void *ctx, unsigned off) {return ld(reinterpret_cast<uintptr_t>(ctx) + off);}
+__attribute__((noinline)) void chnWrite(void *ctx, unsigned off, uint32_t value) {
+    // Store site 2 of 2: WDATA0 / CMD of apid 22's RW channel page (0xc516000), reached only through an3b_write8's allow-list.
+    if (off != 0x00 && off != 0x10) return;
+    __asm__ volatile("str %w0, [%1]\n\tdsb sy" :: "r"(value), "r"(reinterpret_cast<uintptr_t>(ctx) + off) : "memory");
+}
+void n3bSleep(void *, unsigned ms) {IOSleep(ms);}
+void n3bLog(void *, const char *fmt, ...) {va_list ap; va_start(ap, fmt); IOLogv(fmt, ap); va_end(ap);}
+struct N3bResult {int verdict, left; unsigned writes, reverts, reads, refused;};
+N3bResult runN3b(int pv) {
+    N3bResult r{AN3B_PRE, 0, 0, 0, 0, 0};
+    if (pv != 1) {IOLog("AMETHYST WIFI: n3b pre pin_verdict=%d: the pins were not both read, no write\n", pv); return r;}
+    IODeviceMemory *om = IODeviceMemory::withRange(AW0_SPMI_OBSERVER, 0x8000);
+    IOMemoryMap *obs = om ? om->map(kIOMapAnywhere | kIOMapInhibitCache) : nullptr;
+    if (om) om->release();
+    IODeviceMemory *cm = IODeviceMemory::withRange(AN3B_CHANNEL_PA, 0x1000);
+    IOMemoryMap *chn = cm ? cm->map(kIOMapAnywhere | kIOMapInhibitCache) : nullptr;
+    if (cm) cm->release();
+    if (obs && obs->getVirtualAddress() && chn && chn->getVirtualAddress() && chn->getLength() >= 0x1000) {
+        An3bIo io{reinterpret_cast<void *>(obs->getVirtualAddress()), obsRead, obsWrite, reinterpret_cast<void *>(chn->getVirtualAddress()), chnRead,
+                  chnWrite, obsDelay, n3bSleep, n3bLog, nullptr, 0, 0, 0, 0};
+        r.verdict = an3b_run(&io, gPin[0].candidates, gPin[0].apid, gPin[0].owner, &r.left);
+        r.writes = io.writes; r.reverts = io.reverts; r.reads = io.reads; r.refused = io.refused;
+    } else {
+        IOLog("AMETHYST WIFI: n3b observer/channel map failed: no write\n");
+    }
+    if (obs) obs->release();
+    if (chn) chn->release();
+    return r;
+}
+
 unsigned gMode;
 void worker(void *, wait_result_t) {
     IOSleep(AW0_DELAY_MS);
     const uint64_t t0 = mach_absolute_time();
-    IOLog("AMETHYST WIFI: w0 start mode=%u (read-only detection; no PMIC write, no firmware load, no WPSS boot; %s)\n", gMode,
-          gMode == 2 ? "pins first, then the hardware reads, then the firmware FAT" : "hardware reads, then pins");
+    IOLog("AMETHYST WIFI: w0 start mode=%u (%s; no firmware load, no WPSS boot; %s)\n", gMode,
+          gMode == 3 ? "the W0b survey, then N3b: PMK8550 GPIO5 writes + read-back + 10 s hold + revert" : "read-only detection; no PMIC write",
+          gMode >= 2 ? "pins first, then the hardware reads, then the firmware FAT" : "hardware reads, then pins");
+    const bool b = gMode >= 2;
     int verdict = 1, pv = 0, fv = -1;
-    if (gMode == 2) pv = surveyPmic(verdict);
+    if (b) pv = surveyPmic(verdict);
     surveySmem(verdict);
     surveyCmdDb(verdict);
     surveyAoss(verdict);
     surveySmmu(verdict);
     surveyTlmm(verdict);
-    if (gMode != 2) pv = surveyPmic(verdict);
+    if (!b) pv = surveyPmic(verdict);
     if (!pv && verdict == 1) verdict = -304;     // a pin not read is a negative hardware verdict (W0a scored it 1)
     uint64_t ns = 0; absolutetime_to_nanoseconds(mach_absolute_time() - t0, &ns);
     IOLog("AMETHYST WIFI: w0 verdict=%d pin_verdict=%d reads=%u mmio_stores=0 spmi_read_cmds=%u t=%llu ms\n", verdict, pv, gReads, gSpmiCmds, ns / 1000000ull);
-    if (gMode == 2) fv = surveyFirmware();
-    if (gMode == 2) IOLog("AMETHYST WIFI: w0b done pin_verdict=%d fw_verdict=%d (separate: N3b is decided on pin_verdict alone)\n", pv, fv);
+    if (b) fv = surveyFirmware();
+    if (b) IOLog("AMETHYST WIFI: w0b done pin_verdict=%d fw_verdict=%d (separate: N3b is decided on pin_verdict alone)\n", pv, fv);
+    if (gMode == 3) {
+        const N3bResult r = runN3b(pv);
+        absolutetime_to_nanoseconds(mach_absolute_time() - t0, &ns);
+        IOLog("AMETHYST WIFI: n3b verdict=%d writes=%u reverts=%u read_cmds=%u refused=%u left=%s\n", r.verdict, r.writes, r.reverts, r.reads,
+              r.refused, r.left ? "SET" : "as-found");
+        IOLog("AMETHYST WIFI: n3b done verdict=%d pin_verdict=%d fw_verdict=%d left=%s spmi_cmds=%u t=%llu ms (safe to shut down)\n", r.verdict, pv, fv,
+              r.left ? "SET" : "as-found", gSpmiCmds + r.writes, ns / 1000000ull);
+    }
     thread_terminate(current_thread());
 }
 }  // namespace
 
 extern "C" void amethyst_wifi_w0_start(void) {
     unsigned mode = 0;
-    if (!PE_parse_boot_argn("amethyst-wifi", &mode, sizeof mode) || (mode != 1 && mode != 2)) return;
+    if (!PE_parse_boot_argn("amethyst-wifi", &mode, sizeof mode) || (mode < 1 || mode > 3)) return;
     static bool started = false;
     if (__atomic_exchange_n(&started, true, __ATOMIC_ACQ_REL)) return;
     gMode = mode;

@@ -1676,6 +1676,7 @@ slot_forbid = [" v-2"]
 slot_last_re = ["^FW n [1-9][0-9]* .* refused 0$"]
 
 [w0b]
+# Wi-Fi stage timing (owner 2026-12-09): pass = the done line + check PASS, no t=300 s GPU soak expects (G8 keeps them).
 # W0b (PLAN-wifi.md section 24): amethyst-wifi=2. The N3b pins first (APID by the ownership table, 12 SPMI read commands, pin_verdict),
 # the W0a hardware reads, then the firmware FAT (LUN 4 GPT entry 6 = sde6) read-only through native_ufs_lun_read: 68 files hashed against
 # configs/wifi-fw-pins.txt, wpss.mdt program headers vs wpss.bNN (fw_verdict, separate). No PMIC write, no UFS write, no firmware load.
@@ -1689,7 +1690,7 @@ logdir = "~/unixnu/logs/m5-wifi-w0b"
 report = "~/unixnu/REPORT-boot-m5-w0b-2026-12-09.md"
 milestone_name = "w0b-wifi-detect"
 boot = "offset"
-expect = ["AMETHYST WIFI: w0 start mode=2 ", "AMETHYST WIFI: w0 pmic sleepclk(pmk8550-gpio5) ppid=0bc apid=", "AMETHYST WIFI: w0 pmic s1j-en(pmr735b-gpio1) ppid=588 apid=", "AMETHYST WIFI: w0 pin_verdict=1 pins=2/2 spmi_read_cmds=12", "AMETHYST WIFI: w0 smem toc=v1 ", "AMETHYST WIFI: w0 cmddb cx.lvl=", "AMETHYST WIFI: w0 tlmm g44=", "AMETHYST WIFI: w0 verdict=1 pin_verdict=1 ", "AMETHYST WIFI: w0b fw part lun=4 index=6 ", "AMETHYST WIFI: w0b fw_verdict=", "AMETHYST WIFI: w0b done pin_verdict=1 ", "AMETHYST TOUCH: preset 1: snapshot 2 preflight 1 loopback 1 gate 3 goodix 1 events 2 hid explicit (explicit: none)", "AmethystTouch: DMA allocation rc=0 ", "AmethystTouch: loopback match=1 ", "AmethystTouch: goodix rsc=", "g7f2k closes t=300 s: ", "g7f2d clients: backboardd,SpringBoard,iconservicesagent,Preferences,Spotlight,mediaserverd,CollectionsPoste,PhotosPosterProv forwarded", "g7f2i t=300 s openers 1 (opens/refused): ", "g7f2i t=300 s gpu memory MiB (live/peak): 0:backboardd", "g7f2h t=30 s refused openers:", "g7f2h t=300 s refused openers:", "g7f1b client SpringBoard ", "g7f2e level 763000 kHz: at 70.0 C the hold votes 264000 kHz once", "g7f2e t=300 s level ", 
+expect = ["AMETHYST WIFI: w0 start mode=2 ", "AMETHYST WIFI: w0 pmic sleepclk(pmk8550-gpio5) ppid=0bc apid=", "AMETHYST WIFI: w0 pmic s1j-en(pmr735b-gpio1) ppid=588 apid=", "AMETHYST WIFI: w0 pin_verdict=1 pins=2/2 spmi_read_cmds=12", "AMETHYST WIFI: w0 smem toc=v1 ", "AMETHYST WIFI: w0 cmddb cx.lvl=", "AMETHYST WIFI: w0 tlmm g44=", "AMETHYST WIFI: w0 verdict=1 pin_verdict=1 ", "AMETHYST WIFI: w0b fw part lun=4 index=6 ", "AMETHYST WIFI: w0b fw_verdict=", "AMETHYST WIFI: w0b done pin_verdict=1 ", "AMETHYST TOUCH: preset 1: snapshot 2 preflight 1 loopback 1 gate 3 goodix 1 events 2 hid explicit (explicit: none)", "AmethystTouch: DMA allocation rc=0 ", "AmethystTouch: loopback match=1 ", "AmethystTouch: goodix rsc=", "g7f2d clients: backboardd,SpringBoard,iconservicesagent,Preferences,Spotlight,mediaserverd,CollectionsPoste,PhotosPosterProv forwarded", "g7f2h t=30 s refused openers:", "g7f1b client SpringBoard ", "g7f2e level 763000 kHz: at 70.0 C the hold votes 264000 kHz once", 
   "(clock set)",
   "(offset 1796455439 + counter ",
   "amethyst-gpu-live=1: G7f-1",
@@ -1712,14 +1713,83 @@ expect = ["AMETHYST WIFI: w0 start mode=2 ", "AMETHYST WIFI: w0 pmic sleepclk(pm
   "g7f1g map waits: own idle (no 50 ms merge",
   "g7f1g refused map waits (ms, newest ",
   " mapped=1 tries ",
-  "g7f1b dump t=300 s (window end)",
-  "g7f1 verdict=1 at 300 s",
   "amethyst-home: Home press 1 of 5 requested",
   "AMETHYST M0: color t=",
   "g7f2a map waits outside the lock ",
 ]
 forbid = ["AMETHYST WIFI: w0 verdict=-", "pin_verdict=0", "no native_ufs_lun_read", "AMETHYST WIFI: w0 thread start failed", "rc=-5 sts/", "rc=-110 sts/", "the 264000 kHz vote failed", "panic(", " STOP", "REFUSED first", "g6c FAILED", "G7D3 FAIL", "g7f0 verdict=-", "g7f1 verdict=-", "G7F1 FAIL", "g7f1 service closed",
           "g7f1 no table switching", "g7f1 not forwarding", "amethyst-gpu-hold=300 refused", "below the learned floor",
+          "g7f1c ring dead", "ring poisoned 1", "submit poisoned 1", "g7f1 stuck job",
+          "g7f1d dead client leak", "g7f1e power readings: none", "amethyst-gpu-wptr-twice=", "g7f1h display copy: copies at once",
+          "AMETHYST D0: uefi map: absent", "AMETHYST D0: uefi map: placeholder not filled", "AMETHYST D0: uefi map: no /chosen"]
+slot_expect = ["W0 [gpu] t", " v1 p00 ", "W1 [gpu] t", " wired", "W0 [pwr] t", "W1 [mem] t", " mw", "F read ", "FW n ", " queued ", "FL skip ", "FT lat ", "FD depth "]
+slot_forbid = [" v-2"]
+slot_last_re = ["^FW n [1-9][0-9]* .* refused 0$"]
+
+[n3b]
+# N3b (PLAN-wifi.md section 26): amethyst-wifi=3 = the whole W0b survey (pins, hardware reads, firmware FAT, "w0b done") BEFORE the first
+# write, then PMK8550 GPIO5 (ppid 0x0bc, apid 22) 0x40=01 0x41=00 0x42=05 0x44=02 0x46=80 with read-back + status after each, 10 s hold,
+# revert in reverse order, final read = 80 00 00 04 00 80, "AMETHYST WIFI: n3b done". Covers W0b too (its milestone is folded in here).
+# Booted STAMPED (no --offset) after the W0b RTC restart: no "(offset ... + counter" line expected; rtc-learn.py --save on this log.
+# Wi-Fi stage timing (owner 2026-12-09): pass = the n3b done line + check PASS; the GPU needs only its early lines, not the 300 s soak
+# (no t=300 s expect); the 300 s hold stays for G8 stages only.
+builder = "scripts/log/build-gpu-n3b.py"
+adreno_src = "NativeAdreno-fe5f340"
+script = "~/unixnu/verify-n3b/build-n3b.sh"
+archive_log = "~/unixnu/verify-n3b/archive-build.log"
+build_log = "~/unixnu/log-m5-n3b-build.log"
+image = "~/unixnu/boot-m5-n3b.img"
+logdir = "~/unixnu/logs/m5-wifi-n3b"
+report = "~/unixnu/REPORT-boot-m5-n3b-2026-12-09.md"
+milestone_name = "n3b-first-spmi-writes"
+boot = "stamped"
+expect = ["AMETHYST WIFI: w0b done pin_verdict=1 fw_verdict=1 ", "AMETHYST WIFI: n3b pre ppid=0bc apid=22 owner=0 sts/mode/vin/pull/out/en=80 00 00 04 00 80 = expected, writing", "AMETHYST WIFI: n3b write 1 reg=40 value=01 cmd_status=00000001 readback=01 sts=80 ok", "AMETHYST WIFI: n3b write 2 reg=41 value=00 cmd_status=00000001 readback=00 sts=80 ok", "AMETHYST WIFI: n3b write 3 reg=42 value=05 cmd_status=00000001 readback=05 sts=80 ok", "AMETHYST WIFI: n3b write 4 reg=44 value=02 cmd_status=00000001 readback=02 sts=80 ok", "AMETHYST WIFI: n3b write 5 reg=46 value=80 cmd_status=00000001 readback=80 sts=80 ok", "AMETHYST WIFI: n3b set 80 01 00 05 02 80 = expected", "AMETHYST WIFI: n3b hold 10000 ms sts@1s=80 sts@10s=80 ok", "AMETHYST WIFI: n3b revert 1 reg=46 value=80 cmd_status=00000001 readback=80 sts=80 ok", "AMETHYST WIFI: n3b revert 2 reg=44 value=00 cmd_status=00000001 readback=00 sts=80 ok", "AMETHYST WIFI: n3b revert 3 reg=42 value=04 cmd_status=00000001 readback=04 sts=80 ok", "AMETHYST WIFI: n3b revert 4 reg=41 value=00 cmd_status=00000001 readback=00 sts=80 ok", "AMETHYST WIFI: n3b revert 5 reg=40 value=00 cmd_status=00000001 readback=00 sts=80 ok", "AMETHYST WIFI: n3b reverted 80 00 00 04 00 80 = pre state", "AMETHYST WIFI: n3b verdict=1 writes=10 reverts=5 read_cmds=40 refused=0 left=as-found", "AMETHYST WIFI: n3b done verdict=1 pin_verdict=1 fw_verdict=1 left=as-found ",
+  "AMETHYST WIFI: w0 start mode=3 ",
+  "AMETHYST WIFI: w0 pmic sleepclk(pmk8550-gpio5) ppid=0bc apid=",
+  "AMETHYST WIFI: w0 pmic s1j-en(pmr735b-gpio1) ppid=588 apid=",
+  "AMETHYST WIFI: w0 pin_verdict=1 pins=2/2 spmi_read_cmds=12",
+  "AMETHYST WIFI: w0 smem toc=v1 ",
+  "AMETHYST WIFI: w0 cmddb cx.lvl=",
+  "AMETHYST WIFI: w0 tlmm g44=",
+  "AMETHYST WIFI: w0 verdict=1 pin_verdict=1 ",
+  "AMETHYST WIFI: w0b fw part lun=4 index=6 ",
+  "AMETHYST WIFI: w0b fw_verdict=",
+  "AMETHYST WIFI: w0b done pin_verdict=1 ",
+  "AMETHYST TOUCH: preset 1: snapshot 2 preflight 1 loopback 1 gate 3 goodix 1 events 2 hid explicit (explicit: none)",
+  "AmethystTouch: DMA allocation rc=0 ",
+  "AmethystTouch: loopback match=1 ",
+  "AmethystTouch: goodix rsc=",
+  "g7f2d clients: backboardd,SpringBoard,iconservicesagent,Preferences,Spotlight,mediaserverd,CollectionsPoste,PhotosPosterProv forwarded",
+  "g7f2h t=30 s refused openers:",
+  "g7f1b client SpringBoard ",
+  "g7f2e level 763000 kHz: at 70.0 C the hold votes 264000 kHz once",
+  "(clock set)",
+  "amethyst-gpu-live=1: G7f-1",
+  "g7f1 board context handed over: 0; clock real",
+  "g7d3 publish status 0 service 1 switching 0; ok steps=",
+  "g7d3 rounds 4 4 burst 32 fences 41 42 74;",
+  "g7f1 self-test: ignored (TTBR0 unchanged);",
+  "g7f0 verdict=1",
+  "g7f1 forwarding backboardd's opens to the driver",
+  "g7f1h display copy: waits for the swap's fence (native_adreno_fences)",
+  "g7f1 live hold: GX stays on at 763000 kHz until reboot, verdict at 300 s",
+  "g7f1b dump t=0 s",
+  "g7f1c health: ring poisoned 0 submit poisoned 0;",
+  "g7f1d wptr: early kicks ",
+  "g7f1d clients: teardown failed ",
+  "g7f1e power readings: at the driver's hook",
+  "g7f1e bo sizes (count/MiB) ",
+  "g7f1e vm (MiB): free ",
+  "g7f1f map waits ",
+  "g7f1g map waits: own idle (no 50 ms merge",
+  "g7f1g refused map waits (ms, newest ",
+  " mapped=1 tries ",
+  "amethyst-home: Home press 1 of 5 requested",
+  "AMETHYST M0: color t=",
+  "g7f2a map waits outside the lock ",
+]
+forbid = ["AMETHYST WIFI: n3b verdict=-", "left=SET", "REFUSED", "STATUS-ERROR", "TIMEOUT", "MISMATCH", "READ-FAILED", "CHANGED", "NOT the pre state", "n3b observer/channel map failed", "AMETHYST WIFI: w0 verdict=-", "pin_verdict=0", "no native_ufs_lun_read", "AMETHYST WIFI: w0 thread start failed", "rc=-5 sts/", "rc=-110 sts/", "the 264000 kHz vote failed", "panic(", " STOP", "REFUSED first", "g6c FAILED", "G7D3 FAIL", "g7f0 verdict=-", "g7f1 verdict=-", "G7F1 FAIL", "g7f1 service closed",
+          "g7f1 no table switching", "g7f1 not forwarding", "amethyst-gpu-hold=300 refused", 
           "g7f1c ring dead", "ring poisoned 1", "submit poisoned 1", "g7f1 stuck job",
           "g7f1d dead client leak", "g7f1e power readings: none", "amethyst-gpu-wptr-twice=", "g7f1h display copy: copies at once",
           "AMETHYST D0: uefi map: absent", "AMETHYST D0: uefi map: placeholder not filled", "AMETHYST D0: uefi map: no /chosen"]

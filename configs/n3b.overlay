@@ -1,0 +1,4 @@
+# N3b overlay (PLAN-wifi.md section 26): w0b.overlay with the touch archive touch-build-n3b (AmethystWifiW0.cpp mode 3: the W0b survey, then
+# the PMK8550 GPIO5 writes + read-back + revert, gated by amethyst-wifi=3); the GPU archive stays G7f-2k's.
+CONFIG_XNU_OWNER_DATA_VOLUME_UUID="F701E8CC-EEE0-4117-9715-0FB629AE7C92"
+CONFIG_XNU_EXTRA_LD_ARCHIVES="@HOME@/unixnu/UniXNU-amethyst/scripts/log/BootLog.o @HOME@/unixnu/UniXNU-amethyst/scripts/log/BootLogStandins.o @HOME@/unixnu/UniXNU-amethyst/scripts/log/AmethystCpuIdle.o @HOME@/unixnu/UniXNU-amethyst/scripts/log/BootLogMonitor.o @HOME@/unixnu/UniXNU-amethyst/scripts/log/BootLogStubsGenerated.o @HOME@/unixnu/UniXNU-amethyst/scripts/log/BootCrashExport.o -Wl,-force_load,@HOME@/unixnu/UniXNU-amethyst/scripts/log/touch-build-n3b/libAmethystTouch.a -Wl,-force_load,@HOME@/unixnu/UniXNU-amethyst/scripts/log/gpu-g7f2k-build/libAmethystGpuG7f2k.a"
