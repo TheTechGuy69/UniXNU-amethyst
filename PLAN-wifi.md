@@ -871,3 +871,84 @@ Log: logs/m5-wifi-w0/untagged-3879edae. The survey ran at 109 s, took 8 ms, `ver
   - Mutants: 6/8 caught at once; the size guard was caught after a direct unit case. The other 2 are redundant guards (the entry bound and the next-loop range check catch the same faults).
   - W0 object: UFS import = native_ufs_lun_read only, exactly one `dsb sy` store site. The builder checks native_ufs_lun_read's body calls only hostRead4k. The pins header is generated from configs/wifi-fw-pins.txt and checked current.
 - **Check:** PASS needs pin_verdict=1 and the fw rows present; fw_verdict's value is reported, not required.
+
+## 25. W0b booted (2026-12-09): Wi-Fi rows PASS; check FAIL only because the RTC restarted
+Log: logs/m5-wifi-w0b/untagged-2cb382e3 (owner's app bundle unixnu-logs-20261209-152928). Booted with --offset; the probe ran at 99 s. 1 respring at about 289 s = KB-1 (DeviceLost).
+
+- **Pins (pin_verdict=1, 12 SPMI read commands, mmio_stores=0):**
+  - **PMK8550 GPIO5** (ppid 0x0bc): one candidate, apid 22 (map 0100bc00), owner 0. Registers sts/mode/vin/pull/out/en = `80 00 00 04 00 80`: enabled, input, 10 µA pull-down, normal function. Same as W0a.
+  - **PMR735B GPIO1** (ppid 0x588): two candidates:
+    - apid 56, map 01058800, owner 0 (apps). Picked, as asteroids picks.
+    - apid 307, map 00058800, owner 4 (another EE).
+    - Registers `80 01 01 04 00 80`: enabled, output, vin 1, pull 4, normal function, level 0. This is the devicetree's `s1j_enable_default` (output-low), so S1J is off.
+- **W0a reads:** unchanged from §22 (SMEM 478/479 present, 616/617 absent; cmd-db rails; AOSS live; 0x1400/0x1401 unrouted; TLMM 44/45/53 low).
+- **Firmware (fw_verdict=1):** sde6, `image/qca6750` holds 76 entries; 68/68 pins match (size and SHA-256); 8 extras (Data.msc, 6 bd_*.elf, qdss_trace_config.cfg); wpss.mdt ok, 13 phdrs, 12 files, hash segment 4376 B; 868 UFS reads in 141 ms.
+- **Check FAIL:** only `(clock set)` and `(offset ...` are missing, and `below the learned floor` is present. "RTC: counter 3291 below the learned floor 344898: the RTC restarted". W0a, about an hour earlier, read 341592, so the PMIC RTC restarted from 0 in between, about 55 min before this boot. The guard refused the offset as designed. The empty `tag=` in header.txt is normal: boot_progress_tag() is a stand-in that returns "", and every log since touch1a is untagged.
+- **N3b go/no-go:** both pins are read, and both APIDs have a unique apps-EE owner. **N3b is GO for a plan** (§26). No write was built.
+- **Milestone w0b-wifi-detect:** HELD. The tool needs a PASS stamp; the expect lines are not weakened. To fix: one stamped boot of the same image, then `rtc-learn.py --save`, check, milestone (the G7f-2c-2 → G7f-2b precedent).
+
+## 26. N3b plan: the first SPMI writes (not built; owner reviews)
+**Scope:** PMK8550 GPIO5 only, the WCN sleep clock. S1J (PMR735B GPIO1) stays read-only until W2 (see 26.6). A new `amethyst-wifi=3` mode in the W0 thread (W0b image plus the writes): the W0b pins and reads run first, then this sequence, then the firmware part is skipped (already proven).
+
+### 26.1 Target, from the W0b log and asteroids 699a7b7
+- ppid 0x0bc (SID 0, peripheral 0xbc = GPIO5), **apid 22**, owner 0, the only map candidate.
+- **Write channel** (new map, one 4 KiB page, nothing else): chnls 0xc500000 + 0x1000×22 = **0xc516000**.
+  - Store WDATA0 (+0x10) = value, then CMD (+0x00) = `(0 << 27) | (reg << 4) | 0` (EXT_WRITEL, 1 byte).
+  - Poll STATUS (+0x08) for DONE bit 0, with errors in bits 1-3.
+  - This is exactly asteroids `br_write8` (BootResetCore.h:64) and mainline spmi-pmic-arb v7 (`0x1000*apid` RW channel, v2+ command format).
+- **Read-back** through the existing observer path, which W0a/W0b proved: 0xc440000 + 0x20×apid, EE 0.
+
+### 26.2 Writes (asteroids `sleepClock()`, AsteroidsWifi.cpp:449-454, values = devicetree `alt_sleep_clk_default`)
+| # | Reg | Meaning | W0b value | Write | Changes? |
+|---|---|---|---|---|---|
+| 1 | 0x40 MODE_CTL | 0 input → 1 output | 00 | 01 | yes |
+| 2 | 0x41 DIG_VIN_CTL | voltage source 0 | 00 | 00 | no (already) |
+| 3 | 0x42 DIG_PULL_CTL | 4 (10 µA down) → 5 none | 04 | 05 | yes |
+| 4 | 0x44 DIG_OUT_SOURCE_CTL | normal → func1 (the 32 kHz clock) | 00 | 02 | yes |
+| 5 | 0x46 EN_CTL | bit 7 enable | 80 | 80 | no (already) |
+
+- Order: 0x40, 0x41, 0x42, 0x44, 0x46, as asteroids.
+- **Decision D1:** send all 5 writes as asteroids does (recommended: the exact sequence W1 will use; 2 are no-ops), or only the 3 changing ones.
+- During #1→#4 the pin drives low for microseconds. That's harmless: the WCN is unpowered (TLMM 44 WL_EN low).
+
+### 26.3 Order and gates
+1. **Precondition:** the W0b read of apid 22 must equal `80 00 00 04 00 80` exactly, with one candidate and owner 0. Otherwise no write: verdict -310 and the reason logged.
+2. Each write is followed by a read-back of the same register, then 0x08 status:
+   - the read-back must equal the value written;
+   - STATUS must be DONE with no error bits;
+   - polls are bounded, 1000 × 1 µs.
+   - Any failure stops the forward writes, gives verdict -311 (status error), -312 (timeout) or -313 (read-back mismatch), and goes straight to the revert.
+3. After the last write: all 6 registers again, which must read `80 01 00 05 02 80`.
+4. **Hold** 10 s. A 0x08 read at 1 s and at 10 s must still read 80. (**Decision D2:** hold time; recommended 10 s.)
+5. **Revert:** writes in reverse order, back to W0b's values, each with a read-back: 0x44=00, 0x42=04, 0x40=00 (plus 0x41/0x46 rewritten to 00/80 if D1 = all 5).
+6. **Final:** all 6 registers must equal the precondition `80 00 00 04 00 80`. Row: `n3b verdict=<1|neg> writes=N reverts=N read_cmds=N left=<as-found|SET>`.
+- **Decision D3:** revert at the end (recommended: the PMIC keeps GPIO state across a warm reset, so the next boot finds the state W0b saw, and W1 redoes the writes before the WPSS starts as asteroids does), or leave it set.
+
+### 26.4 Revert path and worst case
+- **Failed revert:** the pin stays in the written state, which is the configuration Android's pinctrl applies at every boot (`alt_sleep_clk_default`). The phone's daily state, not a new one. Recovery: booting Android re-applies the same state, and a power-off/cold boot also resets the PMIC GPIO block. The row says `left=SET` and the verdict is negative. Nothing else is touched.
+- **Never written:** S1J (PMR735B GPIO1), any other ppid or APID, any register outside 0x40-0x46, any apid with owner ≠ 0, apid 307.
+
+### 26.5 Guard and proofs (before the image)
+- **AmethystSpmiWrite.h:** one write function with a fixed allow-list of (ppid 0x0bc, apid 22, reg, value) entries: the forward set plus the revert set, at most 10. Any other tuple is refused before a store and counted (`refused=N`, must be 0).
+- **Host test** (ASan) on a software arbiter model, as asteroids' BootResetCore host test does:
+  - happy path;
+  - DONE never set (timeout);
+  - each error bit;
+  - read-back mismatch at each step, which must revert exactly the writes made;
+  - precondition mismatch, which makes 0 writes;
+  - a second candidate with owner 0;
+  - owner ≠ 0;
+  - mutants (drop the read-back, drop the revert, widen the allow-list) must be caught.
+- **Object check:** the W0 object has exactly two store sites, the observer command (existing) and the channel write (new, WDATA0 + CMD). The channel map is one page at 0xc516000. Store count ≤ 10 write commands. The chain gate `test --full --no-cache` must pass before boot-cmd.
+- **Stage n3b in stages.toml:**
+  - expect: the precondition row, 5 (or 3) `n3b write` rows with read-back ok, `n3b set 80 01 00 05 02 80`, `n3b reverted 80 00 00 04 00 80`, `n3b verdict=1 ... left=as-found refused=0`, plus the W0b pin rows;
+  - forbid: `n3b verdict=-`, `left=SET`, `refused=` other than 0, plus the existing forbids.
+
+### 26.6 Why S1J is not in N3b
+- asteroids drives S1J high only after voting smpb3/smpb1/smpb2 (`voteVrms` then `enablePaSupply`, AsteroidsWifi.cpp:944), and icnss2 enables vdd-ipa-2p2 last.
+- Turning on the 2.2 V PA supply before the core rails could back-power the WCN. The write itself would be a single change (0x44 00→80; mode and enable already set).
+- §14.3 already places it in W2 with the VRM votes.
+- **Decision D4:** keep S1J for W2 (recommended), or add a short pulse test to N3b.
+
+### 26.7 Before boot
+The w0b milestone (stamped boot) comes first, so N3b's log can carry the clock lines and pass the check.
