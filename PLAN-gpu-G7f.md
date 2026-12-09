@@ -1095,3 +1095,48 @@ Owner: --offset, OK CODE 1, BB 15 SW 35. Log ~/unixnu/logs/m5-gpu-g7f2k/untagged
 - An amethyst-mig-match line for lsd 2884 names the class or property it waits for. Is that service absent from our ADT/IOKit? If so, the icon fix is a stub service or property (G7f-2 follow-up or parked, the owner's call).
 - No mig-match line while the mig-deny lines still appear means the request layout differs: the dictionary is out-of-line (the _ool variants), and the hook moves next time.
 - Touch: the preset line with "explicit: none", the loopback match=1 and DMA rc=0 lines, and the owner's taps and swipes.
+
+## 61. G7f-2t booted (2026-12-09): check PASS; 2 resprings = SpringBoard's Metal device lost (not touch)
+Owner: touch tap/swipe/keyboard work; respring #1 on the first keypress, #2 on its own on the home screen. Log ~/unixnu/logs/m5-gpu-g7f2t/untagged-5d297d28.
+
+**"backboardd 8 s slower" is a misreading:** the summary's BB/SW are counts from the g7f1 verdict line (served opens / CPU switches), not seconds. 23 served vs 15 = the two SpringBoard respawns and the new clients' opens.
+
+**(a) Touch preset: no effect.**
+- Touch lines are identical to G7f-2k except DMA addresses and one IRQ sample count (486 → 489 of 500).
+- Touch starts 4.4 s after the msgbuf's first line (G7f-2k: 4.5 s).
+- Preset line present with "explicit: none".
+
+**(b) Memory: no jetsam line, no memorystatus kill.** SpringBoard's GPU peak is the same as G7f-2k; vm free 3 GiB at the crash.
+
+**(c) GPU:**
+- The ring is healthy: hangs 0, faults 0, poisoned 0, submits 1832/1832 completed, map waits longest 91 ms with none refused.
+- One teardown timeout (e00002d6 step 2) at 216.8 s, finished by its retry.
+
+**The resprings (crash reports):**
+- **#1** (uptime 260): SIGABRT in RenderBox `RB::Device::Device` ← `+[RBDevice sharedDefaultDevice]` ← `RBSymbolLayer updateForTime:` (an animated SF Symbol). The precondition, read from the 21H461 dyld cache at RenderBox+0x28224, is "unable to create quad buffer" (a nil newBufferWithBytes).
+- **#2** (uptime 330): SIGSEGV pc 0 at RenderBox+0x29080 `RB::RenderFrame::encode`, a call on a nil encoder: the WidgetRenderer signature (G7f-2i), now in SpringBoard.
+- **Driver client text for SpringBoard:** "surface import refused: no-copy buffer: DeviceLost" (256.8 s), "buffer refused: buffer: DeviceLost" (266.8 s), "commandBuffer refused: DeviceLost" (336.9 s).
+- Metal2vulkan refuses every creation once its device is marked lost, and RenderBox aborts or crashes on the nil it gets.
+
+**Timeline:**
+- 254.6 s: the keyboard processes start (kbd, InputUI).
+- 255.5 s: MobileSMS starts; its GPU device fails: "no-cachedir device: Vulkan(-3)". RecentsAvocado is also refused, by the sandbox (iokit-open-user-client).
+- 256.8 s: SpringBoard's device is lost, then crash #1.
+- The respawned SpringBoard reports DeviceLost again within about 10 s (266.8 s), then crash #2.
+- G7f-2k had no keyboard use, and its GPU archive is identical, so this is not a G7f-2t regression. G7f-2k most likely just never hit it.
+
+**What marks a metal2vulkan device lost (m2v 624bab3):**
+1. A read of a released host import, i.e. a no-copy buffer whose pages are gone (buffer.rs `pages()` → mark_lost, counter host_imports_lost).
+2. Turnip returning VK_ERROR_DEVICE_LOST from a submit or wait (device/submit.rs, completion.rs, group.rs).
+- The first symptom logged is a surface import, which points at (1): SpringBoard hosting the new CPU-rendered keyboard/Messages surfaces. Not proven: neither the plugin nor the driver logs which path fired.
+
+**Proposal G7f-2u (log only, driver side, no CI):**
+- Per connection, record the first non-zero status the driver returns for submit / wait / map / import selectors (process, selector, status, t), and log it at the next dump.
+- No error returned to SpringBoard before its DeviceLost means path (1) (host-import residency), which is fixed in the plugin/m2v residency policy. An error means path (2), which is fixed in the driver.
+- Repro: open Messages, press one key, return home.
+- Alternative: park it with the WidgetRenderer encoder (same nil-encoder family) and go to W0. That leaves typing → respring in place.
+
+**Icon clue:**
+- lsd: `amethyst-mig-match: pid 87 (lsd) msgh_id 2884 type IOServiceMatched; matching 52 bytes: IOProviderClass|IONetworkController`, plus 2806 io_registry_create_iterator on plane IODeviceTree.
+- lsd keeps asking to be told when a network controller appears; there is none (no Wi-Fi). Others: CloudKeychainProxy 2880 IOProviderClass AppleKeyStore (unrelated).
+- So the icon question now ties to networking. It costs nothing to re-check icons after W3 (en0 present): if icons appear then, no stub is needed. Alt: an IONetworkController stub before then (behaviour change, its own stage).
