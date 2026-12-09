@@ -132,7 +132,12 @@ static unsigned amethyst_home_touch_gate(void) {
     static int cached = -1;
     if (cached < 0) {
         unsigned value = 0;
-        cached = PE_parse_boot_argn("amethyst-home-touch-gate", &value, sizeof(value)) && (value >= 1 && value <= 3) ? (int)value : 0;
+        bool found = PE_parse_boot_argn("amethyst-home-touch-gate", &value, sizeof(value));
+        if (!found) {   // touch preset (scripts/log/AmethystTouchPreset.h, amethyst-touch=1): gate 3; an explicit gate wins
+            unsigned preset = 0;
+            if (PE_parse_boot_argn("amethyst-touch", &preset, sizeof(preset)) && preset == 1) {value = 3; found = true;}
+        }
+        cached = found && (value >= 1 && value <= 3) ? (int)value : 0;
     }
     return (unsigned)cached;
 }

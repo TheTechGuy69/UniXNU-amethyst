@@ -27,7 +27,9 @@ OBJ = TREE / 'build/xnu/ios-obj/DEVELOPMENT_ARM64_BCM2837'
 RECIPE_C = OBJ / 'osfmk/DEVELOPMENT/startup.o.json'
 RECIPE_CPP = OBJ / 'iokit/DEVELOPMENT/IOPlatformExpert.cpo.json'
 GENI = DEV.parent / 'UniXNU/drivers/QcomGeniSpi'
-OUT = KIT / 'touch-build'
+import os
+# AMETHYST_TOUCH_OUT: another output folder (G7f-2t builds touch-build-g7f2t so the Nov 20 archive older stages link stays as it is)
+OUT = KIT / os.environ.get('AMETHYST_TOUCH_OUT', 'touch-build')
 FLAGS = ['-mgeneral-regs-only', '-Wall', '-Wextra', '-Werror', '-DAMETHYST_TOUCH_ROUTEA=1',
          '-I', str(TREE / '.cache/xnu-work/osfmk'), '-I', str(KIT), '-I', str(GENI)]
 SOURCES = [KIT / n for n in ('AmethystTouchSnapshot.cpp', 'AmethystTouchDma.cpp', 'AmethystTouchLoopbackStage.cpp',
@@ -84,7 +86,7 @@ def main():
     defined = sorted({l.split()[-1] for l in run(['llvm-nm', '-g', '--defined-only', archive]).splitlines() if len(l.split()) == 3})
     require(ENTRY in defined, 'entry point defined')
     (OUT / 'build-report.json').write_text(json.dumps(dict(
-        source_sha256={str(p): sha(p) for p in SOURCES + [Path(__file__)]},
+        source_sha256={str(p): sha(p) for p in SOURCES + [Path(__file__), KIT / 'AmethystTouchPreset.h']},
         object_sha256={o.name: sha(o) for o in objects}, archive_sha256=sha(archive), defines=['AMETHYST_TOUCH_ROUTEA=1'],
         entry_point=ENTRY, defined_globals=defined, static_initializers=False), indent=2) + '\n')
     print(f'PASS build-touch: {archive} {sha(archive)[:16]}, {len(objects)} objects, {len(defined)} globals')

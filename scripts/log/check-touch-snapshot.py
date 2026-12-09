@@ -37,7 +37,7 @@ assert 'IOLog(' not in stage_code
 for result in ('loopback rc=', 'loopback match=', 'loopback buffers released=',
                'loopback buffers quarantined;'):
     assert 'snapshotLog("AmethystTouch: '+result in stage_code
-assert 'PE_parse_boot_argn("amethyst-touch-loopback"' in stage_code
+assert 'amethyst_touch_arg("amethyst-touch-loopback"' in stage_code   # touch preset helper (AmethystTouchPreset.h)
 assert 'enabled!=1)return' in stage_code
 for diagnostic in ('clock wrapper=%08x oversampling=%u source=%u', 'clock setup rc=%d',
                    'dfs dfsr=%08x l0 cfg=%08x m=%08x n=%08x hz=%u',

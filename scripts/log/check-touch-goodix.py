@@ -9,7 +9,7 @@ stage = strip((here / 'AmethystTouchGoodixStage.cpp').read_text())
 loop = strip((here / 'AmethystTouchLoopbackStage.cpp').read_text())
 power = (here / 'AmethystTouchPower.h').read_text()
 
-assert 'PE_parse_boot_argn("amethyst-touch-goodix",&enabled,sizeof enabled) || enabled!=1' in stage
+assert 'amethyst_touch_arg("amethyst-touch-goodix",&enabled) || enabled!=1' in stage   # touch preset helper
 # Runs only after a matched loopback that returned its buffers.
 released = loop.index('loopback buffers released=%d')
 call = loop.index('amethyst_touch_goodix_stage(&spi)')

@@ -6,6 +6,7 @@
 #include <stdint.h>
 #include <stdarg.h>
 #include <string.h>
+#include "AmethystTouchPreset.h"
 #include "AmethystTouchClock.h"
 #include "AmethystTouchDma.h"
 #include "AmethystTouchRoute.h"
@@ -136,7 +137,7 @@ void surveySmmu(void) {
         snapshotLog("AmethystTouch: sid=%03x matches=%u\n",stream,matches);
     }
     unsigned preflight=0;
-    if(PE_parse_boot_argn("amethyst-touch-dma-preflight",&preflight,sizeof preflight) && preflight==1) {
+    if(amethyst_touch_arg("amethyst-touch-dma-preflight",&preflight) && preflight==1) {
         uint8_t *tx=nullptr,*rx=nullptr;uint64_t dma=0;
         int status=amethyst_touch_dma_prepare(&tx,&rx,&dma);
         snapshotLog("AmethystTouch: DMA allocation rc=%d pa=%llx tx=%p rx=%p bytes=%u\n",
@@ -294,10 +295,11 @@ extern "C" void amethyst_touch_snapshot(void) {
     // buttons, panel, keystore and GPU probes and the SPMI buttons survey) is not compiled, so this gate is the first thing the
     // BootLog round reaches: without amethyst-touch-snapshot=1|2 the call returns here and no touch code runs.
     unsigned enabled=0;
-    if(!PE_parse_boot_argn("amethyst-touch-snapshot",&enabled,sizeof enabled) ||
+    if(!amethyst_touch_arg("amethyst-touch-snapshot",&enabled) ||
         (enabled!=1 && enabled!=2))return;
     static bool started=false;
     if(__atomic_exchange_n(&started,true,__ATOMIC_ACQ_REL))return;
+    {char preset[192];amethyst_touch_preset_describe(preset,sizeof preset);if(preset[0])IOLog("AMETHYST TOUCH: %s\n",preset);}   // touch preset line
     // gcc-volcano.c: wrap0 core2x/core/m-ahb/s-ahb/s0 and application vote.
     const uint32_t offsets[]={0x23018,0x23008,0x23000,0x23004,0x18004,0x52008};
     uint32_t clocks[6]={};

@@ -13,6 +13,7 @@
 #include <IOKit/IOLib.h>
 #include <pexpert/pexpert.h>
 #include <string.h>
+#include "AmethystTouchPreset.h"
 #include "AmethystTouchVerdict.h"
 #include "AmethystTouchPower.h"
 
@@ -152,7 +153,7 @@ constexpr uint32_t kAvddVrm=0x41f00,kIovddVrm=0x42900;
 // negative when it may still own the buffers (caller must retain everything).
 extern "C" int amethyst_touch_goodix_stage(struct geni_spi *spi) {
     unsigned enabled=0;
-    if(!PE_parse_boot_argn("amethyst-touch-goodix",&enabled,sizeof enabled) || enabled!=1)
+    if(!amethyst_touch_arg("amethyst-touch-goodix",&enabled) || enabled!=1)
         return 0;
     GoodixVerdict verdict;
     QcomRpmhResource avdd{},iovdd{};
@@ -249,7 +250,7 @@ extern "C" int amethyst_touch_goodix_stage(struct geni_spi *spi) {
     // read an all-zero coordinate block); raw frames off, firmware coordinates on.
     unsigned events=0;
     // 1: firmware coordinates (V15/V16, no reports seen); 2: host-computing frames (V17).
-    const bool wantEvents=PE_parse_boot_argn("amethyst-touch-events",&events,sizeof events) && (events==1 || events==2);
+    const bool wantEvents=amethyst_touch_arg("amethyst-touch-events",&events) && (events==1 || events==2);
     int rawRc=-1,coordRc=-1;uint8_t rawAck=0,coordAck=0;
     if(parsed && !infoRc && icInfo.cmdAddress && wantEvents && events==1) {
         rawRc=sendCommand(spi,icInfo.cmdAddress,GoodixBerlinCmdTouchRaw,0,rawAck,tx,rx,sizeof tx);

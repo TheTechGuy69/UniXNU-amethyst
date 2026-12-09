@@ -1,6 +1,6 @@
 --- a/osfmk/kern/ipc_kobject.c
 +++ b/osfmk/kern/ipc_kobject.c
-@@ -476,6 +476,75 @@
+@@ -476,6 +476,181 @@
  }
  
  /*
@@ -73,15 +73,125 @@
 +}
 +
 +/*
++ * Amethyst diagnostic (boot-arg amethyst-exc-log, bit 8; default off): for a refused IOKit request that names a service (msgh_id 2880
++ * io_service_get_matching_service_bin, 2884 io_service_add_notification_bin_64) or a plane (2806 io_registry_create_iterator), one msgbuf
++ * line with the readable strings of its request: the notification type and the binary-serialized matching dictionary's keys and string
++ * values (runs of 3+ printable bytes, '|' between them, at most 200 characters). Once per distinct (process, msgh_id, request) up to 32,
++ * then nothing. Every read is bounded by the request's user data (req_data up to its trailer) and the MIG count limits. Prints only.
++ */
++static uint32_t amethyst_mig_match_flag;
++static uint32_t amethyst_mig_match_seen[32];
++
++static size_t
++amethyst_mig_strings(char *out, size_t cap, size_t at, const uint8_t *p, uint32_t n)
++{
++	uint32_t i = 0;
++	while (i < n && at + 1 < cap) {
++		uint32_t j = i;
++		while (j < n && p[j] >= 0x20 && p[j] <= 0x7e && p[j] != '|') {
++			j++;
++		}
++		if (j - i >= 3) {
++			if (at > 0 && at + 1 < cap) {
++				out[at++] = '|';
++			}
++			for (uint32_t k = i; k < j && at + 1 < cap; k++) {
++				out[at++] = (char)p[k];
++			}
++		}
++		i = j + 1;
++	}
++	out[at < cap ? at : cap - 1] = '\0';
++	return at;
++}
++
++static void
++amethyst_mig_match(struct proc *p, int msgid, const void *data, size_t len)
++{
++	const uint8_t *u = data;
++	const char *name = p ? proc_name_address((void *)p) : "?";
++	char out[201];
++	char type[129];
++	uint32_t cnt = 0, at = 0, mcnt = 0, moff = 0;
++	uint32_t h = 2166136261u;
++
++	if (u == NULL || len < 16 || len > 8192) {
++		return;
++	}
++	type[0] = '\0';
++	if (msgid == 2880) {
++		/* NDR (8) | matchingCnt (4) | matching[matchingCnt] */
++		memcpy(&mcnt, u + 8, 4);
++		moff = 12;
++	} else if (msgid == 2884 || msgid == 2806) {
++		/* NDR (8) | Offset (4) | Cnt (4) | name[_WALIGN_(Cnt)] | (2884) matchingCnt (4) | matching[matchingCnt] */
++		memcpy(&cnt, u + 12, 4);
++		if (cnt > 128 || 16 + ((cnt + 3) & ~3u) > len) {
++			return;
++		}
++		amethyst_mig_strings(type, sizeof(type), 0, u + 16, cnt);
++		at = 16 + ((cnt + 3) & ~3u);
++		if (msgid == 2884) {
++			if (at + 4 > len) {
++				return;
++			}
++			memcpy(&mcnt, u + at, 4);
++			moff = at + 4;
++		}
++	} else {
++		return;
++	}
++	if (mcnt > 4096 || moff + mcnt > len) {
++		return;
++	}
++	for (size_t i = 0; i < moff + mcnt; i++) {
++		h = (h ^ u[i]) * 16777619u;
++	}
++	for (const char *c = name; *c; c++) {
++		h = (h ^ (uint8_t)*c) * 16777619u;
++	}
++	h = (h ^ (uint32_t)msgid) | 1u;
++
++	bool fresh = false;
++	while (!os_atomic_cmpxchg(&amethyst_mig_match_flag, 0, 1, acquire)) {
++		/* spin: the holder only scans 32 words */
++	}
++	for (unsigned i = 0; i < 32; i++) {
++		if (amethyst_mig_match_seen[i] == h) {
++			break;
++		}
++		if (amethyst_mig_match_seen[i] == 0) {
++			amethyst_mig_match_seen[i] = h;
++			fresh = true;
++			break;
++		}
++	}
++	os_atomic_store(&amethyst_mig_match_flag, 0, release);
++	if (!fresh) {
++		return;
++	}
++	out[0] = '\0';
++	if (mcnt) {
++		amethyst_mig_strings(out, sizeof(out), 0, u + moff, mcnt);
++	}
++	printf("amethyst-mig-match: pid %d (%s) msgh_id %d %s %s; matching %u bytes: %s\n", p ? proc_pid(p) : -1, name, msgid,
++	    msgid == 2806 ? "plane" : "type", type[0] ? type : "-", mcnt, out[0] ? out : "-");
++}
++
++/*
   *	Routine:	ipc_kobject_server_internal
   *	Purpose:
   *		Handle a message sent to the kernel.
-@@ -601,6 +670,9 @@
+@@ -601,6 +776,13 @@
  		kern_return_t kr = mac_task_kobj_msg_evaluate(curproc,
  		    request_msgh_id, idx);
  		if (kr != KERN_SUCCESS) {
 +			if (amethyst_mig_deny_bits() & 2) {
 +				amethyst_mig_deny(curtask, curproc, port, request_msgh_id, idx, kr);
++			}
++			if (amethyst_mig_deny_bits() & 8) {
++				amethyst_mig_match(curproc, request_msgh_id, req_data,
++				    (size_t)((uintptr_t)req_trailer - (uintptr_t)req_data));
 +			}
  			ipc_kobject_set_reply_error_status(reply, kr);
  			goto skip_kobjcall;

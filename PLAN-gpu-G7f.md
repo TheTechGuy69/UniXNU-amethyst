@@ -1071,3 +1071,27 @@ Owner: --offset, OK CODE 1, BB 15 SW 35. Log ~/unixnu/logs/m5-gpu-g7f2k/untagged
 - That names the service lsd (and possibly SpringBoard's icon path) is waiting for.
 - The fix is then either a stub service/property, or proof that icons need something else.
 - Recommended: ride in the touch-preset image (both are low-risk: one is log-only, the other command-line only), so G7f-2 still closes in one boot. Alt: its own boot before the touch preset. Alt: park icons with the other parked items.
+
+## 60. G7f-2t, the G7f-2 closing boot (owner, 2026-12-09)
+**Decisions:** icons option 1 (the lsd IOKit-request log rides in the touch-preset image); the lsd memory-limit raise is dropped (§59: the limit is non-fatal). Wi-Fi upstream re-fetched: still 699a7b7.
+
+**Image boot-m5-g7f2t.img = G7f-2k with two changes:**
+1. **Touch preset** (PLAN-touch-preset.md, §52 decisions: hid explicit, explicit wins).
+   - scripts/log/AmethystTouchPreset.h: table snapshot 2, preflight 1, loopback 1, gate 3, goodix 1, events 2. amethyst_touch_arg(): explicit, else the table when amethyst-touch=1 exactly, else absent.
+   - Five call sites in the touch archive. package/AmethystHomeOnce.cpp carries the gate entry inline (built in the UniXNU tree), and the host test checks it against the table.
+   - Line at the touch start: `AMETHYST TOUCH: preset 1: snapshot 2 preflight 1 loopback 1 gate 3 goodix 1 events 2 hid explicit (explicit: none)`.
+   - Touch archive rebuilt into touch-build-g7f2t (build-touch.py AMETHYST_TOUCH_OUT). The Nov 20 touch-build archive stays as it is for older stages.
+   - Objects: only Snapshot, LoopbackStage and GoodixStage differ, with the same 58 globals.
+   - Command line 995 → 855 bytes.
+2. **amethyst-exc-log=15** (bit 8 in amethyst-icon-watch.patch): at a refused IOKit request 2880/2884/2806, one `amethyst-mig-match: pid (name) msgh_id M type|plane T; matching N bytes: s1|s2|...` line.
+   - The line holds the printable runs of the binary-serialized matching dictionary: keys such as IOProviderClass/IONameMatch and their values.
+   - Once per distinct (process, id, request), at most 32.
+   - Reads are bounded by req_data..trailer and the MIG limits (128 / 4096).
+   - Host test under ASan: decodes all three kinds; silent on a duplicate, a truncated request, counts over the limits, a bogus length or another id; stops at 32.
+
+**Tests:** check-touch-preset.c PASS, 5 mutants caught (dropped entry, changed value, explicit not winning, any non-zero preset, HomeOnce gate); check-touch-snapshot/goodix PASS.
+
+**How to read G7f-2t:**
+- An amethyst-mig-match line for lsd 2884 names the class or property it waits for. Is that service absent from our ADT/IOKit? If so, the icon fix is a stub service or property (G7f-2 follow-up or parked, the owner's call).
+- No mig-match line while the mig-deny lines still appear means the request layout differs: the dictionary is out-of-line (the _ool variants), and the hook moves next time.
+- Touch: the preset line with "explicit: none", the loopback match=1 and DMA rc=0 lines, and the owner's taps and swipes.

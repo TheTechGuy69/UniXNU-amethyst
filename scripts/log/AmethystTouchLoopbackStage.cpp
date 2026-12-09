@@ -4,6 +4,7 @@
 #include <IOKit/IOLib.h>
 #include <pexpert/pexpert.h>
 #include <string.h>
+#include "AmethystTouchPreset.h"
 #include "AmethystTouchClock.h"
 #include "AmethystTouchDfs.h"
 #include "AmethystTouchDma.h"
@@ -149,7 +150,7 @@ struct Health {
 }
 extern "C" void amethyst_touch_loopback_stage(void) {
     unsigned enabled=0;
-    if(!PE_parse_boot_argn("amethyst-touch-loopback",&enabled,sizeof enabled) ||
+    if(!amethyst_touch_arg("amethyst-touch-loopback",&enabled) ||
         enabled!=1)return;
     static bool started=false;
     if(__atomic_exchange_n(&started,true,__ATOMIC_ACQ_REL))return;
