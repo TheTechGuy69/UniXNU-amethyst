@@ -24,6 +24,9 @@
 #include <string.h>
 #include "AmethystSpmiRead.h"
 #include "AmethystWifiW0.h"
+#include "AmethystWifiFwSurvey.h"
+#include <libkern/crypto/sha2.h>
+extern "C" int native_ufs_lun_read(unsigned lun, uint64_t lba, uint32_t blocks, void *dst) __attribute__((weak_import));
 #include "QcomRpmh.h"
 
 namespace {
@@ -182,61 +185,159 @@ void obsWrite(void *ctx, unsigned off, uint32_t value) {
     __asm__ volatile("str %w0, [%1]\n\tdsb sy" :: "r"(value), "r"(reinterpret_cast<uintptr_t>(ctx) + off) : "memory");
 }
 void obsDelay(void *) {IODelay(1);}
-void surveyPmic(int &verdict) {
-    RoMap core;
-    if (!core.open(AW0_SPMI_CORE, 0x3000)) {IOLog("AMETHYST WIFI: w0 pmic core map failed\n"); if (verdict == 1) verdict = -301; return;}
+// pin_verdict 1 = both pins read, 6 registers each, rc 0 (12 commands); 0 otherwise. Never affected by the firmware part.
+// APID choice as asteroids pmicGpio (699a7b7 AsteroidsWifi.cpp:414-419): of the APID-map entries with this ppid, the one whose
+// ownership-table owner (cnfg 0xc42d000 + 4*apid, bits 2:0) is the apps EE 0, else the first. Every candidate is logged.
+int surveyPmic(int &verdict) {
+    RoMap core, cnfg;
+    if (!core.open(AW0_SPMI_CORE, 0x3000) || !cnfg.open(AW0_SPMI_CNFG, 0x1000)) {IOLog("AMETHYST WIFI: w0 pmic core/cnfg map failed\n"); if (verdict == 1) verdict = -301; return 0;}
     const uint32_t version = ld(core.va), features = ld(core.va + 4);
     const unsigned count = features & 0x7ff;
     if (version < 0x70000000u || version >= 0x80000000u || !count || count > 1024) {
-        IOLog("AMETHYST WIFI: w0 pmic arbiter unsupported version=%08x features=%08x: no commands\n", version, features); return;
+        IOLog("AMETHYST WIFI: w0 pmic arbiter unsupported version=%08x features=%08x: no commands\n", version, features); return 0;
     }
     IODeviceMemory *mem = IODeviceMemory::withRange(AW0_SPMI_OBSERVER, 0x8000);
     IOMemoryMap *obs = mem ? mem->map(kIOMapAnywhere | kIOMapInhibitCache) : nullptr;
     if (mem) mem->release();
-    if (!obs || !obs->getVirtualAddress()) {IOLog("AMETHYST WIFI: w0 pmic observer map failed\n"); if (obs) obs->release(); if (verdict == 1) verdict = -301; return;}
+    if (!obs || !obs->getVirtualAddress()) {IOLog("AMETHYST WIFI: w0 pmic observer map failed\n"); if (obs) obs->release(); if (verdict == 1) verdict = -301; return 0;}
+    unsigned good = 0;
     for (unsigned k = 0; k < AW0_PIN_COUNT; ++k) {
         const AW0Pin &pin = aw0_pins[k];
-        unsigned found = 0, apid = 0;
+        unsigned found = 0; int apid = -1, owner = -1;
         for (unsigned i = 0; i < count; ++i) {
             const uint32_t e = ld(core.va + 0x2000 + 4 * i);
-            if (e && ((e >> 8) & 0xfff) == pin.ppid) {apid = i; ++found;}
+            if (!e || ((e >> 8) & 0xfff) != pin.ppid) continue;
+            const int o = (int)(ld(cnfg.va + 4 * i) & 7u);
+            ++found;
+            IOLog("AMETHYST WIFI: w0 pmic %s ppid=%03x candidate apid=%u map=%08x owner=%d\n", pin.name, pin.ppid, i, e, o);
+            if (apid < 0 || (o == 0 && owner != 0)) {apid = (int)i; owner = o;}
         }
-        if (found != 1 || apid * 0x20u + 0x20u > 0x8000u) {
-            IOLog("AMETHYST WIFI: w0 pmic %s ppid=%03x %s: skipped, no commands\n", pin.name, pin.ppid, found ? "ambiguous apid" : "no apid"); continue;
+        if (apid < 0 || (unsigned)apid * 0x20u + 0x20u > 0x8000u) {
+            IOLog("AMETHYST WIFI: w0 pmic %s ppid=%03x no apid: skipped, no commands\n", pin.name, pin.ppid); continue;
         }
-        uint8_t v[6] = {}; uint32_t sts = 0; int rc = 0;
-        for (unsigned r = 0; r < 6 && !rc; ++r)
-            rc = amethyst_spmi_read8(reinterpret_cast<void *>(obs->getVirtualAddress()), obsRead, obsWrite, obsDelay, apid, aw0_pin_regs[r], &v[r], &sts);
+        uint8_t v[6] = {}; uint32_t sts = 0; int rc = 0; unsigned done = 0;
+        for (unsigned r = 0; r < 6 && !rc; ++r, ++done)
+            rc = amethyst_spmi_read8(reinterpret_cast<void *>(obs->getVirtualAddress()), obsRead, obsWrite, obsDelay, (unsigned)apid, aw0_pin_regs[r], &v[r], &sts);
         char text[96];
         aw0_pin_text(v, text, sizeof text);
-        IOLog("AMETHYST WIFI: w0 pmic %s ppid=%03x apid=%u rc=%d sts/mode/vin/pull/out/en=%02x %02x %02x %02x %02x %02x (%s)\n", pin.name, pin.ppid,
-              apid, rc, v[0], v[1], v[2], v[3], v[4], v[5], rc ? "read failed" : text);
+        IOLog("AMETHYST WIFI: w0 pmic %s ppid=%03x apid=%d owner=%d of %u rc=%d sts/mode/vin/pull/out/en=%02x %02x %02x %02x %02x %02x (%s)\n", pin.name,
+              pin.ppid, apid, owner, found, rc, v[0], v[1], v[2], v[3], v[4], v[5], rc ? "read failed" : text);
+        if (!rc && done == 6) ++good;
     }
     obs->release();
+    const int pv = good == AW0_PIN_COUNT && gSpmiCmds == 6 * AW0_PIN_COUNT;
+    IOLog("AMETHYST WIFI: w0 pin_verdict=%d pins=%u/%u spmi_read_cmds=%u\n", pv, good, (unsigned)AW0_PIN_COUNT, gSpmiCmds);
+    return pv;
 }
 
+// ---- W0b firmware (AmethystWifiFwSurvey.h): LUN 4 GPT entry 6 (sde6, the firmware FAT), read-only through native_ufs_lun_read
+struct Lun {
+    unsigned lun; uint64_t first; uint8_t *bounce; uint64_t cacheLba; uint8_t *cache; uint32_t cmds; uint64_t t0; bool failed;
+};
+int lunBlocks(Lun &l, uint64_t lba, uint32_t n, void *dst) {
+    uint64_t ns = 0; absolutetime_to_nanoseconds(mach_absolute_time() - l.t0, &ns);
+    if (l.failed || l.cmds >= AW0_FW_MAX_CMDS || ns > AW0_FW_MAX_NS) {l.failed = true; return -1;}
+    ++l.cmds;
+    if (!native_ufs_lun_read(l.lun, lba, n, dst)) {l.failed = true; return -1;}
+    return 0;
+}
+// byte range relative to l.first (blocks of 4096); small reads through a one-block cache
+int lunRead(void *c, uint64_t off, uint32_t len, void *dst) {
+    Lun &l = *static_cast<Lun *>(c);
+    uint8_t *out = static_cast<uint8_t *>(dst);
+    while (len) {
+        const uint64_t lba = l.first + off / 4096; const uint32_t in = (uint32_t)(off % 4096);
+        if (!in && len >= 4096) {
+            const uint32_t n = len / 4096 > AW0_FW_BOUNCE / 4096 ? AW0_FW_BOUNCE / 4096 : len / 4096;
+            if (lunBlocks(l, lba, n, l.bounce)) return -1;
+            memcpy(out, l.bounce, n * 4096u);
+            out += n * 4096u; off += n * 4096u; len -= n * 4096u;
+            continue;
+        }
+        if (l.cacheLba != lba) {if (lunBlocks(l, lba, 1, l.cache)) {l.cacheLba = ~0ull; return -1;} l.cacheLba = lba;}
+        const uint32_t take = len < 4096 - in ? len : 4096 - in;
+        memcpy(out, l.cache + in, take);
+        out += take; off += take; len -= take;
+    }
+    return 0;
+}
+void shaInit(void *c) {SHA256_Init(static_cast<SHA256_CTX *>(c));}
+void shaUpdate(void *c, const void *d, size_t n) {SHA256_Update(static_cast<SHA256_CTX *>(c), d, n);}
+void shaFinal(void *c, uint8_t out[32]) {SHA256_Final(out, static_cast<SHA256_CTX *>(c));}
+unsigned gNotes;
+void fwNote(void *, const char *name, const char *what, int rc) {
+    if (++gNotes <= 24) IOLog("AMETHYST WIFI: w0b fw %s: %s (%d %s)\n", name, what, rc, rc < 0 ? awf_text(rc) : "");
+}
+
+int surveyFirmware() {
+    if (!&native_ufs_lun_read) {IOLog("AMETHYST WIFI: w0b fw_verdict=0 (no native_ufs_lun_read in this kernel)\n"); return 0;}
+    Lun l{AW0_FW_LUN, 0, nullptr, ~0ull, nullptr, 0, mach_absolute_time(), false};
+    l.bounce = static_cast<uint8_t *>(IOMallocData(AW0_FW_BOUNCE));
+    l.cache = static_cast<uint8_t *>(IOMallocData(4096));
+    uint8_t *cluster = static_cast<uint8_t *>(IOMallocData(AWF_MAX_CLUSTER));
+    uint8_t *mdt = static_cast<uint8_t *>(IOMallocData(AWF_MDT_MAX));
+    AwfEnt *table = static_cast<AwfEnt *>(IOMallocData(sizeof(AwfEnt) * AWF_MAX_ENTRIES));
+    SHA256_CTX *sha = static_cast<SHA256_CTX *>(IOMallocData(sizeof(SHA256_CTX)));
+    int fv = 0;
+    AwfGptPart part{}; AwfVol vol{}; AwfReport rep{};
+    int grc = AWF_EIO, mrc = AWF_EIO;
+    if (l.bounce && l.cache && cluster && mdt && table && sha) {
+        grc = awf_gpt_entry(&l, lunRead, 4096, AW0_FW_GPT_INDEX, &part);
+        if (!grc && (part.last - part.first + 1) > (1ull << 20)) grc = AWF_ERANGE;   // a firmware FAT above 4 GiB is not this partition
+        if (!grc) {
+            l.first = part.first; l.cacheLba = ~0ull;
+            mrc = awf_mount(&vol, &l, lunRead, (part.last - part.first + 1) * 4096ull);
+            if (!mrc) {
+                AwfHash h{sha, shaInit, shaUpdate, shaFinal};
+                fv = awf_fw_survey(&vol, AW0_FW_DIR, awf_pins, AWF_PIN_COUNT, &h, table, cluster, mdt, fwNote, nullptr, &rep);
+            }
+        }
+    }
+    uint64_t ns = 0; absolutetime_to_nanoseconds(mach_absolute_time() - l.t0, &ns);
+    IOLog("AMETHYST WIFI: w0b fw part lun=%u index=%u name=%s lba=%llx..%llx gpt=%s mount=%s fat%u cluster=%u\n", AW0_FW_LUN, AW0_FW_GPT_INDEX + 1,
+          grc ? "-" : part.name, part.first, part.last, awf_text(grc), grc ? "-" : awf_text(mrc), vol.type, vol.cluster);
+    IOLog("AMETHYST WIFI: w0b fw_verdict=%d dir=%s entries=%u ok=%u/%u missing=%u size=%u sha=%u read=%u extras=%u mdt=%s phnum=%u files=%u hash=%d/%u "
+          "ufs_reads=%u t=%llu ms%s\n", fv, awf_text(rep.dir_rc), rep.entries, rep.ok, rep.pinned, rep.missing, rep.size_bad, rep.hash_bad, rep.read_bad,
+          rep.extras, awf_text(rep.mdt_rc), rep.mdt.phnum, rep.mdt.files, rep.mdt.hash_index == ~0u ? -1 : (int)rep.mdt.hash_index, rep.mdt.hash_size,
+          l.cmds, ns / 1000000ull, l.failed ? " (read budget or UFS error)" : "");
+    if (l.bounce) IOFreeData(l.bounce, AW0_FW_BOUNCE);
+    if (l.cache) IOFreeData(l.cache, 4096);
+    if (cluster) IOFreeData(cluster, AWF_MAX_CLUSTER);
+    if (mdt) IOFreeData(mdt, AWF_MDT_MAX);
+    if (table) IOFreeData(table, sizeof(AwfEnt) * AWF_MAX_ENTRIES);
+    if (sha) IOFreeData(sha, sizeof(SHA256_CTX));
+    return fv;
+}
+
+unsigned gMode;
 void worker(void *, wait_result_t) {
     IOSleep(AW0_DELAY_MS);
     const uint64_t t0 = mach_absolute_time();
-    IOLog("AMETHYST WIFI: w0 start mode=1 (read-only detection; no PMIC write, no firmware load, no WPSS boot)\n");
-    int verdict = 1;
+    IOLog("AMETHYST WIFI: w0 start mode=%u (read-only detection; no PMIC write, no firmware load, no WPSS boot; %s)\n", gMode,
+          gMode == 2 ? "pins first, then the hardware reads, then the firmware FAT" : "hardware reads, then pins");
+    int verdict = 1, pv = 0, fv = -1;
+    if (gMode == 2) pv = surveyPmic(verdict);
     surveySmem(verdict);
     surveyCmdDb(verdict);
     surveyAoss(verdict);
     surveySmmu(verdict);
     surveyTlmm(verdict);
-    surveyPmic(verdict);
+    if (gMode != 2) pv = surveyPmic(verdict);
+    if (!pv && verdict == 1) verdict = -304;     // a pin not read is a negative hardware verdict (W0a scored it 1)
     uint64_t ns = 0; absolutetime_to_nanoseconds(mach_absolute_time() - t0, &ns);
-    IOLog("AMETHYST WIFI: w0 verdict=%d reads=%u mmio_stores=0 spmi_read_cmds=%u t=%llu ms\n", verdict, gReads, gSpmiCmds, ns / 1000000ull);
+    IOLog("AMETHYST WIFI: w0 verdict=%d pin_verdict=%d reads=%u mmio_stores=0 spmi_read_cmds=%u t=%llu ms\n", verdict, pv, gReads, gSpmiCmds, ns / 1000000ull);
+    if (gMode == 2) fv = surveyFirmware();
+    if (gMode == 2) IOLog("AMETHYST WIFI: w0b done pin_verdict=%d fw_verdict=%d (separate: N3b is decided on pin_verdict alone)\n", pv, fv);
     thread_terminate(current_thread());
 }
 }  // namespace
 
 extern "C" void amethyst_wifi_w0_start(void) {
     unsigned mode = 0;
-    if (!PE_parse_boot_argn("amethyst-wifi", &mode, sizeof mode) || mode != 1) return;
+    if (!PE_parse_boot_argn("amethyst-wifi", &mode, sizeof mode) || (mode != 1 && mode != 2)) return;
     static bool started = false;
     if (__atomic_exchange_n(&started, true, __ATOMIC_ACQ_REL)) return;
+    gMode = mode;
     thread_t thread = nullptr;
     if (kernel_thread_start(worker, nullptr, &thread) == KERN_SUCCESS) {thread_set_thread_name(thread, "amethyst-wifi-w0"); thread_deallocate(thread);}
     else IOLog("AMETHYST WIFI: w0 thread start failed\n");

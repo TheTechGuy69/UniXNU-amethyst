@@ -1,0 +1,4 @@
+# W0b overlay (PLAN-wifi.md section 24): w0.overlay with the touch archive touch-build-w0b (AmethystWifiW0.cpp mode 2: pins first, then the
+# firmware FAT through native_ufs_lun_read, gated by amethyst-wifi=2); the GPU archive stays G7f-2k's.
+CONFIG_XNU_OWNER_DATA_VOLUME_UUID="F701E8CC-EEE0-4117-9715-0FB629AE7C92"
+CONFIG_XNU_EXTRA_LD_ARCHIVES="@HOME@/unixnu/UniXNU-amethyst/scripts/log/BootLog.o @HOME@/unixnu/UniXNU-amethyst/scripts/log/BootLogStandins.o @HOME@/unixnu/UniXNU-amethyst/scripts/log/AmethystCpuIdle.o @HOME@/unixnu/UniXNU-amethyst/scripts/log/BootLogMonitor.o @HOME@/unixnu/UniXNU-amethyst/scripts/log/BootLogStubsGenerated.o @HOME@/unixnu/UniXNU-amethyst/scripts/log/BootCrashExport.o -Wl,-force_load,@HOME@/unixnu/UniXNU-amethyst/scripts/log/touch-build-w0b/libAmethystTouch.a -Wl,-force_load,@HOME@/unixnu/UniXNU-amethyst/scripts/log/gpu-g7f2k-build/libAmethystGpuG7f2k.a"

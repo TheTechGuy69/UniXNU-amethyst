@@ -831,3 +831,43 @@ Log: logs/m5-wifi-w0/untagged-3879edae. The survey ran at 109 s, took 8 ms, `ver
   - regdb.bin and regdb_xiaomi.bin: same size (24278 B), different hashes.
   - 52 bdwlan.b* (3.07 MB in all). The board ID picks one at W1 (from the WCN over QMI), so W0b pins all of them.
 - **W0b check:** read the FAT on the modem/firmware LUN read-only, list `image/qca6750`, hash every file and compare against the pins. Parse wpss.mdt: its program headers must match the b-files present (b11 expected non-loadable), and its hash segment is reported.
+
+## 24. W0b built (2026-12-09): pins first, then the firmware FAT, read-only
+**Owner (2026-12-09):**
+- Separate pin_verdict and fw_verdict; a FAT failure must not touch pin_verdict, and N3b is decided on pin_verdict alone.
+- FAT on sde6, read-only through the existing UFS read path, every read bounded; a corrupt FAT gives fw_verdict 0, never a hang.
+- No UFS write. The only store site is still the SPMI read command.
+- Pins run first.
+- Host-test the FAT reader and the mdt parser under ASan.
+
+**Image boot-m5-w0b.img** = G7f-2t + `amethyst-wifi=2` (cmdline 871 B; touch archive touch-build-w0b). One thread, 60 s after the touch start:
+1. **Pins.** For ppid 0x0bc and 0x588, every APID-map candidate is logged with its ownership-table owner (cnfg 0xc42d000 + 4×apid, bits 2:0). The pick follows asteroids 699a7b7: owner == apps EE 0, else the first. Six registers per pin.
+   - Row: `w0 pin_verdict=<0|1> pins=n/2 spmi_read_cmds=N`. 1 needs both pins rc 0 and 12 commands.
+   - The overall verdict is now negative (-304) when a pin isn't read.
+2. **The W0a reads** (SMEM, cmd-db, AOSS, SMMU, TLMM), unchanged.
+3. **Firmware:**
+   - The GPT of UFS LUN 4 gives entry 6 (sde6, name logged); its size must be ≤ 4 GiB. Then mount the FAT12/16/32 and open `image/qca6750`.
+   - For each of the 68 pins: present, size equal (a larger file is never read), and SHA-256 equal (kernel SHA256_*).
+   - wpss.mdt: ELF program headers vs wpss.bNN. Each segment's p_filesz must equal its file's size, an empty segment must have no file, and a hash segment must exist.
+   - Rows: `w0b fw part ...`, up to 24 `w0b fw <name>: <what>` notes, then `w0b fw_verdict=<0|1> ... ufs_reads=N t=..`.
+   - Finally `w0b done pin_verdict=.. fw_verdict=..`.
+- **Bounds (AmethystWifiFat.h):**
+  - a directory: ≤ 64 clusters, ≤ 16384 entries, ≤ 128 collected;
+  - a file chain: exactly ceil(size/cluster) clusters, then end of chain;
+  - every cluster in range and every offset inside the partition;
+  - path depth ≤ 4;
+  - the whole firmware part: ≤ 20000 UFS read commands and ≤ 90 s, otherwise fw_verdict 0.
+- **UFS:** the new export `native_ufs_lun_read` (drivers/ShengUfs/NativeUfs.cpp) is READ(10) through `hostRead4k` only, ≤ 64 blocks per call, with no window and no write path.
+- **Proofs:**
+  - check-wifi-fat.c (ASan/UBSan) on mtools-made FAT16 (512 B sectors, 4 KiB clusters) and FAT32 (4 KiB sectors) images holding every pinned name and size. It covers:
+    - the baseline (68/68, mdt 13 phdrs, hash segment b01, one extra file);
+    - the real pins against dummy contents (68 hash mismatches, 0 size mismatches);
+    - chain loop, out-of-range, truncated, free and over-long chains;
+    - a size above the pin (never read);
+    - a looping directory;
+    - three boot-sector breaks, a partition shorter than the volume, a missing directory;
+    - 150 random metadata damages per image (all end, verdict 0/1 only);
+    - mdt and GPT unit cases.
+  - Mutants: 6/8 caught at once; the size guard was caught after a direct unit case. The other 2 are redundant guards (the entry bound and the next-loop range check catch the same faults).
+  - W0 object: UFS import = native_ufs_lun_read only, exactly one `dsb sy` store site. The builder checks native_ufs_lun_read's body calls only hostRead4k. The pins header is generated from configs/wifi-fw-pins.txt and checked current.
+- **Check:** PASS needs pin_verdict=1 and the fw rows present; fw_verdict's value is reported, not required.

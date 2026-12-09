@@ -28,6 +28,14 @@
 #define AW0_TLMM_BASE 0x0f100000ull
 #define AW0_SPMI_CORE 0x0c400000ull
 #define AW0_SPMI_OBSERVER 0x0c440000ull
+#define AW0_SPMI_CNFG 0x0c42d000ull      /* ownership table: cnfg + 4*apid, bits 2:0 = the EE allowed to write */
+// W0b firmware: Android mounts /dev/block/sde6 (LUN 4, GPT entry 6) vfat at /vendor/firmware_mnt (owner's listing, PLAN-wifi.md 23)
+#define AW0_FW_LUN 4u
+#define AW0_FW_GPT_INDEX 5u
+#define AW0_FW_DIR "image/qca6750"
+#define AW0_FW_BOUNCE (128u * 1024u)
+#define AW0_FW_MAX_CMDS 20000u            /* UFS read commands for the whole firmware part */
+#define AW0_FW_MAX_NS (90ull * 1000000000ull)
 
 // cmd-db names (8 characters or fewer): the WPSS proxy ARCs (cx/mx, TURBO), xo, the controls asteroids used, and the icnss2 SMPS rails.
 static const char *const aw0_rails[] = {"cx.lvl", "mx.lvl", "xo.lvl", "lcx.lvl", "lmx.lvl", "smpb1", "smpb2", "smpb3", "smpj1"};
