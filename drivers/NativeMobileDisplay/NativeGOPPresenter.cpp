@@ -8,11 +8,17 @@
 #include <kern/task.h>
 #include <kern/clock.h>
 #include <pexpert/pexpert.h>
+#include <kern/thread_call.h>
 #include "NativeGOPWire.h"
+#include "NativeGOPSwap.h"
 extern "C" {
 volatile uint32_t native_gop_ready,native_gop_failures;
 volatile uint64_t native_gop_transfers,native_gop_bytes,native_gop_physical,native_gop_virtual;
 volatile uint64_t native_gop_gpu_offers,native_gop_gpu_completions,native_gop_gpu_failures,native_gop_gpu_abandoned;
+// G8a (NativeGOPSwap.h): expired swaps (no completion within NGS_DEADLINE_MS), offers refused while the presenter is off, offers refused
+// otherwise (no waiting client / one pending), stale completions; native_gop_gpu_off = 1 once 3 failures switched the presenter off.
+volatile uint64_t native_gop_gpu_expired,native_gop_gpu_refused_off,native_gop_gpu_refused,native_gop_gpu_stale;
+volatile uint32_t native_gop_gpu_off;
 /* waitSwap: [0] calls, [1] timeouts, [2] the requested timeout of the last call (ms), [3] time the last timed-out call really waited (ns), [4] the shortest
  * and [5] the longest such wait (ns), [6] total ns waited in timed-out calls. A timed wait that returns long before its deadline shows here. */
 volatile uint64_t native_gop_wait_stats[7];
@@ -35,10 +41,13 @@ class NativeGOPPresenter : public IOService {
     bool online=false;
     IOService *memorySource=nullptr;
     // GPU hand-off (sheng-fb-gpu=1): one offered frame at a time, from the display driver to the privileged client.
-    bool gpuMode=false,gpuClient=false;
-    struct {bool offered,delivered;uint64_t sequence;void *display;IOMemoryDescriptor *memory;IOMemoryMap *map;
-            uint64_t stride;uint32_t width,height;} swap={};
-    uint64_t swapSequence=0;
+    // The swap itself is NativeGOPSwap.h's state machine (host-tested by Test/check-gop-swap.c), always under gate.
+    bool gpuMode=false;
+    NgsState st={};
+    thread_call_t expiry=nullptr;
+    static void expireThunk(thread_call_param_t self,thread_call_param_t sequence);
+    void act(const NgsAction &);
+    void publish();
     IOReturn waitSwap(task_t,uint64_t timeoutMs,NGPSwap *);
     IOReturn completeSwap(uint64_t sequence,int status);
     void abandonSwap();
@@ -92,17 +101,20 @@ bool NativeGOPPresenter::start(IOService *provider) {
        mapping->getLength()!=video.v_rowBytes*video.v_height)return false;
     gate=IOLockAlloc();if(!gate)return false;
     {unsigned v=0;PE_parse_boot_argn("sheng-fb-gpu",&v,sizeof v);gpuMode=(v==1);}
+    if(gpuMode) {expiry=thread_call_allocate(expireThunk,this);if(!expiry)return false;}
     mode={NGP_VERSION,NGP_BGRX8888,video.v_width,video.v_height,video.v_rowBytes,mapping->getLength()};
     native_gop_physical=mapping->getPhysicalAddress();native_gop_virtual=mapping->getVirtualAddress();
+    IOLockLock(gate);st.gpu_mode=gpuMode;st.online=1;IOLockUnlock(gate);
     online=true;native_gop_ready=1;if(gpuMode)gHandoff=this;registerService();return true;
 }
 void NativeGOPPresenter::stop(IOService *provider) {
     if(gHandoff==this)gHandoff=nullptr;
-    if(gate)IOLockLock(gate);online=false;native_gop_ready=0;if(gate){IOLockWakeup(gate,&swap,false);IOLockUnlock(gate);}
+    if(gate)IOLockLock(gate);online=false;st.online=0;native_gop_ready=0;if(gate){IOLockWakeup(gate,&st,false);IOLockUnlock(gate);}
     abandonSwap();
     IOService::stop(provider);
 }
 void NativeGOPPresenter::free() {
+    if(expiry){thread_call_cancel_wait(expiry);thread_call_free(expiry);expiry=nullptr;}
     OSSafeReleaseNULL(mapping);if(gate){IOLockFree(gate);gate=nullptr;}IOService::free();
 }
 IOReturn NativeGOPPresenter::transfer(task_t task,const NGPPresent &q,NGPTransfer *result) {
@@ -126,19 +138,47 @@ IOReturn NativeGOPPresenter::transfer(task_t task,const NGPPresent &q,NGPTransfe
     }
     input->release();if(status!=kIOReturnSuccess)__atomic_fetch_add(&native_gop_failures,1,__ATOMIC_RELAXED);return status;
 }
-// The display driver offers a finished frame. Accepted only while the privileged GPU client is alive and waiting for work; otherwise the
-// display driver keeps its own path (counted by it as a fallback).
+static uint64_t ngsNowMs() {uint64_t ns=0;absolutetime_to_nanoseconds(mach_absolute_time(),&ns);return ns/1000000ull;}
+// Counters for the [g8] rows, copied from the state machine (under gate).
+void NativeGOPPresenter::publish() {
+    native_gop_gpu_offers=st.offers;native_gop_gpu_completions=st.completions;native_gop_gpu_abandoned=st.abandoned;
+    native_gop_gpu_expired=st.expired;native_gop_gpu_refused_off=st.refused_off;native_gop_gpu_refused=st.refused;native_gop_gpu_stale=st.stale;
+    native_gop_gpu_off=st.disabled?1:0;
+}
+// A transition's consequences, outside gate: release the frame's mapping and descriptor, tell the display (0 = retire the swap, else it takes
+// the CPU copy), and log the switch-off once.
+void NativeGOPPresenter::act(const NgsAction &a) {
+    if(a.release) {
+        IOMemoryMap *map=static_cast<IOMemoryMap *>(a.map);OSSafeReleaseNULL(map);
+        if(a.memory)static_cast<IOMemoryDescriptor *>(a.memory)->release();
+    }
+    if(a.notify && a.status)__atomic_fetch_add(&native_gop_gpu_failures,1,__ATOMIC_RELAXED);
+    if(a.switched_off)IOLog("g8 presenter off: %u failures in this boot; every frame takes the CPU copy until reboot\n",NGS_FAILURE_LIMIT);
+    if(a.notify)native_legacy_gpu_complete(a.display,a.status);
+}
+// The display driver offers a finished frame. Accepted only while the privileged GPU client is alive and waiting, no swap is pending and
+// the presenter is not off; otherwise the display driver keeps its own path (counted by it as a fallback). An accepted swap has a deadline.
 bool NativeGOPPresenter::offer(void *display,IOMemoryDescriptor *memory,uint64_t stride,uint32_t width,uint32_t height) {
-    if(!gpuMode || !memory || !display || !gate)return false;
+    if(!gpuMode || !memory || !display || !gate || !expiry)return false;
     IOLockLock(gate);
-    bool accepted=online && gpuClient && !swap.offered;
+    const bool accepted=ngs_offer(&st,display,memory,stride,width,height,ngsNowMs());
     if(accepted) {
         memory->retain();
-        swap={true,false,++swapSequence,display,memory,nullptr,stride,width,height};
-        native_gop_gpu_offers=native_gop_gpu_offers+1;
-        IOLockWakeup(gate,&swap,false);
+        uint64_t deadline;clock_interval_to_deadline(NGS_DEADLINE_MS,kMillisecondScale,&deadline);
+        thread_call_enter1_delayed(expiry,reinterpret_cast<thread_call_param_t>(st.swap.sequence),deadline);
+        IOLockWakeup(gate,&st,false);
     }
+    publish();
     IOLockUnlock(gate);return accepted;
+}
+void NativeGOPPresenter::expireThunk(thread_call_param_t self,thread_call_param_t sequence) {
+    NativeGOPPresenter *p=static_cast<NativeGOPPresenter *>(self);
+    NgsAction a={};
+    IOLockLock(p->gate);
+    ngs_expire(&p->st,reinterpret_cast<uint64_t>(sequence),ngsNowMs(),&a);
+    p->publish();
+    IOLockUnlock(p->gate);
+    p->act(a);
 }
 IOReturn NativeGOPPresenter::waitSwap(task_t task,uint64_t timeoutMs,NGPSwap *out) {
     if(!gpuMode)return kIOReturnUnsupported;
@@ -147,9 +187,8 @@ IOReturn NativeGOPPresenter::waitSwap(task_t task,uint64_t timeoutMs,NGPSwap *ou
     const uint64_t began=mach_absolute_time();
     native_gop_wait_stats[0]=native_gop_wait_stats[0]+1;native_gop_wait_stats[2]=timeoutMs;
     IOLockLock(gate);
-    gpuClient=true;
-    while(online && (!swap.offered || swap.delivered)) {
-        if(IOLockSleepDeadline(gate,&swap,deadline,THREAD_ABORTSAFE)!=THREAD_AWAKENED) {
+    while(online && !ngs_ready(&st)) {
+        if(IOLockSleepDeadline(gate,&st,deadline,THREAD_ABORTSAFE)!=THREAD_AWAKENED) {
             IOLockUnlock(gate);
             uint64_t ns=0;absolutetime_to_nanoseconds(mach_absolute_time()-began,&ns);
             native_gop_wait_stats[1]=native_gop_wait_stats[1]+1;native_gop_wait_stats[3]=ns;
@@ -159,44 +198,41 @@ IOReturn NativeGOPPresenter::waitSwap(task_t task,uint64_t timeoutMs,NGPSwap *ou
             return kIOReturnTimeout;
         }
     }
-    if(!online) {IOLockUnlock(gate);return kIOReturnNotReady;}
-    swap.delivered=true;
-    IOMemoryDescriptor *memory=swap.memory;memory->retain();
-    const uint64_t sequence=swap.sequence,stride=swap.stride;const uint32_t width=swap.width,height=swap.height;
+    uint64_t sequence=0;
+    if(!online || ngs_deliver(&st,&sequence)!=NGS_OK) {IOLockUnlock(gate);return kIOReturnNotReady;}
+    IOMemoryDescriptor *memory=static_cast<IOMemoryDescriptor *>(st.swap.memory);memory->retain();
+    const uint64_t stride=st.swap.stride;const uint32_t width=st.swap.width,height=st.swap.height;
     IOLockUnlock(gate);
     // The frame's pages go into the client's task here, writable like any import (the GPU maps them for reading; the kernel pins and maintains them).
     IOMemoryMap *map=memory->createMappingInTask(task,0,kIOMapAnywhere);
     memory->release();
     IOLockLock(gate);
-    if(!map || !map->getVirtualAddress() || !swap.offered || swap.sequence!=sequence) {
-        IOLockUnlock(gate);OSSafeReleaseNULL(map);__atomic_fetch_add(&native_gop_gpu_failures,1,__ATOMIC_RELAXED);return kIOReturnNoMemory;
+    if(!map || !map->getVirtualAddress() || ngs_attach_map(&st,sequence,map)!=NGS_OK) {
+        publish();IOLockUnlock(gate);OSSafeReleaseNULL(map);__atomic_fetch_add(&native_gop_gpu_failures,1,__ATOMIC_RELAXED);return kIOReturnNoMemory;
     }
-    swap.map=map;
     out->sequence=sequence;out->address=map->getVirtualAddress();out->bytes=map->getLength();out->stride=stride;
     out->width=width;out->height=height;out->format=NGP_BGRX8888;out->reserved=0;
     IOLockUnlock(gate);return kIOReturnSuccess;
 }
 IOReturn NativeGOPPresenter::completeSwap(uint64_t sequence,int status) {
+    NgsAction a={};
     IOLockLock(gate);
-    if(!swap.offered || !swap.delivered || swap.sequence!=sequence) {IOLockUnlock(gate);return kIOReturnBadArgument;}
-    auto done=swap;swap={};
+    const int rc=ngs_complete(&st,sequence,status,&a);
+    publish();
     IOLockUnlock(gate);
-    OSSafeReleaseNULL(done.map);done.memory->release();
-    if(status)__atomic_fetch_add(&native_gop_gpu_failures,1,__ATOMIC_RELAXED);
-    else native_gop_gpu_completions=native_gop_gpu_completions+1;
-    native_legacy_gpu_complete(done.display,status);return kIOReturnSuccess;
+    if(rc!=NGS_OK)return kIOReturnBadArgument;
+    act(a);return kIOReturnSuccess;
 }
-// The client went away with a frame outstanding: the display driver is told it failed, so it can use its own path instead of waiting forever.
+// The client went away with a frame outstanding: the display driver is told it failed (unless the deadline already told it), so it can use
+// its own path instead of waiting forever.
 void NativeGOPPresenter::abandonSwap() {
     if(!gate)return;
+    NgsAction a={};
     IOLockLock(gate);
-    gpuClient=false;
-    auto done=swap;swap={};
+    ngs_abandon(&st,&a);
+    publish();
     IOLockUnlock(gate);
-    if(!done.offered)return;
-    OSSafeReleaseNULL(done.map);if(done.memory)done.memory->release();
-    __atomic_fetch_add(&native_gop_gpu_abandoned,1,__ATOMIC_RELAXED);
-    native_legacy_gpu_complete(done.display,kIOReturnAborted);
+    act(a);
 }
 extern "C" void native_gop_presenter_set_source(IOService *presenter,IOService *nub) {
     if(NativeGOPPresenter *p=OSDynamicCast(NativeGOPPresenter,presenter))p->setMemorySource(nub);
