@@ -982,3 +982,98 @@ The w0b milestone (stamped boot) comes first, so N3b's log can carry the clock l
 - **Stage n3b:** boot stamped. The expects are the exact n3b lines (REPORT-boot-m5-n3b-2026-12-09.md), with no t=300 s lines. Forbids: n3b failure words, `left=SET`.
 - **Stage w0b:** its t=300 s expects were dropped too (the Wi-Fi timing rule). Its log still fails only on the RTC lines.
 - **Done line:** about 110 s of uptime (W0 thread at about 99 s, plus about 0.2 s, plus the 10 s hold). Safe to shut down 3 min after `fastboot boot` returns.
+
+## 28. N3b booted (2026-12-09): PASS
+Check PASS, 0 resprings. All 10 writes and 5 reverts read back exactly, the hold held, `left=as-found`, done at 121.9 s. RTC re-learned. The first SPMI write path (RW channel 0xc516000, EXT_WRITEL) works on this phone. Details: REPORT-boot-m5-n3b-2026-12-09.md. Next: W1 plan (§29).
+
+## 29. W1 plan: WPSS up and WLFW visible (not built; owner reviews)
+**Goal** (§5 W1, asteroids `wifi=2`, filipnavara 699a7b7 `WpssProbe.cpp` start()/startGlink() + AdspProbe.cpp's `asteroids_remote` helpers):
+- authenticate and start the WPSS (PAS 6);
+- see it ready;
+- open GLINK IPCRTR and QRTR;
+- log the service list, WLFW = service 69.
+- **Not in W1:** no WCN supplies (W2), no S1J (D4), no SMMU route, no ath11k, no interrupt attach.
+
+**Image:** N3b's survey path (`amethyst-wifi=4`): W0b survey, then the W1 sequence, then `AMETHYST WIFI: w1 done ...`. Boot --offset (RTC re-learned at N3b).
+
+### 29.1 Order and every write (addresses from §14.1, W0a/W0b reads, asteroids 699a7b7)
+| # | Step | Writes (where) | Pre-state gate (from the survey; else stop before the step) | Read-back / success |
+|---|---|---|---|---|
+| 1 | Sleep clock (N3b's 5 SPMI writes, **kept**, no revert) | SPMI RW channel 0xc516000 (apid 22): 0x40=01 0x41=00 0x42=05 0x44=02 0x46=80 | pin reads `80 00 00 04 00 80`, one apid, owner 0 (as N3b) | each read-back; set state `80 01 00 05 02 80` |
+| 2 | WL_EN high (TLMM 44) | 0xf12c000: in/out +4 = 2 (level first), then cfg +0 = 0x200 (GPIO, output, 2 mA, no pull); 50 ms settle | g44 reads `00000001/00000000` (input, pull-down, low) | cfg 0x200, out bit 1 |
+| 3 | SMEM items under TCSR mutex 3 | mutex 0x1f43000 (+0 = 1 lock, read back 1; 0 unlock; ≤ 1000 × 10 µs); allocate **616** (SMP2P out, apps→WPSS partition); 478/479 found existing at W0b and reused (`Exists` = 0, as asteroids) | APPS-WPSS partition ok; 617 absent (WPSS not running: asteroids refuses -114 if it runs) | qcom_smem_find returns the item |
+| 4 | SMP2P out entries in 616 | master-kernel, wlan, wlan_soc_wake, wlan_ep_power_save (all 0) | item 616 empty/new | entries read back |
+| 5 | IPCC client 24 | 0x405000: RECV_ENABLE (24,0) SMP2P and (24,2) GLINK; SEND (24,0) once | none | — |
+| 6 | AOSS QMP | message RAM 0xc300000 link/channel handshake, then `{class: image, res: load_state, name: wpss, val: on}`; doorbell = IPCC SEND to the AOP client, signal GLINK_QMP | magic 4d41494c ver 1 (W0b) | AOP takes it within 1 s |
+| 7 | ARC proxy votes | RSC 0x17a20000 TCS **1** (+0xd00): cx.lvl 0x30000 and mx.lvl 0x30010 at level 384 (TURBO) | cmd-db has both (W0b) | TCS idle within 100 ms |
+| 8 | PAS 6 | SCM: init_image(6, metadata PA), mem_setup(6, 0x9bb00000, 0x1900000), auth_and_reset(6); the segments copied into the carveout 0x9bb00000 + 0x1900000 (the PIL region) between mem_setup and auth | every wpss.* file's SHA-256 equal to its W0b pin (configs/wifi-fw-pins.txt) **before** any SCM call; carveout below XNU's DRAM (DarwinBoot gives XNU only above 4 GiB; refused if the range is XNU-managed) | each SCM x0 = 0 |
+| 9 | Ready | none (reads item 617 slave-kernel: ready bit 1, fatal bit 0) | — | ready ≤ 5 s, time logged (asteroids 50-60 ms) |
+| 10 | GLINK + QRTR | items 478 (desc, 32 B) / 479 (TX FIFO); channel IPCRTR (intents 0x800×5…); QRTR hello; IPCC SEND (24,2) per kick | ready seen, no fatal | IPCRTR up; service list logged; WLFW 69 with instance |
+
+### 29.2 Reused code
+- **asteroids pure C, ported with provenance lines:** QcomSmem.c (alloc), QcomSmp2p.c, QcomQmp.c, QcomGlink.c, QcomQrtr.c, QcomMdt.c, QcomScm.h; our QcomRpmh.c (already in the touch archive).
+- **Ours:**
+  - the W0b FAT reader (native_ufs_lun_read, read-only) for wpss.mdt/bNN;
+  - AmethystSpmiWrite.h, with a W1 allow-list = N3b's 5 forward tuples (no revert tuples);
+  - the G5f SCM PAS guard style (AmethystGpuG5f.h: fixed call list, argument checks).
+- **No `asteroids_remote` thread:** W1's own thread owns IPCC, AOSS, TCS 1 and the SMEM mutex. Nothing else of ours touches them; touch uses TCS 2 once at boot and is done 60 s earlier.
+
+### 29.3 Stops and the no-shutdown rule (decision 7)
+- Any gate failing stops before its step, with `w1 stop step=N reason=...`.
+- Steps already done are **left**, as asteroids leaves them: no PAS shutdown, no un-vote, no `load_state off`.
+- **PAS shutdown is not reachable:** the SCM allow-list holds only is_call_avail, init_image, mem_setup and auth_and_reset for PAS id 6. A symbol/constant proof checks that no PAS_SHUTDOWN (0x06) call site exists. asteroids' three shutdown calls are removed (WpssProbe.cpp:432's equivalent in start(), AdspProbe.cpp:723/727 in pasBoot).
+- **No ready / fatal:**
+  - read the crash reason (SMEM item 421 in the WPSS or global partition);
+  - log `DSP STATE UNKNOWN`;
+  - leave everything as it is, with no retry loop (asteroids retries the firmware open 7 times with pauses; W1 opens once).
+- Every wait has a count and a clock bound. The W1 thread never blocks touch, GPU or the display.
+
+### 29.4 Log and pass (Wi-Fi timing rule)
+- **Rows:** one per step:
+  - `w1 sleepclk ...`;
+  - `w1 wlen cfg=.. io=.. -> ..`;
+  - `w1 smem 616 rc=.. 478=.. 479=..`;
+  - `w1 smp2p out entries=4`;
+  - `w1 ipcc ...`;
+  - `w1 qmp load_state wpss on rc=..`;
+  - `w1 arc cx/mx 384 rc=..`;
+  - `w1 pas init=x0 setup=x0 load=KiB auth=x0`;
+  - `w1 ready ms=..`;
+  - `w1 glink ...`;
+  - `w1 qrtr services: ...`.
+- **Watch:** 60 s after ready: fatal bit, item 617 state, and SPI 579 pending (GICD_ISPENDR read) once a second.
+- Then `AMETHYST WIFI: w1 done verdict=.. ready_ms=.. wlfw=<instance|-> fatal=0 t=..`.
+- **PASS:**
+  - every SCM result 0;
+  - ready;
+  - IPCRTR up;
+  - WLFW 69 announced;
+  - no fatal and 579 quiet in the watch;
+  - done line + check PASS.
+- **Done line:** about 99 s (survey) + about 1-2 s (firmware read ~6.5 MB + hashes + PAS) + up to 5 s ready + 60 s watch ≈ **170 s of uptime**. Shut down from 5 min after boot.
+
+### 29.5 Proofs before the image
+- Host tests (ASan/UBSan):
+  - SMEM alloc on a synthetic partition (new item, existing item reused, corrupt, full) under a model mutex;
+  - SMP2P out entries;
+  - QMP handshake state machine on a model AOP (ack, no ack → -60);
+  - GLINK/QRTR against a scripted remote (hello, NEW_SERVER 69);
+  - MDT parse against the real wpss.mdt **headers** (pins, sizes only);
+  - the step engine with fault injection at every step (gate fail, timeout, SCM x0 ≠ 0), each proving that later steps never run and that no shutdown/undo is called.
+- Mutants for each gate.
+- Object proof: store sites listed (SPMI channel, TLMM 44 page, SMEM/mutex, IPCC, AOSS, RSC TCS 1, carveout copy, SCM). No PAS_SHUTDOWN constant at an SMC site. TLMM map = exactly pin 44's page.
+- Chain gate --full --no-cache.
+
+### 29.6 Risks
+- **The WPSS asserts at start** (asteroids: whal_wmac_transition_to_fw_ctrl came with missing supplies/sleep clock at the first vdev, which is W2, not W1). W1 starts the WPSS only; WLFW comes up before any vdev.
+- **TZ refuses auth_and_reset:** logged x0, nothing else. A reboot clears the state.
+- **WL_EN high with the WCN unpowered** (supplies come in W2): asteroids runs exactly this order (wlanEnable at start(), rails later in AsteroidsWifi). The WCN's 1.8 V xo/CX rails may already be on from UEFI. W1 reads nothing that proves it either way; noted.
+- **The carveout copy is the biggest new write** (about 9 MB into 0x9bb00000). The gate refuses an XNU-managed range.
+
+### 29.7 Decisions for you (recommendation first)
+- **W1-1:** sleep clock kept set for the boot (no revert), as W1 needs it (recommended). Alt: revert after the watch.
+- **W1-2:** IPCC by polling (1 ms) instead of attaching SPI 229 (recommended: no interrupt plumbing, as CE polling, decision 5). Alt: attach SPI 229.
+- **W1-3:** one firmware open, from `image/qca6750/` on sde6 (the pinned path), with no retries (recommended). Alt: asteroids' 7 retries.
+- **W1-4:** 60 s post-ready watch before the done line (recommended). Alt: 300 s (longer boot), or done at ready.
+- **W1-5:** proxy votes (cx/mx 384, load_state on) left on after ready, as asteroids until its handover message (recommended). Alt: drop them after ready (risk: the WPSS loses power mid-start).
+- **Estimate:** 10-14 h of host work (port + tests), 1-3 boots.
