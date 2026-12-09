@@ -15,23 +15,24 @@ iPadOS 17.7.11 running on the Xiaomi Redmi Note 14 Pro+ 5G (`amethyst`, SM7635),
 | Branch | `log-routea` (development) |
 | Maintainer | [TheTechGuy69](https://github.com/TheTechGuy69) |
 
-## Status (2026-12-05)
+## Status (2026-12-09)
 
 | Area | Status | Notes |
 |---|---|---|
 | Boot to SpringBoard | ✅ | home screen in about 2 min |
 | Display | ✅ | backboardd composites on the GPU; CPU copy to the panel waits for the GPU fence (most flicker gone) |
-| Touch | ✅ | Goodix, single finger; keyboard, Control Center, Spotlight work |
+| Touch | ✅ | Goodix, single finger; keyboard, Control Center, Spotlight work; one-argument **touch preset** (G7f-2t) ✅ |
+| Known issue KB-1 | 🟡 | typing on the keyboard (e.g. Messages) can respring SpringBoard (GPU DeviceLost); fix planned in G8 |
 | SMP | ✅ | 8/8 cores |
 | Memory | ✅ | 8 GiB usable (was 4.75 GiB), in-memory compressor on |
-| GPU (Adreno 810) | 🟡 in progress | backboardd on the GPU: blur, touch and redraw work (G7f-1i); other apps next (G7f-2) |
+| GPU (Adreno 810) | 🟡 in progress | backboardd, SpringBoard and system clients on the GPU at 763 MHz (G7f-2); GPU presenter next (G8) |
 | Date/time | ✅ | set at boot from the PMIC RTC counter + a saved offset (or a PC stamp); refused safely if the counter resets |
 | Time zone | 🟡 | defaults to US/Pacific; local time zone comes with the next seed |
 | Blur | 🟡 | visible, but collapses to one colour (brown); fix in progress (M1) |
-| Icons | ❌ | need SpringBoard on the GPU (G7f-2) |
+| Icons | ❌ | `lsd` waits for an `IONetworkController` before icon services start; re-check once Wi-Fi exposes one (W3) |
 | Shut down / reboot | ❌ | hangs at "shutting down"; force reboot for now |
 | Persistence | ❌ | Data lives in RAM |
-| Wi-Fi | 🔜 soon | WCN6750; same chip already works on another SM7635 port, see below |
+| Wi-Fi | 🟡 in progress | WCN6750: the Wi-Fi DSP (WPSS) now boots and announces its WLAN service (W1b); handshake next (W2) |
 | Audio | 🔜 planned | same-SoC reference (asteroids speakers) |
 | Battery / buttons / reboot | 🔜 planned | references found (HakiOS, PSCI) |
 | BT / cellular / camera | ❌ | research only, see roadmap |
@@ -60,28 +61,34 @@ iPadOS 17.7.11 running on the Xiaomi Redmi Note 14 Pro+ 5G (`amethyst`, SM7635),
 | G7f-1i | display queue fix: touch and redraw keep working on the GPU ✅ (milestone) |
 | D0–D1a | memory survey, then **8 GiB** (early page-table pool raised) ✅ (milestone) |
 | M0 | colour probe: brown blur is the material collapsing to the wallpaper's average colour ✅ |
-| G7f-2a | map wait no longer holds the driver's global lock 🔜 |
-| G7f-2 | GPU access for all apps (icons) 🔜 |
+| G7f-2a | map wait no longer holds the driver's global lock ✅ |
+| G7f-2 | buffering, 510 → 763 MHz, SpringBoard and system clients on the GPU, resumable teardown, touch preset ✅ (milestones) |
 | G8 | GPU presenter: GPU-accelerated iPadOS UI (smooth, icons, blur) 🎯 |
 
 Every hardware stage runs behind its own boot argument, a store guard, bounded waits and a host-side chain test (fault runs + mutants) before it ever touches the phone. Each passing stage is kept as a `milestone/*` tag.
 
-## Wi-Fi (planned)
+## Wi-Fi
 
-| Item | Status | Notes |
-|---|---|---|
-| Wi-Fi chip identified | ✅ | WCN6750 (`icnss2 17110040.qcom,wcn6750`), firmware on the WPSS DSP (`qca6750/wpss.mdt`) |
-| Same-SoC reference | ✅ found | [filipnavara/UniXNU-asteroids](https://github.com/filipnavara/UniXNU-asteroids) (Nothing Phone 3a, SM7635): WCN6750 joins WPA2 and loads web pages |
-| Other references | ✅ | [HakiOS](https://github.com/oosexgang/hakios-xnu-kernel) WCN6750 driver; [UniXNU/Ath12kWifi](https://github.com/UniXNU/Ath12kWifi) |
-| Plan | ✅ | `PLAN-wifi.md`: W0 read-only survey → W1 DSP up → W2 handshake → W3 scan → W4 WPA2 connect → W5 internet |
-| Bring-up | 🔜 | after G7f-2 |
+| Stage | Result |
+|---|---|
+| Chip | WCN6750 (`icnss2 17110040.qcom,wcn6750`), firmware on the WPSS DSP (`qca6750/wpss.mdt`) |
+| W0 | read-only survey: SMEM, cmd-db rails, AOSS mailbox, SMMU, TLMM, PMIC pins ✅ |
+| W0b | PMIC pins by the SPMI ownership table; firmware partition read-only: **68/68 firmware files match their SHA-256 pins** ✅ |
+| N3b | **first SPMI writes**: WCN sleep clock (PMK8550 GPIO5) set, read back after each write, held 10 s, reverted exactly ✅ (milestone) |
+| W1 / W1b | **WPSS started** through TrustZone (PAS 6): firmware pinned + hashed before the call, ready in 30 ms, GLINK/QRTR up, **WLAN firmware service (WLFW 69) announced**, 60 s quiet; no shutdown path in the image ✅ (milestone) |
+| W2 | WCN supplies + WLFW handshake (firmware/board data download) 🔜 |
+| W3–W5 | scan → WPA2 connect → internet 🔜 |
+
+Reference path: [filipnavara/UniXNU-asteroids](https://github.com/filipnavara/UniXNU-asteroids) (Nothing Phone 3a, SM7635), whose Qualcomm SMEM/SMP2P/QMP/GLINK/QRTR/MDT libraries W1 uses unchanged. Plan: `PLAN-wifi.md`.
 
 ## Roadmap
 
+Next, in order: **W2** (WCN supplies + handshake) → **G8b** (GPU presenter, 60 Hz) → W3 (scan) → G8c (120 Hz) → … → **W4 (WPA2 connect), target Dec 25** → G8d (brightness) → W5 (internet).
+
 | Series | What | Difficulty |
 |---|---|---|
-| G7f → G8 | GPU for all apps, then the GPU presenter (smooth UI, icons, blur, resolution) | hard |
-| W0–W5 | Wi-Fi (porting the asteroids path) | medium |
+| G8a–G8d | GPU presenter: hand-off state machine (G8a, host), 60 Hz (G8b), 120 Hz (G8c), brightness (G8d) | hard |
+| W2–W5 | Wi-Fi handshake, scan, WPA2, internet (porting the asteroids path) | medium |
 | HWB1–HWB3 | hardware buttons (removes the automatic Home press) | easy |
 | B1–B5 | battery % and charging | partly easy |
 | — | reboot / power-off (PSCI), time zone, About serial/model | easy |
@@ -92,6 +99,10 @@ Every hardware stage runs behind its own boot argument, a store guard, bounded w
 | — | dual boot without a PC, UniXNU Explorer | medium |
 | C1–C11 | cellular data (research; [UniXNU/QcomBaseband](https://github.com/UniXNU/QcomBaseband) as reference) | hard |
 | — | camera, SMS, calls | research only |
+
+## Tools
+
+- [UniXNU File Explorer](https://github.com/TheTechGuy69/UniXNU-File-Explorer): read-only APFS browser for the `unixnu` partition, and the log puller used for these boots.
 
 ## Safety
 
