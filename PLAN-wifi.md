@@ -823,3 +823,11 @@ Log: logs/m5-wifi-w0/untagged-3879edae. The survey ran at 109 s, took 8 ms, `ver
 - Score a skipped pin as a negative verdict.
 - Then the firmware listing and hash pins: modem partition FAT, wpss.mdt parse, SHA-256 (R6/R7).
 - N3b is decided again on W0b's 0x588 row. After W0b: G8a.
+
+## 23. Firmware listing (owner's Android, 2026-12-09): the §11 input for W0b
+- **Partition:** `/dev/block/sde6`, vfat, mounted read-only at /vendor/firmware_mnt. The Wi-Fi files are in `image/qca6750/`. Bluetooth is separate (sde7, not needed).
+- **Pins:** configs/wifi-fw-pins.txt (68 files: sha256, size, name). Raw outputs: ~/unixnu/fw-listing-android.txt, ~/unixnu/fw-hashes-android.txt.
+  - WPSS: wpss.mdt (4844 B), wpss.b00-b10 and b12 (no b11; b06 = 6.06 MB is the main segment), wpss.qdb.
+  - regdb.bin and regdb_xiaomi.bin: same size (24278 B), different hashes.
+  - 52 bdwlan.b* (3.07 MB in all). The board ID picks one at W1 (from the WCN over QMI), so W0b pins all of them.
+- **W0b check:** read the FAT on the modem/firmware LUN read-only, list `image/qca6750`, hash every file and compare against the pins. Parse wpss.mdt: its program headers must match the b-files present (b11 expected non-loadable), and its hash segment is reported.
