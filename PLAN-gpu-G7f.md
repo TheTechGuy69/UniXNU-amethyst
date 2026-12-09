@@ -1045,3 +1045,29 @@ Details are in ~/unixnu/REPORT-boot-m5-g7f1e-2026-12-04.md. In short:
    - Before W0, pull filipnavara's latest asteroids Wi-Fi changes (done 2026-12-09: 73838fd → 699a7b7, PLAN-wifi.md section 20).
 3. **Parked until after W4 and G8d:** the WidgetRenderer encoder (G7f-2l), brown blur, DVFS (G7f-2g), and the clock climb above 763 MHz (895/960/1050).
    This replaces the order in sections 50 and 56 where they differ.
+
+## 59. G7f-2k booted (2026-12-09): check PASS, 0 resprings; icon lines read
+Owner: --offset, OK CODE 1, BB 15 SW 35. Log ~/unixnu/logs/m5-gpu-g7f2k/untagged-364e6256 (374 s, msgbuf not wrapped, max 61.9/63.1 C, 1 crash report = SiriSearchFeedback).
+
+**Icon lines (amethyst-exc-log=7):**
+- **launchd spawn failures:** one, /usr/libexec/HorizonSetup errno 2 (absent binary, harmless). No line for iconservicesagent, and iconservicesagent never ran. launchd was never asked for com.apple.iconservices (RunAtLoad false, on-demand only), so the gap is upstream of launchd: no client looked it up.
+- **MIG kobject-filter refusals:**
+  - lsd: msgh_id 2884 = io_service_add_notification_bin_64 on the IOKit main device port (kotype 19, filter idx 139), >= 128 times from 83 s to about 100 s, then it stops (no 256th). Once, 2806 = io_registry_create_iterator (idx 63).
+  - Also CloudKeychainProxy 2880 io_service_get_matching_service_bin x2 and DumpPanic 1000 clock_get_time x4: unrelated.
+- **lsd footprint at the refusals:** 10.5 MB at the first one, then 4.9-6.5 MB flat through refusal 128. The refusals do not drive lsd's growth.
+- **The 16 MB limit:** lsd hit ActiveSoft 16 MB at 121 s (corpse at 120.3 s), marked non-fatal. lsd was not killed (started once, pid 90).
+- **So neither hypothesis explains the missing icons:** denials don't grow lsd, and the limit doesn't kill it. Decision 2 (lsd limit raise) is not warranted: a soft limit raise would change nothing visible.
+
+**Buffer close lines:** 8 closes, every one "row not seen while live", so the 300 s summary (drained 0, kept 0 rows 0 KiB) proves nothing either way.
+- The record is per process name, and the closes seen are short connections that open and close within one probe second (the discovery opens; backboardd's and mediaserverd's refused re-opens, 59052/59049 and 57/55, the same counts as G7f-2j).
+- The long connections never closed. Live rows at 300 s: backboardd 553, mediaserverd 36, SpringBoard 40, CollectionsPoster 0, overflow 81 = 711 MiB total.
+- Not a leak signal. Buffer-reclaim questions move to G8b (buffering).
+
+**Tool:** icon-report.py timestamps fixed (it read -1 s when msgbuf glued the line), and msgh_ids are named.
+
+**Icon fix: not simple, so not done.** What we know: lsd wants an IOKit notification for some service that it is refused, and no client asks iconservices. The service lsd waits for is unknown.
+
+**Proposal G7f-2k2 (kernel log only, no behaviour change):** at a refused 2884/2880/2806, unserialize the matching dictionary (OSUnserializeBinary on the request's inline data, kernel side, bounded to 512 bytes) and log the IOProviderClass/IONameMatch/IOPropertyMatch keys, once per (process, dictionary).
+- That names the service lsd (and possibly SpringBoard's icon path) is waiting for.
+- The fix is then either a stub service/property, or proof that icons need something else.
+- Recommended: ride in the touch-preset image (both are low-risk: one is log-only, the other command-line only), so G7f-2 still closes in one boot. Alt: its own boot before the touch preset. Alt: park icons with the other parked items.

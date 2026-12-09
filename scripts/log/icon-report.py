@@ -13,6 +13,9 @@ import argparse, collections, os, re, sys
 NAMES = ['lsd', 'iconservicesagent', 'IconServicesAgent', 'iconservicesd', 'IconServicesIndexer', 'com.apple.iconservices', 'ISIconCache',
          'cfprefsd', 'SpringBoard']
 TIME = re.compile(r'\[\s*(\d+\.\d+)\]')
+# MIG routine names (xnu-10063 device_server.h / clock.defs); kotype 19 = IKOT_MAIN_DEVICE, 25 = IKOT_CLOCK
+MIG_NAMES = {1000: 'clock_get_time', 2806: 'io_registry_create_iterator', 2865: 'io_connect_method',
+             2880: 'io_service_get_matching_service_bin', 2884: 'io_service_add_notification_bin_64'}
 
 
 def report(text, names):
@@ -53,8 +56,8 @@ def report(text, names):
     mig, foot, spawn = collections.defaultdict(dict), collections.defaultdict(list), []
     for line in text.splitlines():
         for m in re.finditer(r'amethyst-mig-deny: pid (\d+) \(([^)]{0,32})\) msgh_id (-?\d+) filter idx (-?\d+) kotype (\d+) kr (0x[0-9a-f]+); this pair (\d+), all (\d+)[^;]*; footprint (\d+) KiB', line):
-            t = TIME.search(line[:m.start()][-40:] or line)
-            when = float(t.group(1)) if t else -1.0
+            ts = TIME.findall(line[:m.start()])   # the nearest stamp before it: msgbuf glues lines, so it may sit far back
+            when = float(ts[-1]) if ts else -1.0
             name, msgid = m.group(2), int(m.group(3))
             first = mig[name].setdefault(msgid, [when, int(m.group(4)), int(m.group(5)), m.group(6), 0])
             first[4] = max(first[4], int(m.group(7)))
@@ -65,7 +68,7 @@ def report(text, names):
         out.append('MIG filter refusals (msgh_id: first at, filter idx, kotype, kr, at least N):')
         for name in sorted(mig):
             for msgid, (w, idx, kot, kr, n) in sorted(mig[name].items()):
-                out.append(f'  {name}: msgh_id {msgid} first {w:.1f} s idx {idx} kotype {kot} kr {kr} n>={n}')
+                out.append(f'  {name}: msgh_id {msgid}{" (" + MIG_NAMES[msgid] + ")" if msgid in MIG_NAMES else ""} first {w:.1f} s idx {idx} kotype {kot} kr {kr} n>={n}')
             f = foot[name]
             if f: out.append(f'  {name}: footprint ' + ' '.join(f'{w:.0f}s:{k // 1024}M' for w, k in f[:12]))
     else:
