@@ -4,6 +4,7 @@
 #include <stdio.h>
 #include <string.h>
 #include "NativeGOPSwap.h"
+#include "NativeGOPGate.h"
 static int fails;
 #define CHECK(c) do { if (!(c)) {printf("FAIL line %d: %s\n", __LINE__, #c); ++fails;} } while (0)
 static int disp, mem1, mem2, map1;
@@ -62,8 +63,14 @@ int main(void) {
     int offs = 0;
     for (int i = 0; i < 6; ++i) {ngs_ready(&s); if (ngs_offer(&s, &disp, &mem1, 1, 1, 1, 0)) {ngs_deliver(&s, &seq); ngs_complete(&s, seq, 1, &a); offs += a.switched_off;}}
     CHECK(offs == 1 && s.failed == 3 && s.disabled);
+    // hand-off gate: backboardd only, exact name
+    CHECK(ngg_open_allowed("backboardd", 0x4148)); CHECK(ngg_call_allowed("backboardd"));
+    CHECK(!ngg_open_allowed("SpringBoard", 0x4148)); CHECK(!ngg_call_allowed("SpringBoard"));
+    CHECK(!ngg_open_allowed("backboardd2", 0x4148)); CHECK(!ngg_open_allowed("backboard", 0x4148)); CHECK(!ngg_open_allowed("", 0x4148));
+    CHECK(!ngg_open_allowed(0, 0x4148)); CHECK(!ngg_call_allowed(0));
+    CHECK(ngg_open_allowed("SpringBoard", 0x4147)); CHECK(ngg_open_allowed("Preferences", 0));   // other types unchanged
     if (fails) {printf("check-gop-swap: %d failures\n", fails); return 1;}
     printf("PASS check-gop-swap: offer/deliver/complete, double offer, stale+duplicate completion, GPU failure, expiry + late completion, "
-           "client death, 3-failure switch-off (once), refusals while off\n");
+           "client death, 3-failure switch-off (once), refusals while off; hand-off gate (backboardd only)\n");
     return 0;
 }

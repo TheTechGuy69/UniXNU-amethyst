@@ -11,6 +11,8 @@
 #include <kern/thread_call.h>
 #include "NativeGOPWire.h"
 #include "NativeGOPSwap.h"
+#include "NativeGOPGate.h"
+extern "C" void proc_selfname(char *,int);
 extern "C" {
 volatile uint32_t native_gop_ready,native_gop_failures;
 volatile uint64_t native_gop_transfers,native_gop_bytes,native_gop_physical,native_gop_virtual;
@@ -19,6 +21,7 @@ volatile uint64_t native_gop_gpu_offers,native_gop_gpu_completions,native_gop_gp
 // otherwise (no waiting client / one pending), stale completions; native_gop_gpu_off = 1 once 3 failures switched the presenter off.
 volatile uint64_t native_gop_gpu_expired,native_gop_gpu_refused_off,native_gop_gpu_refused,native_gop_gpu_stale;
 volatile uint32_t native_gop_gpu_off;
+volatile uint64_t native_gop_handoff_refused;   // G8a: hand-off calls from a process other than backboardd
 /* waitSwap: [0] calls, [1] timeouts, [2] the requested timeout of the last call (ms), [3] time the last timed-out call really waited (ns), [4] the shortest
  * and [5] the longest such wait (ns), [6] total ns waited in timed-out calls. A timed wait that returns long before its deadline shows here. */
 volatile uint64_t native_gop_wait_stats[7];
@@ -247,6 +250,8 @@ extern "C" bool native_gop_gpu_offer(IOService *presenter,void *display,IOMemory
 IOReturn NativeGOPPresenter::handoffCall(uint32_t op,task_t task,const void *in,size_t inSize,void *out,size_t outSize) {
     NativeGOPPresenter *p=gHandoff;
     if(!p || !p->gpuMode || !p->online)return kIOReturnNotReady;
+    {char name[17]={};proc_selfname(name,sizeof name);
+     if(!ngg_call_allowed(name)){__atomic_fetch_add(&native_gop_handoff_refused,1,__ATOMIC_RELAXED);return kIOReturnNotPermitted;}}
     switch(op) {
     case NGP_METHOD_MODE:
         if(inSize || !out || outSize!=sizeof(NGPMode))return kIOReturnBadArgument;
