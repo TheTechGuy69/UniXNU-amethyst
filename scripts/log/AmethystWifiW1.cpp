@@ -35,6 +35,7 @@ extern "C" {
 
 extern "C" void sheng_smc_call(uint64_t r[8]);   // AmethystSmc.c
 extern unsigned long gPhysBase, gPhysSize;       // osfmk/mach/arm/vm_param.h
+extern "C" int pmap_valid_address(uint64_t physical);   // XNU: is this page managed memory (the zap's gate, AmethystGpuCxProbe.cpp)
 
 namespace {
 // ---- windows
@@ -249,9 +250,12 @@ int sFirmware(void *) {
     return rc;
 }
 int sGates(void *) {
-    const bool carve = aw1_carveout_ok(AW1_CARVEOUT, AW1_CARVEOUT_BYTES, gPhysBase, gPhysSize);
-    IOLog("AMETHYST WIFI: w1 gates carveout %llx+%llx xnu %lx+%lx %s\n", AW1_CARVEOUT, AW1_CARVEOUT_BYTES, gPhysBase, gPhysSize,
-          carve ? "outside XNU (ok)" : "OVERLAPS XNU-MANAGED MEMORY");
+    // the range test, and XNU's own page test at the first, middle and last page (as the zap's gate)
+    const int managed = pmap_valid_address(AW1_CARVEOUT) | pmap_valid_address(AW1_CARVEOUT + AW1_CARVEOUT_BYTES / 2) |
+                        pmap_valid_address(AW1_CARVEOUT + AW1_CARVEOUT_BYTES - 0x1000);
+    const bool carve = aw1_carveout_ok(AW1_CARVEOUT, AW1_CARVEOUT_BYTES, gPhysBase, gPhysSize) && !managed;
+    IOLog("AMETHYST WIFI: w1 gates carveout %llx+%llx xnu %lx+%lx pmap_managed=%d %s\n", AW1_CARVEOUT, AW1_CARVEOUT_BYTES, gPhysBase, gPhysSize,
+          managed, carve ? "outside XNU (ok)" : "OVERLAPS XNU-MANAGED MEMORY");
     if (!carve) return -1;
     if (!gSmemW.open(AW1_SMEM, AW1_SMEM_BYTES, kIOMapInhibitCache) || !gMutexW.open(AW1_MUTEX, 0x1000, kIOMapInhibitCache) ||
         !gIpccW.open(AW1_IPCC, 0x1000, kIOMapInhibitCache) || !gAossW.open(AW1_AOSS, 0x1000, kIOMapInhibitCache) ||
@@ -295,14 +299,19 @@ int sGates(void *) {
           gImg.min_address, meta);
     if (rc) return -7;
     if (!gSpan || gSpan > AW1_CARVEOUT_BYTES || !meta || meta > 0x10000) return -8;
+    // W1 boot 1 (2026-12-09): the zap's recipe (32-bit mask, kIOMemoryMapperNone) stopped here with -12 for this 2-page block. Now the
+    // touch DMA buffer's recipe, which gets 8192 contiguous bytes on every boot (40-bit mask, default mapper; AmethystTouchDma.cpp).
+    const uint64_t metaAlloc = (meta + 0xfff) & ~0xfffull;
     gMeta = IOBufferMemoryDescriptor::inTaskWithPhysicalMask(kernel_task,
-        static_cast<IOOptionBits>(kIODirectionInOut) | static_cast<IOOptionBits>(kIOMemoryMapperNone) | kIOMemoryPhysicallyContiguous,
-        (meta + 0xfff) & ~0xfffull, 0xfffff000ull);
-    if (!gMeta || gMeta->prepare() != kIOReturnSuccess) return -12;
-    uint8_t *va = static_cast<uint8_t *>(gMeta->getBytesNoCopy());
-    IOByteCount len = 0;
-    gMetaPa = gMeta->getPhysicalSegment(0, &len, kIOMemoryMapperNone);
-    if (!va || !gMetaPa || len < meta) return -12;
+        static_cast<IOOptionBits>(kIODirectionInOut) | static_cast<IOOptionBits>(kIOMemoryPhysicallyContiguous), metaAlloc, 0xfffffff000ull);
+    int mrc = !gMeta ? -12 : gMeta->prepare() != kIOReturnSuccess ? -13 : 0;
+    uint8_t *va = mrc ? nullptr : static_cast<uint8_t *>(gMeta->getBytesNoCopy());
+    addr64_t len = 0;
+    gMetaPa = mrc ? 0 : gMeta->getPhysicalSegment(0, &len);
+    if (!mrc && (!va || !gMetaPa)) mrc = -14;
+    if (!mrc && len < metaAlloc) mrc = -15;   // not one contiguous segment
+    IOLog("AMETHYST WIFI: w1 gates metadata page rc=%d pa=%llx segment=%llx of %llx bytes\n", mrc, gMetaPa, (unsigned long long)len, metaAlloc);
+    if (mrc) return mrc;
     memset(va, 0, (size_t)((meta + 0xfff) & ~0xfffull));
     if (qcom_mdt_metadata(&gImg, imageRead, &gFw, va, meta)) return -9;
     cleanToPoc(va, (size_t)meta);
