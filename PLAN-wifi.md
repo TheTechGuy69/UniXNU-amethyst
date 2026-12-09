@@ -1119,3 +1119,15 @@ Check PASS, 0 resprings. All 10 writes and 5 reverts read back exactly, the hold
 - `build-gpu-w1.py`;
 - `configs/w1.overlay`, `~/unixnu/verify-w1/build-w1.sh`;
 - stages.toml `[w1]` (boot offset, milestone `w1-wpss-wlfw`).
+
+## 31. W1 result (2026-12-09)
+- **W1 boot 1:** stopped at the read-only gates step (-12) and wrote nothing. The 2-page contiguous metadata block was refused by the zap's allocation recipe.
+- **W1b (touch DMA recipe for the metadata block):** check **PASS**.
+  - PAS 6: init/setup/auth x0=0, 24336 KiB loaded.
+  - Ready in **30 ms** (slave-kernel 6 = ready + handover).
+  - IPCRTR up, QRTR node 13.
+  - Services 66:6f01 43:1902 15:8001 51:301 **69:301 (WLFW)**.
+  - 60 s watch quiet; 0 resprings.
+  - Milestone `w1-wpss-wlfw`.
+- **Handover seen (bit 2):** the WPSS holds its own votes from here. Asteroids drops the proxy votes at handover; W1 left them on (W1-5).
+- **Next: W2.** WCN supplies (S1J, VRMs), then the WLFW QMI handshake (ind_register, host_cap, BDF/caldata download, wlan_cfg/mode) through QRTR to 69:301. The WPSS must be serviced continuously from then on.
