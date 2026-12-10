@@ -460,10 +460,10 @@ int w1Firmware(Aw1Fw *fw) {
     if (!rc) rc = w1ReadPinned(vol, table, k.count, "wpss.mdt", cluster, sha, &mdt, &mdtSize);
     if (!rc) {++fw->files; ++fw->hashed; if (mdtSize < fw->size[0] || memcmp(mdt, fw->piece[0], fw->size[0])) {IOLog("AMETHYST WIFI: w1 firmware wpss.mdt does not start with wpss.b00\n"); rc = -23;}}
     if (mdt) IOFreeData(mdt, mdtSize);
-    // W2-3: every pinned board file (bdwlan.b*) and regdb.bin, each read whole once and equal to its pin; one missing or wrong stops here
+    // W2-3: every pinned board file (bdwlan.b*, W2b: + bdwlan.elf) and regdb.bin, each read whole once and equal to its pin; one missing or wrong stops here
     for (unsigned i = 0; !rc && extra && i < AWF_PIN_COUNT; ++i) {
         const char *name = awf_pins[i].name;
-        if (strncmp(name, "bdwlan.b", 8) && strcmp(name, "regdb.bin")) continue;
+        if (strncmp(name, "bdwlan.b", 8) && strcmp(name, "regdb.bin") && strcmp(name, "bdwlan.elf")) continue;   // W2b: + bdwlan.elf (board id 0xFF)
         if (extra->count >= AW2_MAX_FILES || strlen(name) >= sizeof extra->file[0].name) {rc = -24; break;}
         Aw2File &f = extra->file[extra->count];
         strlcpy(f.name, name, sizeof f.name);

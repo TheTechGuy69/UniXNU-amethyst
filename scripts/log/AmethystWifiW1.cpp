@@ -266,7 +266,7 @@ int sFirmware(void *) {
     const int rc = gHooks->firmware(&gFw);
     IOLog("AMETHYST WIFI: w1 firmware rc=%d pieces=%u files=%u hashed=%u bytes=%llu (image/qca6750, read once, pins checked before any PAS call)\n", rc,
           gFw.count, gFw.files, gFw.hashed, gFw.bytes);
-    if (gFw.extra) IOLog("AMETHYST WIFI: w2 board files rc=%d files=%u hashed=%u bytes=%llu (every pinned bdwlan.b* + regdb.bin, before any PAS call)\n", rc,
+    if (gFw.extra) IOLog("AMETHYST WIFI: w2 board files rc=%d files=%u hashed=%u bytes=%llu (every pinned bdwlan.b* + bdwlan.elf + regdb.bin, before any PAS call)\n", rc,
                          gFw.extra->count, gFw.extra->hashed, gFw.extra->bytes);
     return rc;
 }

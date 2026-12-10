@@ -191,11 +191,15 @@ static inline int aw2_cpr(int valid, uint32_t mv, uint32_t *vote, uint32_t *pdc)
     return 0;
 }
 
-// ---- board file by board id (asteroids prepare-ath11k.sh core.c patch: id < 0x100 "bdwlan.b%02x", else "bdwlan.b%03x"); 0xFF = not
-// reported (ath11k's default) and stops (W2-4). Returns 0 and the name, or -1.
+// ---- board file by board id (asteroids prepare-ath11k.sh core.c patch: id < 0x100 "bdwlan.b%02x", else "bdwlan.b%03x"). W2b (owner
+// 2026-12-10, PLAN-wifi 35): 0xFF = not reported (ath11k and icnss2 both turn a missing board_info into 0xFF) loads "bdwlan.elf", as icnss2
+// does with its default ELF type (wlan-platform icnss2/qmi.c icnss_get_bdf_file_name, main.c ICNSS_BDF_TYPE_DEFAULT). Returns 0 and the
+// name for a reported id, 1 and "bdwlan.elf" for 0xFF, -1 for an id out of range (stops).
+#define AW2_DEFAULT_BOARD "bdwlan.elf"
 static inline int aw2_board_name(uint32_t id, char out[16]) {
     static const char hex[] = "0123456789abcdef";
-    if (id == 0xffu || id > 0xfffu) return -1;
+    if (id == 0xffu) {memcpy(out, AW2_DEFAULT_BOARD, sizeof AW2_DEFAULT_BOARD); return 1;}
+    if (id > 0xfffu) return -1;
     memcpy(out, "bdwlan.b", 8);
     unsigned n = 8;
     if (id >= 0x100u) out[n++] = hex[(id >> 8) & 15];
@@ -407,7 +411,8 @@ static inline int aw2_step_cap(Aw2Qmi *q, Aw2State *s) {
     q->log(q->ctx, "AMETHYST WIFI: w2 cap build=%.90s\n", s->build_id[0] ? s->build_id : "-");
     q->log(q->ctx, "AMETHYST WIFI: w2 cap voltage_mv=%u%s eeprom_read_timeout=%u%s\n", s->voltage_mv, s->voltage_valid ? "" : "(absent)",
            s->eeprom_timeout, s->eeprom_valid ? "" : "(absent)");
-    return s->board_valid ? 0 : -61;
+    // W2b: a missing board_info is board id 0xFF (ath11k, icnss2); the board file step loads bdwlan.elf for it
+    return 0;
 }
 static inline int aw2_step_device_info(Aw2Qmi *q, Aw2State *s) {
     Aw2Buf b = {q->tx, AW2_MAX_MSG, 0, 0}; Aw2Msg m;
@@ -461,12 +466,17 @@ static inline int aw2_step_regdb(Aw2Qmi *q, Aw2State *s) {
 }
 static inline int aw2_step_bdf(Aw2Qmi *q, Aw2State *s) {
     const uint8_t *d = 0; uint32_t n = 0;
-    if (aw2_board_name(s->board_id, s->board)) {
-        q->log(q->ctx, "AMETHYST WIFI: w2 bdf board id %x: not reported (0xff) or out of range: stop (no fallback)\n", s->board_id);
+    const int named = aw2_board_name(s->board_id, s->board);
+    if (named < 0) {
+        q->log(q->ctx, "AMETHYST WIFI: w2 bdf board id %x: out of range: stop (no fallback)\n", s->board_id);
         return -2;
     }
     if (q->file(q->ctx, s->board, &d, &n) || !n) {q->log(q->ctx, "AMETHYST WIFI: w2 bdf %s: not in the pinned set: stop (no fallback)\n", s->board); return -2;}
     s->bdf_type = n >= 4 && d[0] == 0x7f && d[1] == 'E' && d[2] == 'L' && d[3] == 'F' ? AW2_BDF_ELF : AW2_BDF_BIN;
+    if (named == 1) {
+        if (s->bdf_type != AW2_BDF_ELF) {q->log(q->ctx, "AMETHYST WIFI: w2 bdf %s is not an ELF file: stop\n", s->board); return -2;}
+        q->log(q->ctx, "AMETHYST WIFI: w2 bdf board id ff (not reported): %s, as icnss2's default ELF type\n", s->board);
+    }
     const int rc = aw2_send_file(q, s, d, n, s->bdf_type, &s->bdf_segments, "bdf");
     q->log(q->ctx, "AMETHYST WIFI: w2 bdf %s type=%s bytes=%u segments=%u rc=%d\n", s->board, s->bdf_type == AW2_BDF_ELF ? "elf" : "bin", n,
            s->bdf_segments, rc);
@@ -474,9 +484,9 @@ static inline int aw2_step_bdf(Aw2Qmi *q, Aw2State *s) {
 }
 static inline int aw2_step_caldata(Aw2Qmi *q, Aw2State *s) {
     if (s->bdf_type == AW2_BDF_ELF) {q->log(q->ctx, "AMETHYST WIFI: w2 caldata none (ELF board data, as ath11k)\n"); return 0;}
-    if (!s->eeprom_valid || !s->eeprom_timeout) {
-        q->log(q->ctx, "AMETHYST WIFI: w2 caldata: no eeprom_read_timeout and no caldata file pinned: stop\n");
-        return -2;
+    if (!s->eeprom_valid || !s->eeprom_timeout) {   // W2b: icnss2 sends no caldata; the FW_READY wait decides
+        q->log(q->ctx, "AMETHYST WIFI: w2 caldata none (no eeprom_read_timeout; icnss2 sends none)\n");
+        return 0;
     }
     uint32_t segs = 0;
     const int rc = aw2_send_file(q, s, 0, 0, AW2_FILE_EEPROM, &segs, "caldata");

@@ -1266,3 +1266,24 @@ Done line: `AMETHYST WIFI: w2 done verdict=1 step=fw-ready board=0x.. bdf=bdwlan
   - The vendor icnss2 driver is believed to load `bdwlan.bin` for 0xFF (to be confirmed from its source). `bdwlan.bin` is pinned: 58180 B, sha 778b4caf.
   - Without eeprom_read_timeout, ath11k sends no EEPROM request. For a BIN board file it would look for `caldata.bin`, which is not pinned; for an ELF board file it sends no caldata at all.
 - **W2b needs an owner decision.** (a) board info absent/0xFF uses pinned `bdwlan.bin`; (b) eeprom absent: send no calibration data and go straight to the FW_READY wait.
+
+## 35. W2b (owner 2026-12-10): board id 0xFF/missing loads bdwlan.elf; no EEPROM timeout means no caldata
+**Source check.** Vendor driver: wlan-platform `icnss2`, the WCN6750 driver (sonyxperiadev mirror, branch wlan-platform.lnx.1.0.r57-rel; qmi.c sha256 3e298958…).
+- `icnss_wlfw_cap_send_sync` sets board_id = 0xFF when board_info is absent (qmi.c:799-802), as ath11k does.
+- `icnss_get_bdf_file_name`:
+  - ELF type: 0xFF loads `bdwlan.elf`; ids below 0xFF load `bdwlan.e%02x`.
+  - BIN type: 0xFF loads `bdwlan.bin`; other ids load `bdwlan.b%02x` (from 0x100: `bdwlan.%03x`).
+- The default type is `ICNSS_BDF_TYPE_DEFAULT = ICNSS_BDF_ELF` (main.c:86, 6233). BIN applies only to WCN3990 (Adrastea, main.c:6260).
+- The sequence: regdb first (result ignored), then the board file (main.c:1427-1431). icnss2 never sends EEPROM or caldata.
+
+**Changes:**
+- **Board id 0xFF (or board_info missing):** the board file step loads pinned `bdwlan.elf` (59932 B, sha 96dcdebe…), which must start with `\x7fELF`, as type ELF in 10 segments. The cap step no longer stops on a missing board_info. An id above 0xfff still stops, and a named id that is not pinned still stops (W2-4 is unchanged for those).
+- **No eeprom_read_timeout:** no caldata is sent; the run goes straight to the FW_READY wait (10 s, else stop with -60).
+- **Board files read before PAS** now include `bdwlan.elf`: 28 files, 1596890 bytes.
+- Everything else is unchanged.
+
+**Proofs:**
+- check-wifi-w2 (ASan/UBSan) adds these fixtures: 0xFF loads bdwlan.elf; board_info absent with no EEPROM timeout and CPR 961, as this phone reported, passes; bdwlan.elf that is not ELF stops; no EEPROM timeout with no FW_READY stops at -526.
+- 56 mutants.
+
+Stage `[w2b]`, image `boot-m5-w2b.img`, milestone `w2-wlfw-fw-ready` on PASS.

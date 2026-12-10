@@ -203,7 +203,7 @@ static void test_cpr_names(void) {
     CHECK(!aw2_board_name(0x01, n) && !strcmp(n, "bdwlan.b01")); CHECK(!aw2_board_name(0x0a, n) && !strcmp(n, "bdwlan.b0a"));
     CHECK(!aw2_board_name(0x20, n) && !strcmp(n, "bdwlan.b20")); CHECK(!aw2_board_name(0x101, n) && !strcmp(n, "bdwlan.b101"));
     CHECK(!aw2_board_name(0x100, n) && !strcmp(n, "bdwlan.b100")); CHECK(!aw2_board_name(0, n) && !strcmp(n, "bdwlan.b00"));
-    CHECK(aw2_board_name(0xff, n) == -1); CHECK(aw2_board_name(0x1000, n) == -1);
+    CHECK(aw2_board_name(0xff, n) == 1 && !strcmp(n, "bdwlan.elf")); CHECK(aw2_board_name(0x1000, n) == -1); CHECK(aw2_board_name(0xfe, n) == 0 && !strcmp(n, "bdwlan.bfe"));
     CHECK(aw2_service_fault(6, 1, 0) == 0); CHECK(aw2_service_fault(7, 1, 0) == -5); CHECK(aw2_service_fault(4, 1, 0) == -6);
     CHECK(aw2_service_fault(6, 1, 1) == -71); CHECK(aw2_service_fault(6, 0, 0) == -7); CHECK(aw2_service_fault(2, 1, 0) == 0);
     uint8_t pk[64], msg[5] = {1, 2, 3, 4, 5};
@@ -328,7 +328,7 @@ static int t_cx(void *c, uint32_t mv) {(void)c; ++cx_votes; cx_mv = mv; return 0
 static int t_pdc(void *c, uint32_t mv) {(void)c; ++pdcs; pdc_mv = mv; return 0;}
 // the board files: every pinned bdwlan.b* and regdb.bin, synthetic contents of the pinned sizes
 typedef struct {char name[16]; uint8_t *data; uint32_t size;} File;
-static File files[40]; static unsigned nfiles; static int elf_board;
+static File files[40]; static unsigned nfiles; static int elf_board; static uint32_t srv_bdf_size;   // the selected board file's size
 static int t_file(void *c, const char *name, const uint8_t **data, uint32_t *size) {
     (void)c;
     for (unsigned i = 0; i < nfiles; ++i) if (!strcmp(files[i].name, name)) {*data = files[i].data; *size = files[i].size; return 0;}
@@ -413,8 +413,8 @@ static void srv_rx(void *c, QcomQrtr *q, uint32_t port, uint32_t node, uint32_t 
             if (bdf_at + dl > sizeof got_bdf || (last_step != 4 && last_step != 5)) {++req_bad; break;}
             last_step = 5;
             memcpy(got_bdf + bdf_at, data + 2, dl); bdf_at += dl; ++bdf_segs;
-            if (total + bdf_at - dl != 58180u) ++req_bad;
-            if (end != (bdf_at == 58180u)) ++req_bad;
+            if (total + bdf_at - dl != srv_bdf_size) ++req_bad;
+            if (end != (bdf_at == srv_bdf_size)) ++req_bad;
         }
         break;
     }
@@ -442,7 +442,7 @@ static void srv_rx(void *c, QcomQrtr *q, uint32_t port, uint32_t node, uint32_t 
     r[5] = (uint8_t)(at - 7); r[6] = (uint8_t)((at - 7) >> 8);
     srv_reply(node, from_port, r, at);
     // FW_READY after the board data (+ EEPROM caldata for a BIN board file)
-    if (m.message == AW2_QMI_BDF_DOWNLOAD && !fail && !fx.no_ready && ((last_step == 6) || (last_step == 5 && elf_board && bdf_at == 58180u))) send_ind(node, from_port, AW2_QMI_FW_READY_IND);
+    if (m.message == AW2_QMI_BDF_DOWNLOAD && !fail && !fx.no_ready && ((last_step == 6) || (last_step == 5 && bdf_at == srv_bdf_size && (elf_board || !fx.eeprom_valid || !fx.eeprom)))) send_ind(node, from_port, AW2_QMI_FW_READY_IND);
 }
 
 static void wpss_rx_glink(void *c, QcomGlinkChannel *ch, const uint8_t *d, uint32_t l) {(void)c; (void)ch; qcom_qrtr_receive(&wpss_q, d, l);}
@@ -491,6 +491,8 @@ static int handshake(Fixture f, uint32_t server_intent, Aw2Result *r) {
     regdb_at = bdf_at = regdb_segs = bdf_segs = caldata_reqs = 0; memset(next_seg, 0, sizeof next_seg); srv_txn_last = 0;
     cx_votes = pdcs = 0; cx_mv = pdc_mv = 0; lastlog[0] = 0;
     memset(&st, 0, sizeof st); st.txn = 1; st.board_id = 0xff;
+    {char nm[16] = ""; srv_bdf_size = 0; if (aw2_board_name(f.board, nm) >= 0) for (unsigned i = 0; i < nfiles; ++i) if (!strcmp(files[i].name, nm)) srv_bdf_size = files[i].size;}
+    elf_board = elf_board || f.board == 0xff;
     link_up(server_intent, server_intent == 0x2000 ? 8 : 6);
     Aw2Io io = {0, {k_ok, k_ok, k_ok, k_ok, k_ok, k_ok, k_ok, k_ok, k_ok, k_ok, k_ok, k_ok, k_ok, k_ok, k_ok, k_wlfw, k_ok, k_ok, k_ind, k_hc, k_cap, k_di,
                     k_cpr, k_regdb, k_bdf, k_cal, k_ready}, crash, logx};
@@ -503,13 +505,14 @@ static void test_handshake(void) {
     nfiles = 0;
     for (unsigned i = 0; i < AWF_PIN_COUNT; ++i) {
         const char *n = awf_pins[i].name;
-        if (strncmp(n, "bdwlan.b", 8) && strcmp(n, "regdb.bin")) continue;
+        if (strncmp(n, "bdwlan.b", 8) && strcmp(n, "regdb.bin") && strcmp(n, "bdwlan.elf")) continue;
         File *f = &files[nfiles++];
         snprintf(f->name, sizeof f->name, "%s", n); f->size = (uint32_t)awf_pins[i].size; f->data = malloc(f->size);
         for (uint32_t k = 0; k < f->size; ++k) f->data[k] = (uint8_t)(k * 7u + i * 13u + 1u);
         f->data[0] = 0x42;   // not "\x7fELF": a BIN board file, as the pinned .bNN set
+        if (!strcmp(n, "bdwlan.elf")) memcpy(f->data, "\x7f" "ELF", 4);
     }
-    CHECK(nfiles == 27); CHECK(file_named("bdwlan.b01") && file_named("bdwlan.b101") && file_named("regdb.bin") && file_named("bdwlan.bin"));
+    CHECK(nfiles == 28 && file_named("bdwlan.elf") && file_named("bdwlan.elf")->size == 59932); CHECK(file_named("bdwlan.b01") && file_named("bdwlan.b101") && file_named("regdb.bin") && file_named("bdwlan.bin"));
     CHECK(file_named("regdb.bin")->size == 24278 && file_named("bdwlan.b01")->size == 58180);
     Aw2Result r;
     // A: board 0x01, eeprom valid, CPR 1000: the whole handshake
@@ -526,21 +529,36 @@ static void test_handshake(void) {
     // B: board 0x101 (three hex digits)
     f = base_fx(); f.board = 0x101;
     CHECK(handshake(f, 0x2000, &r) == 1); CHECK(!strcmp(st.board, "bdwlan.b101")); CHECK(!memcmp(got_bdf, file_named("bdwlan.b101")->data, 58180));
-    // C: board 0xFF reported: stop at bdf, no board data sent, no fallback to bdwlan.bin
+    // C: board 0xFF reported (W2b): bdwlan.elf, type ELF, 10 segments, no caldata (icnss2), FW_READY
     f = base_fx(); f.board = 0xff;
-    CHECK(handshake(f, 0x2000, &r) == AW2_VERDICT(24)); CHECK(bdf_segs == 0 && caldata_reqs == 0 && !fw_ready_seen); CHECK(r.unknown);
-    CHECK(strstr(lastlog, "no fallback") != NULL);
-    // D: board info absent: stop at cap (nothing voted, no regdb)
-    f = base_fx(); f.board_valid = 0; f.board = 0xff;
-    CHECK(handshake(f, 0x2000, &r) == AW2_VERDICT(20)); CHECK(cx_votes == 0 && regdb_segs == 0 && seen_di == 0);
+    CHECK(handshake(f, 0x2000, &r) == 1); CHECK(!strcmp(st.board, "bdwlan.elf") && st.bdf_type == AW2_BDF_ELF && bdf_segs == 10 && bdf_at == 59932);
+    CHECK(!memcmp(got_bdf, file_named("bdwlan.elf")->data, 59932) && caldata_reqs == 0 && fw_ready_seen && req_bad == 0);
+    CHECK(strstr(lastlog, "w2 bdf board id ff (not reported): bdwlan.elf") != NULL);
+    elf_board = 0;
+    // D: board info absent (this phone's firmware, W2 boot 1): the same as 0xFF, and no EEPROM timeout either
+    f = base_fx(); f.board_valid = 0; f.board = 0xff; f.eeprom_valid = 0; f.volt = 961;
+    CHECK(handshake(f, 0x2000, &r) == 1); CHECK(st.board_id == 0xff && !st.board_valid && !strcmp(st.board, "bdwlan.elf") && caldata_reqs == 0);
+    CHECK(cx_votes == 1 && cx_mv == 968 && regdb_segs == 4 && seen_di == 1 && req_bad == 0 && order_bad == 0);
+    elf_board = 0;
+    // D2: 0xFF but the pinned bdwlan.elf is not an ELF file: stop at bdf, nothing sent
+    {
+        File *e = (File *)file_named("bdwlan.elf"); e->data[0] = 0x42;
+        f = base_fx(); f.board = 0xff;
+        CHECK(handshake(f, 0x2000, &r) == AW2_VERDICT(24)); CHECK(bdf_segs == 0 && strstr(lastlog, "bdwlan.elf is not an ELF file: stop") != NULL);
+        e->data[0] = 0x7f; elf_board = 0;
+    }
     // E: board 0x55, not pinned: stop at bdf
     f = base_fx(); f.board = 0x55;
     CHECK(handshake(f, 0x2000, &r) == AW2_VERDICT(24)); CHECK(bdf_segs == 0); CHECK(strstr(lastlog, "bdwlan.b55: not in the pinned set") != NULL);
-    // F: no eeprom_read_timeout: stop at caldata (no caldata file is pinned); eeprom valid but 0: the same
+    // F: no eeprom_read_timeout (W2b): no caldata, straight to the FW_READY wait; eeprom valid but 0: the same
     f = base_fx(); f.eeprom_valid = 0;
-    CHECK(handshake(f, 0x2000, &r) == AW2_VERDICT(25)); CHECK(bdf_segs == 10 && caldata_reqs == 0 && !fw_ready_seen);
+    CHECK(handshake(f, 0x2000, &r) == 1); CHECK(bdf_segs == 10 && caldata_reqs == 0 && fw_ready_seen);
+    CHECK(strstr(lastlog, "w2 caldata none (no eeprom_read_timeout; icnss2 sends none)") != NULL);
     f = base_fx(); f.eeprom = 0;
-    CHECK(handshake(f, 0x2000, &r) == AW2_VERDICT(25)); CHECK(caldata_reqs == 0);
+    CHECK(handshake(f, 0x2000, &r) == 1); CHECK(caldata_reqs == 0);
+    // F2: no eeprom timeout and FW_READY never comes: stop at fw-ready (-60), nothing else sent
+    f = base_fx(); f.eeprom_valid = 0; f.no_ready = 1;
+    CHECK(handshake(f, 0x2000, &r) == AW2_VERDICT(26)); CHECK(r.last_rc == -60 && caldata_reqs == 0);
     // G: CPR absent: the run passes, nothing voted, no wlan_pdc
     f = base_fx(); f.volt_valid = 0;
     CHECK(handshake(f, 0x2000, &r) == 1); CHECK(cx_votes == 0 && pdcs == 0 && st.cpr_state == 1);
