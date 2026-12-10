@@ -227,6 +227,8 @@ MUTANTS = [
     ('G7f-1f: the first temperature read not retried', 'AmethystGpuCxProbe.cpp', '    while (tries < AG7D_FIRST_TRIES) {\n', '    while (tries < 1) {\n'),
     ('G7f-1f: a retry keeps the stale reading count', 'AmethystGpuCxProbe.cpp', '        valid = 0;\n        for (unsigned i = 0; i < AG7D_SENSORS; ++i) {\n', '        for (unsigned i = 0; i < AG7D_SENSORS; ++i) {\n'),
     ('G7f-1f: retries without the pause', 'AmethystGpuCxProbe.cpp', '        if (tries) IOSleep(AG7D_FIRST_GAP_MS);\n', ''),
+    ('G8a: [g8] row every 30 s', 'AmethystGpuCxProbe.cpp', '!(s.seconds % 60u)) amethyst_gpu_g8_row(s.seconds);', '!(s.seconds % 30u)) amethyst_gpu_g8_row(s.seconds);'),
+    ('G8a: [g8] row never called', 'AmethystGpuCxProbe.cpp', '        if (amethyst_gpu_g8_row && !(s.seconds % 60u)) amethyst_gpu_g8_row(s.seconds);', ''),
     ('G7f-1g map: the map idle never installed', 'AmethystGpuCxProbe.cpp', '        if (&native_adreno_map_idle) native_adreno_map_idle = g7lMapIdle;      // G7f-1g\n', ''),
     ('G7f-1g map: the map idle keeps the 50 ms merge', 'AmethystGpuCxProbe.cpp', '    ++gG7lMapPolls;\n    if (gG7fClosed)', '    ++gG7lMapPolls;\n    if (g7fIdle(nullptr)) return 1;\n    if (gG7fClosed)'),
     ('G7f-1g map: the map idle not removed at the close', 'AmethystGpuCxProbe.cpp', '    if (&native_adreno_map_idle) native_adreno_map_idle = nullptr;           // G7f-1g: back to the service\'s idle\n', ''),

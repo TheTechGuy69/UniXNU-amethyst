@@ -508,6 +508,8 @@ require(not [n for n in probe_symbols if forbidden.search(n)], 'display-only pro
 if G8:
     want = {'_native_gop_presenter_create', '_native_gop_gpu_offer', '_native_gop_presenter_set_source', '__GLOBAL__sub_I_NativeGOPPresenter.cpp'}
     require(want <= set(probe_symbols), f'G8 probe references the presenter: missing {sorted(want - set(probe_symbols))}')
+    pres = [n for n, _, _ in symbol_table((OUT / 'NativeGOPPresenter.o').read_bytes(), macho((OUT / 'NativeGOPPresenter.o').read_bytes()))]
+    require('_amethyst_gpu_g8_row' in pres, 'G8 presenter defines amethyst_gpu_g8_row (the [g8] row the GPU watcher calls every 60 s)')
 
 archive = OUT / 'libNativeLegacyDisplay.late.a'
 archive.unlink(missing_ok=True)

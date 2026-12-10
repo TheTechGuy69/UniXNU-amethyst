@@ -175,3 +175,30 @@ G8 alternates with Wi-Fi after G7f-2 (icon fix if simple, then touch preset): W0
 - **G8b also takes the buffering improvements** left from G7f-2c/2c-2 (frame backlog, skipped frames, frame times), with the 60 Hz presenter. They are separate from the presenter's own gates, and their results are logged apart from it.
 - Parked until after W4 and G8d: WidgetRenderer encoder, brown blur, DVFS, GX clock above 763 MHz.
 - The build gate in section 10 ("nothing is built until G7f-2 passes") now means: after the touch preset closes G7f-2.
+
+## 12. G8a progress (2026-12-10, host only, nothing booted)
+- **Binding report (3.4), `scripts/log/check-g8-binding.py`, read-only, PASS.** Both uke addresses are the original IOMobileFramebufferLegacy functions in our kernelcache. The check runs on the audited candidate 0ca5f0ba, which is f18b4df8 relinked with no original instruction modified (audit JSON).
+  - `0xfffffff005796720` vsync sender:
+    - 404 bytes, sha256 59f1a7b1…, callees 3;
+    - 4 arguments; walks the client list at +5592 and sends 6 words to each; "dropped VBL message";
+    - one caller, a 4-argument forwarder at 0xfffffff00578b06c.
+  - `0xfffffff00579ebb8` setDisplayRefreshProperties:
+    - 484 bytes, sha256 00a13a4c…;
+    - calls original slot 301 (getRefreshAttributes); the 6 refresh keys; setProperty("IOMFBDisplayRefresh");
+    - its own `__PRETTY_FUNCTION__` names it;
+    - no caller in the original image. Only a platform subclass would call it, which is our display (NativeLegacyDisplay.cpp:327).
+  - Shifted or swapped addresses fail.
+  - Nothing is bound. G8c's builder must re-require these hashes before binding.
+- **The [g8] row (3.6).**
+  - `NativeGOPRow.h` holds the counters, the latency buckets (4/8/17/33/50/100/250 ms, then the max) and the formatter. The swap state keeps the last successful offer time.
+  - The presenter logs `AMETHYST G8: [g8] t=… presenter=on|off offers done failed abandoned expired refused off-refused stale cpu waits timeouts lat p50<= p95<= max (n) refused-callers=presenter/accelerator`. The accelerator count is a weak reference.
+  - The GPU watcher calls the weak `amethyst_gpu_g8_row` every 60 s, so it is absent unless the G8 display archive is linked.
+  - Vsync, brightness and DCS fields join at G8c/G8d.
+- **Tests.**
+  - check-gop-swap: row, buckets, percentiles, formatter, offer time on success only.
+  - Chain (live hold, 660 s): rows at exactly 60…660 s, only while holding. Two new mutants caught (252 total).
+  - The presenter compiles with the kernel's flags; `amethyst_gpu_g8_row` is defined; the accelerator counter is a weak import. `build-native-legacy-display.py` (G8 mode) now requires the symbol.
+- **Left for G8a:**
+  - the kernel function diff (`sheng-fb-gpu` absent = only the new, unreached objects);
+  - a G8 display-archive build in the tree (`XNU_G8_PRESENTER=1`, --no-cache);
+  - the chain gate on the merged tree.

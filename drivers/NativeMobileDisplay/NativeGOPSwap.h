@@ -29,6 +29,7 @@ typedef struct {
     uint64_t next_sequence;
     unsigned failures;
     uint64_t offers, completions, failed, abandoned, expired, refused, refused_off, stale;
+    uint64_t done_offered_ms;            // the last successful swap's offer time (the [g8] latency)
 } NgsState;
 
 // What a transition hands back to the caller (outside the lock): resources to release, and whether/how to tell the display.
@@ -87,7 +88,7 @@ static inline int ngs_complete(NgsState *s, uint64_t sequence, int status, NgsAc
     a->release = 1; a->memory = done.memory; a->map = done.map;
     if (done.expired) return NGS_OK;                     // the display already took the CPU copy and the failure was counted
     a->notify = 1; a->display = done.display; a->status = status;
-    if (status) {++s->failed; ngs_fail(s, a);} else ++s->completions;   // failures are counted per boot, a success does not reset them
+    if (status) {++s->failed; ngs_fail(s, a);} else {++s->completions; s->done_offered_ms = done.offered_at_ms;}   // failures are counted per boot, a success does not reset them
     return NGS_OK;
 }
 

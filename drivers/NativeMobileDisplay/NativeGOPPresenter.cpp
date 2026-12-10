@@ -12,6 +12,7 @@
 #include "NativeGOPWire.h"
 #include "NativeGOPSwap.h"
 #include "NativeGOPGate.h"
+#include "NativeGOPRow.h"
 extern "C" void proc_selfname(char *,int);
 extern "C" {
 volatile uint32_t native_gop_ready,native_gop_failures;
@@ -47,6 +48,7 @@ class NativeGOPPresenter : public IOService {
     // The swap itself is NativeGOPSwap.h's state machine (host-tested by Test/check-gop-swap.c), always under gate.
     bool gpuMode=false;
     NgsState st={};
+    NgrCounters lat={};   // [g8] swap offer->done latency buckets (under gate)
     thread_call_t expiry=nullptr;
     static void expireThunk(thread_call_param_t self,thread_call_param_t sequence);
     void act(const NgsAction &);
@@ -56,6 +58,7 @@ class NativeGOPPresenter : public IOService {
     void abandonSwap();
 public:
     void setMemorySource(IOService *source) {memorySource=source;}
+    void logRow(unsigned seconds);
     static IOReturn handoffCall(uint32_t op,task_t task,const void *in,size_t inSize,void *out,size_t outSize);
     static IOMemoryDescriptor *handoffMemory();
     bool offer(void *display,IOMemoryDescriptor *,uint64_t stride,uint32_t width,uint32_t height);
@@ -221,6 +224,7 @@ IOReturn NativeGOPPresenter::completeSwap(uint64_t sequence,int status) {
     NgsAction a={};
     IOLockLock(gate);
     const int rc=ngs_complete(&st,sequence,status,&a);
+    if(rc==NGS_OK && a.notify && !a.status)ngr_lat_add(&lat,ngsNowMs()-st.done_offered_ms);
     publish();
     IOLockUnlock(gate);
     if(rc!=NGS_OK)return kIOReturnBadArgument;
@@ -237,6 +241,22 @@ void NativeGOPPresenter::abandonSwap() {
     IOLockUnlock(gate);
     act(a);
 }
+// G8a (PLAN-gpu-G8.md 3.6): the [g8] row, every 60 s from the GPU watcher (AmethystGpuCxProbe.cpp calls the weak amethyst_gpu_g8_row).
+// The accelerator's refusal count lives in the GPU archive: read through a weak reference (0 when that archive is not linked).
+extern "C" {extern volatile uint32_t amethyst_accel_handoff_refused __attribute__((weak));}
+void NativeGOPPresenter::logRow(unsigned seconds) {
+    NgrCounters c;
+    IOLockLock(gate);
+    c=lat;
+    c.offers=st.offers;c.completions=st.completions;c.failures=st.failed;c.abandoned=st.abandoned;c.expired=st.expired;
+    c.refused=st.refused;c.refused_off=st.refused_off;c.stale=st.stale;c.off=st.disabled?1:0;
+    IOLockUnlock(gate);
+    c.handoff_refused=native_gop_handoff_refused;c.accel_refused=&amethyst_accel_handoff_refused?amethyst_accel_handoff_refused:0;
+    c.waits=native_gop_wait_stats[0];c.wait_timeouts=native_gop_wait_stats[1];
+    char row[320];
+    if(ngr_row(row,sizeof row,seconds,&c)>0)IOLog("AMETHYST G8: %s\n",row);
+}
+extern "C" void amethyst_gpu_g8_row(unsigned seconds) {if(NativeGOPPresenter *p=gHandoff)p->logRow(seconds);}
 extern "C" void native_gop_presenter_set_source(IOService *presenter,IOService *nub) {
     if(NativeGOPPresenter *p=OSDynamicCast(NativeGOPPresenter,presenter))p->setMemorySource(nub);
 }
