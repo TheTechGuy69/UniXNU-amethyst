@@ -1246,3 +1246,23 @@ Done line: `AMETHYST WIFI: w2 done verdict=1 step=fw-ready board=0x.. bdf=bdwlan
 - W1 object: still 4 guarded store sites, 1 SMC, no 0x42000206.
 - W0 object: 2 store sites.
 - W2 source proof.
+
+## 34. W2 boot 1 (2026-12-10): rails + S1J PASS, stopped at cap -61 (check FAIL, no milestone)
+- **Before the stop, all pass:**
+  - pins, firmware and board files (27 files hashed);
+  - W1 to WLFW (node 13 port 8);
+  - VRM smpb3/smpb1/smpb2: all 9 commands acknowledged, refused 0;
+  - S1J: pre-state `80 01 01 04 00 80`, 3 writes read back, set to `80 01 01 04 80 80`;
+  - ind_register and host_cap answered with rc=0.
+- **Capability reply:**
+  - chip 0x1, family 0xb, **board_info absent** (ath11k turns that into board_id 0xFF), soc 0x40140120;
+  - fw 301d7fff, timestamp 2025-11-26 05:12, build WLAN.MSL.3.0.1-00093.3;
+  - voltage_mv 961 (inside 850-1050);
+  - **eeprom_read_timeout absent.**
+- **Result:** the §33 gate "cap stops without board info" stopped the run (-520, rc -61) before any CPR vote or file. The crash-reason read returned the default SFR text ("SFR Init: wdog or kernel error suspected"); it is not a crash.
+- **Afterwards:** the WPSS stayed healthy for 6 minutes of servicing (heartbeats to 360 s, fatal=0, slave-kernel=6, WLFW up). 0 resprings, no panic.
+- **Reading:** this firmware never reports a board id, so W2-4 ("unknown/0xFF stops") cannot pass on this phone as written.
+  - ath11k accepts board_id 0xFF.
+  - The vendor icnss2 driver is believed to load `bdwlan.bin` for 0xFF (to be confirmed from its source). `bdwlan.bin` is pinned: 58180 B, sha 778b4caf.
+  - Without eeprom_read_timeout, ath11k sends no EEPROM request. For a BIN board file it would look for `caldata.bin`, which is not pinned; for an ELF board file it sends no caldata at all.
+- **W2b needs an owner decision.** (a) board info absent/0xFF uses pinned `bdwlan.bin`; (b) eeprom absent: send no calibration data and go straight to the FW_READY wait.
