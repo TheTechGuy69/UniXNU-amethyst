@@ -1200,3 +1200,49 @@ Done line: `AMETHYST WIFI: w2 done verdict=1 step=fw-ready board=0x.. bdf=bdwlan
 - **W2-4 Unknown board id.** Recommended: stop. Alt: fall back to `bdwlan.bin`. (`.bNN` BIN files as asteroids, not the `.eNN` ELF set.)
 - **W2-5 CPR.** Recommended: apply it (smpb3 vote plus AOP wlan_pdc), as asteroids does. Alt: log it only and leave it to W3.
 - **W2-6 Servicing cadence after FW_READY.** Recommended: 10 ms until W3, since nothing is expected before then. Alt: 1 ms throughout, as asteroids.
+
+## 33. W2 decisions, owner gates and build (owner 2026-12-10)
+**Decisions (all recommendations):** W2-1 our own bounded QMI client; W2-2 TCS 1 with polled completion; W2-3 every pinned board file and regdb.bin read and hashed before PAS; W2-4 an unknown board id or 0xFF stops (no `bdwlan.bin` fallback); W2-5 CPR applied; W2-6 servicing every 10 ms after FW_READY.
+
+**Owner gates added:**
+- **S1J pre-state:** exactly `80 01 01 04 00 80` on APID 56 owned by EE 0, with APID-map word `01058800` (read again, read-only, at the step). Anything else: no write.
+- **Votes before S1J:** each of the 3 rail requests (mode 7, mV, enable; response requested, wait_for_cmpl) must show all its commands completed (CMD_STATUS bit 16) and the TCS idle. A refused store, a busy TCS, a missing completion or a timeout stops at `vrm`, and S1J is never reached (the S1J step also checks `acked == 3` itself).
+- **CPR:** applied only when 850 ≤ voltage_mv ≤ 1050, else stop at `cpr` with nothing voted. Also, the vote is max(cpr, 968) and must stay ≤ 1040 mV, which is live.dtb's vdd-cx-mx maximum, so 1041-1050 also stops. A capability reply without voltage_mv votes nothing and continues (logged).
+- **Regulator cross-check (done before building)** against live.dtb `qcom,wcn6750`:
+
+| Rail | live.dtb config (µV) | Plan §32 | W2 |
+|---|---|---|---|
+| smpb3 vdd-cx-mx | 968000-1040000 | 968 mV | 968 mV |
+| smpb1 vdd-1.8-xo | 1856000-2040000 | **1872 mV** (asteroids; the Xiaomi base tree's `qcom,init-voltage`) | **1856 mV** (owner's choice: icnss2's own request) |
+| smpb2 vdd-1.3-rfa | 1256000-1408000 | 1256 mV | 1256 mV |
+| S1J vdd-ipa-2p2 | 2200000 fixed (GPIO switch) | GPIO1 high | GPIO1 high |
+
+**Build changes from §32:**
+- **The RSC store gate** now checks every TCS 1 command slot against an (address, value) table: W1's ARC pairs, W2's 9 VRM pairs, and the CPR smpb3 value only after the CPR gate accepted it. The msgid must be write + response. A request loop stops at the first refused store, so the trigger never follows it. That applies to W1's ARC request too.
+- **regdb:** a refusal (result failure) is logged and the run continues, as ath11k does. A transport failure (no response in 10 s, WPSS fatal, link down) stops.
+- **cap** stops when board_info is absent (-61), before any CPR vote or file.
+- **QMI wire:** ath11k v7.0.14 ei tables; header 7 bytes; optional TLVs in table order. bdf data TLV = u16 length + bytes. EEPROM caldata = type 3, no data TLV, total 64, end 1. Messages go to WLFW's announced node:port from our port 0x4001. A data packet for our port is taken before the router library. A confirm_rx is answered with RESUME_TX (Linux layout). A request with no answer in 10 s is dropped from the send slot, so it is never sent later.
+- **Servicing:** after the done line, every 10 ms, with a heartbeat each 60 s. On fatal, ready bit lost, WLFW gone or GLINK broken: `w2 fault`, the crash reason, DSP STATE UNKNOWN, then only a 1 s slave-kernel watch. No restart, no shutdown. Nothing started (a stop before pas-init): the thread ends.
+
+**Files:**
+- `AmethystWifiW2.h` (engine, gates, S1J, CPR, board names, QMI client);
+- W2 glue in `AmethystWifiW1.cpp` (`amethyst_wifi_w2_run`, VRM/CPR through `tcsRequest`, QMI transport, servicing);
+- `AmethystWifiW1Glue.h` (board files, the s1j hook);
+- `AmethystWifiW0.cpp` (mode 5, board files in the firmware read, `w2S1j` on page 0xc538000);
+- `check-wifi-w2.c`, `build-gpu-w2.py`;
+- `configs/w2.overlay`, `~/unixnu/verify-w2/build-w2.sh`;
+- stages.toml `[w2]` (boot offset, milestone `w2-wlfw-fw-ready`).
+
+**Proofs:**
+- check-wifi-w2 under ASan/UBSan, with 53/53 mutants caught. It covers:
+  - the engine (27 steps x 3 faults);
+  - the command gate;
+  - the rails = live.dtb;
+  - S1J on a model arbiter;
+  - CPR and board names;
+  - QMI bytes;
+  - the whole handshake against a model WLFW server on the real GLINK/QRTR libraries (13 fixtures, including small remote intents).
+- W1: 23/23. N3b: 20/20, with source counts updated to 7 writable maps.
+- W1 object: still 4 guarded store sites, 1 SMC, no 0x42000206.
+- W0 object: 2 store sites.
+- W2 source proof.

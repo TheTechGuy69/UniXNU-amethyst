@@ -90,7 +90,7 @@ def main():
     defined = sorted({l.split()[-1] for l in run(['llvm-nm', '-g', '--defined-only', archive]).splitlines() if len(l.split()) == 3})
     require(ENTRY in defined, 'entry point defined')
     (OUT / 'build-report.json').write_text(json.dumps(dict(
-        source_sha256={str(p): sha(p) for p in SOURCES + [Path(__file__), KIT / 'AmethystTouchPreset.h', KIT / 'AmethystWifiW0.h', KIT / 'AmethystWifiFat.h', KIT / 'AmethystWifiFwSurvey.h', KIT / 'AmethystWifiFwPins.h', KIT / 'AmethystSpmiWrite.h', KIT / 'AmethystWifiW1.h', KIT / 'AmethystWifiW1Glue.h']
+        source_sha256={str(p): sha(p) for p in SOURCES + [Path(__file__), KIT / 'AmethystTouchPreset.h', KIT / 'AmethystWifiW0.h', KIT / 'AmethystWifiFat.h', KIT / 'AmethystWifiFwSurvey.h', KIT / 'AmethystWifiFwPins.h', KIT / 'AmethystSpmiWrite.h', KIT / 'AmethystWifiW1.h', KIT / 'AmethystWifiW1Glue.h', KIT / 'AmethystWifiW2.h']
                       + [KIT / f'Qcom{n}.h' for n in ('Smem', 'Smp2p', 'Qmp', 'Glink', 'Qrtr', 'Mdt', 'Scm')]},
         object_sha256={o.name: sha(o) for o in objects}, archive_sha256=sha(archive), defines=['AMETHYST_TOUCH_ROUTEA=1'],
         entry_point=ENTRY, defined_globals=defined, static_initializers=False), indent=2) + '\n')

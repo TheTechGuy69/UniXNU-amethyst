@@ -73,13 +73,15 @@ with tempfile.TemporaryDirectory(dir=os.environ.get('TMPDIR')) as tmp:
 
 src = re.sub(r'//[^\n]*', '', (KIT / 'AmethystWifiW0.cpp').read_text())
 # W1 (PLAN-wifi.md 30) adds w1Sleepclk: one more observer map and one more channel page map, and one more An3bIo (keep = 1)
+# W2 (PLAN-wifi.md 33) adds w2S1j: one more observer map and apid 56's channel page (AW2_S1J_CHANNEL_PA), and one Aw2S1jIo
 writable = src.count('map(kIOMapAnywhere | kIOMapInhibitCache)')
-if writable != 5: raise SystemExit(f'AmethystWifiW0.cpp: {writable} writable maps, expected 5 (observer x3, channel page x2)')
+if writable != 7: raise SystemExit(f'AmethystWifiW0.cpp: {writable} writable maps, expected 7 (observer x4, channel page x3)')
 if src.count('withRange(AN3B_CHANNEL_PA, 0x1000)') != 2: raise SystemExit('the channel page is not AN3B_CHANNEL_PA + 0x1000 (twice)')
-if src.count('chnWrite') != 3: raise SystemExit(f'chnWrite referenced {src.count("chnWrite")} times, expected 3 (definition, N3b and W1 An3bIo)')
+if src.count('withRange(AW2_S1J_CHANNEL_PA, 0x1000)') != 1: raise SystemExit('the S1J channel page is not AW2_S1J_CHANNEL_PA + 0x1000 (once)')
+if src.count('chnWrite') != 4: raise SystemExit(f'chnWrite referenced {src.count("chnWrite")} times, expected 4 (definition, N3b and W1 An3bIo, W2 Aw2S1jIo)')
 if src.count('"str %w0, [%1]') != 2: raise SystemExit('AmethystWifiW0.cpp: expected exactly 2 str sites')
 if '0x588' in (KIT / 'AmethystSpmiWrite.h').read_text().split('#define AN3B_PPID', 1)[1]: raise SystemExit('ppid 0x588 in the write header')
-print('PASS N3b source proof: 5 writable maps (observer x3, 0xc516000 page x2), chnWrite only via An3bIo (N3b, W1), 2 str sites, no 0x588 in the write header', flush=True)
+print('PASS N3b source proof: 7 writable maps (observer x4, 0xc516000 page x2, 0xc538000 page x1), chnWrite only via An3bIo (N3b, W1) and Aw2S1jIo (W2), 2 str sites, no 0x588 in the write header', flush=True)
 
 # W0b's host tests and proofs (FAT, mdt, pins header, touch checks), then the archive with a separate output folder
 subprocess.run([sys.executable, KIT / 'gen-wifi-fw-pins.py', '--check'], check=True)

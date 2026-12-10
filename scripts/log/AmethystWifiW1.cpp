@@ -8,6 +8,9 @@
 // Sources: filipnavara/UniXNU-asteroids 699a7b7 package/WpssProbe.cpp (start, startGlink, wlanEnable, serviceSmp2p, serviceGlink,
 // channelState/Receive), AdspProbe.cpp (lockSmem/allocItem, item, readCrashReason, qmp, voteResources, scm, cleanToPoc,
 // authenticateHeader, loadSegments) with the shutdown calls and the retry loops left out, and the interrupt handlers replaced by polling.
+// W2 (amethyst-wifi=5, PLAN-wifi.md 32-33): amethyst_wifi_w2_run below runs W1's steps 0..15, then the supplies (VRM votes through the
+// same TCS 1, S1J through W0's SPMI hook), the WLFW QMI handshake to FW_READY (AmethystWifiW2.h) and the servicing loop for the boot.
+// The RSC store gate (rscStore) also checks every TCS 1 command slot against an (address, value) table: W1's ARC pairs, W2's VRM pairs.
 // Store sites (object proof in build-gpu-w1.py): tlmmStore, ipccStore, rscStore, mutexStore, the carveout copy, and the SMEM / AOSS
 // message RAM writes inside QcomSmem.c, QcomSmp2p.c, QcomGlink.c, QcomQmp.c. The SMC is sheng_smc_call (AmethystSmc.c), reached only
 // from scmCall with x0 taken from aw1_scm_fn.
@@ -32,6 +35,7 @@ extern "C" {
 #include "AmethystWifiW0.h"
 #include "AmethystWifiW1.h"
 #include "AmethystWifiW1Glue.h"
+#include "AmethystWifiW2.h"
 
 extern "C" void sheng_smc_call(uint64_t r[8]);   // AmethystSmc.c
 extern unsigned long gPhysBase, gPhysSize;       // osfmk/mach/arm/vm_param.h
@@ -57,6 +61,7 @@ uint32_t ld(uintptr_t a) {uint32_t v; __asm__ volatile("ldr %w0, [%1]" : "=r"(v)
 inline void st(uintptr_t a, uint32_t v) {__asm__ volatile("str %w0, [%1]\n\tdsb sy" :: "r"(v), "r"(a) : "memory"); ++gStores;}
 
 QcomRscLayout gLayout;
+Aw2CmdGate gGate;   // the TCS 1 command (address, value) pairs allowed: ARC (W1), VRM (W2), the CPR smpb3 vote once accepted
 // Store sites: each checks its window's rule (AmethystWifiW1.h) before the store; a refused store is counted and logged once.
 uint32_t gRefused;
 __attribute__((noinline)) void tlmmStore(uint32_t off, uint32_t v) {if (!aw1_tlmm_store_ok(off)) {++gRefused; return;} st(gTlmmW.va + off, v);}
@@ -65,7 +70,10 @@ __attribute__((noinline)) void ipccStore(uint32_t off, uint32_t v) {
     st(gIpccW.va + off, v);
 }
 __attribute__((noinline)) void rscStore(uint32_t off, uint32_t v) {
-    if (!aw1_rsc_store_ok(off, v, gLayout.tcs_stride, gLayout.irq_clear)) {++gRefused; return;}
+    const uint32_t lo = AW1_RSC_TCS_OFFSET + gLayout.tcs_stride * AW1_TCS;
+    const int cmd = off >= lo && off < lo + gLayout.tcs_stride ?
+        aw2_cmd_store_ok(&gGate, off - lo, v, gLayout.cmd_msgid, gLayout.cmd_addr, gLayout.cmd_data, gLayout.cmd_stride) : -1;
+    if (!cmd || !aw1_rsc_store_ok(off, v, gLayout.tcs_stride, gLayout.irq_clear)) {++gRefused; return;}
     st(gRscW.va + off, v);
 }
 __attribute__((noinline)) void mutexStore(uint32_t v) {if (v > 1) {++gRefused; return;} st(gMutexW.va, v);}
@@ -137,11 +145,16 @@ int routerSend(void *, const uint8_t *packet, uint32_t length) {
     memcpy(p.data, packet, length); p.length = length; ++gCount;
     return 0;
 }
+// W2: the QMI client's one outstanding request (up to a 6 KiB BDF segment), sent after the router's own packets.
+struct ClientPacket {uint32_t length; uint8_t data[QCOM_QRTR_HEADER + AW2_MAX_MSG];};
+ClientPacket gClient;
 void pump() {
     while (gCount && gChan && gChan->up) {
         if (qcom_glink_send(&gGlink, gChan, gQueue[gHead].data, gQueue[gHead].length) != QcomGlinkOk) break;
         gHead = (gHead + 1) % 8; --gCount;
     }
+    if (!gCount && gClient.length && gChan && gChan->up && qcom_glink_send(&gGlink, gChan, gClient.data, gClient.length) == QcomGlinkOk)
+        gClient.length = 0;
 }
 void channelState(void *, QcomGlinkChannel *, int up) {
     if (!up) return;
@@ -150,7 +163,11 @@ void channelState(void *, QcomGlinkChannel *, int up) {
     gQrtr.remote_node = QCOM_QRTR_NODE_BROADCAST;
     qcom_qrtr_start(&gQrtr);
 }
-void channelReceive(void *, QcomGlinkChannel *, const uint8_t *data, uint32_t length) {qcom_qrtr_receive(&gQrtr, data, length);}
+bool clientReceive(const uint8_t *data, uint32_t length);   // W2, below
+void channelReceive(void *, QcomGlinkChannel *, const uint8_t *data, uint32_t length) {
+    if (clientReceive(data, length)) return;
+    qcom_qrtr_receive(&gQrtr, data, length);
+}
 
 void service() {
     for (unsigned n = 0; n < 32; ++n) {
@@ -231,6 +248,8 @@ uint32_t gMetaBytes, gLoadKiB, gReadyMs;
 IOBufferMemoryDescriptor *gMeta;
 QcomRpmhResource gCx, gMx;
 uint32_t gCxIdx, gMxIdx;
+bool gW2;                               // amethyst-wifi=5
+QcomRpmhResource gRail[AW2_RAILS];      // smpb3, smpb1, smpb2 (W2)
 QcomQmp gQmp;
 uint64_t gReadyAt;
 
@@ -247,6 +266,8 @@ int sFirmware(void *) {
     const int rc = gHooks->firmware(&gFw);
     IOLog("AMETHYST WIFI: w1 firmware rc=%d pieces=%u files=%u hashed=%u bytes=%llu (image/qca6750, read once, pins checked before any PAS call)\n", rc,
           gFw.count, gFw.files, gFw.hashed, gFw.bytes);
+    if (gFw.extra) IOLog("AMETHYST WIFI: w2 board files rc=%d files=%u hashed=%u bytes=%llu (every pinned bdwlan.b* + regdb.bin, before any PAS call)\n", rc,
+                         gFw.extra->count, gFw.extra->hashed, gFw.extra->bytes);
     return rc;
 }
 int sGates(void *) {
@@ -281,7 +302,19 @@ int sGates(void *) {
         for (uint32_t i = 0; i < AW0_CMD_DB_BYTES / 4; ++i) {const uint32_t w = ld(db.va + 4 * i); memcpy(copy + 4 * i, &w, 4);}
         if (qcom_cmd_db_find(copy, AW0_CMD_DB_BYTES, "cx.lvl", &gCx) || qcom_cmd_db_find(copy, AW0_CMD_DB_BYTES, "mx.lvl", &gMx)) rc = -4;
         else if (qcom_rpmh_level_index(&gCx, AW1_LEVEL, &gCxIdx) || qcom_rpmh_level_index(&gMx, AW1_LEVEL, &gMxIdx)) rc = -5;
+        for (unsigned i = 0; !rc && gW2 && i < AW2_RAILS; ++i)
+            if (qcom_cmd_db_find(copy, AW0_CMD_DB_BYTES, aw2_rail_name[i], &gRail[i])) rc = -24;
     }
+    // the TCS 1 command table: W1's two ARC votes; W2's three commands per rail (mode 7, the live.dtb minimum mV, enable)
+    gGate = Aw2CmdGate{};
+    if (!rc && (aw2_gate_add(&gGate, gCx.address, gCxIdx) || aw2_gate_add(&gGate, gMx.address, gMxIdx))) rc = -25;
+    for (unsigned i = 0; !rc && gW2 && i < AW2_RAILS; ++i) {
+        uint32_t a[3], v[3];
+        aw2_rail_cmds(gRail[i].address, aw2_rail_mv[i], a, v);
+        for (unsigned k = 0; k < 3; ++k) if (aw2_gate_add(&gGate, a[k], v[k])) rc = -25;
+    }
+    if (gW2) IOLog("AMETHYST WIFI: w2 gates rails smpb3=%x smpb1=%x smpb2=%x at %u/%u/%u mV (live.dtb minimums) gate=%u pairs rc=%d\n", gRail[0].address,
+                   gRail[1].address, gRail[2].address, aw2_rail_mv[0], aw2_rail_mv[1], aw2_rail_mv[2], gGate.count, rc);
     db.close();
     if (copy) IOFreeData(copy, AW0_CMD_DB_BYTES);
     IOLog("AMETHYST WIFI: w1 gates partition ok, slave-kernel %s%x, cmddb rc=%d cx=%x idx %u mx=%x idx %u (level %u)\n", have ? "" : "absent/", slave, rc,
@@ -378,7 +411,7 @@ int sArc(void *) {
     const unsigned n = qcom_rpmh_active_request(&gLayout, AW1_TCS, addresses, values, 2, writes, 16);
     if (!n) return -22;
     const uint32_t refused = gRefused;
-    for (unsigned i = 0; i < n; ++i) rscStore(AW1_RSC_TCS_OFFSET + writes[i].offset, writes[i].value);
+    for (unsigned i = 0; i < n && gRefused == refused; ++i) rscStore(AW1_RSC_TCS_OFFSET + writes[i].offset, writes[i].value);   // the trigger never follows a refused store
     uint32_t s0 = 0, s1 = 0; bool done = false, idle = false;
     for (unsigned i = 0; i < 1000 && !done; ++i) {   // 100 ms
         s0 = ld(gRscW.va + base + gLayout.cmd_data + 4);
@@ -485,6 +518,203 @@ int sWatch(void *) {
 }
 
 void w1Log(void *, const char *fmt, ...) {va_list ap; va_start(ap, fmt); IOLogv(fmt, ap); va_end(ap);}
+
+// ======================================================================== W2 (amethyst-wifi=5, PLAN-wifi.md 32-33)
+// ---- the QMI client: one port of ours (node 1), one request at a time to WLFW (69) at the node:port it announced
+constexpr uint32_t kClientPort = AW2_CLIENT_PORT;
+struct ClientState {
+    uint32_t wlfw_node, wlfw_port;
+    uint16_t want_msg, want_txn; bool waiting, ready; uint32_t length;
+    uint8_t resp[AW2_MAX_MSG];
+    uint32_t inds, ind_other, last_other, stray, rx, tx, resumes, dropped;
+    bool fw_ready, cal_done, init_done;
+};
+ClientState gCl;
+uint8_t gQmiTx[AW2_MAX_MSG], gQmiRx[AW2_MAX_MSG];
+// A QRTR data packet for our port: taken here, never given to the router library (which would count it unrouted).
+bool clientReceive(const uint8_t *d, uint32_t n) {
+    Aw2Rx rx;
+    const int mine = gW2 ? aw2_qrtr_for_port(d, n, &rx) : 0;
+    if (mine <= 0) return mine < 0;
+    ++gCl.rx;
+    if (rx.confirm) {   // the sender waits for a resume before it sends more to this port
+        uint8_t pkt[AW2_QRTR_HEADER + 20];
+        if (!routerSend(nullptr, pkt, aw2_qrtr_resume(pkt, gQrtr.local_node, rx.from_node, rx.from_port))) ++gCl.resumes;
+    }
+    Aw2Msg m;
+    if (rx.from_node != gCl.wlfw_node || rx.from_port != gCl.wlfw_port || aw2_parse(rx.data, rx.size, &m)) {++gCl.stray; return true;}
+    if (m.type == QCOM_QMI_RESPONSE) {
+        if (gCl.waiting && m.msg == gCl.want_msg && m.txn == gCl.want_txn && rx.size <= sizeof gCl.resp) {
+            memcpy(gCl.resp, rx.data, rx.size); gCl.length = rx.size; gCl.ready = true; gCl.waiting = false;
+        } else {
+            ++gCl.stray;
+        }
+    } else if (m.type == QCOM_QMI_INDICATION) {
+        ++gCl.inds;
+        if (m.msg == AW2_QMI_FW_READY_IND) gCl.fw_ready = true;
+        else if (m.msg == AW2_QMI_COLD_BOOT_CAL_DONE_IND) gCl.cal_done = true;
+        else if (m.msg == AW2_QMI_FW_INIT_DONE_IND) gCl.init_done = true;
+        else {++gCl.ind_other; gCl.last_other = m.msg;}
+    } else {
+        ++gCl.stray;
+    }
+    return true;
+}
+bool linkGone() {return (gSlave & AW1_FATAL) || gGlink.broken || !gChan || !gChan->up || qcom_qrtr_find_remote(&gQrtr, AW1_WLFW) < 0;}
+int linkCode() {return (gSlave & AW1_FATAL) ? -5 : -71;}
+int qSend(void *, const uint8_t *msg, uint32_t len) {
+    if (gClient.length) return -16;
+    gClient.length = aw2_qrtr_data(gClient.data, sizeof gClient.data, gQrtr.local_node, gCl.wlfw_node, gCl.wlfw_port, msg, len);
+    if (!gClient.length) return -22;
+    ++gCl.tx;
+    pump();
+    return 0;
+}
+int qWait(void *, uint16_t msg, uint16_t txn, uint32_t ms, uint8_t *buf, uint32_t cap) {
+    gCl.want_msg = msg; gCl.want_txn = txn; gCl.ready = false; gCl.waiting = true;
+    pollUntil(ms, [] {return gCl.ready || linkGone();});
+    gCl.waiting = false;
+    if (!gCl.ready) {
+        if (gClient.length) {gClient.length = 0; ++gCl.dropped;}   // never send a stale request later
+        return linkGone() ? linkCode() : -60;
+    }
+    if (gCl.length > cap) return -74;
+    memcpy(buf, gCl.resp, gCl.length);
+    return (int)gCl.length;
+}
+int qWaitInd(void *, uint16_t msg, uint32_t ms) {
+    if (msg != AW2_QMI_FW_READY_IND) return -22;
+    if (pollUntil(ms, [] {return gCl.fw_ready || linkGone();}) && gCl.fw_ready) return 0;
+    return linkGone() ? linkCode() : -60;
+}
+
+// ---- one active request in TCS 1 with every command acknowledged (response requested, wait_for_cmpl): the W1 ARC pattern for n commands
+int tcsRequest(const uint32_t *addresses, const uint32_t *values, unsigned n, uint32_t *acked, char *status, size_t status_len) {
+    const uint32_t base = AW1_RSC_TCS_OFFSET + gLayout.tcs_stride * AW1_TCS;
+    *acked = 0; status[0] = 0;
+    if (!n || n > 4) return -22;
+    if (!(ld(gRscW.va + base + gLayout.status) & 1) || ld(gRscW.va + base + gLayout.control) || ld(gRscW.va + base + gLayout.cmd_enable)) return -16;
+    QcomRpmhWrite writes[24];
+    const unsigned w = qcom_rpmh_active_request(&gLayout, AW1_TCS, addresses, values, n, writes, 24);
+    if (!w) return -22;
+    const uint32_t refused = gRefused;
+    for (unsigned i = 0; i < w && gRefused == refused; ++i) rscStore(AW1_RSC_TCS_OFFSET + writes[i].offset, writes[i].value);
+    if (gRefused != refused) {   // a store the gate refused: the request is not triggered as built; return the TCS to idle
+        const unsigned m = qcom_rpmh_finish(&gLayout, AW1_TCS, writes, 24);
+        for (unsigned i = 0; i < m; ++i) rscStore(AW1_RSC_TCS_OFFSET + writes[i].offset, writes[i].value);
+        return -1;
+    }
+    uint32_t st[4] = {}; bool done = false, idle = false;
+    for (unsigned i = 0; i < 1000 && !done; ++i) {   // 100 ms
+        done = true;
+        for (unsigned c = 0; c < n; ++c) {st[c] = ld(gRscW.va + base + gLayout.cmd_stride * c + gLayout.cmd_data + 4); done = done && (st[c] & (1u << 16));}
+        if (!done) IODelay(100);
+    }
+    for (unsigned c = 0; c < n; ++c) if (st[c] & (1u << 16)) ++*acked;
+    for (unsigned i = 0; i < 1000 && !idle; ++i) {idle = (ld(gRscW.va + base + gLayout.status) & 1) != 0; if (!idle) IODelay(100);}
+    const unsigned m = qcom_rpmh_finish(&gLayout, AW1_TCS, writes, 24);
+    for (unsigned i = 0; i < m; ++i) rscStore(AW1_RSC_TCS_OFFSET + writes[i].offset, writes[i].value);
+    size_t at = 0;
+    for (unsigned c = 0; c < n && at < status_len; ++c) {
+        const int k = snprintf(status + at, status_len - at, "%s%08x", c ? " " : "", st[c]);
+        if (k > 0) at += (size_t)k;
+    }
+    return gRefused != refused ? -1 : !done ? -110 : !idle ? -11 : 0;
+}
+
+// ---- steps 16..26
+unsigned gRailsAcked;
+int sVrm(void *) {
+    gRailsAcked = 0;
+    for (unsigned i = 0; i < AW2_RAILS; ++i) {
+        uint32_t a[3], v[3], acked = 0; char st[40];
+        aw2_rail_cmds(gRail[i].address, aw2_rail_mv[i], a, v);
+        const int rc = tcsRequest(a, v, 3, &acked, st, sizeof st);
+        IOLog("AMETHYST WIFI: w2 vrm %s (%x) mode %u, %u mV, enable: rc=%d acked %u/3 status %s\n", aw2_rail_name[i], gRail[i].address, AW2_VRM_HPM,
+              aw2_rail_mv[i], rc, acked, st[0] ? st : "-");
+        if (rc || acked != 3) return rc ? rc : -110;   // a rail RPMh did not acknowledge: stop here, S1J untouched
+        ++gRailsAcked;
+    }
+    IOLog("AMETHYST WIFI: w2 vrm rc=0 rails acked %u/%u (9 commands, TCS %u, refused=%u)\n", gRailsAcked, AW2_RAILS, AW1_TCS, gRefused);
+    return 0;
+}
+int sS1j(void *) {
+    const int rc = gHooks->s1j ? gHooks->s1j(gRailsAcked) : -19;
+    IOLog("AMETHYST WIFI: w2 s1j rc=%d\n", rc);
+    return rc;
+}
+Aw2State gW2s;
+int qCxVote(void *, uint32_t mv) {
+    uint32_t a = gRail[0].address, acked = 0; char st[16];
+    if (aw2_gate_add(&gGate, a, mv)) return -25;   // the accepted CPR value joins the table only now
+    const int rc = tcsRequest(&a, &mv, 1, &acked, st, sizeof st);
+    IOLog("AMETHYST WIFI: w2 cpr vote smpb3 %u mV rc=%d acked %u/1 status %s\n", mv, rc, acked, st[0] ? st : "-");
+    return rc ? rc : acked == 1 ? 0 : -110;
+}
+int qPdc(void *, uint32_t mv) {
+    char msg[64];
+    snprintf(msg, sizeof msg, "{class: wlan_pdc, res: s3b.v, upval: %u}", mv);
+    int rc = qcom_qmp_send(&gQmp, msg);
+    if (rc >= 0 && !pollUntil(1000, [] {return qcom_qmp_step(&gQmp) == QcomQmpOpen;})) {qcom_qmp_abandon(&gQmp); rc = -60;}
+    return rc > 0 ? 0 : rc;
+}
+Aw2Files gBoards;
+int qFile(void *, const char *name, const uint8_t **data, uint32_t *size) {
+    for (unsigned i = 0; i < gBoards.count; ++i)
+        if (!strcmp(gBoards.file[i].name, name) && gBoards.file[i].data) {*data = gBoards.file[i].data; *size = gBoards.file[i].size; return 0;}
+    return -1;
+}
+Aw2Qmi gQ = {nullptr, qSend, qWait, qWaitInd, qCxVote, qPdc, qFile, w1Log, gQmiTx, gQmiRx};
+int sWlfwW2(void *c) {
+    const int inst = sWlfw(c);
+    const int at = qcom_qrtr_find_remote(&gQrtr, AW1_WLFW);
+    if (inst >= 0 && at >= 0) {gCl.wlfw_node = gQrtr.remote[at].node; gCl.wlfw_port = gQrtr.remote[at].port;}
+    if (inst >= 0) IOLog("AMETHYST WIFI: w2 wlfw at node %u port %u instance %x (our client port %x)\n", gCl.wlfw_node, gCl.wlfw_port, (unsigned)inst, kClientPort);
+    return inst;
+}
+int sIndRegister(void *) {return aw2_step_ind_register(&gQ, &gW2s);}
+int sHostCap(void *) {return aw2_step_host_cap(&gQ, &gW2s);}
+int sCap(void *) {return aw2_step_cap(&gQ, &gW2s);}
+int sDeviceInfo(void *) {return aw2_step_device_info(&gQ, &gW2s);}
+int sCpr(void *) {return aw2_step_cpr(&gQ, &gW2s);}
+int sRegdb(void *) {return aw2_step_regdb(&gQ, &gW2s);}
+int sBdf(void *) {return aw2_step_bdf(&gQ, &gW2s);}
+int sCaldata(void *) {return aw2_step_caldata(&gQ, &gW2s);}
+int sFwReady(void *) {return aw2_step_fw_ready(&gQ, &gW2s);}
+
+// ---- servicing for the rest of the boot (W2-6: 10 ms after FW_READY; a heartbeat every 60 s)
+[[noreturn]] void serviceForever(uint64_t since, bool healthy) {
+    uint64_t last = mach_absolute_time();
+    unsigned beats = 0, changes = 0;
+    uint32_t seen = gSlave;
+    for (;;) {
+        if (healthy) {
+            service();
+            const int f = aw2_service_fault(gSlave, qcom_qrtr_find_remote(&gQrtr, AW1_WLFW) >= 0, gGlink.broken);
+            if (f) {
+                IOLog("AMETHYST WIFI: w2 fault at %llu s reason=%d slave-kernel=%x glink broken=%u wlfw=%d: no restart, no shutdown\n", msSince(since) / 1000,
+                      f, gSlave, gGlink.broken, qcom_qrtr_find_remote(&gQrtr, AW1_WLFW) >= 0);
+                crashReason(nullptr);
+                IOLog("AMETHYST WIFI: w2 DSP STATE UNKNOWN (fault after the done line): left as it is; a reboot clears it\n");
+                healthy = false;
+            }
+            IOSleep(10);
+        } else {   // after a fault: only the slave-kernel watch, once a second, changes logged (at most 20)
+            uint32_t value = 0, changed = 0;
+            if (gP2p.in) qcom_smp2p_service(&gP2p, "slave-kernel", &value, &changed); else value = gSlave;
+            if (value != seen && ++changes <= 20) IOLog("AMETHYST WIFI: w2 watch slave-kernel %x -> %x\n", seen, value);
+            seen = value;
+            IOSleep(1000);
+        }
+        if (msSince(last) >= 60000) {
+            last = mach_absolute_time();
+            beats += 60;
+            IOLog("AMETHYST WIFI: w2 heartbeat %u s fatal=%u slave-kernel=%x wlfw=%s doorbells=%u glink in/out %u/%u qrtr rx %u qmi rx/tx %u/%u inds %u%s\n",
+                  beats, (gSlave & AW1_FATAL) ? 1u : 0u, gSlave, qcom_qrtr_find_remote(&gQrtr, AW1_WLFW) >= 0 ? "up" : "gone", gDoorbells,
+                  gGlink.rx_messages, gGlink.tx_messages, gQrtr.rx_packets, gCl.rx, gCl.tx, gCl.inds, healthy ? "" : " (after a fault: watch only)");
+        }
+    }
+}
 }  // namespace
 
 int amethyst_wifi_w1_run(const Aw1Hooks *hooks, uint64_t t0) {
@@ -505,4 +735,35 @@ int amethyst_wifi_w1_run(const Aw1Hooks *hooks, uint64_t t0) {
           r.unknown ? "DSP-STATE-UNKNOWN" : r.verdict == 1 ? "running" : "not-started", (unsigned long long)gScm[0], (unsigned long long)gScm[1],
           (unsigned long long)gScm[2], gStores, gRefused, msSince(t0));
     return r.verdict;
+}
+
+// W2 (amethyst-wifi=5): W1's steps 0..15, then vrm, s1j, the WLFW handshake to FW_READY; prints "AMETHYST WIFI: w2 done ..." and then
+// services the WPSS for the rest of the boot (never returns). A failure stops the steps; nothing is undone, retried or shut down.
+void amethyst_wifi_w2_run(const Aw1Hooks *hooks, uint64_t t0) {
+    gHooks = hooks; gW2 = true;
+    gW2s = Aw2State{}; gW2s.txn = 1; gW2s.board_id = 0xff;
+    gFw.extra = &gBoards;
+    IOLog("AMETHYST WIFI: w2 start (W1 to WLFW, then supplies smpb3/smpb1/smpb2 %u/%u/%u mV + S1J, WLFW QMI to FW_READY; no shutdown, no undo, "
+          "no retries; serviced for the boot)\n", aw2_rail_mv[0], aw2_rail_mv[1], aw2_rail_mv[2]);
+    Aw2Io io{};
+    io.step[0] = sFirmware; io.step[1] = sGates; io.step[2] = sSleepclk; io.step[3] = sWlen; io.step[4] = sSmem; io.step[5] = sSmp2p;
+    io.step[6] = sIpcc; io.step[7] = sQmp; io.step[8] = sArc; io.step[9] = sPasInit; io.step[10] = sPasSetup; io.step[11] = sPasLoad;
+    io.step[12] = sPasAuth; io.step[13] = sReady; io.step[14] = sGlink; io.step[15] = sWlfwW2; io.step[16] = sVrm; io.step[17] = sS1j;
+    io.step[18] = sIndRegister; io.step[19] = sHostCap; io.step[20] = sCap; io.step[21] = sDeviceInfo; io.step[22] = sCpr; io.step[23] = sRegdb;
+    io.step[24] = sBdf; io.step[25] = sCaldata; io.step[26] = sFwReady;
+    io.crash = crashReason; io.log = w1Log;
+    Aw2Result r;
+    aw2_run(&io, &r);
+    hooks->release(&gFw);   // the pieces and the board files (the metadata page is kept)
+    char cpr[16];
+    if (gW2s.cpr_state == 0) snprintf(cpr, sizeof cpr, "%u", gW2s.cpr_vote); else strlcpy(cpr, gW2s.cpr_state == 1 ? "absent" : "-", sizeof cpr);
+    IOLog("AMETHYST WIFI: w2 done verdict=%d step=%s board=%x bdf=%s chip=%x fw=%x cpr=%smV bar=%llx+%x rails=%u ind=%u%u%u state=%s stores=%u "
+          "refused=%u t=%llu ms (servicing continues; safe to shut down)\n", r.verdict, r.step_reached >= 0 ? aw2_names[r.step_reached] : "-",
+          gW2s.board_id, gW2s.board[0] ? gW2s.board : "-", gW2s.chip_id, gW2s.fw_version, cpr, (unsigned long long)gW2s.bar_addr, gW2s.bar_size,
+          gRailsAcked, gCl.fw_ready, gCl.cal_done, gCl.init_done, r.unknown ? "DSP-STATE-UNKNOWN" : r.verdict == 1 ? "fw-ready" : "not-started",
+          gStores, gRefused, msSince(t0));
+    // nothing started in the secure world (a stop before pas-init): the thread ends here
+    if (r.verdict != 1 && r.step_reached < (int)AW2_FIRST_PAS) return;
+    // servicing: after a pass, and after a stop once GLINK is being opened (so the WPSS's traffic is drained); else the watch only
+    serviceForever(mach_absolute_time(), r.verdict == 1 || (r.step_reached >= 14 && !(gSlave & AW1_FATAL)));
 }

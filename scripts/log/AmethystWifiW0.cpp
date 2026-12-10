@@ -20,6 +20,9 @@
 // W1 (amethyst-wifi=4, PLAN-wifi.md sections 29-30): the W0b survey, then AmethystWifiW1.cpp, which this file serves with the sleep-clock
 // step (an3b_set_keep: N3b's gate and 5 writes, kept) and the firmware read (wpss.b00..bNN + wpss.mdt read once, each file's size and
 // SHA-256 equal to its pin before any PAS call).
+// W2 (amethyst-wifi=5, PLAN-wifi.md sections 32-33): as W1, plus every pinned bdwlan.b* and regdb.bin in the firmware read (W2-3), and the
+// S1J step: PMR735B GPIO1 on its RW page 0xc538000 (apid 56), through AmethystWifiW2.h aw2_s1j_run (3 tuples, <= 3 writes, only after all
+// 3 rails are acknowledged, pre-state 80 01 01 04 00 80 exactly), with the same two store sites.
 // Deferred to W0b (its own boot): the modem partition FAT listing, the wpss.mdt parse and the firmware SHA-256 pins (R6/R7; the owner's
 // section 11 listing does not exist yet), and the host-side compile/layout checks.
 #include <IOKit/IODeviceMemory.h>
@@ -39,6 +42,7 @@ extern "C" int native_ufs_lun_read(unsigned lun, uint64_t lba, uint32_t blocks, 
 #include "QcomRpmh.h"
 #include "AmethystWifiW1.h"
 #include "AmethystWifiW1Glue.h"
+#include "AmethystWifiW2.h"
 
 namespace {
 uint32_t gReads;        // MMIO and SPMI register reads
@@ -327,7 +331,8 @@ int surveyFirmware() {
 // ---- N3b (PLAN-wifi.md 26, amethyst-wifi=3): PMK8550 GPIO5 writes through AmethystSpmiWrite.h (allow-list, read-back, revert)
 uint32_t chnRead(void *ctx, unsigned off) {return ld(reinterpret_cast<uintptr_t>(ctx) + off);}
 __attribute__((noinline)) void chnWrite(void *ctx, unsigned off, uint32_t value) {
-    // Store site 2 of 2: WDATA0 / CMD of apid 22's RW channel page (0xc516000), reached only through an3b_write8's allow-list.
+    // Store site 2 of 2: WDATA0 / CMD of an RW channel page: apid 22's (0xc516000) through an3b_write8's allow-list, or (W2) apid 56's
+    // (0xc538000) through aw2_s1j_write8's.
     if (off != 0x00 && off != 0x10) return;
     __asm__ volatile("str %w0, [%1]\n\tdsb sy" :: "r"(value), "r"(reinterpret_cast<uintptr_t>(ctx) + off) : "memory");
 }
@@ -380,6 +385,8 @@ int w1Sleepclk() {
 const AwfPin *pinOf(const char *name) {for (unsigned i = 0; i < AWF_PIN_COUNT; ++i) if (awf_ieq(awf_pins[i].name, name)) return &awf_pins[i]; return nullptr;}
 void w1Release(Aw1Fw *fw) {
     for (unsigned i = 0; i < AW1_MAX_PIECES; ++i) if (fw->piece[i]) {IOFreeData(fw->piece[i], fw->size[i]); fw->piece[i] = nullptr;}
+    if (Aw2Files *x = fw->extra)
+        for (unsigned i = 0; i < x->count; ++i) if (x->file[i].data) {IOFreeData(x->file[i].data, x->file[i].size); x->file[i].data = nullptr;}
 }
 // Reads one file whole into a new buffer of its pinned size and checks its SHA-256. 0, or negative.
 int w1ReadPinned(const AwfVol &v, const AwfEnt *table, unsigned n, const char *name, uint8_t *cluster, SHA256_CTX *sha, uint8_t **out, uint32_t *size) {
@@ -403,7 +410,10 @@ int w1ReadPinned(const AwfVol &v, const AwfEnt *table, unsigned n, const char *n
 }
 // W1-3: one open of image/qca6750 on LUN 4 GPT entry 6, no retries. wpss.mdt is read and checked too (its start must be wpss.b00).
 int w1Firmware(Aw1Fw *fw) {
+    Aw2Files *const extra = fw->extra;
     memset(fw, 0, sizeof *fw);
+    fw->extra = extra;
+    if (extra) memset(extra, 0, sizeof *extra);
     if (!&native_ufs_lun_read) return -19;
     Lun l{AW0_FW_LUN, 0, nullptr, ~0ull, nullptr, 0, mach_absolute_time(), false};
     l.bounce = static_cast<uint8_t *>(IOMallocData(AW0_FW_BOUNCE));
@@ -450,6 +460,16 @@ int w1Firmware(Aw1Fw *fw) {
     if (!rc) rc = w1ReadPinned(vol, table, k.count, "wpss.mdt", cluster, sha, &mdt, &mdtSize);
     if (!rc) {++fw->files; ++fw->hashed; if (mdtSize < fw->size[0] || memcmp(mdt, fw->piece[0], fw->size[0])) {IOLog("AMETHYST WIFI: w1 firmware wpss.mdt does not start with wpss.b00\n"); rc = -23;}}
     if (mdt) IOFreeData(mdt, mdtSize);
+    // W2-3: every pinned board file (bdwlan.b*) and regdb.bin, each read whole once and equal to its pin; one missing or wrong stops here
+    for (unsigned i = 0; !rc && extra && i < AWF_PIN_COUNT; ++i) {
+        const char *name = awf_pins[i].name;
+        if (strncmp(name, "bdwlan.b", 8) && strcmp(name, "regdb.bin")) continue;
+        if (extra->count >= AW2_MAX_FILES || strlen(name) >= sizeof extra->file[0].name) {rc = -24; break;}
+        Aw2File &f = extra->file[extra->count];
+        strlcpy(f.name, name, sizeof f.name);
+        rc = w1ReadPinned(vol, table, k.count, name, cluster, sha, &f.data, &f.size);
+        if (!rc) {++extra->count; ++extra->hashed; extra->bytes += f.size;}
+    }
     IOLog("AMETHYST WIFI: w1 firmware read rc=%d ufs_reads=%u t=%llu ms%s\n", rc, l.cmds, msSince(l.t0), l.failed ? " (read budget or UFS error)" : "");
     if (l.bounce) IOFreeData(l.bounce, AW0_FW_BOUNCE);
     if (l.cache) IOFreeData(l.cache, 4096);
@@ -459,16 +479,53 @@ int w1Firmware(Aw1Fw *fw) {
     if (rc) w1Release(fw);
     return rc;
 }
-const Aw1Hooks gW1Hooks = {w1Sleepclk, w1Firmware, w1Release};
+// ---- W2 S1J (PLAN-wifi.md 32-33): PMR735B GPIO1, apid 56; the APID-map word and owner are read again (read-only) for the gate
+int s1jRead8(void *io, uint8_t reg, uint8_t *v) {
+    Aw2S1jIo *x = static_cast<Aw2S1jIo *>(io);
+    uint32_t sts = 0;
+    return amethyst_spmi_read8(x->obs, x->obs_read, x->obs_write, obsDelay, AW2_S1J_APID, reg, v, &sts);
+}
+int w2S1j(unsigned acked) {
+    if (acked != AW2_RAILS) {IOLog("AMETHYST WIFI: w2 s1j not touched: %u of %u rails acknowledged\n", acked, AW2_RAILS); return -11;}
+    const int apid = gPin[1].apid;
+    uint32_t map = 0; int owner = -1;
+    {
+        RoMap core, cnfg;
+        if (apid >= 0 && apid < 1024 && core.open(AW0_SPMI_CORE, 0x3000) && cnfg.open(AW0_SPMI_CNFG, 0x1000)) {
+            map = ld(core.va + 0x2000 + 4 * (unsigned)apid);
+            owner = (int)(ld(cnfg.va + 4 * (unsigned)apid) & 7u);
+        }
+    }
+    IODeviceMemory *om = IODeviceMemory::withRange(AW0_SPMI_OBSERVER, 0x8000);
+    IOMemoryMap *obs = om ? om->map(kIOMapAnywhere | kIOMapInhibitCache) : nullptr;
+    if (om) om->release();
+    IODeviceMemory *cm = IODeviceMemory::withRange(AW2_S1J_CHANNEL_PA, 0x1000);
+    IOMemoryMap *chn = cm ? cm->map(kIOMapAnywhere | kIOMapInhibitCache) : nullptr;
+    if (cm) cm->release();
+    int rc = -1;
+    if (obs && obs->getVirtualAddress() && chn && chn->getVirtualAddress() && chn->getLength() >= 0x1000) {
+        Aw2S1jIo io{reinterpret_cast<void *>(obs->getVirtualAddress()), obsRead, obsWrite, reinterpret_cast<void *>(chn->getVirtualAddress()), chnRead,
+                    chnWrite, obsDelay, n3bLog, nullptr, 0, 0, 0, s1jRead8};
+        rc = aw2_s1j_run(&io, acked, apid, owner, map);
+        IOLog("AMETHYST WIFI: w2 s1j writes=%u read_cmds=%u refused=%u\n", io.writes, io.reads, io.refused);
+    } else {
+        IOLog("AMETHYST WIFI: w2 s1j observer/channel map failed: no write\n");
+    }
+    if (obs) obs->release();
+    if (chn) chn->release();
+    return rc;
+}
+const Aw1Hooks gW1Hooks = {w1Sleepclk, w1Firmware, w1Release, w2S1j};
 
 unsigned gMode;
 void worker(void *, wait_result_t) {
     IOSleep(AW0_DELAY_MS);
     const uint64_t t0 = mach_absolute_time();
     IOLog("AMETHYST WIFI: w0 start mode=%u (%s; %s; %s)\n", gMode,
+          gMode == 5 ? "the W0b survey, then W2: W1 to WLFW, supplies + S1J, WLFW QMI to FW_READY, serviced" :
           gMode == 4 ? "the W0b survey, then W1: WPSS start (PAS 6), GLINK/QRTR, 60 s watch" :
           gMode == 3 ? "the W0b survey, then N3b: PMK8550 GPIO5 writes + read-back + 10 s hold + revert" : "read-only detection; no PMIC write",
-          gMode == 4 ? "firmware load + WPSS boot after the survey" : "no firmware load, no WPSS boot",
+          gMode >= 4 ? "firmware load + WPSS boot after the survey" : "no firmware load, no WPSS boot",
           gMode >= 2 ? "pins first, then the hardware reads, then the firmware FAT" : "hardware reads, then pins");
     const bool b = gMode >= 2;
     int verdict = 1, pv = 0, fv = -1;
@@ -493,6 +550,14 @@ void worker(void *, wait_result_t) {
             amethyst_wifi_w1_run(&gW1Hooks, t0);
         }
     }
+    if (gMode == 5) {
+        if (pv != 1 || fv != 1) {
+            IOLog("AMETHYST WIFI: w2 not started: pin_verdict=%d fw_verdict=%d (both must be 1)\n", pv, fv);
+            IOLog("AMETHYST WIFI: w2 done verdict=-520 step=survey state=not-started t=%llu ms (safe to shut down)\n", msSince(t0));
+        } else {
+            amethyst_wifi_w2_run(&gW1Hooks, t0);   // services the WPSS for the boot after a start
+        }
+    }
     if (gMode == 3) {
         const N3bResult r = runN3b(pv);
         absolutetime_to_nanoseconds(mach_absolute_time() - t0, &ns);
@@ -507,7 +572,7 @@ void worker(void *, wait_result_t) {
 
 extern "C" void amethyst_wifi_w0_start(void) {
     unsigned mode = 0;
-    if (!PE_parse_boot_argn("amethyst-wifi", &mode, sizeof mode) || (mode < 1 || mode > 4)) return;
+    if (!PE_parse_boot_argn("amethyst-wifi", &mode, sizeof mode) || (mode < 1 || mode > 5)) return;
     static bool started = false;
     if (__atomic_exchange_n(&started, true, __ATOMIC_ACQ_REL)) return;
     gMode = mode;

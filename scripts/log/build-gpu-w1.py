@@ -16,7 +16,7 @@ KIT = Path(__file__).resolve().parent
 SAN = ['-fsanitize=address,undefined', '-fno-sanitize-recover=all', '-g']
 HDR = KIT / 'AmethystWifiW1.h'
 LIBS = ['QcomSmem.c', 'QcomSmp2p.c', 'QcomQmp.c', 'QcomGlink.c', 'QcomQrtr.c', 'QcomMdt.c']
-TOUCH_OUT = 'touch-build-w1'
+TOUCH_OUT = os.environ.get('AMETHYST_W1_TOUCH_OUT', 'touch-build-w1')   # build-gpu-w2.py: touch-build-w2
 # (description, old, new): each mutated header must make check-wifi-w1 fail
 MUTANTS = [
     ('engine continues after a failure', 'if (rc == 0) continue;', 'if (rc == 0 || s < 16) continue;'),
