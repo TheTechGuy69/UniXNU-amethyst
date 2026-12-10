@@ -1317,3 +1317,77 @@ Stage `[w2b]`, image `boot-m5-w2b.img`, milestone `w2-wlfw-fw-ready` on PASS.
   - BootLog.o is rebuilt by build-gpu-w2.py. Rebuilding the unchanged source first gave identical `__text`, so the old prebuilt object did match HEAD.
 - **check:** when header.txt shows the message area full (wrapped), missing expect rows are listed as `LOST (msgbuf wrapped)` and the verdict is `WRAPPED`, exit 3. That is neither PASS nor FAIL, and no milestone. A forbidden row still fails. Tests are in test_unixnu_build.py.
 - **Stage `[w2c]`:** booted stamped (RTC re-learn), image `boot-m5-w2c.img`, milestone `w2-wlfw-fw-ready` on PASS.
+
+## 38. W3 plan (2026-12-10, proposed, not built): ath11k takes over after the WPSS is up
+**Source:** the owner's fork TheTechGuy69/UniXNU-asteroids-wifi.
+- Default branch `asteroids-wifi` = filipnavara's upstream at 2ad492b.
+- Our work goes on a new local branch `amethyst-w3`, created from 2ad492b and not pushed.
+- The module is `drivers/Ath11kWifi`: Linux ath11k + mac80211 + cfg80211 from linux-stable v7.0.14, fetched at build time and pinned by `tools/source-lock.json` with a sha256 per file. The board glue is `package/AsteroidsWifi.cpp` (1047 lines).
+
+**Licences**
+- Every file keeps its SPDX line. There is no relicensing.
+- The repo and the board glue are BSD-2-Clause-Patent. The fetched Linux sources are GPL-2.0-only (cfg80211/mac80211) and BSD-3-Clause-Clear (ath11k). They stay as fetched, under `out/`, and are not committed.
+- Files from the fork that have no SPDX line stay as they are; we don't add a licence to them.
+- Our new files get `SPDX-License-Identifier: BSD-2-Clause-Patent`, the fork's own licence. Any file we derive from a GPL-2.0 file stays GPL-2.0.
+
+**What W3 is.** The original plan's "ath11k start" stage (§5, old W2). W2 proved the steps before it on our phone with our own client:
+- WPSS PAS 6, GLINK/QRTR, WLFW, rails, S1J and CPR;
+- board id 0xFF, so bdwlan.elf is loaded; no caldata; FW_INIT_DONE.
+
+W3 drops our W2 QMI client and lets ath11k's own qmi.c run the whole WLFW session, as on asteroids. After that come wlan_cfg/wlan_mode, the CE rings and WMI, then a self-test scan.
+
+**Stop point and PASS**
+- Module start returns 0.
+- ath11k logs the firmware version and board id.
+- regdb and BDF are accepted.
+- FW_INIT_DONE, then mission mode and WMI ready.
+- At least 1 network in the self-test scan, written to the log.
+- 0 SMMU faults.
+- No WPSS fatal for 300 s, unless the owner keeps "done line, no soak" (W3-6).
+- Home screen with 0 resprings.
+- Nothing after the scan: no en0, no WifiNet, no join. Those are W4/W5.
+
+**Work**
+1. **Fork, branch `amethyst-w3`.** Only what the iPadOS 17 / xnu-10063 build needs:
+   - a `kernel_target` replacement: `build-ath11k-wifi.py` imports `kernel_target.TRIPLE`, which is not in the fork;
+   - our clang instead of `xcrun`;
+   - nothing in ath11k's logic.
+
+   Expected diff: under 100 lines, in build scripts and the shim only. The module is platform-neutral C behind `lx_platform`/`nw_board`.
+2. **Main repo: the pin and the build.**
+   - The fork goes in as a pinned path, either a submodule `vendor/asteroids-wifi` or a checkout pinned by commit (W3-1).
+   - A new `scripts/log/build-wifi-w3.py` compiles the module with the recorded kernel recipe's target and flags, and checks the source lock (network fetch from kernel.org only on a cache miss).
+   - It links the objects into the touch/display archive, as `build-touch.py` does.
+   - Gate: the module's host fixtures (`tools/test-*.py`: buffers, runtime, locks, threads, control) plus a link check that no symbol is left unresolved against our kernel.
+3. **Board glue: `scripts/log/AmethystWifiW3.cpp`.** Ported from `AsteroidsWifi.cpp`, keeping its structure and its `wifi-*` args. Replaced with our proven parts:
+   - QRTR send/receive comes from our QcomGlink/QcomQrtr (W1), not `asteroids_wpss_*`;
+   - rails, S1J and the CPR vote come from AmethystWifiW2.h steps 16-21. For the CPR vote, ath11k's `cpr_voltage` callback calls our vote;
+   - `pFwGet` reads from our W0 pre-read cache (pinned hashes). `board.bin` gives `bdwlan.elf`, the same lookup asteroids uses;
+   - `rproc_up` and `smp2p_wlan` come from our W1 state.
+
+   Same as asteroids, so no new hardware fact:
+   - DMA window 48 MiB at 0x8ac00000 (mpss_mem, below 4 GiB because the chip has a 32-bit mask);
+   - SMMU streams 0x1400/0x1401: W0 found no SMR, so a new SMR+S2CR goes to the pass-through bank, as touch 2a did;
+   - MSI doorbell 0x17110040.
+4. **Interrupts.** Decision 5 is kept: 1 ms polling (`wifi-irq=0`). No GIC/SPI work in W3.
+5. **Order on the wifi thread.** W1 WPSS up → W2 steps 16-21 (rails, S1J, CPR) → DMA window + SMMU → `nw_wifi_start` (ath11k QMI from host-cap) → wait for `stage>=4` → ep power-save exit and SoC wake (asteroids' `wifi-awake`) → self-test scan → log networks → idle loop with fault and WPSS watch.
+6. **Stage `[w3]`.**
+   - Expect rows: module start, fw version, board id ff, regdb/bdf accepted, FW_INIT_DONE, WMI ready, scan ≥1, smmu faults 0, `w3 done verdict=1`. Touch, GPU and clock rows are kept.
+   - Mutant-checked like W2 (host model of the board callbacks and the stop logic).
+   - Milestone `w3-ath11k-scan` on PASS.
+
+**Risks**
+- The first time the WCN's RF front end runs:
+  - a missing sleep clock shows as scan asserts (asteroids wifi78);
+  - a missing PA supply shows as `whal_wmac_transition_to_fw_ctrl`. asteroids' `enablePaSupply` and `sleepClock` PMIC writes are W3-4.
+- A 48 MiB DMA window in mpss_mem. The modem is not started on our boots; W0 found no other user.
+- Code size and wired memory of mac80211/cfg80211 in the kernel archive.
+- **Estimate:** 14-22 h, 2-4 boots.
+
+**Decisions open**
+- **W3-1 Pin.** Recommended: a submodule `vendor/asteroids-wifi` at the amethyst-w3 commit, like NativeAdreno. Alt: copy only `drivers/Ath11kWifi` into the repo (SPDX kept).
+- **W3-2 QMI owner.** Recommended: ath11k runs the whole WLFW session and our W2 client is off (`amethyst-wifi=6`). Alt: keep our client to FW_INIT_DONE and hand over. ath11k does not support joining mid-session, so this alt means patching qmi.c.
+- **W3-3 Rails/CPR source.** Recommended: our W2 steps (proven, mutant-checked); ath11k's `cpr_voltage` calls our vote. Alt: asteroids' `voteVrms`/`applyCpr`.
+- **W3-4 PA supply + sleep clock.** These are asteroids' `enablePaSupply` (PMIC 0x40/0x44/0x46 writes) and `sleepClock`. Recommended: log-only reads first in W3a; write only if the scan asserts. Alt: write them as asteroids does from the start.
+- **W3-5 Self-test scan.** Recommended: on (`wifi-scan=1`), networks logged with the SSID shown only as a length + hash (no plaintext SSIDs in pushed logs). Alt: plaintext SSIDs.
+- **W3-6 Soak.** Recommended: 300 s with no WPSS fatal. Alt: the done line only, as in N3b/W2.
