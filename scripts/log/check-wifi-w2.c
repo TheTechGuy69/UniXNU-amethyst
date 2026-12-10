@@ -288,7 +288,8 @@ static void rx_ours(void *c, QcomGlinkChannel *ch, const uint8_t *d, uint32_t l)
     if (rx.from_node != wl_node || rx.from_port != wl_port || aw2_parse(rx.data, rx.size, &m)) return;
     if (m.type == 2 && waiting && m.msg == want_msg && m.txn == want_txn) {memcpy(resp, rx.data, rx.size); resp_len = rx.size; ready = 1; waiting = 0;}
     else if (m.type == 2) ++stale_resp;
-    else if (m.type == 4 && m.msg == AW2_QMI_FW_READY_IND) fw_ready_seen = 1;
+    else if (m.type == 4 && (m.msg == AW2_QMI_FW_READY_IND || m.msg == AW2_QMI_FW_INIT_DONE_IND || m.msg == AW2_QMI_COLD_BOOT_CAL_DONE_IND) && !fw_ready_seen)
+        fw_ready_seen = m.msg;   // the first ready-like indication (the step must reject 0x3E)
 }
 static void pump(QcomGlink *g, QcomGlinkChannel *c, Pkt *q, unsigned *n) {
     unsigned k = 0;
@@ -317,11 +318,12 @@ static int t_wait(void *c, uint16_t msg, uint16_t txn, uint32_t ms, uint8_t *buf
     memcpy(buf, resp, resp_len);
     return (int)resp_len;
 }
-static int t_wait_ind(void *c, uint16_t msg, uint32_t ms) {
+static int t_wait_ind(void *c, uint32_t ms, uint16_t *which, int32_t *after) {
     (void)c; (void)ms;
-    if (msg != AW2_QMI_FW_READY_IND) return -22;
     for (int i = 0; i < 400 && !fw_ready_seen && !fatal_now; ++i) round_trip();
-    return fw_ready_seen ? 0 : fatal_now ? -5 : -60;
+    if (!fw_ready_seen) return fatal_now ? -5 : -60;
+    *which = (uint16_t)fw_ready_seen; *after = 7;
+    return 0;
 }
 static unsigned cx_votes, pdcs; static uint32_t cx_mv, pdc_mv;
 static int t_cx(void *c, uint32_t mv) {(void)c; ++cx_votes; cx_mv = mv; return 0;}
@@ -339,7 +341,7 @@ static uint8_t q_tx[AW2_MAX_MSG], q_rx[AW2_MAX_MSG];
 // the model WLFW server: fixtures, and what it saw
 typedef struct {
     int board_valid; uint32_t board; int volt_valid; uint32_t volt; int eeprom_valid; uint32_t eeprom;
-    uint16_t fail_msg; int fail_regdb; uint16_t drop_msg; uint16_t fatal_msg; uint32_t bar_size; int no_ready;
+    uint16_t fail_msg; int fail_regdb; uint16_t drop_msg; uint16_t fatal_msg; uint32_t bar_size; int no_ready; uint16_t ready_id;
 } Fixture;
 static Fixture fx;
 static unsigned seen_ind, seen_hc, seen_cap, seen_di, req_bad, order_bad, last_step;
@@ -442,7 +444,7 @@ static void srv_rx(void *c, QcomQrtr *q, uint32_t port, uint32_t node, uint32_t 
     r[5] = (uint8_t)(at - 7); r[6] = (uint8_t)((at - 7) >> 8);
     srv_reply(node, from_port, r, at);
     // FW_READY after the board data (+ EEPROM caldata for a BIN board file)
-    if (m.message == AW2_QMI_BDF_DOWNLOAD && !fail && !fx.no_ready && ((last_step == 6) || (last_step == 5 && bdf_at == srv_bdf_size && (elf_board || !fx.eeprom_valid || !fx.eeprom)))) send_ind(node, from_port, AW2_QMI_FW_READY_IND);
+    if (m.message == AW2_QMI_BDF_DOWNLOAD && !fail && !fx.no_ready && ((last_step == 6) || (last_step == 5 && bdf_at == srv_bdf_size && (elf_board || !fx.eeprom_valid || !fx.eeprom)))) send_ind(node, from_port, fx.ready_id);
 }
 
 static void wpss_rx_glink(void *c, QcomGlinkChannel *ch, const uint8_t *d, uint32_t l) {(void)c; (void)ch; qcom_qrtr_receive(&wpss_q, d, l);}
@@ -483,7 +485,7 @@ static int k_cal(void *c) {(void)c; return aw2_step_caldata(&Q, &st);}
 static int k_ready(void *c) {(void)c; return aw2_step_fw_ready(&Q, &st);}
 static int k_ok(void *c) {(void)c; return 0;}
 static int k_wlfw(void *c) {(void)c; return 0x301;}
-static Fixture base_fx(void) {Fixture f = {1, 0x01, 1, 1000, 1, 5000, 0, 0, 0, 0, AW2_BAR_SIZE, 0}; return f;}
+static Fixture base_fx(void) {Fixture f = {1, 0x01, 1, 1000, 1, 5000, 0, 0, 0, 0, AW2_BAR_SIZE, 0, AW2_QMI_FW_READY_IND}; return f;}
 // Runs the engine with steps 0..17 passing and 18..26 the real QMI steps over the loopback; returns the verdict.
 static int handshake(Fixture f, uint32_t server_intent, Aw2Result *r) {
     fx = f;
@@ -521,11 +523,11 @@ static void test_handshake(void) {
     CHECK(seen_ind == 1 && seen_hc == 1 && seen_cap == 1 && seen_di == 1 && req_bad == 0 && order_bad == 0);
     CHECK(regdb_segs == 4 && regdb_at == 24278 && !memcmp(got_regdb, file_named("regdb.bin")->data, 24278));
     CHECK(bdf_segs == 10 && bdf_at == 58180 && !memcmp(got_bdf, file_named("bdwlan.b01")->data, 58180));
-    CHECK(caldata_reqs == 1 && fw_ready_seen == 1); CHECK(cx_votes == 1 && cx_mv == 1000 && pdcs == 1 && pdc_mv == 1000);
+    CHECK(caldata_reqs == 1 && fw_ready_seen == AW2_QMI_FW_READY_IND); CHECK(cx_votes == 1 && cx_mv == 1000 && pdcs == 1 && pdc_mv == 1000);
     CHECK(st.board_id == 1 && !strcmp(st.board, "bdwlan.b01") && st.chip_id == 0x6750 && st.soc_id == 0x40170200 && st.fw_version == 0x11223344);
     CHECK(!strcmp(st.timestamp, "2026-12-01") && !strcmp(st.build_id, "WLAN.MSL.3.0.1-test") && st.bar_addr == 0x17a10000 && st.bar_size == AW2_BAR_SIZE);
     CHECK(st.eeprom_valid && st.eeprom_timeout == 5000 && st.bdf_type == AW2_BDF_BIN && st.bdf_segments == 10 && st.regdb_segments == 4);
-    CHECK(strstr(lastlog, "w2 fw-ready rc=0 (indication 0x21)") != NULL); CHECK(cl_dropped == 0 && stale_resp == 0);
+    CHECK(strstr(lastlog, "w2 fw-ready rc=0 (FW_READY 0x21, 7 ms after the board data)") != NULL && st.ready_ind == 0x21); CHECK(cl_dropped == 0 && stale_resp == 0);
     // B: board 0x101 (three hex digits)
     f = base_fx(); f.board = 0x101;
     CHECK(handshake(f, 0x2000, &r) == 1); CHECK(!strcmp(st.board, "bdwlan.b101")); CHECK(!memcmp(got_bdf, file_named("bdwlan.b101")->data, 58180));
@@ -540,6 +542,13 @@ static void test_handshake(void) {
     CHECK(handshake(f, 0x2000, &r) == 1); CHECK(st.board_id == 0xff && !st.board_valid && !strcmp(st.board, "bdwlan.elf") && caldata_reqs == 0);
     CHECK(cx_votes == 1 && cx_mv == 968 && regdb_segs == 4 && seen_di == 1 && req_bad == 0 && order_bad == 0);
     elf_board = 0;
+    // D1 (W2c): this phone's firmware (W2b boot): FW_INIT_DONE (0x38) and no FW_READY: passes on 0x38
+    f = base_fx(); f.board_valid = 0; f.board = 0xff; f.eeprom_valid = 0; f.volt = 961; f.ready_id = AW2_QMI_FW_INIT_DONE_IND;
+    CHECK(handshake(f, 0x2000, &r) == 1); CHECK(st.ready_ind == 0x38 && strstr(lastlog, "w2 fw-ready rc=0 (FW_INIT_DONE 0x38, 7 ms after the board data)") != NULL);
+    elf_board = 0;
+    // D1b: a cold-boot-cal-done (0x3E) alone is not a ready signal: stop at fw-ready (-74)
+    f = base_fx(); f.ready_id = AW2_QMI_COLD_BOOT_CAL_DONE_IND;
+    CHECK(handshake(f, 0x2000, &r) == AW2_VERDICT(26)); CHECK(r.last_rc == -74 && st.ready_ind == 0);
     // D2: 0xFF but the pinned bdwlan.elf is not an ELF file: stop at bdf, nothing sent
     {
         File *e = (File *)file_named("bdwlan.elf"); e->data[0] = 0x42;

@@ -69,7 +69,9 @@ MUTANTS = [
     ('bar size not checked', ' || s->bar_size != AW2_BAR_SIZE) rc = -34;', ') rc = -34;'),
     ('result failure ignored', 'return *result == 0 ? 0 : 1;', 'return 0;'),
     ('TLV length bound gone', '        if (n > m->len - at - 3) return 0;\n', ''),
-    ('fw-ready not waited', 'const int rc = q->wait_ind(q->ctx, AW2_QMI_FW_READY_IND, AW2_FW_READY_MS);', 'const int rc = 0;'),
+    ('fw-ready not waited', 'int rc = q->wait_ind(q->ctx, AW2_FW_READY_MS, &which, &after);', 'int rc = 0;'),
+    ('any indication accepted as ready', '    if (!rc && which != AW2_QMI_FW_INIT_DONE_IND && which != AW2_QMI_FW_READY_IND) rc = -74;\n', ''),
+    ('FW_INIT_DONE not accepted', 'which != AW2_QMI_FW_INIT_DONE_IND && which != AW2_QMI_FW_READY_IND', 'which != AW2_QMI_FW_READY_IND'),
     ('servicing ignores fatal', '    if (slave & 1u) return -5;           // fatal\n', ''),
     ('servicing ignores ready loss', '    if (!(slave & 2u)) return -6;        // ready bit gone\n', ''),
     ('resume names the sender', 'aw2_w32(p + 36, local_node);', 'aw2_w32(p + 36, to_node);'),
@@ -147,6 +149,21 @@ if 'w1ReadPinned(vol, table, k.count, name, cluster, sha, &f.data, &f.size)' not
 print('PASS W2 source proof: TCS command gate in rscStore, no trigger after a refused store, 1 window helper, no SMMU/bar/GICD map, no PAS '
       'shutdown, VRM = the rail table with every command acked, S1J once through the hook after the acks (map/owner re-read read-only), '
       'CPR = smpb3, QMI only to the announced WLFW node:port, W2 only after pin_verdict=1 fw_verdict=1, board files pinned + hashed', flush=True)
+
+# ---- W2c: the 4 MiB message area. The kernel patch is in the series; BootLog.o is rebuilt from BootLog.c (the image links the prebuilt
+# object) and its incremental message write is host-checked.
+series = (KIT.parents[1] / 'patches/xnu/series').read_text().split()
+if 'amethyst-msgbuf-4m.patch' not in series: raise SystemExit('amethyst-msgbuf-4m.patch is not in patches/xnu/series')
+patch = (KIT.parents[1] / 'patches/xnu/amethyst-msgbuf-4m.patch').read_text()
+if '+#define MAX_MSG_BSIZE   (4*1024*1024)' not in patch or '+\t\t(void) log_setsize(MAX_MSG_BSIZE);' not in patch:
+    raise SystemExit('amethyst-msgbuf-4m.patch changed: no 4 MiB cap or no default allocation')
+for step in ('build-log.py', 'check-msg-write.py'):
+    if subprocess.run([sys.executable, KIT / step]).returncode: raise SystemExit(f'{step} failed')
+bl = KIT / 'BootLog.o'
+if subprocess.run(['llvm-nm', bl], capture_output=True, text=True, check=True).stdout.count(' msg_write') == 0 and b'msg_write' not in bl.read_bytes():
+    raise SystemExit('BootLog.o has no msg_write: not rebuilt from the W2c source')
+print('PASS W2c log: amethyst-msgbuf-4m.patch in the series (4 MiB cap, 4 MiB default), BootLog.o rebuilt (msg area 1024 blocks, slots at '
+      '1025), incremental message write host-checked', flush=True)
 
 # ---- W1's chain with the W2 touch output (W1 tests + mutants, W1 source proof, N3b chain, touch archive, W1 object proof)
 rc = subprocess.run([sys.executable, KIT / 'build-gpu-w1.py'], env=dict(os.environ, AMETHYST_W1_TOUCH_OUT=TOUCH_OUT)).returncode

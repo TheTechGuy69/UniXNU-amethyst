@@ -12,7 +12,8 @@
 //   22 cpr          voltage_mv valid: applied only within 850..1050 mV (owner), else stop; smpb3 at max(cpr, 968) <= 1040 (live.dtb
 //                   max); AOP wlan_pdc s3b.v at max(cpr, 950). Absent: logged, nothing voted.
 //   23 regdb (type 4; a refusal is logged, as ath11k)   24 bdf (bdwlan.b<board id>, W2-4: unknown or 0xFF stops)
-//   25 caldata (EEPROM type 3 when the firmware reports eeprom_read_timeout; ELF board data: none; else stop)   26 fw-ready (<= 10 s)
+//   25 caldata (EEPROM type 3 when the firmware reports eeprom_read_timeout; ELF board data or no timeout: none)   26 fw-ready (<= 10 s;
+//   FW_INIT_DONE 0x38 or FW_READY 0x21, W2c)
 // Stop rule as W1: the first failure stops; nothing undone, retried or shut down; DSP STATE UNKNOWN from pas-init on.
 // QMI layouts: Linux v7.0.14 (458c6079) drivers/net/wireless/ath/ath11k/qmi.c + qmi.h ei tables and drivers/soc/qcom/qmi_encdec.c
 // (header 7 bytes; TLV = type u8, length u16 LE; optional TLVs only when valid, in table order; QMI_DATA_LEN of a u16 element = 2 bytes).
@@ -295,6 +296,7 @@ typedef struct {
     uint32_t cpr_vote, cpr_pdc, bdf_type, bdf_segments, regdb_segments, regdb_rc;
     int cpr_state;   // 1 absent, 0 applied, negative stopped
     char board[16];
+    uint16_t ready_ind;   // W2c: 0x38 or 0x21, the indication the fw-ready step passed on
 } Aw2State;
 
 static inline void aw2_copy_string(char *to, uint32_t cap, const uint8_t *from, uint32_t n) {
@@ -364,7 +366,9 @@ typedef struct {
     int (*send)(void *ctx, const uint8_t *msg, uint32_t len);   // one QMI message to WLFW; 0 queued
     // the response to (msg, txn), copied into buf: its length (> 0), or -60 timeout, -5 WPSS fatal, -71 link broken/WLFW gone
     int (*wait)(void *ctx, uint16_t msg, uint16_t txn, uint32_t ms, uint8_t *buf, uint32_t cap);
-    int (*wait_ind)(void *ctx, uint16_t msg, uint32_t ms);      // 0 seen (now or before), -60, -5, -71
+    // W2c: waits for FW_INIT_DONE (0x38) or FW_READY (0x21), whichever comes first (now or before): 0 and which + the ms between the end of
+    // the board data and its arrival (negative = it came before the board data ended), else -60, -5, -71
+    int (*wait_ind)(void *ctx, uint32_t ms, uint16_t *which, int32_t *after_ms);
     int (*cx_vote)(void *ctx, uint32_t mv);                     // smpb3 at mv through TCS 1 (acknowledged): 0 or negative
     int (*pdc)(void *ctx, uint32_t mv);                         // AOP wlan_pdc s3b.v upval mv over QMP: 0 or negative
     // the pre-read, pinned board file by name: 0 and data/size, or -1 not loaded
@@ -493,10 +497,18 @@ static inline int aw2_step_caldata(Aw2Qmi *q, Aw2State *s) {
     q->log(q->ctx, "AMETHYST WIFI: w2 caldata eeprom (type 3, no data, firmware reads its OTP) rc=%d\n", rc);
     return rc;
 }
+// W2c (owner 2026-12-10, PLAN-wifi 37): WCN6750's firmware sends FW_INIT_DONE (0x38), the event ath11k's firmware_ready runs on
+// (qmi.c ATH11K_QMI_EVENT_FW_INIT_DONE); older targets send FW_READY (0x21). Either passes; anything else is not a ready signal.
 static inline int aw2_step_fw_ready(Aw2Qmi *q, Aw2State *s) {
-    (void)s;
-    const int rc = q->wait_ind(q->ctx, AW2_QMI_FW_READY_IND, AW2_FW_READY_MS);
-    q->log(q->ctx, "AMETHYST WIFI: w2 fw-ready rc=%d%s\n", rc, rc == 0 ? " (indication 0x21)" : rc == -60 ? " (not in 10 s)" : "");
+    uint16_t which = 0; int32_t after = 0;
+    int rc = q->wait_ind(q->ctx, AW2_FW_READY_MS, &which, &after);
+    if (!rc && which != AW2_QMI_FW_INIT_DONE_IND && which != AW2_QMI_FW_READY_IND) rc = -74;
+    s->ready_ind = rc ? 0 : which;
+    if (!rc)
+        q->log(q->ctx, "AMETHYST WIFI: w2 fw-ready rc=0 (%s 0x%02x, %d ms after the board data)\n",
+               which == AW2_QMI_FW_INIT_DONE_IND ? "FW_INIT_DONE" : "FW_READY", which, (int)after);
+    else
+        q->log(q->ctx, "AMETHYST WIFI: w2 fw-ready rc=%d%s\n", rc, rc == -60 ? " (neither FW_INIT_DONE 0x38 nor FW_READY 0x21 in 10 s)" : "");
     return rc;
 }
 

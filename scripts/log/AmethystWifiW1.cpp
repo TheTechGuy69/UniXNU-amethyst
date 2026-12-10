@@ -528,6 +528,7 @@ struct ClientState {
     uint8_t resp[AW2_MAX_MSG];
     uint32_t inds, ind_other, last_other, stray, rx, tx, resumes, dropped;
     bool fw_ready, cal_done, init_done;
+    uint16_t first_ready; uint64_t first_ready_at;   // W2c: the first of 0x38/0x21 and its mach time
 };
 ClientState gCl;
 uint8_t gQmiTx[AW2_MAX_MSG], gQmiRx[AW2_MAX_MSG];
@@ -554,6 +555,9 @@ bool clientReceive(const uint8_t *d, uint32_t n) {
         if (m.msg == AW2_QMI_FW_READY_IND) gCl.fw_ready = true;
         else if (m.msg == AW2_QMI_COLD_BOOT_CAL_DONE_IND) gCl.cal_done = true;
         else if (m.msg == AW2_QMI_FW_INIT_DONE_IND) gCl.init_done = true;
+        if ((m.msg == AW2_QMI_FW_READY_IND || m.msg == AW2_QMI_FW_INIT_DONE_IND) && !gCl.first_ready) {
+            gCl.first_ready = m.msg; gCl.first_ready_at = mach_absolute_time();
+        }
         else {++gCl.ind_other; gCl.last_other = m.msg;}
     } else {
         ++gCl.stray;
@@ -582,9 +586,15 @@ int qWait(void *, uint16_t msg, uint16_t txn, uint32_t ms, uint8_t *buf, uint32_
     memcpy(buf, gCl.resp, gCl.length);
     return (int)gCl.length;
 }
-int qWaitInd(void *, uint16_t msg, uint32_t ms) {
-    if (msg != AW2_QMI_FW_READY_IND) return -22;
-    if (pollUntil(ms, [] {return gCl.fw_ready || linkGone();}) && gCl.fw_ready) return 0;
+uint64_t gBoardDataAt;   // W2c: mach time when the board data step ended
+int qWaitInd(void *, uint32_t ms, uint16_t *which, int32_t *after) {
+    if (pollUntil(ms, [] {return gCl.first_ready || linkGone();}) && gCl.first_ready) {
+        uint64_t ns = 0;
+        const bool late = gCl.first_ready_at >= gBoardDataAt;
+        absolutetime_to_nanoseconds(late ? gCl.first_ready_at - gBoardDataAt : gBoardDataAt - gCl.first_ready_at, &ns);
+        *which = gCl.first_ready; *after = late ? (int32_t)(ns / 1000000ull) : -(int32_t)(ns / 1000000ull);
+        return 0;
+    }
     return linkGone() ? linkCode() : -60;
 }
 
@@ -678,7 +688,7 @@ int sCap(void *) {return aw2_step_cap(&gQ, &gW2s);}
 int sDeviceInfo(void *) {return aw2_step_device_info(&gQ, &gW2s);}
 int sCpr(void *) {return aw2_step_cpr(&gQ, &gW2s);}
 int sRegdb(void *) {return aw2_step_regdb(&gQ, &gW2s);}
-int sBdf(void *) {return aw2_step_bdf(&gQ, &gW2s);}
+int sBdf(void *) {const int rc = aw2_step_bdf(&gQ, &gW2s); gBoardDataAt = mach_absolute_time(); return rc;}
 int sCaldata(void *) {return aw2_step_caldata(&gQ, &gW2s);}
 int sFwReady(void *) {return aw2_step_fw_ready(&gQ, &gW2s);}
 

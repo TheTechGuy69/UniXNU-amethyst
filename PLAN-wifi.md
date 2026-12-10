@@ -1304,3 +1304,16 @@ Stage `[w2b]`, image `boot-m5-w2b.img`, milestone `w2-wlfw-fw-ready` on PASS.
   - The time of the 0x38 arrival was not logged.
   - The msgbuf wrapped (msgbuf 97..630 s), so the early touch, GPU and RTC rows are lost and the clock line is absent. The owner calls that cosmetic and will re-learn the clock at the next boot.
 - **W2c (owner decision):** the fw-ready step passes on FW_INIT_DONE (0x38) or FW_READY (0x21), logging which arrived and how many ms after the board data. Everything else is unchanged.
+
+## 37. W2c (owner 2026-12-10): fw-ready on FW_INIT_DONE or FW_READY; 4 MiB msgbuf; WRAPPED verdict; stamped boot
+- **fw-ready step:** passes on FW_INIT_DONE (0x38) or FW_READY (0x21), whichever comes first, and logs which one and how many ms after the board data ended (negative = before). Any other indication, e.g. COLD_BOOT_CAL_DONE 0x3E alone, stops with -74; none in 10 s stops with -60. The rest of the Wi-Fi path is unchanged.
+- **msgbuf:**
+  - `patches/xnu/amethyst-msgbuf-4m.patch`: MAX_MSG_BSIZE 1 → 4 MiB. Without a `msgbuf=` boot-arg the kernel allocates 4 MiB at OSLOG startup (copying the early static buffer). A boot-arg still sets the size, up to 4 MiB.
+  - The stage scripts drop `msgbuf=1048576`; the milestone tool now anchors on `sheng-crash-export=` too.
+- **Log window (BootLog.c):**
+  - Message area 1024 blocks (4 MiB) at block 1, slots from 1025. The 32 MiB window is unchanged: (8192 − 1025) / 16 = 447 slots, about 15 min of 2 s rounds.
+  - Each round writes only the blocks from the last written end. A failed write, a full (wrapping) kernel buffer or a shorter text rewrites the whole area.
+  - `check-msg-write.py` runs the real function against a model medium.
+  - BootLog.o is rebuilt by build-gpu-w2.py. Rebuilding the unchanged source first gave identical `__text`, so the old prebuilt object did match HEAD.
+- **check:** when header.txt shows the message area full (wrapped), missing expect rows are listed as `LOST (msgbuf wrapped)` and the verdict is `WRAPPED`, exit 3. That is neither PASS nor FAIL, and no milestone. A forbidden row still fails. Tests are in test_unixnu_build.py.
+- **Stage `[w2c]`:** booted stamped (RTC re-learn), image `boot-m5-w2c.img`, milestone `w2-wlfw-fw-ready` on PASS.
