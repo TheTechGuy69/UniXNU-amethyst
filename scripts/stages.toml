@@ -2463,7 +2463,6 @@ expect = [
   "g7f1b client SpringBoard ",
   "g7f2e level 763000 kHz: at 70.0 C the hold votes 264000 kHz once",
   "(clock set)",
-  "(offset 1796797374 + counter ",
   "amethyst-gpu-live=1: G7f-1",
   "g7f1 board context handed over: 0; clock real",
   "g7d3 publish status 0 service 1 switching 0; ok steps=",

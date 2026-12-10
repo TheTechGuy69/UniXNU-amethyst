@@ -1391,3 +1391,15 @@ W3 drops our W2 QMI client and lets ath11k's own qmi.c run the whole WLFW sessio
 - **W3-4 PA supply + sleep clock.** These are asteroids' `enablePaSupply` (PMIC 0x40/0x44/0x46 writes) and `sleepClock`. Recommended: log-only reads first in W3a; write only if the scan asserts. Alt: write them as asteroids does from the start.
 - **W3-5 Self-test scan.** Recommended: on (`wifi-scan=1`), networks logged with the SSID shown only as a length + hash (no plaintext SSIDs in pushed logs). Alt: plaintext SSIDs.
 - **W3-6 Soak.** Recommended: 300 s with no WPSS fatal. Alt: the done line only, as in N3b/W2.
+
+## 39. W3 decisions (owner 2026-12-10): all recommendations
+- W3-1: submodule `vendor/asteroids-wifi`, the owner's fork, branch amethyst-w3. Every SPDX header is kept; no relicensing. A file derived from a GPL-2.0 file stays GPL-2.0. The Linux sources are fetched and hash-pinned, never committed.
+- W3-2: ath11k runs the firmware session alone, with our W2 client off.
+- W3-3: rails, S1J and CPR use our W2 steps.
+- W3-4: PA supply and sleep clock are read and logged only; they are written only if the scan asserts.
+- W3-5: SSIDs are logged as length + hash.
+- W3-6: 300 s soak with no WPSS fatal.
+
+The W3 image also takes two other changes:
+- **Log diet:** the periodic G4-G7 (incl. G7f-1) timer rows go behind a debug switch (default off). Rows that a current check or milestone needs are kept.
+- **Thermal guard:** at 70 °C, log a WARNING and drop the GPU to 510 MHz. Return to 763 MHz below 65 °C.
