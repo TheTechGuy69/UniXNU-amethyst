@@ -1287,3 +1287,20 @@ Done line: `AMETHYST WIFI: w2 done verdict=1 step=fw-ready board=0x.. bdf=bdwlan
 - 56 mutants.
 
 Stage `[w2b]`, image `boot-m5-w2b.img`, milestone `w2-wlfw-fw-ready` on PASS.
+
+## 36. W2b boot (2026-12-10): handshake complete to FW_INIT_DONE; stopped at fw-ready -60 (waited for 0x21)
+- **Every step passes up to the board data:**
+  - 28 board files; rails 3/3; S1J set;
+  - ind_register, host_cap, cap (board absent, CPR 961, no EEPROM timeout);
+  - device-info: BAR 61e00000+200000, not mapped;
+  - CPR: vote smpb3 968 mV, acked; wlan_pdc 961;
+  - regdb: rc=0, 4 segments;
+  - board file: bdwlan.elf, type ELF, 59932 B in 10 segments, rc=0;
+  - caldata none (ELF).
+- **Then:** FW_READY (0x21) did not come within 10 s, so the run stopped at -526 (rc -60). The firmware **did send FW_INIT_DONE (0x38)**: `ind=001`, `inds 1`.
+- **Afterwards:** the WPSS stayed healthy for 8 min of servicing (heartbeats to 480 s, fatal=0, slave-kernel=6, WLFW up). 0 resprings, no panic. The crash-reason text is the default SFR string.
+- **ath11k** (qmi.c `ath11k_qmi_driver_event_work`): FW_INIT_DONE is the event that runs `ath11k_core_qmi_firmware_ready`. FW_READY is handled the same way only on older targets. WCN6750's hw_params are coldboot_cal_mm = true and cbcal_restart_fw = false (core.c:622-624), so FW_INIT_DONE is this chip's ready signal. Its next host steps (calibration mode, wlan_cfg, wlan_mode ON) belong to W3.
+- **Other notes:**
+  - The time of the 0x38 arrival was not logged.
+  - The msgbuf wrapped (msgbuf 97..630 s), so the early touch, GPU and RTC rows are lost and the clock line is absent. The owner calls that cosmetic and will re-learn the clock at the next boot.
+- **W2c (owner decision):** the fw-ready step passes on FW_INIT_DONE (0x38) or FW_READY (0x21), logging which arrived and how many ms after the board data. Everything else is unchanged.
