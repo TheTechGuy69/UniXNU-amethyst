@@ -22,12 +22,14 @@
 #include <stdint.h>
 #include <string.h>
 #include "nw_abi.h"
+#include "nw_control_endpoint.h"
 #include "AmethystWifiW1Glue.h"
 #include "AmethystWifiW3.h"
 
 // The module's entry points, weak: an archive without the module objects (every stage before W3) still links, and W3 then stops at once.
 extern "C" {
 int nw_wifi_start(const struct lx_platform *p, const struct nw_board *b) __attribute__((weak_import));
+int nw_wifi_control_transport_set(const struct nw_control_transport *t) __attribute__((weak_import));
 void nw_wifi_set_platform(const struct lx_platform *p) __attribute__((weak_import));
 void nw_wifi_set_events(const struct nw_wifi_events *ev) __attribute__((weak_import));
 int nw_wifi_step(void) __attribute__((weak_import));
@@ -269,6 +271,8 @@ int pFwGet(const char *path, const uint8_t **data, size_t *size) {
     return rc ? -1 : 0;
 }
 unsigned gMapRefused;
+int ctlSend(void *, uint64_t, const void *, size_t) {return NW_CONTROL_SEND_CLOSED;}
+void ctlWake(void *) {}
 void *pMapPhys(uint64_t pa, size_t n) {
     if (!aw3_map_ok(pa, n)) {++gMapRefused; logf("map %llx+%zx REFUSED (only %llx+%llx)", pa, n, AW3_BAR_PA, AW3_BAR_BYTES); return nullptr;}
     IODeviceMemory *m = IODeviceMemory::withRange(pa, n);
@@ -326,7 +330,7 @@ void moduleThread(void *, wait_result_t) {
     thread_set_thread_name(current_thread(), "amethyst-wifi-w3");
     Aw3Progress p{};
     int stop = 0;
-    if (!&nw_wifi_start || !&nw_wifi_stats || !&nw_wifi_idle_ps || !&nw_wifi_wmi_mem) {
+    if (!&nw_wifi_start || !&nw_wifi_control_transport_set || !&nw_wifi_stats || !&nw_wifi_idle_ps || !&nw_wifi_wmi_mem) {
         logf("module not linked in this archive: stop (nothing mapped, nothing routed)");
         stop = AW3_E_THREAD;
     }
@@ -349,9 +353,15 @@ void moduleThread(void *, wait_result_t) {
     static const struct nw_wifi_events events = {scanDone, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr};
     nw_wifi_set_events(&events);
     gLink->attach(linkRx, linkState);
+    // cfg80211's start binds the module's control endpoint, which needs a transport (W3 boot 1: without one, nl80211_init -> -16).
+    // asteroids installs its kernel-control socket here; W3 has no userspace client, so the transport is closed: no session can attach,
+    // send is never reached (and would answer CLOSED), wake is not needed (this thread polls every 1 ms).
+    static const struct nw_control_transport transport = {nullptr, ctlSend, ctlWake};
+    const int ctl = nw_wifi_control_transport_set(&transport);
+    logf("control transport (closed: no userspace client in W3) rc=%d", ctl);
     logf("module start (ath11k_ahb, WCN6750; interrupts not attached: 1 ms polling)");
     p.start_at = nowMs();
-    p.start_rc = nw_wifi_start(&plat, &board);
+    p.start_rc = ctl ? -EBUSY : nw_wifi_start(&plat, &board);
     p.started = 1;
     logf("module start rc=%d stage=%u", p.start_rc, nw_wifi_stats.stage);
     bool powered = false;

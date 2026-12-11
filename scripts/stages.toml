@@ -2529,6 +2529,7 @@ expect = [
   "AMETHYST WIFI: w3 smmu stream 1400 commit rc=0 ",
   "AMETHYST WIFI: w3 smmu stream 1401 commit rc=0 ",
   "AMETHYST WIFI: w3 smmu: both WLAN streams in the pass-through bank; gfsr at start ",
+  "AMETHYST WIFI: w3 control transport (closed: no userspace client in W3) rc=0",
   "AMETHYST WIFI: w3 module start (ath11k_ahb, WCN6750; interrupts not attached: 1 ms polling)",
   "AMETHYST WIFI: w3 module start rc=0 ",
   " chip_id 0x",
