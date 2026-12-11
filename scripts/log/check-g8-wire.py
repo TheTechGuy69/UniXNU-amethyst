@@ -3,7 +3,9 @@
 Reads the unstripped plugin of the pinned add-on (2d9c3790), disassembles Client::open/serveOne with llvm-objdump and checks
 each transport call's selector, input size and output size, and serveOne's field offsets in the swap record. Read-only."""
 import re, subprocess, sys, pathlib
-PLUGIN = pathlib.Path.home() / "unixnu/gpu-addon-2d9c3790/NativeAdrenoMetal.unstripped"
+# G8a boot 1 (2026-12-11): the image carries the W4 add-on = M1's plugin (make-w4-addon.py takes ~/unixnu/gpu-addon), so the default is M1's
+# unstripped plugin; an argument checks another (the first run checked 2d9c3790's).
+PLUGIN = pathlib.Path(sys.argv[1]) if len(sys.argv) > 1 else pathlib.Path.home() / "unixnu/gpu-addon/NativeAdrenoMetal.unstripped"
 WIRE = pathlib.Path(__file__).resolve().parents[2] / "drivers/NativeMobileDisplay/NativeGOPWire.h"
 def main():
     w = WIRE.read_text()

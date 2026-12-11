@@ -519,7 +519,9 @@ run(['xcrun', 'ar', 'rcs', archive, late, OUT / 'original-bindings.o', OUT / 'Am
 sources = [ROOT / 'drivers/NativeMobileDisplay/NativeLegacyDisplay.cpp', ROOT / 'drivers/NativeMobileDisplay/NativeLegacyRequest.h',
            probe, ownership, keystore, keystore_state, hid_tree / 'NativeHidInput.cpp', home_source, hooks_source, *hid_patches,
            ROOT / 'scripts/build-native-legacy-display.py'] + ([presenter, ROOT / 'drivers/NativeMobileDisplay/NativeGOPSwap.h',
-                                                                ROOT / 'drivers/NativeMobileDisplay/NativeGOPGate.h'] if G8 else [])
+                                                                ROOT / 'drivers/NativeMobileDisplay/NativeGOPGate.h',
+                                                                ROOT / 'drivers/NativeMobileDisplay/NativeGOPRow.h',     # [g8] row + G8a judge
+                                                                ROOT / 'drivers/NativeMobileDisplay/NativeGOPWire.h'] if G8 else [])
 (OUT / 'build-report.json').write_text(json.dumps(dict(
     source_sha256={(str(p.relative_to(ROOT)) if p.is_relative_to(ROOT) else str(p)): sha(p) for p in sources}, generated_abi_sha256=sha(OUT / 'OriginalLegacyFramebufferABI.h'),
     original_candidate_sha256=sha(candidate), original_audit_sha256=sha(audit_path),

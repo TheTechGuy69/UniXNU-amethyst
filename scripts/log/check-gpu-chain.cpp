@@ -1169,13 +1169,20 @@ extern "C" void amethyst_gpu_g7i_diag(unsigned t, unsigned why) {   // G7f-1b: t
 }
 // G8a: the [g8] row hook (NativeGOPPresenter.cpp in the G8 display archive; weak in the probe): called every 60 s of the live hold, nowhere else
 static std::vector<unsigned> gG8Rows;
-extern "C" void amethyst_gpu_g8_row(unsigned t) {CHECK(gG7dHolding); gG8Rows.push_back(t);}
+static std::vector<std::pair<uint32_t, uint32_t>> gG8Flags;   // G8a judge inputs per row: the watcher's GPU fault and stuck-job flags
+extern "C" void amethyst_gpu_g8_row(unsigned t, uint32_t faults, uint32_t stuck) {CHECK(gG7dHolding); gG8Rows.push_back(t); gG8Flags.push_back({faults, stuck});}
 static int g7iHostEnd(void) {
     CHECK(gG7iForwards == 1);
     if (gHoldSeconds < 660) return 0;   // the phone's hold has no end
     std::vector<unsigned> want;
     for (unsigned t = 60; t <= 660; t += 60) want.push_back(t);
     CHECK(gG8Rows == want);             // every 60 s, closed service or not (the row is the presenter's)
+    // G8a judge inputs: an SMMU fault (closed at 20 s) reaches every row as faults >= 1 (-804); a stuck job (40 s) as stuck 1 (-805); clean runs 0/0
+    for (const auto &f : gG8Flags) {
+        if (gG7iFault == "smmu") CHECK(f.first >= 1 && !f.second);
+        else if (gG7iFault == "stuckjob") CHECK(!f.first && f.second == 1);
+        else if (gG7iFault == "ok" || gG7iFault == "ok300") CHECK(!f.first && !f.second);
+    }
     return 1;
 }
 

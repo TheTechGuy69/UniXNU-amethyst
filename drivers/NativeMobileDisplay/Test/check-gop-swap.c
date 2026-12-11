@@ -95,8 +95,40 @@ int main(void) {
         s.gpu_client = 1; CHECK(ngs_offer(&s, &disp, &mem1, 4096, 1080, 2400, 2000)); CHECK(ngs_deliver(&s, &q) == NGS_OK);
         CHECK(ngs_complete(&s, q, -1, &b) == NGS_OK && s.done_offered_ms == 1000);   // a failure does not move it
     }
+    {   // G8a boot 1 judge (NativeGOPRow.h ngj_step)
+        NgjGpu ok = {0, 0, 0};
+        #define FAST(c, n) do { for (unsigned k = 0; k < (n); ++k) ngr_lat_add(&(c), 12); (c).completions += (n); (c).offers += (n); } while (0)
+        {NgrJudge j = {0}; NgrCounters c = {0};   // a clean run: 600 rows of 200 fast swaps per minute -> verdict stays 0 (= 1)
+         for (unsigned t = 60; t <= 600; t += 60) {FAST(c, 200); CHECK(ngj_step(&j, t, &c, &ok) == 0);}
+         CHECK(j.verdict == 0 && j.window_p95 == 17);}
+        {NgrJudge j = {0}; NgrCounters c = {0};   // -801: nothing completed by 180 s (not before)
+         CHECK(ngj_step(&j, 120, &c, &ok) == 0); CHECK(ngj_step(&j, 180, &c, &ok) == -801); CHECK(j.at == 180);
+         CHECK(ngj_step(&j, 240, &c, &ok) == 0 && j.verdict == -801);}   // logged once, the first stays
+        {NgrJudge j = {0}; NgrCounters c = {0}; FAST(c, 50); c.off = 1; CHECK(ngj_step(&j, 60, &c, &ok) == -802);}
+        {NgrJudge j = {0}; NgrCounters c = {0}; FAST(c, 50); NgjGpu g = {0, 0, 1000}; CHECK(ngj_step(&j, 60, &c, &g) == 0);
+         g.pending_ms = 1001; CHECK(ngj_step(&j, 120, &c, &g) == -803);}
+        {NgrJudge j = {0}; NgrCounters c = {0}; FAST(c, 50); NgjGpu g = {1, 0, 0}; CHECK(ngj_step(&j, 60, &c, &g) == -804);}
+        {NgrJudge j = {0}; NgrCounters c = {0}; FAST(c, 50); NgjGpu g = {0, 1, 0}; CHECK(ngj_step(&j, 60, &c, &g) == -805);}
+        {NgrJudge j = {0}; NgrCounters c = {0};   // -806 uses the window, not the totals
+         FAST(c, 1000); CHECK(ngj_step(&j, 60, &c, &ok) == 0);
+         for (unsigned k = 0; k < 9; ++k) ngr_lat_add(&c, 300);              // 9 slow swaps: below the 10-swap window minimum
+         CHECK(ngj_step(&j, 120, &c, &ok) == 0 && j.window_p95 == 0);
+         for (unsigned k = 0; k < 9; ++k) ngr_lat_add(&c, 12);
+         ngr_lat_add(&c, 120);                                               // 10 swaps, p95 rank 10 = the 120 ms one -> bucket 250
+         CHECK(ngj_step(&j, 180, &c, &ok) == -806 && j.window_p95 == 250);}
+        {NgrJudge j = {0}; NgrCounters c = {0};   // 95 ms p95 is not slow (bucket 100 = at most 100 ms)
+         for (unsigned k = 0; k < 20; ++k) {ngr_lat_add(&c, 95);}
+         c.completions = c.offers = 20;
+         CHECK(ngj_step(&j, 60, &c, &ok) == 0 && j.window_p95 == 100);}
+        {NgrJudge j = {0}; NgrCounters c = {0}; FAST(c, 999);   // -807 only at 600 s
+         CHECK(ngj_step(&j, 540, &c, &ok) == 0); CHECK(ngj_step(&j, 600, &c, &ok) == -807);}
+        {NgrJudge j = {0}; NgrCounters c = {0}; NgjGpu g = {1, 1, 2000}; c.off = 1;   // order: the first rule wins
+         CHECK(ngj_step(&j, 180, &c, &g) == -801);}
+        CHECK(!strcmp(ngj_reason(-801), "no completed GPU swap by 180 s") && !strcmp(ngj_reason(-807), "fewer than 1000 offers by 600 s") && !*ngj_reason(1));
+        #undef FAST
+    }
     if (fails) {printf("check-gop-swap: %d failures\n", fails); return 1;}
     printf("PASS check-gop-swap: offer/deliver/complete, double offer, stale+duplicate completion, GPU failure, expiry + late completion, "
-           "client death, 3-failure switch-off (once), refusals while off; hand-off gate (backboardd only)\n");
+           "client death, 3-failure switch-off (once), refusals while off; hand-off gate (backboardd only); G8a judge -801..-807\n");
     return 0;
 }

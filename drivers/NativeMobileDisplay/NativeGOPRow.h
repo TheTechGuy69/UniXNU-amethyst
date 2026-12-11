@@ -55,4 +55,48 @@ static inline int ngr_row(char *out, size_t size, unsigned seconds, const NgrCou
         ngr_pct(c, 50), ngr_pct(c, 95), c->lat_max, c->lat_count, (unsigned long long)c->handoff_refused, c->accel_refused);
     return n < 0 || (size_t)n >= size ? -1 : n;
 }
+
+// G8a boot 1 judge (PLAN-gpu-G8.md §13, owner 2026-12-11): judge only, it changes nothing the presenter does. Run at each [g8] row (every 60 s);
+// the first failure is the verdict and is logged once ("g8a fail"); at NGJ_VERDICT_S the verdict line. Codes:
+//  -801 no completed GPU swap by 180 s (presenter never attached); -802 presenter switched off (3 failures);
+//  -803 an offered swap neither completed nor expired after 1000 ms (the 100 ms deadline did not fire: the display got no fallback);
+//  -804 a GPU SMMU fault (the GPU watcher's fault close; any GPU fault, not only on a scanout page);
+//  -805 a stuck GPU job (the watcher's: work outstanding, no completion for 10 s); -806 swap offer->done p95 > 100 ms over a 60 s window
+//  (windows with >= 10 swaps); -807 fewer than 1000 offers by 600 s. verdict=1 at 600 s when none of them happened.
+#define NGJ_ATTACH_S 180u
+#define NGJ_VERDICT_S 600u
+#define NGJ_PENDING_MS 1000u
+#define NGJ_SLOW_MS 100u
+#define NGJ_WINDOW_MIN 10u
+#define NGJ_OFFERS_MIN 1000u
+typedef struct {uint32_t gpu_faults, gpu_stuck; uint64_t pending_ms;} NgjGpu;   // pending_ms: age of a live, not expired swap (0 = none)
+typedef struct {int verdict, final; unsigned at; uint32_t prev[NGR_BUCKETS], prev_count; uint32_t window_p95;} NgrJudge;
+static const char *const ngj_text[] = {"no completed GPU swap by 180 s", "presenter off after 3 failures", "an offered swap neither done nor expired after 1000 ms",
+                                       "GPU SMMU fault", "stuck GPU job (no completion for 10 s)", "swap p95 > 100 ms over 60 s", "fewer than 1000 offers by 600 s"};
+static inline const char *ngj_reason(int code) {return code <= -801 && code >= -807 ? ngj_text[-801 - code] : "";}
+// p95 of this window's swaps (bucket upper bound; the last bucket reports 251 = "above 250 ms"); 0 when fewer than NGJ_WINDOW_MIN.
+static inline uint32_t ngj_window_p95(NgrJudge *j, const NgrCounters *c) {
+    uint32_t w[NGR_BUCKETS], n = 0;
+    for (unsigned b = 0; b < NGR_BUCKETS; ++b) {w[b] = c->lat[b] - j->prev[b]; n += w[b]; j->prev[b] = c->lat[b];}
+    j->prev_count = c->lat_count;
+    if (n < NGJ_WINDOW_MIN) return 0;
+    const uint32_t rank = (uint32_t)(((uint64_t)n * 95u + 99u) / 100u);
+    uint32_t seen = 0;
+    for (unsigned b = 0; b < NGR_BUCKETS; ++b) {seen += w[b]; if (seen >= rank) return b + 1 < NGR_BUCKETS ? ngr_bound[b] : 251u;}
+    return 251u;
+}
+// Returns the code that failed at this row for the first time (0 otherwise); j->verdict keeps the first.
+static inline int ngj_step(NgrJudge *j, unsigned seconds, const NgrCounters *c, const NgjGpu *g) {
+    int code = 0;
+    j->window_p95 = ngj_window_p95(j, c);
+    if (seconds >= NGJ_ATTACH_S && !c->completions) code = -801;
+    else if (c->off) code = -802;
+    else if (g->pending_ms > NGJ_PENDING_MS) code = -803;
+    else if (g->gpu_faults) code = -804;
+    else if (g->gpu_stuck) code = -805;
+    else if (j->window_p95 > NGJ_SLOW_MS) code = -806;
+    else if (seconds >= NGJ_VERDICT_S && c->offers < NGJ_OFFERS_MIN) code = -807;
+    if (code && !j->verdict) {j->verdict = code; j->at = seconds; return code;}
+    return 0;
+}
 #endif
