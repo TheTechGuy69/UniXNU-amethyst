@@ -4,8 +4,10 @@ busy()  -> [(pid, command line)] of heavy processes that are not ours (not our a
 lock()  -> context manager: flock on ~/.cache/unixnu-chain/run.lock, blocking, a message every 30 s. Re-entrant in one process, and a child
            of the holder (env CHAIN_LOCK_HOLDER = the holder's pid, an ancestor of the child) does not take it again.
 admit(no_cache, wait_idle) -> the runners' entry rule: with --no-cache refuse (exit 3, print the processes) while busy() is non-empty, unless
-           wait_idle (poll every 30 s); then take the lock for the rest of the process."""
+           wait_idle (poll every 30 s); then take the lock for the rest of the process. First the disk guard (diskguard.py): refuse under
+           1 GiB free, warn under 5 GiB, and a watchdog that stops the run (our descendants, then this process) if free space falls under 1 GiB."""
 import fcntl, os, sys, time
+import diskguard
 from pathlib import Path
 
 LOCK = Path.home() / '.cache/unixnu-chain/run.lock'
@@ -122,6 +124,7 @@ _keep = []
 
 def admit(no_cache, wait_idle=False, name='chain'):
     """The runners' rule. Takes the lock and keeps it until the process ends."""
+    diskguard.preflight(name)
     if no_cache:
         while True:
             others = busy()
@@ -135,6 +138,7 @@ def admit(no_cache, wait_idle=False, name='chain'):
             print(f'{name}: host busy ({len(others)} heavy processes), waiting {POLL} s', file=sys.stderr, flush=True)
             time.sleep(POLL)
     l = lock(); l.__enter__(); _keep.append(l)   # released by the process exit
+    diskguard.watch_self(name)
 
 
 if __name__ == '__main__':

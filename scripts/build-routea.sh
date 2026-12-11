@@ -23,6 +23,10 @@ cp "$DEV/board.toml" "$B/board.toml.run"
 PAYLOAD_MIB=${PAYLOAD_MIB:-160}
 restore() { cp "$B/board.toml.run" "$DEV/board.toml"; [ "${KEEP_CONFIG:-0}" = 1 ] || [ "${SKIP_KERNEL:-0}" = 1 ] || cp "$B/.config" "$A/.config"; }
 trap restore EXIT
+# Disk guard (2026-12-11): refuse under 1 GiB free, warn under 5 GiB; a watchdog stops this build's process tree (SIGTERM first, so the
+# restore above still runs) if free space falls under 1 GiB. Logs written so far are kept.
+python3 -I "$HERE/log/diskguard.py" --preflight "build-routea ${OUT_IMG:-}" || exit $?
+python3 -I "$HERE/log/diskguard.py" --watch $$ --name "build-routea ${OUT_IMG:-}" &
 [ "${SKIP_KERNEL:-0}" = 1 ] || python3 - "$A/.config" "$HOME" "$DEV/configs/ownerroot.overlay" ${EXTRA_OVERLAYS:-} <<'PY'
 import re, sys
 cfg, home = sys.argv[1:3]

@@ -11,6 +11,8 @@ import os, shutil, subprocess, sys, tempfile
 from pathlib import Path
 KIT = Path(__file__).resolve().parent
 DEV = KIT.parents[1]
+if __name__ == '__main__':   # disk guard (2026-12-11): refuse under 1 GiB free, warn under 5 GiB, stop the build tree under 1 GiB
+    sys.path.insert(0, str(KIT)); import diskguard; diskguard.preflight('build-gpu-g8a'); diskguard.watch_self('build-gpu-g8a')
 NMD = DEV / 'drivers/NativeMobileDisplay'
 SAN = ['-fsanitize=address,undefined', '-fno-sanitize-recover=all', '-g']
 JUDGE_MUTANTS = [

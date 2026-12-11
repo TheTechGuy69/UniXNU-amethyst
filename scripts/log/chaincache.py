@@ -6,12 +6,19 @@ Nothing is looked up by a file name, a stage or a build number: every key is a S
   result:  binary bytes + case arguments + environment -> (exit status, stdout, stderr). The simulator and its inputs are compiled into the binary.
 Compiles run with relative paths from their own directory, so the same sources give the same bytes in any temporary directory; equal binaries from
 different variants are then run once and share the result. ccache wraps the compiler too when it is installed (its directory is inside the cache).
-With enabled=False nothing is read or written and nothing is shared: every compile and every case really runs."""
-import hashlib, json, os, shutil, subprocess, threading
+With enabled=False nothing is read or written and nothing is shared: every compile and every case really runs.
+
+Pruning (owner 2026-12-11, the disk filled): every cached run writes runs/<stage>.json, the keys it used (stage = $UNIXNU_STAGE, set by
+unixnu_build.py test; 'unstaged' otherwise). evict() runs at the end of every cached run, PASS or FAIL (atexit), and also from the command line
+(python3 chaincache.py --prune). It removes entries older than MAX_AGE_DAYS, then the least recently used, until the directory is under CAP;
+the entries of the latest run of the KEEP_STAGES most recently run stages are removed only if those alone are over the cap."""
+import atexit, hashlib, json, os, shutil, subprocess, threading, time
 from pathlib import Path
 
 ROOT = Path.home() / '.cache/unixnu-chain'
-CAP = 3 * 10**9                  # bytes, the whole directory
+CAP = int(float(os.environ.get('UNIXNU_CHAIN_CACHE_GB', 3)) * 10**9)   # bytes, the whole directory
+KEEP_STAGES = 2                  # stages whose latest run's entries are kept first
+MAX_AGE_DAYS = 10                # entries not used for this long are removed whatever the size
 CCACHE_CAP = 10**9               # of which ccache's share, when ccache is installed
 VERSION = '1'                    # change to drop every entry made by an older rule
 
@@ -34,6 +41,17 @@ class Cache:
         self.compilers = {}
         self.deps = {}                # object file name -> the project files its translation unit includes (testselect.py maps changed files to tests with it)
         self.count = {k: 0 for k in ('object hit', 'object miss', 'binary hit', 'binary miss', 'result hit', 'result miss', 'result shared')}
+        self.used = set()             # 'kind/key' of every entry this run read or wrote (runs/<stage>.json)
+        self.evicted = False
+        if enabled:
+            atexit.register(self._at_exit)
+
+    def _at_exit(self):
+        if not self.evicted:
+            try:
+                self.evict()
+            except Exception as e:   # never turn a run's result into a different failure
+                print(f'chaincache: prune at exit failed: {e}')
 
     def note(self, what):
         with self.lock:
@@ -58,6 +76,8 @@ class Cache:
         try:
             data = path.read_bytes()
             os.utime(path)       # eviction removes the least recently used first
+            with self.lock:
+                self.used.add(f'{kind}/{key}')
             return data
         except OSError:
             return None
@@ -70,6 +90,8 @@ class Cache:
         tmp = path.with_name(f'{path.name}.{os.getpid()}.{threading.get_ident()}.tmp')
         tmp.write_bytes(data)
         os.replace(tmp, path)
+        with self.lock:
+            self.used.add(f'{kind}/{key}')
 
     def run(self, cmd, cwd):
         env = dict(os.environ)
@@ -166,27 +188,23 @@ class Cache:
         tmp.write_text(json.dumps(known, indent=0, sort_keys=True))
         os.replace(tmp, path)
 
+    def save_run(self):
+        """runs/<stage>.json: this run's entries (the stage's latest run replaces its earlier one)."""
+        if not self.enabled or not self.used:
+            return
+        stage = ''.join(c if c.isalnum() or c in '-_.' else '_' for c in os.environ.get('UNIXNU_STAGE', '') or 'unstaged')
+        runs = self.root / 'runs'
+        runs.mkdir(parents=True, exist_ok=True)
+        tmp = runs / f'{stage}.{os.getpid()}.tmp'
+        tmp.write_text(json.dumps({'stage': stage, 'time': time.time(), 'keys': sorted(self.used)}))
+        os.replace(tmp, runs / f'{stage}.json')
+
     def evict(self):
-        """Keep our own entries under the cap, removing the least recently used first. Returns (bytes kept, files removed)."""
+        """Prune under the cap (see the module text). Returns (bytes kept, files removed)."""
+        self.evicted = True
         self.save_deps()
-        limit = CAP - CCACHE_CAP
-        files = []
-        for kind in ('object', 'binary', 'result'):
-            for p in (self.root / kind).glob('*/*'):
-                try:
-                    s = p.stat()
-                    files.append((s.st_mtime, s.st_size, p))
-                except OSError:
-                    pass
-        total = sum(s for _, s, _ in files)
-        removed = 0
-        for _, size, p in sorted(files, key=lambda f: f[0]):
-            if total <= limit:
-                break
-            p.unlink(missing_ok=True)
-            total -= size
-            removed += 1
-        return total, removed
+        self.save_run()
+        return prune(self.root)
 
     def size(self):
         return sum(p.stat().st_size for p in self.root.rglob('*') if p.is_file()) if self.root.exists() else 0
@@ -199,3 +217,78 @@ class Cache:
         c = self.count
         return (f'cache {"on" if self.enabled else "off"}{" + ccache" if self.ccache and self.enabled else ""}: objects {c["object hit"]} hit / {c["object miss"]} miss, '
                 f'binaries {c["binary hit"]} hit / {c["binary miss"]} miss, results {c["result hit"]} hit / {c["result miss"]} miss / {c["result shared"]} shared')
+
+
+def prune(root=ROOT, cap=None, now=None, verbose=False):
+    """Remove old entries, then least recently used ones, keeping the latest run of the KEEP_STAGES most recent stages longest. (bytes kept, removed)."""
+    root = Path(root)
+    cap = CAP if cap is None else cap
+    now = time.time() if now is None else now
+    limit = cap - CCACHE_CAP
+    manifests = []
+    for m in (root / 'runs').glob('*.json'):
+        try:
+            d = json.loads(m.read_text())
+            manifests.append((d['time'], d['stage'], set(d['keys'])))
+        except (OSError, ValueError, KeyError):
+            m.unlink(missing_ok=True)
+    manifests.sort(reverse=True)
+    keep = set().union(*[k for _, _, k in manifests[:KEEP_STAGES]]) if manifests else set()
+    for t, stage, _ in manifests[KEEP_STAGES:]:
+        if now - t > MAX_AGE_DAYS * 86400:
+            (root / 'runs' / f'{stage}.json').unlink(missing_ok=True)
+    files = []
+    for kind in ('object', 'binary', 'result'):
+        for p in (root / kind).glob('*/*'):
+            try:
+                st = p.stat()
+            except OSError:
+                continue
+            if p.name.endswith('.tmp') and now - st.st_mtime > 3600:   # left by a killed run
+                p.unlink(missing_ok=True)
+                continue
+            files.append((f'{kind}/{p.name}' in keep, st.st_mtime, st.st_size, p))
+    total = sum(f[2] for f in files)
+    removed = 0
+    # order: not kept and too old, then not kept by age, then kept by age
+    for kept, mtime, size, p in sorted(files, key=lambda f: (f[0], f[1])):
+        too_old = not kept and now - mtime > MAX_AGE_DAYS * 86400
+        if total <= limit and not too_old:
+            if not kept:
+                continue
+            break
+        p.unlink(missing_ok=True)
+        total -= size
+        removed += 1
+    for kind in ('object', 'binary', 'result'):
+        for d in (root / kind).glob('*'):
+            try:
+                d.rmdir()   # only when empty
+            except OSError:
+                pass
+    if verbose:
+        print(f'chaincache: kept {total / 1e9:.2f} GB of entries (cap {limit / 1e9:.2f} GB + ccache {CCACHE_CAP / 1e9:.1f} GB), removed {removed} files; '
+              f'protected: latest run of {", ".join(s for _, s, _ in manifests[:KEEP_STAGES]) or "no stage yet"}')
+    return total, removed
+
+
+if __name__ == '__main__':
+    import argparse
+    ap = argparse.ArgumentParser(description='Prune ~/.cache/unixnu-chain (the chain/replay cache) to its cap.')
+    ap.add_argument('--prune', action='store_true', help='prune now (also trims ccache to its share)')
+    ap.add_argument('--cap-gb', type=float, help=f'cap for this prune (default {CAP / 1e9:g} GB, env UNIXNU_CHAIN_CACHE_GB)')
+    a = ap.parse_args()
+    if not a.prune:
+        ap.print_help(); raise SystemExit(0)
+    import fcntl
+    ROOT.mkdir(parents=True, exist_ok=True)
+    fd = os.open(ROOT / 'run.lock', os.O_RDWR | os.O_CREAT, 0o644)
+    try:
+        fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)   # never under a running chain/replay
+    except BlockingIOError:
+        raise SystemExit('chaincache: a chain/replay run holds the lock; prune after it ends')
+    prune(ROOT, None if a.cap_gb is None else int(a.cap_gb * 10**9), verbose=True)
+    if shutil.which('ccache') and (ROOT / 'ccache').exists():
+        subprocess.run(['ccache', '--max-size', f'{CCACHE_CAP // 10**6}M', '--cleanup'], env=dict(os.environ, CCACHE_DIR=str(ROOT / 'ccache')),
+                       capture_output=True)
+    print(f'chaincache: directory now {sum(p.stat().st_size for p in ROOT.rglob("*") if p.is_file()) / 1e9:.2f} GB')

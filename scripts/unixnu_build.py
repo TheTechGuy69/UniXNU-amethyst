@@ -39,6 +39,8 @@ import tomllib
 
 HOME = os.path.expanduser("~")
 HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, os.path.join(HERE, "log"))
+import diskguard   # build and test: refuse under 1 GiB free, warn under 5 GiB, stop the job tree if free space falls under 1 GiB
 
 
 # ----------------------------------------------------------------- helpers
@@ -220,8 +222,15 @@ def cmd_build(a):
         return 0
     if os.path.exists(image):
         sys.exit(f"REFUSED: the image already exists: {tilde(image)}. Move or rename it yourself first.")
+    diskguard.preflight(f"build {a.stage}")
     for c in [c for c in (c1, c2) if c]:
-        rc = run(c, check=False).returncode
+        print("+", tilde(c), flush=True)
+        rc = diskguard.run(c, f"build {a.stage}")
+        if rc == diskguard.STOPPED_RC:
+            print(f"STOPPED by the disk guard (free space under {diskguard.gib(diskguard.STOP)}); logs kept. A partial image, if any: {tilde(image)} (remove it before the next build).")
+            tail(archive_log)
+            tail(blog)
+            return rc
         if rc != 0:
             print(f"STOPPED: exit code {rc}.")
             tail(archive_log)
@@ -543,12 +552,15 @@ def cmd_test(a):
     if tier == "full" and not a.no_cache:
         print("note: a cached full run proves the cases, but only --full --no-cache writes a stamp the gate accepts", file=sys.stderr)
     cfg = load_stages()
-    env = dict(os.environ, AMETHYST_ADRENO_SRC=cfg.get(a.stage or cfg.get("current"), {}).get("adreno_src") or cfg["adreno_src"])   # the tree the gate hashes
+    stage = a.stage or cfg.get("current") or ""
+    env = dict(os.environ, AMETHYST_ADRENO_SRC=cfg.get(stage, {}).get("adreno_src") or cfg["adreno_src"],   # the tree the gate hashes
+               UNIXNU_STAGE=stage)   # chaincache.py keeps this stage's latest run when it prunes
+    diskguard.preflight("test")
     for c in (chain, replay):
         print("+", tilde(" ".join(shlex.quote(w) for w in c)), flush=True)
-        r = subprocess.run(c, env=env)
-        if r.returncode:
-            return r.returncode
+        rc = diskguard.run(c, "test", env=env)
+        if rc:
+            return rc
     return 0
 
 
