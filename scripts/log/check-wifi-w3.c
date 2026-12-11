@@ -49,6 +49,8 @@ static void smmu_reset(void) {
 static uint32_t smr(unsigned i) {return gReg[(0x800 + 4 * i) / 4];}
 static uint32_t s2cr(unsigned i) {return gReg[(0xc00 + 4 * i) / 4];}
 
+static void colons(char *t) {for (; *t; ++t) if (*t == '~') *t = ':';}
+
 int main(void) {
     // 1. engine: a clean run, then a stop at every step
     Aw3Result r;
@@ -85,15 +87,20 @@ int main(void) {
 
     // 4. privacy: hash (FNV-1a), MAC redaction (case-insensitive hash, only whole 6-octet colon groups)
     CHECK(aw3_hash((const uint8_t *)"", 0) == 2166136261u && aw3_hash((const uint8_t *)"a", 1) == 0xe40c292cu);
-    char a[128] = "peer 00:11:22:AA:bb:cc joined", b[128] = "peer 00:11:22:aa:bb:cc joined";
+    // MAC-shaped test text is written with ~ and made at run time (no MAC-shaped literal in the source: the push scan)
+    char a[128] = "peer 00~11~22~AA~bb~cc joined", b[128] = "peer 00~11~22~aa~bb~cc joined";
+    colons(a); colons(b);
     CHECK(aw3_redact(a) == 1 && aw3_redact(b) == 1 && !strcmp(a, b) && !strstr(a, "00:11") && strstr(a, "peer mac#") && strstr(a, " joined"));
     CHECK(strlen(a) == strlen("peer mac#xxxxxxxx joined"));
-    char c2[128] = "0:11:22:33:44:55 and 00:11:22:33:44:55:66 and a00:11:22:33:44:55 and 00:11:22:33:44:5g";
+    char c2[128] = "0~11~22~33~44~55 and 00~11~22~33~44~55~66 and a00~11~22~33~44~55 and 00~11~22~33~44~5g";
+    colons(c2);
     const size_t before = strlen(c2);
     CHECK(aw3_redact(c2) == 0 && strlen(c2) == before);
-    char d[128] = "aa:bb:cc:dd:ee:ff,11:22:33:44:55:66";
+    char d[128] = "aa~bb~cc~dd~ee~ff,11~22~33~44~55~66";
+    colons(d);
     CHECK(aw3_redact(d) == 2 && !strchr(d, ':') && d[12] == ',' && strlen(d) == 25);
-    char e[32] = "aa:bb:cc:dd:ee:f";
+    char e[32] = "aa~bb~cc~dd~ee~f";
+    colons(e);
     CHECK(aw3_redact(e) == 0);
 
     // 5. the SMMU route

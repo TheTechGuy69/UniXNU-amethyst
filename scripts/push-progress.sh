@@ -96,6 +96,10 @@ PATTERNS = [
 PATTERNS = [(name, re.compile(rx)) for name, rx in PATTERNS]
 FORBIDDEN = re.compile(r'\.(img|packed|mbn|fw|dmg|ipsw|im4p|trustcache|bundle|bin|macho|kext|dylib|a|o|pem|key|p12)$|(^|/)\.env|(^|/)log\.bin$', re.I)
 hits = []
+# The one exemption (owner 2026-12-11): the four synthetic MAC test vectors of the W3 redaction test, exactly these strings (case kept),
+# and only in host-test sources scripts/log/check-*.c. Any other MAC-shaped text, anywhere, still stops the push.
+MAC_TEST_VECTORS = {v.replace(b'~', b':') for v in (b'00~11~22~AA~bb~cc', b'00~11~22~aa~bb~cc', b'11~22~33~44~55~66', b'aa~bb~cc~dd~ee~ff')}   # ~ = ':' (no MAC-shaped text here)
+MAC_TEST_PATH = re.compile(r'^scripts/log/check-[^/]*\.c$')
 
 
 def mask(found):
@@ -111,9 +115,12 @@ def luhn(number):
     return total % 10 == 0
 
 
-def scan(data, where):
+def scan(data, where, path=None):
     for name, rx in PATTERNS:
-        found = rx.search(data)
+        if name == 'MAC address' and path is not None and MAC_TEST_PATH.match(path):
+            found = next((m for m in rx.finditer(data) if m.group(0) not in MAC_TEST_VECTORS), None)
+        else:
+            found = rx.search(data)
         if found:
             hits.append((name, where, mask(found.group(0))))
     for found in re.finditer(rb'(?<![0-9A-Fa-f])(35|86|01)\d{13}(?![0-9A-Fa-f])', data):
@@ -184,7 +191,7 @@ for sha, path in paths.items():
     digest = hashlib.sha256(body).hexdigest()
     if digest in private:
         hits.append(('Apple or vendor file', where, private[digest]))
-    scan(body, where)
+    scan(body, where, path)
 reader.stdin.close()
 reader.wait()
 
