@@ -1,0 +1,5 @@
+# W4 overlay (PLAN-wifi.md sections 40-42): w3.overlay with the touch archive touch-build-w4 (W3's objects + AmethystWifiW4 + sheng's WifiNet.cpp
+# with the W4 macros, its static initializer staged for the OSMetaClass window; AmethystWifiW0.cpp mode 7: W3's path to the self-test scan,
+# then en0, the control socket org.unixnu.wifi.control, the launch service, the 300 s connected hold). GPU archive: W3's gpu-w3-build.
+CONFIG_XNU_OWNER_DATA_VOLUME_UUID="F701E8CC-EEE0-4117-9715-0FB629AE7C92"
+CONFIG_XNU_EXTRA_LD_ARCHIVES="@HOME@/unixnu/UniXNU-amethyst/scripts/log/BootLog.o @HOME@/unixnu/UniXNU-amethyst/scripts/log/BootLogStandins.o @HOME@/unixnu/UniXNU-amethyst/scripts/log/AmethystCpuIdle.o @HOME@/unixnu/UniXNU-amethyst/scripts/log/BootLogMonitor.o @HOME@/unixnu/UniXNU-amethyst/scripts/log/BootLogStubsGenerated.o @HOME@/unixnu/UniXNU-amethyst/scripts/log/BootCrashExport.o -Wl,-force_load,@HOME@/unixnu/UniXNU-amethyst/scripts/log/touch-build-w4/libAmethystTouch.a -Wl,-force_load,@HOME@/unixnu/UniXNU-amethyst/scripts/log/gpu-w3-build/libAmethystGpuW3.a"

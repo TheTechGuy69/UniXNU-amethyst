@@ -43,6 +43,15 @@ SOURCES = [KIT / n for n in ('AmethystTouchSnapshot.cpp', 'AmethystTouchDma.cpp'
                              # W3 (PLAN-wifi.md 38-39): the ath11k board glue, run by AmethystWifiW1.cpp only with amethyst-wifi=6; the module's
                              # entry points are weak imports, so an archive without the module objects (AMETHYST_W3_MODULE unset) still links
                              'AmethystWifiW3.cpp')] + [GENI / 'GeniSpi.c']
+# W4 (PLAN-wifi.md 40-42): AMETHYST_W4=1 adds the W4 glue and sheng's WifiNet.cpp (vendor/asteroids-wifi amethyst-w4: en0, the
+# Apple80211 requests), the latter with its static initializer staged out of __mod_init_func and made callable (the W4 glue runs it inside
+# an OSMetaClass window once the scan is done), as build-gpu-g7d3.py does for the accelerator.
+W4 = os.environ.get('AMETHYST_W4') == '1'
+WIFINET = DEV / 'vendor/asteroids-wifi/package/WifiNet.cpp'
+WIFINET_INIT = '__GLOBAL__sub_I_WifiNet.cpp'
+WIFINET_FLAGS = ['-DNW_LOG_HASHED', '-DNW_NO_AUTOJOIN', '-DNW_REQUEST_LOG_LIMIT=64', '-DNW_NETWORK_CONTROLLER_SHELL']
+if W4:
+    SOURCES.append(KIT / 'AmethystWifiW4.cpp')
 # W3: the ath11k module's objects (vendor/asteroids-wifi scripts/build-ath11k-wifi.py output, globals renamed _nwk* but the entry points)
 W3_MODULE = os.environ.get('AMETHYST_W3_MODULE')
 # The one symbol the rest of the kernel may call into this archive (BootLog.c); everything else is internal or data.
@@ -90,6 +99,24 @@ def main():
     snap_refs = run(['llvm-nm', '-u', OUT / 'AmethystTouchSnapshot.touch.o']).split()
     hub = [n for n in snap_refs if re.search(r'cpufreq|buttons_hid_start|panel_probe|keystore_probe|gpu_power_probe|spmi_read', n)]
     require(not hub, f'Route A snapshot still references the V-series hub: {hub}')
+    late = []
+    if W4:
+        require(W3_MODULE, 'AMETHYST_W4=1 needs the module (AMETHYST_W3_MODULE)')
+        record = recipe(RECIPE_CPP)
+        kept = [a for a in record['arguments'] if a.startswith('-Wno-')]
+        full = OUT / 'WifiNet.full.o'
+        build_log.compile_command(record, WIFINET, full, FLAGS + WIFINET_FLAGS + ['-Wno-unused-function'] + kept, False)   # log_busy: only the compiled-out join test calls it
+        sections = run(['llvm-objdump', '-h', full])
+        require('__mod_init_func' in sections and '__mod_term_func' not in sections, 'WifiNet.o: expected exactly a __mod_init_func')
+        require(WIFINET_INIT in run(['llvm-nm', full]), f'WifiNet.o: no {WIFINET_INIT}')
+        obj = OUT / 'WifiNet.touch.o'
+        run(['llvm-objcopy', '--remove-section=__DATA,__mod_init_func', f'--globalize-symbol={WIFINET_INIT}', full, obj]); full.unlink()
+        require('__mod_init_func' not in run(['llvm-objdump', '-h', obj]), 'WifiNet.touch.o still has a static initializer')
+        strings = obj.read_bytes()
+        for bad in (b'auto join of a network', b'join.txt', b'network stack command %s', b'scan result %u: %u MHz, %d dBm, %.*s'):
+            require(bad not in strings, f'WifiNet.touch.o contains {bad!r} (the W4 macros did not apply)')
+        late.append(obj)
+        print('PASS: compiled WifiNet.cpp (W4 macros; static initializer staged for the OSMetaClass window)')
     module = []
     if W3_MODULE:   # W3: the module's objects as built (no initializers; every global renamed _nwk* except the module's entry points)
         report = json.loads((Path(W3_MODULE) / 'build-report.json').read_text())
@@ -105,13 +132,14 @@ def main():
         print(f'PASS: {len(module)} module objects from {W3_MODULE}')
     archive = OUT / 'libAmethystTouch.a'
     archive.unlink(missing_ok=True)
-    run(['llvm-ar', 'rcs', archive] + objects + module)
+    run(['llvm-ar', 'rcs', archive] + objects + late + module)
     defined = sorted({l.split()[-1] for l in run(['llvm-nm', '-g', '--defined-only', archive]).splitlines() if len(l.split()) == 3})
     require(ENTRY in defined, 'entry point defined')
     (OUT / 'build-report.json').write_text(json.dumps(dict(
         source_sha256={str(p): sha(p) for p in SOURCES + [Path(__file__), KIT / 'AmethystTouchPreset.h', KIT / 'AmethystWifiW0.h', KIT / 'AmethystWifiFat.h', KIT / 'AmethystWifiFwSurvey.h', KIT / 'AmethystWifiFwPins.h', KIT / 'AmethystSpmiWrite.h', KIT / 'AmethystWifiW1.h', KIT / 'AmethystWifiW1Glue.h', KIT / 'AmethystWifiW2.h', KIT / 'AmethystWifiW3.h', NW_ABI / 'nw_abi.h']
+                      + ([KIT / 'AmethystWifiW4.h', WIFINET] if W4 else [])
                       + [KIT / f'Qcom{n}.h' for n in ('Smem', 'Smp2p', 'Qmp', 'Glink', 'Qrtr', 'Mdt', 'Scm')]},
-        object_sha256={o.name: sha(o) for o in objects}, module_object_sha256={o.name: sha(o) for o in module}, archive_sha256=sha(archive), defines=['AMETHYST_TOUCH_ROUTEA=1'],
+        object_sha256={o.name: sha(o) for o in objects + late}, w4=W4, wifinet_flags=WIFINET_FLAGS if W4 else [], module_object_sha256={o.name: sha(o) for o in module}, archive_sha256=sha(archive), defines=['AMETHYST_TOUCH_ROUTEA=1'],
         entry_point=ENTRY, defined_globals=defined, static_initializers=False), indent=2) + '\n')
     print(f'PASS build-touch: {archive} {sha(archive)[:16]}, {len(objects)} objects, {len(defined)} globals')
 

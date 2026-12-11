@@ -25,6 +25,7 @@
 #include "nw_control_endpoint.h"
 #include "AmethystWifiW1Glue.h"
 #include "AmethystWifiW3.h"
+#include "AmethystWifiW4.h"
 
 // The module's entry points, weak: an archive without the module objects (every stage before W3) still links, and W3 then stops at once.
 extern "C" {
@@ -45,6 +46,11 @@ extern struct nw_wifi_stats nw_wifi_stats __attribute__((weak_import));
 extern unsigned nw_wifi_idle_ps __attribute__((weak_import));   // the module's: IMPS between scans (asteroids' default 1, wifi-idle-ps)
 extern unsigned nw_wifi_wmi_mem __attribute__((weak_import));   // the module's: answer the firmware's WMI host memory requests (default 1)
 }
+// W4 (AmethystWifiW4.cpp, in the archive only with AMETHYST_W4=1): weak, so a W3 archive links without it
+extern "C++" const struct nw_control_transport *amethyst_wifi_w4_transport(void) __attribute__((weak_import));
+extern "C++" int amethyst_wifi_w4_mac(uint8_t m[6]) __attribute__((weak_import));
+extern "C++" void amethyst_wifi_w4_start(struct Aw4Progress *p, const uint8_t mac[6], uint64_t now) __attribute__((weak_import));
+extern "C++" void amethyst_wifi_w4_round(struct Aw4Progress *p, uint64_t now, uint64_t *nextRow) __attribute__((weak_import));
 extern "C" int pmap_valid_address(uint64_t physical);   // XNU: is this page managed memory
 extern "C" void _disable_preemption(void);
 extern "C" void _enable_preemption(void);
@@ -207,6 +213,9 @@ IOLock *gRxLock;
 Aw3Ring gRx;
 volatile uint32_t gWake, gLinkDown;
 void wakeWorker() {__atomic_store_n(&gWake, 1u, __ATOMIC_RELEASE); thread_wakeup(event_t(&gWake));}
+}  // namespace
+extern "C" void amethyst_wifi_w3_wake(void) {wakeWorker();}   // W4: the control socket and WifiNet wake the module thread
+namespace {
 void linkRx(const uint8_t *data, uint32_t length) {
     uint8_t *copy = length ? static_cast<uint8_t *>(IOMallocData(length)) : nullptr;
     if (!copy) {++gRx.dropped; return;}
@@ -261,7 +270,20 @@ uint64_t pDmaMap(void *p, size_t, int) {
 }
 void pDmaSync(uint64_t, size_t, int) {}   // the window is Normal non-cacheable on the CPU side
 unsigned gFwServed, gFwRefused;
+bool gW4;                 // amethyst-wifi=7
+uint8_t gW4Mac[6];        // W4: the device tree's derived address (never printed)
+char gW4MacText[24];      // W4: wlan_mac.bin as the module parses it
+size_t gW4MacLength;
 int pFwGet(const char *path, const uint8_t **data, size_t *size) {
+    if (gW4 && gW4MacLength) {   // W4-3: the module's address file is the device tree's address, so en0, the firmware and MobileGestalt agree
+        const char *base = path;
+        for (const char *c = path; *c; ++c) if (*c == '/') base = c + 1;
+        if (!strcmp(base, "wlan_mac.bin")) {
+            ++gFwServed; logf("firmware %s -> the device tree's address (%zu bytes)", path, gW4MacLength);
+            *data = reinterpret_cast<const uint8_t *>(gW4MacText); *size = gW4MacLength;
+            return 0;
+        }
+    }
     char name[24];
     const uint8_t *d = nullptr; uint32_t n = 0;
     const int mapped = aw3_fw_name(path, name, sizeof name);
@@ -334,6 +356,17 @@ void moduleThread(void *, wait_result_t) {
         logf("module not linked in this archive: stop (nothing mapped, nothing routed)");
         stop = AW3_E_THREAD;
     }
+    if (!stop && gW4) {   // W4: its pieces linked, and the address in the device tree, before anything is mapped
+        if (!&amethyst_wifi_w4_transport || !&amethyst_wifi_w4_mac || !&amethyst_wifi_w4_start || !&amethyst_wifi_w4_round) {
+            logf("W4 not linked in this archive: stop (nothing mapped, nothing routed)");
+            stop = AW3_E_THREAD;
+        } else if (amethyst_wifi_w4_mac(gW4Mac)) {
+            IOLog("AMETHYST WIFI: w4 done verdict=%d step=%s (nothing mapped, nothing routed)\n", AW4_E_MAC, aw4_code_name(AW4_E_MAC));
+            thread_terminate(current_thread()); return;
+        } else {
+            gW4MacLength = aw4_mac_text(gW4Mac, gW4MacText, sizeof gW4MacText);
+        }
+    }
     if (!stop) stop = arenaInit();
     if (!stop) stop = routeStreams();
     if (stop) {done(stop, p); thread_terminate(current_thread()); return;}
@@ -355,10 +388,13 @@ void moduleThread(void *, wait_result_t) {
     gLink->attach(linkRx, linkState);
     // cfg80211's start binds the module's control endpoint, which needs a transport (W3 boot 1: without one, nl80211_init -> -16).
     // asteroids installs its kernel-control socket here; W3 has no userspace client, so the transport is closed: no session can attach,
-    // send is never reached (and would answer CLOSED), wake is not needed (this thread polls every 1 ms).
+    // send is never reached (and would answer CLOSED), wake is not needed (this thread polls every 1 ms). W4: the real one
+    // (AmethystWifiW4.cpp: org.unixnu.wifi.control, registered after the scan; sessions attach only once it exists).
     static const struct nw_control_transport transport = {nullptr, ctlSend, ctlWake};
-    const int ctl = nw_wifi_control_transport_set(&transport);
-    logf("control transport (closed: no userspace client in W3) rc=%d", ctl);
+    const struct nw_control_transport *real = gW4 ? amethyst_wifi_w4_transport() : nullptr;
+    const int ctl = gW4 && !real ? -ENOMEM : nw_wifi_control_transport_set(real ? real : &transport);
+    if (gW4) logf("control transport (W4: the supplicant's socket, registered after the scan) rc=%d", ctl);
+    else logf("control transport (closed: no userspace client in W3) rc=%d", ctl);
     logf("module start (ath11k_ahb, WCN6750; interrupts not attached: 1 ms polling)");
     p.start_at = nowMs();
     p.start_rc = ctl ? -EBUSY : nw_wifi_start(&plat, &board);
@@ -366,7 +402,10 @@ void moduleThread(void *, wait_result_t) {
     logf("module start rc=%d stage=%u", p.start_rc, nw_wifi_stats.stage);
     bool powered = false;
     uint64_t scanDue = 0, nextRow = nowMs() + 30000;
-    int verdict = 0;
+    int verdict = 0, w4verdict = 0;
+    bool w4on = false;
+    Aw4Progress w4{};
+    uint64_t w4Row = 0;
     for (;;) {
         const int busy = p.start_rc ? 0 : nw_wifi_step();
         p.stage = nw_wifi_stats.stage;
@@ -390,12 +429,29 @@ void moduleThread(void *, wait_result_t) {
         }
         if (!verdict) {
             verdict = aw3_judge(&p, nowMs());
+            if (gW4 && !verdict && p.scan_done) verdict = 1;   // W4: W3's part ends at the scan; the soak is W4's 300 s connected hold
             if (verdict) done(verdict, p);
+            if (gW4 && verdict == 1) {
+                logf("w4 start: en0, the control socket, the launch service (scan done; W3's soak is replaced by W4's hold)");
+                amethyst_wifi_w4_start(&w4, gW4Mac, nowMs());
+                w4on = true; w4Row = nowMs() + 60000;
+            } else if (gW4 && verdict) {
+                IOLog("AMETHYST WIFI: w4 done verdict=%d step=w3 (W3 stopped first)\n", verdict);
+            }
             else if (nowMs() >= nextRow) {
                 nextRow = nowMs() + 30000;
                 logf("progress t=%llu ms stage=%u scans=%u bss=%u frames=%u beacons=%u last_err=%d dma used %zu KiB", sinceT0(), nw_wifi_stats.stage,
                      nw_wifi_stats.scans, nw_wifi_stats.bss_seen, nw_wifi_stats.frames, nw_wifi_stats.beacons, nw_wifi_stats.last_err, gArena.used >> 10);
             }
+        }
+        if (w4on) {
+            const uint64_t now = nowMs();
+            amethyst_wifi_w4_round(&w4, now, &w4Row);
+            w4.fatal = p.fatal; w4.gfsr = p.gfsr; w4.link_down = p.link_down;
+            if (!w4verdict && (w4verdict = aw4_judge(&w4, now)) != 0)
+                IOLog("AMETHYST WIFI: w4 done verdict=%d step=%s joins=%u ups=%u drops=%u fatal=%d gfsr=%08x t=%llu ms%s\n", w4verdict,
+                      aw4_code_name(w4verdict), w4.joins, w4.ups, w4.drops, w4.fatal, w4.gfsr, sinceT0(),
+                      w4verdict == 1 ? " (connected 300 s; serviced for the boot)" : " (serviced for the boot)");
         }
         if (p.start_rc) {thread_terminate(current_thread()); return;}   // nothing to service: the module did not start
         if (!busy) {const unsigned wait = nw_wifi_wait_ms(1); if (wait) waitWork(wait);}
@@ -405,6 +461,8 @@ void moduleThread(void *, wait_result_t) {
 
 extern "C++" int amethyst_wifi_w3_module_start(const Aw3Link *link, uint64_t t0) {
     gLink = link; gT0 = t0;
+    unsigned mode = 0;
+    gW4 = PE_parse_boot_argn("amethyst-wifi", &mode, sizeof mode) && mode == AW4_MODE;
     gRxLock = IOLockAlloc();
     if (!gRxLock) return AW3_E_THREAD;
     thread_t thread = nullptr;

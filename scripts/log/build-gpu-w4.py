@@ -1,0 +1,253 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: BSD-2-Clause-Patent
+"""W4 (PLAN-wifi.md sections 40-42, owner decisions W4-1..6): amethyst-wifi=7 = W3's path to the self-test scan, then AmethystWifiW4.cpp:
+WifiNet's classes registered late and en0 started with the device tree's derived address, the module's control socket
+org.unixnu.wifi.control (root, one client), the launch service AppleBCMWLANCoreFirmwareLoader (launchd's com.apple.wifiFirmwareLoader job
+starts /usr/libexec/wifiFirmwareLoader = the supplicant from the add-on's wifi-bin), and the judge: connected and held 300 s.
+Gate, in order:
+ 1. check-wifi-w4.c (judge, link edges, address checks, wlan_mac.bin text; ASan/UBSan) and its mutants;
+ 2. check-wifinet-w4.cpp: WifiNet.cpp's request table (the pinned fork source, W4 macros) on a fake module, with the passphrase canary and
+    fuzzed SSIDs/BSSIDs searched in every log line; and its mutants (leaks and refusals injected into WifiNet.cpp itself);
+ 3. the W4 source proofs (glue, WifiNet, the module's password path, the kernel patch, the device tree);
+ 4. W3's gate (build-gpu-w3.py) with AMETHYST_W4=1 into touch-build-w4 (the GPU archive is W3's, gpu-w3-build);
+ 5. the W4 object facts and link check (every import of the W4 glue and WifiNet is the kernel's or the archive's)."""
+import os, re, subprocess, sys, tempfile
+from pathlib import Path
+
+KIT = Path(__file__).resolve().parent
+DEV = KIT.parents[1]
+SAN = ['-fsanitize=address,undefined', '-fno-sanitize-recover=all', '-g']
+TOUCH_OUT = 'touch-build-w4'
+FORK = DEV / 'vendor/asteroids-wifi'
+WIFINET = FORK / 'package/WifiNet.cpp'
+NW_INCLUDE = FORK / 'drivers/Ath11kWifi/include'
+WIFINET_DEFS = ['-DNW_LOG_HASHED', '-DNW_NO_AUTOJOIN', '-DNW_REQUEST_LOG_LIMIT=64', '-DNW_NETWORK_CONTROLLER_SHELL']
+KERNEL = DEV.parent / 'UniXNU/out/amethyst/ipados-17.7.11-21H461/amethyst/tree/build/xnu/ios-obj/DEVELOPMENT_ARM64_BCM2837/mach.development.bcm2837.unstripped'
+
+W4_MUTANTS = [
+    ('no supplicant timeout', 'return now - p->launch_at >= AW4_CLIENT_MS ? AW4_E_NO_CLIENT : 0;', 'return 0;'),
+    ('supplicant wait 12 s', '#define AW4_CLIENT_MS 120000u', '#define AW4_CLIENT_MS 12000u'),
+    ('no join timeout', 'return now - p->client_at >= AW4_JOIN_WAIT_MS ? AW4_E_NO_JOIN : 0;', 'return 0;'),
+    ('no connect timeout', 'return now - p->join_at >= AW4_CONNECT_MS ? AW4_E_CONNECT : 0;', 'return 0;'),
+    ('hold 30 s', '#define AW4_HOLD_MS 300000u', '#define AW4_HOLD_MS 30000u'),
+    ('no hold', 'if (p->up_since) return now - p->up_since >= AW4_HOLD_MS ? 1 : 0;', 'if (p->up_since) return 1;'),
+    ('hold one ms early', 'now - p->up_since >= AW4_HOLD_MS', 'now - p->up_since + 1 >= AW4_HOLD_MS'),
+    ('drops unlimited', '    if (p->drops > AW4_DROPS_MAX) return AW4_E_DROPS;\n', ''),
+    ('drops off by one', 'if (p->drops > AW4_DROPS_MAX)', 'if (p->drops >= AW4_DROPS_MAX)'),
+    ('fatal ignored', '    if (p->fatal) return -650;\n', ''),
+    ('SMMU fault ignored', '    if (p->gfsr) return -651;\n', ''),
+    ('link down ignored', '    if (p->link_down) return -652;\n', ''),
+    ('en0 failure ignored', '    if (p->net_rc) return p->net_rc;\n', ''),
+    ('control failure ignored', '    if (p->control_rc) return p->control_rc;\n', ''),
+    ('launch failure ignored', '    if (p->launch_rc) return p->launch_rc;\n', ''),
+    ('keys state counts as up', 'const int up = state == AW4_STA_UP;', 'const int up = state >= AW4_STA_UP - 1;'),
+    ('staying up restarts the hold', 'if (up && !p->up_since) {', 'if (up) {'),
+    ('drop not counted', '{p->up_since = 0; ++p->drops; p->join_at', '{p->up_since = 0; p->join_at'),
+    ('drop keeps the old connect timer', '++p->drops; p->join_at = now ? now : 1;}', '++p->drops;}'),
+    ('join keeps the old timer', 'static inline void aw4_join(struct Aw4Progress *p, uint64_t now) {p->join_at = now ? now : 1; ++p->joins;}',
+     'static inline void aw4_join(struct Aw4Progress *p, uint64_t now) {if (!p->join_at) p->join_at = now ? now : 1; ++p->joins;}'),
+    ('zero time rise lost', '{p->up_since = now ? now : 1; ++p->ups;}', '{p->up_since = now; ++p->ups;}'),
+    ('universal address accepted', 'if ((m[0] & 0x03) != 0x02) return 0;', 'if ((m[0] & 0x01) != 0) return 0;'),
+    ('multicast address accepted', 'if ((m[0] & 0x03) != 0x02) return 0;', 'if ((m[0] & 0x02) != 0x02) return 0;'),
+    ('any length address', 'if (!m || n != 6) return 0;', 'if (!m || n < 6) return 0;'),
+    ('mac text one short', 'if (!out || cap < need + 1) return 0;', 'if (!out || cap < need) return 0;'),
+    ('mac text nibbles swapped', "out[8 + 2 * i] = hex[m[i] >> 4]; out[9 + 2 * i] = hex[m[i] & 15];", "out[8 + 2 * i] = hex[m[i] & 15]; out[9 + 2 * i] = hex[m[i] >> 4];"),
+]
+# Mutants of WifiNet.cpp itself: the leaks the canary must catch and the refusals the table test must catch.
+JOIN_LOG = 'log(6, "wifi-net: join: layout %u, ssid length %u, bssid given %d, key length %u cipher %u", rq.req_len, a.ssid_length, hasBssid, a.key_length, a.key_cipher);'
+WIFINET_MUTANTS = [
+    ('passphrase in the join row', JOIN_LOG, 'log(6, "wifi-net: join: key %s", pass);'),
+    ('key bytes in the join row', JOIN_LOG, 'log(6, "wifi-net: join: key %.*s", (int)a.key_length, reinterpret_cast<const char *>(a.key));'),
+    ('PMK as hex in the join row', JOIN_LOG, JOIN_LOG + ' log(6, "wifi-net: key %.16s", pass);'),
+    ('SSID in the join row', JOIN_LOG, 'log(6, "wifi-net: join %.*s", (int)a.ssid_length, reinterpret_cast<const char *>(a.ssid));'),
+    ('raw SSID in scan results', 'log(6, "wifi-net: scan result %u: %u MHz, %d dBm, ssid len %u h=%08x", gScanCursor, b.freq_mhz, b.signal_dbm, b.ssid_len, name_hash(b.ssid, b.ssid_len));',
+     'log(6, "wifi-net: scan result %u: %u MHz, %d dBm, %.*s", gScanCursor, b.freq_mhz, b.signal_dbm, b.ssid_len, reinterpret_cast<const char *>(b.ssid));'),
+    ('BSSID in scan results', 'name_hash(b.ssid, b.ssid_len)); }\n#else',
+     'name_hash(b.ssid, b.ssid_len)); log(6, "bss %02x%02x%02x%02x%02x%02x", b.bssid[0], b.bssid[1], b.bssid[2], b.bssid[3], b.bssid[4], b.bssid[5]); }\n#else'),
+    ('passphrase of 64 accepted', '(a.key_cipher == 10 && a.key_length >= 8 && a.key_length <= 63)', '(a.key_cipher == 10 && a.key_length >= 8 && a.key_length <= 64)'),
+    ('passphrase of 7 accepted', '(a.key_cipher == 10 && a.key_length >= 8 && a.key_length <= 63)', '(a.key_cipher == 10 && a.key_length >= 7 && a.key_length <= 63)'),
+    ('PMK of 31 accepted', '(a.key_cipher == 6 && a.key_length == 32)', '(a.key_cipher == 6 && a.key_length >= 31)'),
+    ('any layout accepted', 'if (rq.req_len != sizeof(assoc_request) && rq.req_len != sizeof(assoc_request27)) {', 'if (0) {'),
+    ('version ignored', 'if (wire.current.version != 1) error = EINVAL;', 'if (0) error = EINVAL;'),
+    ('radio off join accepted', '      if (!gPower) return ENETDOWN;\n      // Consult', '      // Consult'),
+    ('open network sent a password', 'hasKey ? pass : nullptr, hasKey ? keyLength : 0', 'pass, hasKey ? keyLength : 0'),
+    ('PMK not hex-encoded', 'keyLength = 64; }', 'keyLength = 32; }'),
+    ('copy_out ignores the buffer length', 'if (rq.req_kernel) { memcpy(reinterpret_cast<void *>(rq.req_data), src, n); return 0; }',
+     'if (rq.req_kernel) { memcpy(reinterpret_cast<void *>(rq.req_data), src, size); return 0; }'),
+    ('answer_bytes ignores the buffer length', 'rq.req_len = size; return copyout(src, rq.req_data, n);', 'rq.req_len = size; return copyout(src, rq.req_data, size);'),
+    ('scan results never end', '{ gScanCursor = 0; return EIO; }   // after the last record', '{ gScanCursor = 0; return 0; }'),
+]
+
+
+def sh(cmd, **kw):
+    return subprocess.run([str(c) for c in cmd], check=True, capture_output=True, text=True, **kw).stdout
+
+
+def run_mutants(label, base_ok, mutants, build_run):
+    r = build_run(None)
+    if r.returncode: print(r.stdout[-3000:], r.stderr[-3000:]); raise SystemExit(f'{label} failed')
+    print(r.stdout.strip(), flush=True)
+    caught = 0
+    for i, (what, old, new) in enumerate(mutants):
+        try:
+            ok = build_run((old, new, what)).returncode != 0
+        except subprocess.CalledProcessError as e:
+            print(f'  mutant {i + 1:2} {what}: DOES NOT COMPILE (proves nothing; fix the mutant)\n{e.stderr[-800:]}', flush=True)
+            continue
+        except subprocess.TimeoutExpired:
+            ok = True
+        print(f'  mutant {i + 1:2} {what}: {"caught" if ok else "SURVIVED"}', flush=True)
+        caught += ok
+    if caught != len(mutants): raise SystemExit(f'{label}: {len(mutants) - caught} mutants survived or did not compile')
+    print(f'PASS {label} mutants: {caught}/{len(mutants)} caught', flush=True)
+
+
+# ---- 1. W4 logic
+def w4_build_run(m):
+    with tempfile.TemporaryDirectory(dir=os.environ.get('TMPDIR')) as tmp:
+        t = Path(tmp)
+        header = (KIT / 'AmethystWifiW4.h').read_text()
+        if m:
+            if header.count(m[0]) != 1: raise SystemExit(f'check-wifi-w4 mutant "{m[2]}": anchor found {header.count(m[0])} times')
+            header = header.replace(m[0], m[1])
+        (t / 'AmethystWifiW4.h').write_text(header)
+        (t / 'check-wifi-w4.c').write_text((KIT / 'check-wifi-w4.c').read_text())
+        relax = ['-Wno-unused-parameter', '-Wno-unused-variable', '-Wno-unused-function'] if m else []
+        subprocess.run(['clang', '-Wall', '-Wextra', '-Werror', *relax, *SAN, '-I', t, t / 'check-wifi-w4.c', '-o', t / 'x'], check=True, capture_output=True, text=True)
+        return subprocess.run([t / 'x'], capture_output=True, text=True, timeout=60)
+run_mutants('check-wifi-w4', True, W4_MUTANTS, w4_build_run)
+
+
+# ---- 2. WifiNet's request table with the canary
+def slice_of(src):
+    a = src.index('extern "C" void native_wifi_logf(int level, const char *fmt, ...);')
+    b = src.index('}  // namespace', a) + len('}  // namespace')
+    return '#line %d "WifiNet.cpp"\n' % (src[:a].count('\n') + 1) + src[a:b] + '\n'
+def wifinet_build_run(m):
+    with tempfile.TemporaryDirectory(dir=os.environ.get('TMPDIR')) as tmp:
+        t = Path(tmp)
+        src = WIFINET.read_text()
+        if m:
+            if src.count(m[0]) != 1: raise SystemExit(f'check-wifinet-w4 mutant "{m[2]}": anchor found {src.count(m[0])} times')
+            src = src.replace(m[0], m[1])
+        (t / 'WifiNet.slice.inc').write_text(slice_of(src))
+        relax = ['-Wno-unused-but-set-variable'] if m else []
+        subprocess.run(['clang++', '-std=gnu++17', '-Wall', '-Wextra', '-Werror', '-Wno-unused-function', '-Wno-unused-parameter', '-Wno-unused-variable',
+                        *relax, *SAN, *WIFINET_DEFS, '-I', t, '-I', KIT, '-I', NW_INCLUDE, KIT / 'check-wifinet-w4.cpp', '-o', t / 'x'],
+                       check=True, capture_output=True, text=True)
+        return subprocess.run([t / 'x'], capture_output=True, text=True, timeout=120)
+run_mutants('check-wifinet-w4', True, WIFINET_MUTANTS, wifinet_build_run)
+
+
+# ---- 3. W4 source proofs
+def strip(text):
+    text = re.sub(r'/\*.*?\*/', '', text, flags=re.S)
+    return re.sub(r'//[^\n]*', '', text)
+def args(call):   # a call's arguments without its string literals (a format may say 'passphrase'; an argument may not name one)
+    return re.sub(r'"(?:\\.|[^"\\])*"', '""', call)
+def body(text, head):
+    return text.split(head, 1)[1].split('\n}\n', 1)[0]
+w4 = strip((KIT / 'AmethystWifiW4.cpp').read_text())
+w3 = strip((KIT / 'AmethystWifiW3.cpp').read_text())
+net = strip(WIFINET.read_text())
+# the glue: control bodies never logged; the socket privileged, named, one client; the log redacted; nothing mapped or stored to hardware
+for fn in ('errno_t controlReceive(', 'int controlSend(', 'int controlReadMbuf(', 'errno_t controlGetOption('):
+    if re.search(r'\blogf\(|IOLog\(|native_wifi_logf\(', body(w4, fn)): raise SystemExit(f'AmethystWifiW4.cpp {fn}: logs (control bodies carry the key on a join)')
+if 'registration.ctl_flags = CTL_FLAG_PRIVILEGED | CTL_FLAG_REG_EXTENDED;' not in w4: raise SystemExit('control socket not privileged')
+if 'strlcpy(registration.ctl_name, AW4_CONTROL_NAME' not in w4: raise SystemExit('control socket name not AW4_CONTROL_NAME')
+if 'aw3_redact(line);' not in body(w4, 'extern "C" void native_wifi_logf(int level, const char *fmt, ...) {'): raise SystemExit('WifiNet lines not redacted')
+if 'aw3_redact(line);' not in body(w4, 'void logf(const char *fmt, ...) {'): raise SystemExit('W4 lines not redacted')
+for bad in ('withRange(', 'IOMemoryMap', 'smmuWr', 'spmi', 'sheng_smc_call', 'PE_parse_boot_argn'):
+    if bad in w4: raise SystemExit(f'AmethystWifiW4.cpp contains "{bad}" (no hardware access, no boot arguments of its own)')
+if re.search(r'logf\([^;]*\bm\[', w4) or re.search(r'logf\([^;]*%02x:', w4): raise SystemExit('the address printed (W4-3: hash only)')
+rnd = body(w4, 'extern "C++" void amethyst_wifi_w4_round(')
+if re.search(r'st\.ssid\b(?!_len)', rnd.replace('aw3_hash(st.ssid', '')) or re.search(r'st\.bssid', rnd.replace('aw3_hash(st.bssid', '')):
+    raise SystemExit('an SSID/BSSID outside aw3_hash in the W4 round')
+# W3's thread: W4 only with the mode, the address before anything is mapped, the real transport only in W4
+if not (w3.index('amethyst_wifi_w4_mac(gW4Mac)') < w3.index('if (!stop) stop = arenaInit();')): raise SystemExit('W4: the address is not checked before the DMA window')
+if 'gW4 = PE_parse_boot_argn("amethyst-wifi", &mode, sizeof mode) && mode == AW4_MODE;' not in w3: raise SystemExit('W4 not gated on amethyst-wifi=7')
+# WifiNet: every log call's arguments name no key, password or passphrase buffer; no %s/%.*s on an SSID; the join test compiled out
+calls = re.findall(r'\blog\(\s*\d+\s*,(.*?)\);', net, flags=re.S)
+for c in calls:
+    if re.search(r'\bpass\b|\bpsk\b|password|passphrase|\.key\b|\bkey\[', args(c)): raise SystemExit(f'WifiNet logs a key buffer: {c[:120]}')
+hashed = net.split('#ifdef NW_LOG_HASHED')
+for part in hashed[1:]:
+    first = part.split('#else', 1)[0].split('#endif', 1)[0]
+    if re.search(r'%\.\*s[^;]*ssid\b|%s[^;]*\bssid\b', first): raise SystemExit('WifiNet prints an SSID in its hashed branch')
+if '#ifndef NW_NO_AUTOJOIN' not in net or 'void autoJoin(' not in net.split('#ifndef NW_NO_AUTOJOIN', 1)[1].split('#endif', 1)[0]:
+    raise SystemExit('WifiNet: the join test is not under NW_NO_AUTOJOIN')
+# the module: the password is copied into the request and the control message, never into a log call
+for f in sorted((FORK / 'drivers/Ath11kWifi/src').glob('nw_*.c')):
+    text = strip(f.read_text())
+    for c in re.findall(r'\b(?:lx_log|printk|pr_info|pr_err|pr_warn|pr_debug|nw_log)\s*\((.*?)\);', text, flags=re.S):
+        if re.search(r'password|passphrase|\bpsk\b', args(c)): raise SystemExit(f'{f.name}: a log call names the password: {c[:120]}')
+# the kernel patch: the exemption is the full 20-byte CDHash, only with the argument, and never the global switch
+patch = (DEV / 'patches/xnu/amethyst-wifi-w4.patch').read_text()
+if 'amethyst-wifi-w4.patch' not in (DEV / 'patches/xnu/series').read_text(): raise SystemExit('amethyst-wifi-w4.patch not in the series')
+if 'for (int i = 0; i < 20; i++) {' not in patch or 'strnlen(want, sizeof(want)) != 40' not in patch or 'return 0;\n+\t\t}\n+\t}' not in patch:
+    raise SystemExit('the launch-constraint exemption is not a full 20-byte CDHash comparison')
+if re.search(r'^\+.*sheng-no-lc', patch, flags=re.M): raise SystemExit('the W4 patch touches sheng-no-lc')
+if 'amethyst_wifi == 7' not in patch or '"/usr/libexec/wifiFirmwareLoader"' not in patch or '0xa00' not in patch: raise SystemExit('the wifi-bin overlay is not as planned')
+# the device tree: the wlan node and address only with UNIXNU_WLAN_NODE=1, locally administered unicast, never printed
+dt = (DEV.parent / 'UniXNU/scripts/unixnu/devicetree.py').read_text()
+blk = dt.split("if os.environ.get('UNIXNU_WLAN_NODE') == '1':", 1)[1].split('\n    if options.get', 1)[0]
+if "wlan_mac[0] = (wlan_mac[0] & 0xfe) | 0x02" not in blk or 'print(' in blk or 'hashlib.sha256(' not in blk: raise SystemExit('devicetree.py: the wlan address is not as planned')
+# the device tree, generated: the node and the address only with UNIXNU_WLAN_NODE=1 (W4's image), the same address in both places
+ADT_RUN = r"""
+import tomllib, struct, hashlib, sys, os
+from pathlib import Path
+from unixnu.devicetree import generate
+from unixnu.profiles import merge
+H = Path.home() / 'unixnu'
+cfg = merge(tomllib.loads((H / 'UniXNU/profiles/os/ipados-17.7.11-21H461/profile.toml').read_text()), tomllib.loads((H / 'UniXNU-amethyst/board.toml').read_text()))
+adt = generate(H / 'UniXNU/out/amethyst/ipados-17.7.11-21H461/amethyst/device-tree/hardware.dtb', cfg, unique_chip_id='123456789abcdef0')
+def prop(name):
+    at = adt.find(name.encode() + b'\0')
+    return adt[at + 36:at + 36 + struct.unpack_from('<I', adt, at + 32)[0]] if at >= 0 else None
+want = bytearray(hashlib.sha256(b'amethyst wlan0 address ' + struct.pack('<Q', 0x123456789abcdef0)).digest()[:6]); want[0] = (want[0] & 0xfe) | 2
+if os.environ.get('UNIXNU_WLAN_NODE') == '1':
+    assert prop('mac-address-wifi0') == bytes(want) and prop('local-mac-address') == bytes(want) and b'qcom,wcn6750' in adt, 'W4 ADT'
+else:
+    assert prop('mac-address-wifi0') is None and prop('local-mac-address') is None and b'qcom,wcn6750' not in adt, 'plain ADT'
+print('ok')
+"""
+for wlan in ('1', None):
+    env = {k: v for k, v in os.environ.items() if k != 'UNIXNU_WLAN_NODE'}
+    if wlan: env['UNIXNU_WLAN_NODE'] = wlan
+    env['PYTHONPATH'] = str(DEV.parent / 'UniXNU/scripts')
+    r = subprocess.run([sys.executable, '-c', ADT_RUN], env=env, capture_output=True, text=True)
+    if r.returncode or r.stdout.strip() != 'ok': raise SystemExit(f'ADT with UNIXNU_WLAN_NODE={wlan}: {r.stderr[-600:]}')
+print('PASS W4 ADT: with UNIXNU_WLAN_NODE=1 the wlan node and the same derived address in /chosen and /arm-io/wlan; without it neither')
+print('PASS W4 source proofs: control bodies never logged, socket privileged + named, every W4/WifiNet line redacted, no hardware access in the '
+      'glue, the address only as a hash and checked before the DMA window, W4 only with amethyst-wifi=7; WifiNet: no log call names a key, '
+      'no SSID printed in the hashed build, the join test compiled out; module: no log call names the password; patch: full-CDHash exemption only, '
+      'no sheng-no-lc, overlay as planned; device tree: derived locally administered unicast address, never printed', flush=True)
+
+# ---- 4. W3's gate with W4 into touch-build-w4
+rc = subprocess.run([sys.executable, KIT / 'build-gpu-w3.py'], env=dict(os.environ, AMETHYST_W4='1', AMETHYST_W3_TOUCH_OUT=TOUCH_OUT)).returncode
+if rc: raise SystemExit(f'build-gpu-w3.py (W4, touch {TOUCH_OUT}) failed: {rc}')
+
+# ---- 5. W4 object facts and link check
+touch = KIT / TOUCH_OUT / 'libAmethystTouch.a'
+members = sh(['llvm-ar', 't', touch]).split()
+for m in ('AmethystWifiW4.touch.o', 'WifiNet.touch.o', 'AmethystWifiW3.touch.o'):
+    if m not in members: raise SystemExit(f'{touch.name}: {m} missing')
+for m in ('AmethystWifiW4.touch.o', 'WifiNet.touch.o'):
+    if '__mod_init_func' in sh(['llvm-objdump', '-h', KIT / TOUCH_OUT / m]): raise SystemExit(f'{m} has a static initializer')
+defined = set(sh(['llvm-nm', '-g', '--defined-only', '-j', touch]).split())
+need = {'_sheng_wifi_net_start', '__GLOBAL__sub_I_WifiNet.cpp', '_native_wifi_logf', '_sheng_wifi_wake', '_amethyst_wifi_w3_wake',
+        '_sheng_wifi_request_counts', '_nw_wifi_status_get', '_amethyst_touch_snapshot'}
+if not need <= defined: raise SystemExit(f'touch archive lacks {sorted(need - defined)}')
+w4o = (KIT / TOUCH_OUT / 'AmethystWifiW4.touch.o').read_bytes()
+for s in (b'AMETHYST WIFI: w4 %s\n', b'org.unixnu.wifi.control', b'AppleBCMWLANCoreFirmwareLoader', b'mac-address-wifi0'):
+    if s not in w4o: raise SystemExit(f'AmethystWifiW4.touch.o lacks {s!r}')
+w3o = (KIT / TOUCH_OUT / 'AmethystWifiW3.touch.o').read_bytes()
+if b'AMETHYST WIFI: w4 done verdict=%d step=%s joins=%u' not in w3o: raise SystemExit('the W4 done line is not in the W3 object')
+undef = set()
+for m in ('AmethystWifiW4.touch.o', 'WifiNet.touch.o'):
+    undef |= set(sh(['llvm-nm', '-u', '-j', KIT / TOUCH_OUT / m]).split())
+kernel = {l.split()[-1] for l in sh(['llvm-nm', '--defined-only', KERNEL]).splitlines() if l.strip()}
+missing = sorted(undef - defined - kernel)
+if missing: raise SystemExit(f'W4/WifiNet imports neither in the kernel nor the archive: {missing}')
+print(f'PASS W4 object facts: {touch.name} holds W3 + W4 + WifiNet (no static initializers; WifiNet\'s staged and global), the socket and '
+      f'launch names, the W4 done line; {len(undef)} imports of the W4 glue and WifiNet all defined by the kernel or the archive', flush=True)

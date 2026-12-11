@@ -523,6 +523,7 @@ void worker(void *, wait_result_t) {
     IOSleep(AW0_DELAY_MS);
     const uint64_t t0 = mach_absolute_time();
     IOLog("AMETHYST WIFI: w0 start mode=%u (%s; %s; %s)\n", gMode,
+          gMode == 7 ? "the W0b survey, then W3 to the self-test scan, then W4: en0, the supplicant's control socket and launch service, join from Settings, 300 s hold" :
           gMode == 6 ? "the W0b survey, then W3: W1 to GLINK, supplies + S1J, then ath11k (its own WLFW session), self-test scan, 300 s soak" :
           gMode == 5 ? "the W0b survey, then W2: W1 to WLFW, supplies + S1J, WLFW QMI to FW_READY, serviced" :
           gMode == 4 ? "the W0b survey, then W1: WPSS start (PAS 6), GLINK/QRTR, 60 s watch" :
@@ -560,7 +561,7 @@ void worker(void *, wait_result_t) {
             amethyst_wifi_w2_run(&gW1Hooks, t0);   // services the WPSS for the boot after a start
         }
     }
-    if (gMode == 6) {
+    if (gMode == 6 || gMode == 7) {   // 7 = W4: W3's path; AmethystWifiW3.cpp's thread continues into W4 after its scan
         if (pv != 1 || fv != 1) {
             IOLog("AMETHYST WIFI: w3 not started: pin_verdict=%d fw_verdict=%d (both must be 1)\n", pv, fv);
             IOLog("AMETHYST WIFI: w3 done verdict=%d step=survey state=not-started t=%llu ms (safe to shut down)\n", AW3_E_PINS, msSince(t0));
@@ -582,7 +583,7 @@ void worker(void *, wait_result_t) {
 
 extern "C" void amethyst_wifi_w0_start(void) {
     unsigned mode = 0;
-    if (!PE_parse_boot_argn("amethyst-wifi", &mode, sizeof mode) || (mode < 1 || mode > 6)) return;
+    if (!PE_parse_boot_argn("amethyst-wifi", &mode, sizeof mode) || (mode < 1 || mode > 7)) return;
     static bool started = false;
     if (__atomic_exchange_n(&started, true, __ATOMIC_ACQ_REL)) return;
     gMode = mode;

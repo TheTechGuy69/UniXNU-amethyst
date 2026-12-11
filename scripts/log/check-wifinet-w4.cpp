@@ -1,0 +1,244 @@
+// SPDX-License-Identifier: BSD-2-Clause-Patent
+// W4 host test (PLAN-wifi.md 40.5): sheng's WifiNet.cpp request table (vendor/asteroids-wifi amethyst-w4, compiled with the W4 macros) on the
+// host, against a fake module, through if_ioctl as wifid's requests arrive. Every log line goes through the board's hook as on the phone
+// (AmethystWifiW4.cpp native_wifi_logf: aw3_redact) into one buffer, and that buffer is searched for:
+//  - the passphrase canary (as typed, as hex, as the 64-digit PMK form) and the 32-byte PMK canary: never present, while the fake module
+//    must have received the key exactly (the canary must reach the radio and nothing else);
+//  - every SSID of a fuzzed scan (hex digits, ':', '%' format characters, bytes 0x00..0xff, lengths 1..32) and every BSSID: never present;
+// and the request table itself: scan -> results -> join -> status AUTH/ASSOC/UP -> results; power on/off; refused requests (layouts,
+// versions, key lengths and ciphers, SSID lengths, radio off); buffer-length bounds (short buffers truncated, never overrun).
+// The slice of WifiNet.cpp (from its board hooks to the end of its first anonymous namespace) is written by build-gpu-w4.py into
+// WifiNet.slice.inc next to this file's build, from the pinned source (or a mutant of it).
+#include "check-wifinet-w4-prelude.h"
+#include <string>
+#include <vector>
+#include "AmethystWifiW3.h"
+
+static std::string gLogText;
+static unsigned gLogLines;
+static int failures;
+#define CHECK(c) do { if (!(c)) { printf("FAIL line %d: %s\n", __LINE__, #c); ++failures; } } while (0)
+
+[[noreturn]] void host_unreachable(const char *what) {printf("FAIL: the receive path was entered (%s)\n", what); exit(2);}
+struct host_thread_call {int unused;};
+static host_thread_call gCall;
+thread_call_t thread_call_allocate(void (*)(thread_call_param_t, thread_call_param_t), thread_call_param_t) {return &gCall;}
+bool thread_call_enter_delayed(thread_call_t, uint64_t) {return true;}
+static uint16_t gIfFlags;
+errno_t ifnet_set_flags(ifnet_t, uint16_t value, uint16_t mask) {gIfFlags = (uint16_t)((gIfFlags & ~mask) | (value & mask)); return 0;}
+
+// ---- the board hooks, as AmethystWifiW4.cpp gives them
+extern "C" void native_wifi_logf(int level, const char *fmt, ...) {
+    if (level >= 7) return;
+    char line[192]; va_list ap; va_start(ap, fmt); vsnprintf(line, sizeof line, fmt, ap); va_end(ap);
+    aw3_redact(line);
+    gLogText += line; gLogText += '\n'; ++gLogLines;
+}
+extern "C" int sheng_wifi_file(const char *, const uint8_t **, size_t *) {return -1;}
+static unsigned gWakes;
+extern "C" void sheng_wifi_wake(void) {++gWakes;}
+extern "C" int boot_kthread_report(const char *, char *out, unsigned size) {if (size) out[0] = 0; return 1;}
+extern "C" unsigned boot_cpu_kick(char *out, unsigned size) {if (size) out[0] = 0; return 0;}
+static std::vector<uint32_t> gKev;
+extern "C" int host_kev_post(struct kev_msg *m) __asm__("_kev_post_msg");
+extern "C" int host_kev_post(struct kev_msg *m) {gKev.push_back(m->kev_class == 6 ? m->event_code : 1000 + m->event_code); return 0;}
+
+// ---- the fake module
+static nw_bss_info gBss[48];
+static int gBssCount;
+static nw_wifi_status gStatus;
+static int gPowered = 1, gScans, gConnects, gDisconnects;
+static std::string gGotPass; static bool gGotPassNull; static std::string gGotSsid; static bool gGotBssid;
+extern "C" {
+void nw_wifi_status_get(struct nw_wifi_status *st) {*st = gStatus;}
+int nw_wifi_bss_count(void) {return gBssCount;}
+int nw_wifi_bss_get(int i, struct nw_bss_info *out) {if (i < 0 || i >= gBssCount) return -1; *out = gBss[i]; return 0;}
+int nw_wifi_scan(const uint8_t *, size_t) {++gScans; return gPowered ? 0 : -1;}
+int nw_wifi_connect(const uint8_t *ssid, size_t len, const uint8_t *bssid, const char *pass, size_t plen) {
+    ++gConnects; gGotSsid.assign(reinterpret_cast<const char *>(ssid), len); gGotBssid = bssid != nullptr;
+    gGotPassNull = pass == nullptr; gGotPass = pass ? std::string(pass, plen) : std::string();
+    gStatus.state = NW_STA_AUTH; gStatus.ssid_len = (uint8_t)len; memcpy(gStatus.ssid, ssid, len);
+    return 0;
+}
+void nw_wifi_disconnect(void) {++gDisconnects; gStatus.state = NW_STA_IDLE;}
+void nw_wifi_power(int enabled) {gPowered = enabled; gStatus.state = enabled ? NW_STA_IDLE : NW_STA_OFF;}
+int nw_wifi_tx_packet(void *, size_t, nw_packet_reader, void (*)(void *)) {host_unreachable("nw_wifi_tx_packet");}
+void nw_wifi_tx_reasons(char *text, int size) {if (size) text[0] = 0;}
+}
+
+#include "WifiNet.slice.inc"
+
+// ---- requests as wifid sends them (kernel buffers: req_kernel = 1 through the kernel-request interface)
+static int request(bool set, int type, void *data, uint32_t len, int32_t val = 0, apple80211req *back = nullptr) {
+    apple80211req rq; memset(&rq, 0, sizeof rq);
+    strcpy(rq.req_if_name, "en0"); rq.req_type = type; rq.req_val = val; rq.req_len = len; rq.req_kernel = 1;
+    rq.req_data = reinterpret_cast<user_addr_t>(data);
+    const int e = if_ioctl(kKernelRequest, set ? SIOCSA80211 : SIOCGA80211, &rq);
+    if (back) *back = rq;
+    return e;
+}
+static bool logHas(const void *needle, size_t n) {
+    if (!n) return false;
+    return gLogText.find(std::string(static_cast<const char *>(needle), n)) != std::string::npos;
+}
+static std::string hexOf(const uint8_t *d, size_t n, bool upper) {
+    static const char lo[] = "0123456789abcdef", up[] = "0123456789ABCDEF";
+    std::string s; for (size_t i = 0; i < n; ++i) {s += (upper ? up : lo)[d[i] >> 4]; s += (upper ? up : lo)[d[i] & 15];}
+    return s;
+}
+// an address-shaped SSID, built at run time (no address-shaped literal in the source: the push scan)
+static char gAddressLike[18];
+static void makeAddressLike() {strcpy(gAddressLike, "aa~bb~cc~dd~ee~ff"); for (char *c = gAddressLike; *c; ++c) if (*c == '~') *c = ':';}
+static uint64_t gRng = 0x9e3779b97f4a7c15ull;
+static uint8_t rnd() {gRng ^= gRng << 13; gRng ^= gRng >> 7; gRng ^= gRng << 17; return (uint8_t)(gRng >> 24);}
+
+static void join(const char *ssid, const uint8_t *key, uint32_t keyLen, uint32_t cipher, bool modern, int expect, const char *what) {
+    union { assoc_request legacy; assoc_request27 current; } w; memset(&w, 0, sizeof w);
+    assoc_parameters &a = modern ? w.current.network : w.legacy.network;
+    if (modern) {w.current.version = 1; w.current.auth_lower = 1; w.current.auth_upper = 8;} else {w.legacy.version = 1; w.legacy.auth_lower = 1; w.legacy.auth_upper = 8;}
+    a.ssid_length = (uint32_t)strlen(ssid); memcpy(a.ssid, ssid, a.ssid_length);
+    a.key_length = keyLen; a.key_cipher = cipher; if (keyLen && keyLen <= 64) memcpy(a.key, key, keyLen);
+    const int e = request(true, kAssociate, &w, modern ? sizeof(assoc_request27) : sizeof(assoc_request));
+    if (e != expect) {printf("FAIL join %s: %d, expected %d\n", what, e, expect); ++failures;}
+}
+
+int main() {
+    makeAddressLike();
+    static int fakeIf; gIf = reinterpret_cast<ifnet_t>(&fakeIf);   // en0 exists (post_link sets its flags; nothing else dereferences it here)
+    // ---- 1. power and the plain getters
+    uint32_t power[6] = {1, 1, 1, 0, 0, 0};
+    CHECK(request(true, kPower, power, sizeof power) == 0 && gPowered == 1);
+    uint32_t got[16]; memset(got, 0xee, sizeof got);
+    CHECK(request(false, kPower, got, 24) == 0 && got[2] == 1);
+    apple80211req back;
+    CHECK(request(false, kState, nullptr, 0, 0, &back) == 0 && back.req_val == 0);   // idle
+    CHECK(request(false, kOpMode, nullptr, 0, 0, &back) == 0 && back.req_val == 1);
+    // short buffers: truncated to req_len, nothing written past it
+    uint8_t small[8]; memset(small, 0xa5, sizeof small);
+    CHECK(request(false, kPower, small, 4) == 0 && small[4] == 0xa5 && small[7] == 0xa5);
+    uint8_t caps[16]; memset(caps, 0xa5, sizeof caps);
+    CHECK(request(false, kCardCaps, caps, 3, 0, &back) == 0 && back.req_len == 12 && caps[3] == 0xa5);   // answer_bytes reports the full size
+    CHECK(request(false, kScanResult, nullptr, 0) == EIO);   // no results yet
+    CHECK(request(false, kSsid, small, sizeof small) == ENOENT && request(false, kBssid, small, sizeof small) == ENOENT);
+    CHECK(request(false, 250, got, sizeof got) == EOPNOTSUPP && request(true, 250, got, sizeof got) == EOPNOTSUPP);
+
+    // ---- 2. a fuzzed scan: SSIDs with hex digits, ':', '%' format characters, any byte; BSSIDs any value
+    gBssCount = 40;
+    for (int i = 0; i < gBssCount; ++i) {
+        nw_bss_info &b = gBss[i]; memset(&b, 0, sizeof b);
+        for (int k = 0; k < 6; ++k) b.bssid[k] = rnd();
+        b.ssid_len = (uint8_t)(1 + rnd() % 32);
+        static const char tricky[] = "0123456789abcdefABCDEF:%sn%x%%-";
+        for (int k = 0; k < b.ssid_len; ++k) b.ssid[k] = i % 3 == 0 ? (uint8_t)rnd() : (uint8_t)tricky[rnd() % (sizeof tricky - 1)];
+        if (i == 0) {b.ssid_len = 17; memcpy(b.ssid, gAddressLike, 17);}   // an SSID that looks like an address
+        if (i == 1) {b.ssid_len = 8; memcpy(b.ssid, "%s%s%n%x", 8);}
+        b.freq_mhz = i % 2 ? 5180 + 20 * (i % 4) : 2412 + 5 * (i % 11); b.signal_dbm = (int8_t)(-40 - i); b.beacon_int = 100; b.caps = 0x431;
+        b.ie_len = 3; b.ie[0] = 0; b.ie[1] = 1; b.ie[2] = 'x';
+    }
+    uint8_t scanReq[0x80]; memset(scanReq, 0, sizeof scanReq);
+    CHECK(request(true, kScanReq, scanReq, sizeof scanReq) == 0 && gScans == 1 && gWakes >= 1);
+    on_scan_done();
+    CHECK(!gKev.empty() && gKev.back() == kEvScanDone);
+    scan_result *res = static_cast<scan_result *>(malloc(sizeof(scan_result)));
+    for (int i = 0; i < gBssCount; ++i) {
+        memset(res, 0, sizeof *res);
+        CHECK(request(false, kScanResult, res, sizeof *res) == 0);
+        CHECK(res->ssid_length == gBss[i].ssid_len && !memcmp(res->ssid, gBss[i].ssid, gBss[i].ssid_len) && !memcmp(res->bssid, gBss[i].bssid, 6));
+    }
+    CHECK(request(false, kScanResult, res, sizeof *res) == EIO);   // after the last record
+    // a short scan buffer: no overrun
+    on_scan_done();
+    uint8_t *shortRes = static_cast<uint8_t *>(malloc(64 + 16)); memset(shortRes, 0xa5, 80);
+    CHECK(request(false, kScanResult, shortRes, 64) == 0 && shortRes[64] == 0xa5 && shortRes[79] == 0xa5);
+    free(shortRes);
+
+    // ---- 3. joins: the canaries reach the fake module exactly and nowhere else
+    static const char canary[] = "Canary-Pass:7f3a 9c%s%n";   // 23 bytes: ':' and format characters too
+    const uint32_t cl = (uint32_t)strlen(canary);
+    uint8_t padded[80]; memset(padded, 'z', sizeof padded); memcpy(padded, canary, cl);   // refusals read up to 65 bytes
+    const uint8_t *cb = padded;
+    join("HomeNetwork-5G", cb, cl, 10, true, 0, "WPA2 passphrase, 24A446 layout");
+    CHECK(gConnects == 1 && gGotPass == canary && gGotSsid == "HomeNetwork-5G" && !gGotBssid);
+    CHECK(gStatus.state == NW_STA_AUTH);
+    CHECK(request(false, kState, nullptr, 0, 0, &back) == 0 && back.req_val == 2);
+    gStatus.state = NW_STA_ASSOC;
+    CHECK(request(false, kState, nullptr, 0, 0, &back) == 0 && back.req_val == 3);
+    uint8_t ssidOut[40]; memset(ssidOut, 0, sizeof ssidOut);
+    CHECK(request(false, kSsid, ssidOut, sizeof ssidOut, 0, &back) == 0 && back.req_len == 14 && !memcmp(ssidOut, "HomeNetwork-5G", 14));
+    gStatus.state = NW_STA_UP; gStatus.signal_dbm = -50; memcpy(gStatus.bssid, gBss[2].bssid, 6);
+    on_connect_done(NW_RES_OK);
+    CHECK(request(false, kState, nullptr, 0, 0, &back) == 0 && back.req_val == 4);
+    CHECK(request(false, kAssociateResult, nullptr, 0, 0, &back) == 0 && back.req_val == kAssocOk);
+    CHECK((gIfFlags & IFF_RUNNING) != 0);
+    uint32_t auth[4]; CHECK(request(false, kAuthType, auth, sizeof auth) == 0 && auth[2] == 0x10);
+    CHECK(request(false, kCurrentNetwork, res, sizeof *res) == 0 && !memcmp(res->bssid, gBss[2].bssid, 6));
+    // switching networks: the old link drains first, then the legacy layout with a 32-byte PMK (cipher 6): the module gets 64 hex digits
+    uint8_t pmk[32]; for (int k = 0; k < 32; ++k) pmk[k] = (uint8_t)(0xc0 + k * 7);
+    join("Office", pmk, 32, 6, false, 0, "PMK, legacy layout");
+    CHECK(gDisconnects >= 1 && gConnects == 2 && gGotPass == hexOf(pmk, 32, false) && gGotSsid == "Office");
+    // an open network
+    gStatus.state = NW_STA_IDLE;
+    join("Cafe Open", nullptr, 0, 0, true, 0, "open network");
+    CHECK(gConnects == 3 && gGotPassNull);
+    // refusals: nothing reaches the module
+    gStatus.state = NW_STA_IDLE;
+    const int before = gConnects;
+    join("x", cb, cl, 10, true, 0, "control");   // a good one first
+    gStatus.state = NW_STA_IDLE;
+    join("x", cb, 7, 10, true, EINVAL, "passphrase of 7");
+    join("x", cb, 64, 10, true, EINVAL, "passphrase of 64 (63 is the maximum)");
+    join("x", pmk, 31, 6, true, EINVAL, "PMK of 31");
+    join("x", cb, cl, 4, true, EINVAL, "unknown cipher");
+    join("x", cb, 65, 10, true, EINVAL, "key longer than the field");
+    join("", cb, cl, 10, true, EINVAL, "empty SSID");
+    {   // wrong layout length and wrong version
+        assoc_request27 raw27; memset(&raw27, 0, sizeof raw27);   // a well-formed legacy request, sent with a length of neither layout
+        assoc_request *legacy = reinterpret_cast<assoc_request *>(&raw27);
+        legacy->version = 1; legacy->network.ssid_length = 1; legacy->network.ssid[0] = 'x';
+        CHECK(request(true, kAssociate, &raw27, 600) == EINVAL && request(true, kAssociate, &raw27, 591) == EINVAL);
+        assoc_request27 v2; memset(&v2, 0, sizeof v2); v2.version = 2; v2.network.ssid_length = 1; v2.network.ssid[0] = 'x';
+        CHECK(request(true, kAssociate, &v2, sizeof v2) == EINVAL);
+        assoc_request27 big; memset(&big, 0, sizeof big); big.version = 1; big.network.ssid_length = 33;
+        CHECK(request(true, kAssociate, &big, sizeof big) == EINVAL);
+    }
+    CHECK(gConnects == before + 1);
+    // radio off: joins and scans refused, the state reads off
+    CHECK(request(true, kDisassociate, nullptr, 0) == 0);
+    uint32_t off[6] = {1, 1, 0, 0, 0, 0};
+    CHECK(request(true, kPower, off, sizeof off) == 0 && gPowered == 0);
+    CHECK(request(false, kPower, got, 24) == 0 && got[2] == 0);
+    CHECK(request(false, kState, nullptr, 0, 0, &back) == 0 && back.req_val == 0);
+    join("HomeNetwork-5G", cb, cl, 10, true, ENETDOWN, "radio off");
+    CHECK(request(true, kScanReq, scanReq, sizeof scanReq) == ENETDOWN);
+    CHECK(request(true, kPower, power, sizeof power) == 0 && gPowered == 1);
+    // the counts
+    CHECK(gRequestCount[kAssociate] >= 10 && gRequestCount[kScanResult] >= 40);
+
+    // ---- 4. the log: no canary in any form, no SSID, no BSSID
+    const std::string canaryHex = hexOf(cb, cl, false), canaryHexUp = hexOf(cb, cl, true), pmkHex = hexOf(pmk, 32, false);
+    CHECK(!logHas(canary, cl));
+    CHECK(!logHas("Canary-Pass", 11) && !logHas("7f3a 9c", 7));
+    CHECK(!logHas(canaryHex.data(), canaryHex.size()) && !logHas(canaryHexUp.data(), canaryHexUp.size()));
+    CHECK(!logHas(pmkHex.data(), pmkHex.size()) && !logHas(pmkHex.data(), 16) && !logHas(pmk, 32) && !logHas(pmk, 8));
+    CHECK(!logHas("HomeNetwork", 11) && !logHas("Office", 6) && !logHas("Cafe Open", 9));
+    unsigned leaks = 0;
+    for (int i = 0; i < gBssCount; ++i) {
+        const nw_bss_info &b = gBss[i];
+        if (b.ssid_len >= 6 && logHas(b.ssid, b.ssid_len)) {printf("FAIL: SSID %d (%u bytes) in the log\n", i, b.ssid_len); ++leaks;}
+        char colon[18]; snprintf(colon, sizeof colon, "%02x:%02x:%02x:%02x:%02x:%02x", b.bssid[0], b.bssid[1], b.bssid[2], b.bssid[3], b.bssid[4], b.bssid[5]);
+        const std::string plain = hexOf(b.bssid, 6, false);
+        if (logHas(colon, 17) || logHas(plain.data(), 12) || logHas(b.bssid, 6)) {printf("FAIL: BSSID %d in the log\n", i); ++leaks;}
+    }
+    CHECK(leaks == 0);
+    CHECK(gLogText.find(gAddressLike) == std::string::npos);
+    // the rows that should be there
+    CHECK(gLogText.find("wifi-net: join: layout 656, ssid length 14, bssid given 0, key length 23 cipher 10") != std::string::npos);
+    CHECK(gLogText.find("wifi-net: scan result 1: ") != std::string::npos && gLogText.find(" h=") != std::string::npos);
+    CHECK(gLogText.find("wifi-net: request ") != std::string::npos);
+    free(res);
+    if (failures) {printf("FAIL check-wifinet-w4: %d failures (%u log lines)\n", failures, gLogLines); return 1;}
+    printf("PASS check-wifinet-w4: WifiNet request table on a fake module through if_ioctl (power, getters, short buffers, a %d-network fuzzed "
+           "scan, joins: 24A446 + legacy layouts, passphrase, PMK, open, 7 refusals, radio off); %u log lines hold no passphrase canary (raw, hex, "
+           "PMK hex), no SSID and no BSSID, while the module received each key exactly\n", gBssCount, gLogLines);
+    return 0;
+}

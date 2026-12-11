@@ -21,7 +21,7 @@ KIT = Path(__file__).resolve().parent
 DEV = KIT.parents[1]
 HOME = Path.home()
 SAN = ['-fsanitize=address,undefined', '-fno-sanitize-recover=all', '-g']
-TOUCH_OUT = 'touch-build-w3'
+TOUCH_OUT = os.environ.get('AMETHYST_W3_TOUCH_OUT', 'touch-build-w3')   # build-gpu-w4.py: touch-build-w4 (AMETHYST_W4=1 adds W4 + WifiNet)
 MODULE_SRC = DEV / 'vendor/asteroids-wifi'
 MODULE_OUT = KIT / 'wifi-w3-module-build'
 CLANG24 = Path('/opt/unixnu-linux/llvm/bin/clang-24')
@@ -181,10 +181,11 @@ if w3.count('smmuWr') != 2 or 'aw3_route_commit(smmuRd, smmuWr, c, stream, &plan
 ssid = [m.start() for m in re.finditer(r'bss->ssid\b(?!_len)', w3)]
 if not ssid or any(not w3[:s].endswith('aw3_hash(') for s in ssid): raise SystemExit('an SSID used outside aw3_hash (W3-5)')
 if 'bss->bssid' in w3.replace('aw3_hash(bss->bssid', ''): raise SystemExit('a BSSID used outside aw3_hash (W3-5)')
-if not (0 < w3.index('nw_wifi_control_transport_set(&transport)') < w3.index('nw_wifi_start(&plat, &board)')) or 'return NW_CONTROL_SEND_CLOSED;}' not in w3:
+if not (0 < w3.index('nw_wifi_control_transport_set(real ? real : &transport)') < w3.index('nw_wifi_start(&plat, &board)')) or 'return NW_CONTROL_SEND_CLOSED;}' not in w3 \
+        or 'const struct nw_control_transport *real = gW4 ? amethyst_wifi_w4_transport() : nullptr;' not in w3:
     raise SystemExit('W3: no closed control transport before nw_wifi_start (W3 boot 1: nl80211_init -16)')
 if 'aw3_redact(text);' not in w3.split('void pLog(int level, const char *line) {', 1)[1].split('\n}\n', 1)[0]: raise SystemExit('module lines not redacted')
-if not re.search(r'if \(gMode == 6\) \{\n\s+if \(pv != 1 \|\| fv != 1\)', w0): raise SystemExit('W3 does not require pin_verdict=1 and fw_verdict=1')
+if not re.search(r'if \(gMode == 6 \|\| gMode == 7\) \{[^\n]*\n\s+if \(pv != 1 \|\| fv != 1\)', w0): raise SystemExit('W3 does not require pin_verdict=1 and fw_verdict=1')
 if 'if (entry < 1 || entry > 3)' not in w1: raise SystemExit('the module may update SMP2P entries other than wlan/soc_wake/ep_power_save')
 svc = w1.split('void w3ServiceForever() {', 1)[1].split('\n}\n', 1)[0]
 if 'const int rc = aw2_step_cpr(&gQ, &gW2s);' not in svc or svc.count('aw2_step_cpr(') != 1: raise SystemExit('the module\'s CPR not voted through W2\'s CPR step once')

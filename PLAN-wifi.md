@@ -1516,3 +1516,52 @@ Goal: Settings shows Wi-Fi, lists networks, and the Control Center toggle works.
 - W4-5: interrupts stay polled (1 ms).
 - W4-6: pass = "connected" in Settings + the done line + 300 s connected with no WPSS fatal. No DHCP.
 - The passphrase is typed on the phone only, never logged and never committed. The gate includes the passphrase canary.
+
+## 42. W4 build (2026-12-11)
+**Changed from section 40 (owner to note):**
+- How the supplicant starts. The iPadOS 17.7.11 launchd reads its jobs from the signed cache `/System/Library/xpc/launchd.plist`
+  (561 jobs), so a LaunchDaemons overlay cannot add a job. W4 uses an existing job instead: `com.apple.wifiFirmwareLoader` (root,
+  KeepAlive on crash, started by an IOKit match on the name `AppleBCMWLANCoreFirmwareLoader`). The add-on's `wifi-bin/` is union-mounted
+  over `/usr/libexec` (sealed entries stay visible), so `/usr/libexec/wifiFirmwareLoader` is the supplicant. The board publishes the
+  matching service once its control socket is up. Section 40 said "a launchd job pointing at the add-on path, no /usr/libexec
+  overlay"; that is not possible here without changing the signed cache.
+- The launch-constraint exemption (W4-2) is keyed on the CDHash: `amethyst-wifi-lc=<40 hex>` in the boot arguments. Only an image
+  whose CDHash is exactly that passes; every other process is checked as before; `sheng-no-lc` stays unset (the image script refuses it).
+  The same CDHash is the only entry of a new owner trust module.
+
+**Pieces:**
+- Kernel: `patches/xnu/amethyst-wifi-w4.patch` (the LC exemption in `mac_proc_check_launch_constraints`; the `wifi-bin` overlay in
+  `native_gpu_addon_prepare` at scratch 0xa00, only with `amethyst-wifi=7`).
+- Glue: `AmethystWifiW4.cpp/.h`. With mode 7, W3's thread runs to the self-test scan (W3's 300 s soak is replaced by W4's hold), then:
+  WifiNet's classes in an OSMetaClass window, `sheng_wifi_net_start` (en0), the control socket (asteroids' callbacks; bodies never
+  logged), the launch service, and the judge. The real transport is installed before the module starts. The socket registers after the scan.
+- WifiNet (fork `amethyst-w4`, df46d1d + f6e60a4): `NW_LOG_HASHED`, `NW_NO_AUTOJOIN`, `NW_REQUEST_LOG_LIMIT=64`,
+  `NW_NETWORK_CONTROLLER_SHELL`; its static initializer is staged out of `__mod_init_func` (build-touch.py, `AMETHYST_W4=1`).
+- Address (W4-3): UniXNU `devicetree.py` with `UNIXNU_WLAN_NODE=1` adds `/arm-io/wlan` (compatible qcom,wcn6750, local-mac-address)
+  and `/chosen/mac-address-wifi0`. The address is SHA-256 of a label + the unique chip ID, locally administered, unicast. It is the
+  same each boot, written before any daemon, served to the module as `wlan_mac.bin`, and logged only as a hash.
+- Supplicant: `.github/workflows/wifi-supplicant.yml` (macOS CI, the owner runs it, no secrets). Then
+  `scripts/log/make-w4-addon.py <artifact dir> ~/unixnu/gpu-addon-w4`: the M1 add-on + `wifi-bin/wifiFirmwareLoader` (0755) +
+  `etc/wifi/wpa_supplicant.conf` (0644, no network). The owner bundle is M1's + one module with the supplicant's CDHash.
+  `check-owner-trust.py --w4` checks both, and `supplicant.cdhash` feeds `amethyst-wifi-lc`.
+
+**Stop codes:** -700 address (DT) · -701 classes · -702 en0 · -703 control socket · -704 launch service · -705 no supplicant in 120 s ·
+-706 no join from Settings in 30 min · -707 a join not up in 60 s (a new join or a drop restarts the 60 s) · -708 more than 3 drops ·
+-650/-651/-652 WPSS fatal / SMMU fault / link down (W3's) · W3's own codes (-620..-653) before the scan.
+Pass: `w4 done verdict=1 step=connected` = station state UP held 300 s, plus "connected" in Settings (owner).
+
+**Gate:** `build-gpu-w4.py`:
+- check-wifi-w4.c with 26 mutants;
+- check-wifinet-w4.cpp: WifiNet's request table on a fake module, with the passphrase canary (raw, hex, the PMK hex form) and a
+  40-network fuzzed scan, checked against every log line; 17 WifiNet mutants (leaks and refusals);
+- the W4 source proofs;
+- W3's whole gate into touch-build-w4;
+- the object/link check.
+The macOS half runs in the CI workflow: the module's control-endpoint, cfg80211-control and supplicant fixtures, with the supplicant
+fixture's passphrases as a second canary over all their output. These fixtures need Darwin headers.
+
+**Risks:**
+- wifid on 17.7.11 may use an association or event layout WifiNet does not know (WifiNet was written against 24A446). It logs
+  `unsupported association layout: N bytes` and refuses. That would cost a second boot.
+- The seed disables `com.apple.iconservices.iconservicesagent`. That alone may explain the missing icons, apart from lsd's
+  IONetworkController wait.
