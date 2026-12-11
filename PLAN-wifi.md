@@ -1403,3 +1403,107 @@ W3 drops our W2 QMI client and lets ath11k's own qmi.c run the whole WLFW sessio
 The W3 image also takes two other changes:
 - **Log diet:** the periodic G4-G7 (incl. G7f-1) timer rows go behind a debug switch (default off). Rows that a current check or milestone needs are kept.
 - **Thermal guard:** at 70 °C, log a WARNING and drop the GPU to 510 MHz. Return to 763 MHz below 65 °C.
+
+## 40. W4 plan (2026-12-11, proposed, not built): en0 for iOS, join a WPA2 network from Settings
+
+Goal: Settings shows Wi-Fi, lists networks, and the Control Center toggle works. Joining the owner's WPA2 network from Settings shows
+"connected". DHCP/DNS stay in W5. Icons are re-checked in the same boot.
+
+### 40.1 What asteroids already proved (fork history, iPadOS 27)
+- e5ed213: sheng's `WifiNet.cpp` (BSD-2-Clause-Patent) gives en0. It uses ifnet_allocate_extended + bpf and its own
+  IONetworkStack/IONetworkInterface/IO80211Interface/IO80211Controller registry shells.
+  - wifid's Apple80211 requests (SIOCSA80211/SIOCGA80211 on en0) are turned into module calls through nw_abi.h.
+  - A request that isn't handled is refused and logged.
+- 0a95279 / 3615d13: WPA2 runs in the module's `wpa_supplicant` 2.12 (-Dsheng backend).
+  - It reaches the module over the kernel control socket `org.unixnu.wifi.control` (CTL_FLAG_PRIVILEGED).
+  - It runs as a launchd job and needs `sheng-no-lc=1`: AMFI's launch constraint refuses a non-platform daemon.
+- 485c39c: launchd starts wifid only if the device tree has a node named `wlan` (`_LimitLoadToDeviceTree`).
+- wifi91: Settings needs the radio's address in /chosen/mac-address-wifi0 and /arm-io/wlan local-mac-address
+  (MobileGestalt WifiAddress). Without them Settings had no Wi-Fi row.
+- wifi87: group frames needed ath11k's IV rebuild, which is already in our pinned module.
+
+### 40.2 What our side has (checked 2026-12-11)
+- The kernel has every KPI WifiNet uses: ifnet_allocate_extended, ifnet_attach/input, ctl_register, ctl_enqueuedata,
+  bpfattach, kev_msg_post, mbuf_allocpacket.
+- The kernel defines no IONetwork*/IO80211* classes, so WifiNet's shells don't clash.
+- patches/xnu/zzyc-owner-skip-launch-constraints.patch is applied to our kernel, which reads `sheng-no-lc`.
+- dts/amethyst.dts has no `wlan` node.
+- The firmware gives no MAC: W3 logged "a made-up one is used".
+- In our 102-object build, nw_wifi_connect is nw_mainline's. A join posts a JOIN request on the control endpoint, which the
+  supplicant consumes. The old in-kernel handshake (nw_sta.c) is excluded by the fork's check-mainline-link.py.
+
+### 40.3 Supplicant: compared
+| | A. wpa_supplicant over the control socket (asteroids/sheng) | B. in-kernel handshake (old nw_sta.c) | C. Apple's own (wifid + eapolclient over a full IO80211 family) |
+|---|---|---|---|
+| proven | wifi79-91 on the same chip/firmware | early asteroids only; removed from mainline | never on a port |
+| module change | none (the path that is built) | revive excluded code; mainline cfg80211 bypassed | none, but IO80211Family emulation is very large |
+| userspace | one signed binary + launchd job | none | none |
+| needs | CI (macOS codesign + iOS SDK), trust entry, sheng-no-lc=1 | nothing extra | private IO80211 ABI of iOS 17 |
+| passphrase path | wifid -> Apple80211 ioctl -> WifiNet -> control msg -> supplicant (memory only) | wifid -> ioctl -> kernel | wifid -> eapolclient |
+
+**Recommendation: A.** It is the path the module was built and tested for. B is dead code, and C is months of work.
+
+### 40.4 W4 pieces
+1. **WifiNet in the touch archive.** A fork branch amethyst-w4 holds the amethyst changes:
+   - SSID/BSSID only as length + hash in every log row. WifiNet's scan-result row prints the SSID today; it is patched.
+   - The join-test path (wifi-aj, join.txt) is compiled out.
+   - Apple80211 requests are logged as a count per type every 60 s, plus the first 64 individually (log diet), each with its
+     result.
+   - The CC toggle: the power get/set requests map to nw_wifi_power, with the request numbers taken from the log.
+   - en0 is started on our W3 module thread once the interface is up. The module stays on its one executor; WifiNet calls into
+     nw_abi under the module's boundary lock, as on asteroids.
+2. **Device tree.** A `wlan` node under /arm-io (name only + local-mac-address) and /chosen/mac-address-wifi0. The address is
+   needed before wifid starts (around 60 s), but the module comes up around 118 s. So the address cannot come from the module.
+3. **MAC address** (decision W4-3): a stable locally-administered address derived from a device-unique value (UFS serial or
+   SoC serial, by SHA-256), written into the DT at boot and set on the vif. It is logged only as a hash.
+4. **Control transport.** The closed transport from W3 boot 1 is replaced by the real control socket
+   `org.unixnu.wifi.control`: root only, one client, the protocol unchanged. The kernel side does not log message bodies.
+   A source proof enforces this.
+5. **Supplicant.** `build-wifi-userspace.py` is adapted for ios17:
+   - built in CI (macOS) and shipped in the existing add-on (/private/var/ngpu) with its trust-cache entry;
+   - a launchd job pointing at the add-on path directly, so no /usr/libexec overlay patch is needed (the asteroids overlay is
+     for the iOS 27 kernel);
+   - `-q -s`: no debug, warnings to syslog;
+   - the config holds no networks and `update_config` is off, so the passphrase is never written to disk by us.
+6. **Kernel args**: `amethyst-wifi=7` (W4 mode) and `sheng-no-lc=1`, about 30 bytes, so 856 -> about 886 of 1000.
+7. **Icons in the same boot:**
+   - G7f-2k2's matching-dictionary log (exc-log bits) for lsd's io_service_add_notification;
+   - the IO80211Controller shell is re-parented under an `IONetworkController` shell class, so a class match on
+     IONetworkController finds en0's controller.
+   - Expect row: whether lsd still spins and iconservicesagent launches. Report only, not a pass condition.
+8. **Join.** The owner types the passphrase in Settings on the phone. It is never logged or committed. The test checks
+   the status, not the key.
+
+### 40.5 Checks and gate
+- Host: a WifiNet request-table test (fake module):
+  - scan -> results -> join -> status ASSOC/UP; power on/off;
+  - refused requests; buffer-length bounds;
+  - SSID/BSSID never in log text (fuzzed with SSIDs that contain hex, ':' and format characters); a passphrase canary never
+    in any log output.
+- Control socket: one client only, refusals, lengths, a reconnect after the supplicant dies (KeepAlive).
+- Mutants on both.
+- Source proofs:
+  - no format argument from the key buffer anywhere in WifiNet/W4 glue;
+  - no `%s` on an SSID buffer;
+  - the join test compiled out;
+  - the control socket privileged.
+- The chain gate for all stages; the full --no-cache gate before the boot-cmd.
+
+### 40.6 Expected rows and pass
+- en0 attached, wlan node present, wifid opens Apple80211 (request counts), the supplicant connects to the control socket.
+- Settings scan results logged as hashes; the join request (ssid len + hash, key length only).
+- `wifi: handshake complete` / status UP; the W4 done line `verdict=1 step=connected`.
+- The owner sees "connected" in Settings. The Control Center toggle off/on is logged and the state follows it.
+- Stop codes -700..-7xx (to be defined): en0 attach, DT node, control socket, supplicant absent (no client in 120 s), join
+  refused, handshake timeout, key install.
+
+### 40.7 Decisions (owner)
+- W4-1: supplicant A (wpa_supplicant over the control socket). Recommended.
+- W4-2: `sheng-no-lc=1`. It clears AMFI launch constraints for every process, not just the supplicant. The alternative, a
+  narrower patch that skips only this one identifier, is more work and safer. Recommended: the narrow patch (CDHash or
+  identifier org.unixnu.wifi.supplicant), if it fits in W4.
+- W4-3: MAC = a stable derived locally-administered address (recommended) vs random per boot.
+- W4-4: supplicant build in CI on macOS (the owner pushes and runs it) vs a Linux cross-build with ldid/rcodesign (unproven
+  here). Recommended: CI.
+- W4-5: interrupts stay polled (1 ms) in W4; SPIs later. Recommended.
+- W4-6: pass = "connected" in Settings plus the done line plus 300 s connected with no WPSS fatal (no DHCP). Recommended.
