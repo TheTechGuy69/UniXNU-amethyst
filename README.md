@@ -25,14 +25,14 @@ iPadOS 17.7.11 running on the Xiaomi Redmi Note 14 Pro+ 5G (`amethyst`, SM7635),
 | Known issue KB-1 | 🟡 | typing on the keyboard (e.g. Messages) can respring SpringBoard (GPU DeviceLost); fix planned in G8 |
 | SMP | ✅ | 8/8 cores |
 | Memory | ✅ | 8 GiB usable (was 4.75 GiB), in-memory compressor on |
-| GPU (Adreno 810) | 🟡 in progress | backboardd, SpringBoard and system clients on the GPU at 763 MHz (G7f-2); GPU presenter next (G8) |
+| GPU (Adreno 810) | 🟡 in progress | backboardd, SpringBoard and system clients on the GPU at 763 MHz (G7f-2), thermal guard (70 °C → 510 MHz, back below 65 °C); GPU presenter next (G8) |
 | Date/time | ✅ | set at boot from the PMIC RTC counter + a saved offset (or a PC stamp); refused safely if the counter resets |
 | Time zone | 🟡 | defaults to US/Pacific; local time zone comes with the next seed |
 | Blur | 🟡 | visible, but collapses to one colour (brown); fix in progress (M1) |
-| Icons | ❌ | `lsd` waits for an `IONetworkController` before icon services start; re-check once Wi-Fi exposes one (W3) |
+| Icons | ❌ | `lsd` waits for an `IONetworkController` before icon services start; re-check once Wi-Fi exposes en0 (W4) |
 | Shut down / reboot | ❌ | hangs at "shutting down"; force reboot for now |
 | Persistence | ❌ | Data lives in RAM |
-| Wi-Fi | 🟡 in progress | WCN6750: the Wi-Fi DSP (WPSS) now boots and announces its WLAN service (W1b); handshake next (W2) |
+| Wi-Fi | 🟡 in progress | WCN6750: firmware up and the ath11k driver **scans 2.4 + 5 GHz** (W3); no en0 for iOS yet (Settings/Control Center toggle flips back off); WPA2 join from Settings next (W4) |
 | Audio | 🔜 planned | same-SoC reference (asteroids speakers) |
 | Battery / buttons / reboot | 🔜 planned | references found (HakiOS, PSCI) |
 | BT / cellular / camera | ❌ | research only, see roadmap |
@@ -76,19 +76,21 @@ Every hardware stage runs behind its own boot argument, a store guard, bounded w
 | W0b | PMIC pins by the SPMI ownership table; firmware partition read-only: **68/68 firmware files match their SHA-256 pins** ✅ |
 | N3b | **first SPMI writes**: WCN sleep clock (PMK8550 GPIO5) set, read back after each write, held 10 s, reverted exactly ✅ (milestone) |
 | W1 / W1b | **WPSS started** through TrustZone (PAS 6): firmware pinned + hashed before the call, ready in 30 ms, GLINK/QRTR up, **WLAN firmware service (WLFW 69) announced**, 60 s quiet; no shutdown path in the image ✅ (milestone) |
-| W2 | WCN supplies + WLFW handshake (firmware/board data download) 🔜 |
-| W3–W5 | scan → WPA2 connect → internet 🔜 |
+| W2 / W2c | **WCN supplies + WLFW handshake**: rails 968/1856/1256 mV acked, S1J set, board data `bdwlan.elf` downloaded, **firmware ready (FW_INIT_DONE)** ✅ (milestone) |
+| W3 | **ath11k scan**: the Linux ath11k driver (asteroids' module, 102 objects) runs the firmware session itself on its own kernel thread; DMA window + SMMU route; self-test scan found **2 networks, 2.4 + 5 GHz** (names logged only as length + hash); 300 s soak with no firmware fault ✅ (milestone) |
+| Known | no `en0` for iOS yet: Settings shows no Wi-Fi list and the Control Center toggle flips back off |
+| W4–W5 | en0 + WPA2 join from Settings → DHCP/DNS (internet) 🔜 |
 
 Reference path: [filipnavara/UniXNU-asteroids](https://github.com/filipnavara/UniXNU-asteroids) (Nothing Phone 3a, SM7635), whose Qualcomm SMEM/SMP2P/QMP/GLINK/QRTR/MDT libraries W1 uses unchanged. Plan: `PLAN-wifi.md`.
 
 ## Roadmap
 
-Next, in order: **W2** (WCN supplies + handshake) → **G8b** (GPU presenter, 60 Hz) → W3 (scan) → G8c (120 Hz) → … → **W4 (WPA2 connect), target Dec 25** → G8d (brightness) → W5 (internet).
+Next, in order: **G8b** (GPU presenter, 60 Hz) → G8c (120 Hz) → … → **W4 (en0 + WPA2 join from Settings), target Dec 25** → G8d (brightness) → W5 (internet).
 
 | Series | What | Difficulty |
 |---|---|---|
 | G8a–G8d | GPU presenter: hand-off state machine (G8a, host), 60 Hz (G8b), 120 Hz (G8c), brightness (G8d) | hard |
-| W2–W5 | Wi-Fi handshake, scan, WPA2, internet (porting the asteroids path) | medium |
+| W4–W5 | Wi-Fi en0 + WPA2 join from Settings, internet (porting the asteroids path) | medium |
 | HWB1–HWB3 | hardware buttons (removes the automatic Home press) | easy |
 | B1–B5 | battery % and charging | partly easy |
 | — | reboot / power-off (PSCI), time zone, About serial/model | easy |
