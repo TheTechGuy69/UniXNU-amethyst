@@ -17,7 +17,7 @@ KIT = Path(__file__).resolve().parent
 SAN = ['-fsanitize=address,undefined', '-fno-sanitize-recover=all', '-g']
 HDR = KIT / 'AmethystWifiW2.h'
 LIBS = ['QcomGlink.c', 'QcomQrtr.c']
-TOUCH_OUT = 'touch-build-w2'
+TOUCH_OUT = os.environ.get('AMETHYST_W2_TOUCH_OUT', 'touch-build-w2')   # build-gpu-w3.py: touch-build-w3
 MUTANTS = [
     ('engine continues after a failure', 'if (rc == 0) continue;', 'if (rc == 0 || s < 26) continue;'),
     ('DSP STATE UNKNOWN from a later step', '#define AW2_FIRST_PAS 9u', '#define AW2_FIRST_PAS 10u'),

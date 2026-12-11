@@ -54,6 +54,7 @@ extern "C" {
 #include "AmethystGpuG4e.h"
 #include "AmethystGpuG4f.h"
 #include "AmethystGpuG5.h"
+#include "AmethystGpuThermal.h"
 #include "AmethystGpuG5a.h"
 #include "AmethystGpuG5b0.h"
 #include "AmethystGpuG5b.h"
@@ -96,6 +97,10 @@ extern "C" {
 // G7a: amethyst-gpu-log. 2 = every line and flush as the earlier stages did; 1 (default) = a line per step, no per-store dumps or flushes; 0 = verdicts,
 // failures and the line before each TrustZone call. The level changes what is logged and flushed, never a device access. The screen text is unchanged.
 unsigned gAgLog = 1;
+// W3 log diet (owner 2026-12-10): amethyst-gpu-logdbg=1 brings back the periodic G4-G7 timer rows (the 10 s driver dump, the 10 s level row, the
+// 30 s temperature row, the 60 s report rows, the 120 s openers). Default 0: the rows a current check or milestone needs are kept (the dumps at
+// 0 s and at the window end, every event dump, the 300 s level row, the 30/300 s openers, the verdict). AmethystGpuLive.cpp reads it too.
+extern "C" {volatile unsigned amethyst_gpu_log_debug;}
 unsigned gAgGxFlushes, gAgGxFlushFailed;
 #define AGV(...) (IOLog)(__VA_ARGS__)                                        // every level
 #define AGD(...) do {if (gAgLog >= 2u) (IOLog)(__VA_ARGS__);} while (0)       // level 2
@@ -2016,12 +2021,12 @@ unsigned g7dHold() {   // G7d-2: after the client test passed (the frame is not 
         s.stop = ag7d_note_temps(&s, raw);
         char a[8], b[8];
         g7dDeci(a, sizeof a, raw[0]); g7dDeci(b, sizeof b, raw[1]);
-        if (!(s.seconds % AG7D_LOG_EVERY) || s.stop) {
+        if ((amethyst_gpu_log_debug && !(s.seconds % AG7D_LOG_EVERY)) || s.stop) {   // W3 diet: the stop row always, the 30 s rows with logdbg
             ++s.rows;
             IOLog("AMETHYST GPU-CX: g7d t=%u s temps %s C %s C raw %08x %08x gx=%08x rbbm=%08x fsr=%08x gfsr=%08x\n", s.seconds, a, b, raw[0], raw[1], s.gx,
                   s.rbbm, s.fsr, s.gfsr);
         }
-        if (amethyst_gpu_g7g.registered && !s.stop && s.seconds < s.hold && !(s.seconds % AG7G_ROW_EVERY)) g7gRows(s.seconds);
+        if (amethyst_gpu_log_debug && amethyst_gpu_g7g.registered && !s.stop && s.seconds < s.hold && !(s.seconds % AG7G_ROW_EVERY)) g7gRows(s.seconds);
         if (!(s.seconds % AG7D_SCREEN_EVERY)) {
             char line1[AG5S_COLS + 1], line2[AG5S_COLS + 1];
             snprintf(line1, sizeof line1, "G7D HOLD T+%u S", s.seconds);
@@ -2612,12 +2617,15 @@ static void g7f2hRefused(unsigned seconds) {
     }
     if (amethyst_gpu_g7f2i_memory) amethyst_gpu_g7f2i_memory(seconds);
 }
-static bool g7eDrop() {
+// W3 thermal guard: the same vote for any table level (index into ag4f_levels); the guard's armed ring passes exactly that level's packet.
+static bool g7eVote(unsigned level) {
     volatile uint32_t *r = amethyst_gpu_g7e_drop;
     ag5_guard &g5 = amethyst_gpu_g5_guard;
-    const uint32_t vote[3] = {AG4F_VOTE_ACK_TYPE, ag4f_levels[0].perf, ag4f_levels[0].bw};
+    if (level >= AG4F_LEVELS) {r[2] = 0xfffeu; return false;}
+    const uint32_t vote[3] = {AG4F_VOTE_ACK_TYPE, ag4f_levels[level].perf, ag4f_levels[level].bw};
     uint32_t header = 0;
     r[0] = r[0] + 1;
+    g5.revote_level = level;
     g5.revote_armed = 1;
     AdrenoHfiStatus st = AdrenoHfiSend(&gG4dDevice.hfi, AG4F_VOTE_ID, vote, 3, &header);
     g5.revote_armed = 0;
@@ -2639,6 +2647,7 @@ static bool g7eDrop() {
         IODelay(100);
     }
 }
+static bool g7eDrop() {return g7eVote(0);}   // G7f-2e: level 1 (264 MHz)
 static void g7eDeci(char *out, size_t size, int d) {snprintf(out, size, "%s%d.%d", d < 0 ? "-" : "", (d < 0 ? -d : d) / 10, (d < 0 ? -d : d) % 10);}
 
 // The live hold (decision 6 of section 5): no end on the phone. Reads only from the probe; the driver keeps serving backboardd meanwhile.
@@ -2657,6 +2666,11 @@ unsigned g7iHold() {
         IOLog("AMETHYST GPU-CX: g7f2e level %u kHz: at %d.%d C the hold votes 264000 kHz once and keeps serving (closes only if hot again at 264000 kHz)\n",
               gAgLevel->khz, AG7D_STOP_DECI / 10, AG7D_STOP_DECI % 10);
     bool dropped = false;
+    agt_state thermal;   // W3 thermal guard (AmethystGpuThermal.h): owns the 70 C rule on a 763 MHz boot
+    agt_init(&thermal, gAgLevel->khz);
+    if (thermal.on) IOLog("AMETHYST GPU-CX: thermal guard on: at %d.%d C a WARNING and %u kHz, back to %u kHz below %d.%d C; at %d.%d C G7f-2e's rule (264000 kHz once)\n",
+                          AGT_HOT_DECI / 10, AGT_HOT_DECI % 10, AGT_LOW_KHZ, AGT_TOP_KHZ, AGT_COOL_DECI / 10, AGT_COOL_DECI % 10, AGT_LIMIT_DECI / 10, AGT_LIMIT_DECI % 10);
+    const bool dbg = amethyst_gpu_log_debug != 0;
     if (amethyst_gpu_g7g.registered) {g7gRows(0);}
     g7iRow(0);
     if (amethyst_gpu_g7i_diag) amethyst_gpu_g7i_diag(0, 0);
@@ -2675,7 +2689,39 @@ unsigned g7iHold() {
         const unsigned heat = g7dTemps(raw) ? static_cast<unsigned>(AG7D_BAD_TEMP) : ag7d_note_temps(&s, raw);
         char a[8], b[8];
         g7dDeci(a, sizeof a, raw[0]); g7dDeci(b, sizeof b, raw[1]);
-        if (heat == AG7D_HOT && !l.closed && gAgLevel->perf != 1 && !dropped) {   // G7f-2e: down to 264 MHz, keep serving
+        if (!l.closed && heat != AG7D_BAD_TEMP && thermal.on && !thermal.limited) {   // W3 thermal guard
+            const unsigned from = gAgLevel->khz;
+            int hottest = 0;
+            const int act = agt_tick(&thermal, raw, AG7D_SENSORS, ag7d_decode, [](void *, unsigned level) {return g7eVote(level) ? 1 : 0;}, nullptr, &hottest);
+            uint64_t up = 0;
+            absolutetime_to_nanoseconds(mach_absolute_time(), &up);
+            if (act == AGT_DROP) {
+                gAgLevel = &ag4f_levels[AGT_LOW_LEVEL];
+                IOLog("AMETHYST GPU-CX: thermal WARNING t=%u s uptime %llu ms: %s C %s C (hottest %d.%d C >= %d.%d C) at %u kHz: voted %u kHz, reply in %u us "
+                      "(%u polls); back to %u kHz below %d.%d C\n", s.seconds, up / 1000000ull, a, b, hottest / 10, hottest % 10, AGT_HOT_DECI / 10,
+                      AGT_HOT_DECI % 10, from, AGT_LOW_KHZ, amethyst_gpu_g7e_drop[4], amethyst_gpu_g7e_drop[3], AGT_TOP_KHZ, AGT_COOL_DECI / 10, AGT_COOL_DECI % 10);
+            } else if (act == AGT_RETURN) {
+                gAgLevel = &ag4f_levels[AGT_TOP_LEVEL];
+                IOLog("AMETHYST GPU-CX: thermal cooled t=%u s uptime %llu ms: %s C %s C (hottest %d.%d C < %d.%d C): voted %u kHz again, reply in %u us; drops %u "
+                      "returns %u\n", s.seconds, up / 1000000ull, a, b, hottest / 10, hottest % 10, AGT_COOL_DECI / 10, AGT_COOL_DECI % 10, AGT_TOP_KHZ,
+                      amethyst_gpu_g7e_drop[4], thermal.drops, thermal.returns);
+            } else if (act == AGT_LIMIT) {
+                IOLog("AMETHYST GPU-CX: thermal WARNING t=%u s uptime %llu ms: %s C %s C (hottest %d.%d C >= %d.%d C) at %u kHz: G7f-2e's rule from now on "
+                      "(264000 kHz once, the service closes if hot again)\n", s.seconds, up / 1000000ull, a, b, hottest / 10, hottest % 10, AGT_LIMIT_DECI / 10,
+                      AGT_LIMIT_DECI % 10, from);
+            } else if (act == -AGT_DROP) {
+                IOLog("AMETHYST GPU-CX: thermal WARNING t=%u s uptime %llu ms: %s C %s C (hottest %d.%d C) at %u kHz: the %u kHz vote FAILED (status %x, guard "
+                      "%u, fw %x): the service closes\n", s.seconds, up / 1000000ull, a, b, hottest / 10, hottest % 10, from, AGT_LOW_KHZ,
+                      amethyst_gpu_g7e_drop[2], amethyst_gpu_g7e_drop[6], amethyst_gpu_g7e_drop[5]);
+                g7iClose(AG7I_CLOSED_HOT);
+            } else if (act == -AGT_RETURN) {
+                IOLog("AMETHYST GPU-CX: thermal t=%u s uptime %llu ms: the %u kHz vote FAILED (status %x, guard %u, fw %x): stays at %u kHz for the boot\n",
+                      s.seconds, up / 1000000ull, AGT_TOP_KHZ, amethyst_gpu_g7e_drop[2], amethyst_gpu_g7e_drop[6], amethyst_gpu_g7e_drop[5], gAgLevel->khz);
+            }
+        }
+        if (!agt_old_rule(&thermal) && heat == AG7D_HOT) {
+            // the guard owns 70 C (below its 75 C hand-over): no G7f-2e drop, no close
+        } else if (heat == AG7D_HOT && !l.closed && gAgLevel->perf != 1 && !dropped) {   // G7f-2e: down to 264 MHz, keep serving
             dropped = true;
             const unsigned from = gAgLevel->khz;
             if (g7eDrop()) {
@@ -2689,28 +2735,28 @@ unsigned g7iHold() {
             }
         } else if (heat == AG7D_HOT) g7iClose(AG7I_CLOSED_HOT);
         else if (heat == AG7D_BAD_TEMP) g7iClose(AG7I_CLOSED_IO);
-        if (!(s.seconds % 10u)) {   // G7f-2e: the level and the temperatures under load, every 10 s
+        if (dbg ? !(s.seconds % 10u) : s.seconds == s.hold) {   // G7f-2e: the level and the temperatures under load (W3 diet: at the window end only)
             char m0[12], m1[12];
             g7eDeci(m0, sizeof m0, s.max[0]); g7eDeci(m1, sizeof m1, s.max[1]);
             IOLog("AMETHYST GPU-CX: g7f2e t=%u s level %u kHz temps %s C %s C max %s C %s C\n", s.seconds, gAgLevel->khz, a, b, m0, m1);
         }
         g7f2jWatch(s.seconds);   // G7f-2j: render server / SpringBoard exits
         if (amethyst_gpu_g7f2k_closes) amethyst_gpu_g7f2k_closes(s.seconds);   // G7f-2k: are a closed client's buffers freed
-        if (s.seconds == 30u || s.seconds == 120u || s.seconds == 300u) g7f2hRefused(s.seconds);   // G7f-2h: refused openers; G7f-2i: openers, memory
-        if (!(s.seconds % AG7D_LOG_EVERY)) {
+        if (s.seconds == 30u || (dbg && s.seconds == 120u) || s.seconds == 300u) g7f2hRefused(s.seconds);   // W3 diet: 120 s only with logdbg   // G7f-2h: refused openers; G7f-2i: openers, memory
+        if (dbg && !(s.seconds % AG7D_LOG_EVERY)) {   // W3 diet: logdbg only
             ++s.rows;
             IOLog("AMETHYST GPU-CX: g7d t=%u s temps %s C %s C raw %08x %08x gx=%08x rbbm=%08x fsr=%08x gfsr=%08x\n", s.seconds, a, b, raw[0], raw[1], s.gx,
                   s.rbbm, s.fsr, s.gfsr);
         }
         g7iTrack();
-        if (amethyst_gpu_g7i_diag && !(s.seconds % AG7I_DIAG_EVERY)) amethyst_gpu_g7i_diag(s.seconds, s.seconds == s.hold ? 2u : 0u);
+        if (amethyst_gpu_g7i_diag && (dbg ? !(s.seconds % AG7I_DIAG_EVERY) : s.seconds == s.hold)) amethyst_gpu_g7i_diag(s.seconds, s.seconds == s.hold ? 2u : 0u);
         if (s.seconds == s.hold) g7iVerdict();
-        else if (!(s.seconds % AG7G_ROW_EVERY)) {if (amethyst_gpu_g7g.registered) g7gRows(s.seconds); g7iRow(s.seconds);}
+        else if (dbg && !(s.seconds % AG7G_ROW_EVERY)) {if (amethyst_gpu_g7g.registered) g7gRows(s.seconds); g7iRow(s.seconds);}   // W3 diet: logdbg only
         if (!(s.seconds % AG7D_SCREEN_EVERY) && s.seconds != s.hold) {
             char line1[AG5S_COLS + 1], line2[AG5S_COLS + 1];
             if (l.verdict_at) snprintf(line1, sizeof line1, "G7F1 %s CODE %d T+%u", gG7iVerdict == 1 ? "OK" : "FAIL", gG7iVerdict, s.seconds);
             else snprintf(line1, sizeof line1, "G7F1 LIVE T+%u S", s.seconds);
-            snprintf(line2, sizeof line2, "GPU %s C %s C", a, b);
+            snprintf(line2, sizeof line2, thermal.throttled ? "GPU %s C %s C HOT" : "GPU %s C %s C", a, b);   // W3: HOT = held at 510 MHz
             g5dShow(line1, line2);
         }
         if (gG7iEnd && gG7iEnd()) break;   // the host test's end; never on the phone
@@ -3080,7 +3126,9 @@ void amethyst_gpu_read_start(void) {
     unsigned level = 1;
     if (PE_parse_boot_argn("amethyst-gpu-log", &level, sizeof level) && level > 2u) level = 2u;   // an unknown value logs the most
     gAgLog = level;
-    AGV("AMETHYST GPU-CX: log level %u\n", level);
+    unsigned dbg = 0;   // W3 log diet: only amethyst-gpu-logdbg=1 brings the periodic rows back
+    if (PE_parse_boot_argn("amethyst-gpu-logdbg", &dbg, sizeof dbg) && dbg == 1) amethyst_gpu_log_debug = 1;
+    AGV("AMETHYST GPU-CX: log level %u; periodic rows %s\n", level, amethyst_gpu_log_debug ? "on (amethyst-gpu-logdbg=1)" : "off (W3 diet; amethyst-gpu-logdbg=1 for them)");
     unsigned perf = 1;
     if (PE_parse_boot_argn("amethyst-gpu-level", &perf, sizeof perf) && !ag4f_level_for(perf)) {
         AGV("AMETHYST GPU-CX: amethyst-gpu-level=%u refused (this build: 1, 3 or 6): the GPU stages do not run\n", perf);

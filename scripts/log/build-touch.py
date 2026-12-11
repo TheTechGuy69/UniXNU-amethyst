@@ -30,15 +30,21 @@ GENI = DEV.parent / 'UniXNU/drivers/QcomGeniSpi'
 import os
 # AMETHYST_TOUCH_OUT: another output folder (G7f-2t builds touch-build-g7f2t so the Nov 20 archive older stages link stays as it is)
 OUT = KIT / os.environ.get('AMETHYST_TOUCH_OUT', 'touch-build')
+NW_ABI = DEV / 'vendor/asteroids-wifi/drivers/Ath11kWifi/include'
 FLAGS = ['-mgeneral-regs-only', '-Wall', '-Wextra', '-Werror', '-DAMETHYST_TOUCH_ROUTEA=1',
-         '-I', str(TREE / '.cache/xnu-work/osfmk'), '-I', str(KIT), '-I', str(GENI)]
+         '-I', str(TREE / '.cache/xnu-work/osfmk'), '-I', str(KIT), '-I', str(GENI), '-I', str(NW_ABI)]
 SOURCES = [KIT / n for n in ('AmethystTouchSnapshot.cpp', 'AmethystTouchDma.cpp', 'AmethystTouchLoopbackStage.cpp',
                              'AmethystTouchLoopback.c', 'GoodixBerlinGeni.c', 'AmethystTouchGoodixStage.cpp',
                              'AmethystTouchEvents.cpp', 'QcomRpmh.c', 'AmethystWifiW0.cpp',   # W0a: gated by amethyst-wifi=1
                              # W1 (PLAN-wifi.md 29-30): run by AmethystWifiW0.cpp only with amethyst-wifi=4; the Qcom C files are
                              # filipnavara/UniXNU-asteroids 699a7b7 package/, unchanged
                              'AmethystWifiW1.cpp', 'QcomSmem.c', 'QcomSmp2p.c', 'QcomQmp.c', 'QcomGlink.c', 'QcomQrtr.c',
-                             'QcomMdt.c')] + [GENI / 'GeniSpi.c']
+                             'QcomMdt.c',
+                             # W3 (PLAN-wifi.md 38-39): the ath11k board glue, run by AmethystWifiW1.cpp only with amethyst-wifi=6; the module's
+                             # entry points are weak imports, so an archive without the module objects (AMETHYST_W3_MODULE unset) still links
+                             'AmethystWifiW3.cpp')] + [GENI / 'GeniSpi.c']
+# W3: the ath11k module's objects (vendor/asteroids-wifi scripts/build-ath11k-wifi.py output, globals renamed _nwk* but the entry points)
+W3_MODULE = os.environ.get('AMETHYST_W3_MODULE')
 # The one symbol the rest of the kernel may call into this archive (BootLog.c); everything else is internal or data.
 ENTRY = '_amethyst_touch_snapshot'
 
@@ -84,15 +90,28 @@ def main():
     snap_refs = run(['llvm-nm', '-u', OUT / 'AmethystTouchSnapshot.touch.o']).split()
     hub = [n for n in snap_refs if re.search(r'cpufreq|buttons_hid_start|panel_probe|keystore_probe|gpu_power_probe|spmi_read', n)]
     require(not hub, f'Route A snapshot still references the V-series hub: {hub}')
+    module = []
+    if W3_MODULE:   # W3: the module's objects as built (no initializers; every global renamed _nwk* except the module's entry points)
+        report = json.loads((Path(W3_MODULE) / 'build-report.json').read_text())
+        module = [Path(o['path']) for o in report['objects']]
+        for o in report['objects']:
+            require(sha(o['path']) == o['object_sha256'], f"{o['path']} differs from its build report")
+        for obj in module:
+            sections = run(['llvm-objdump', '-h', obj])
+            require('__mod_init_func' not in sections and '__mod_term_func' not in sections, f'{obj.name} has a static initializer')
+            loose = [l.split()[-1] for l in run(['llvm-nm', '-g', '--defined-only', obj]).splitlines()
+                     if len(l.split()) == 3 and not l.split()[-1].startswith(('_nwk', '_nw_wifi_', '_nw_fw_diag_dump'))]
+            require(not loose, f'{obj.name} defines globals outside the module prefix: {loose}')
+        print(f'PASS: {len(module)} module objects from {W3_MODULE}')
     archive = OUT / 'libAmethystTouch.a'
     archive.unlink(missing_ok=True)
-    run(['llvm-ar', 'rcs', archive] + objects)
+    run(['llvm-ar', 'rcs', archive] + objects + module)
     defined = sorted({l.split()[-1] for l in run(['llvm-nm', '-g', '--defined-only', archive]).splitlines() if len(l.split()) == 3})
     require(ENTRY in defined, 'entry point defined')
     (OUT / 'build-report.json').write_text(json.dumps(dict(
-        source_sha256={str(p): sha(p) for p in SOURCES + [Path(__file__), KIT / 'AmethystTouchPreset.h', KIT / 'AmethystWifiW0.h', KIT / 'AmethystWifiFat.h', KIT / 'AmethystWifiFwSurvey.h', KIT / 'AmethystWifiFwPins.h', KIT / 'AmethystSpmiWrite.h', KIT / 'AmethystWifiW1.h', KIT / 'AmethystWifiW1Glue.h', KIT / 'AmethystWifiW2.h']
+        source_sha256={str(p): sha(p) for p in SOURCES + [Path(__file__), KIT / 'AmethystTouchPreset.h', KIT / 'AmethystWifiW0.h', KIT / 'AmethystWifiFat.h', KIT / 'AmethystWifiFwSurvey.h', KIT / 'AmethystWifiFwPins.h', KIT / 'AmethystSpmiWrite.h', KIT / 'AmethystWifiW1.h', KIT / 'AmethystWifiW1Glue.h', KIT / 'AmethystWifiW2.h', KIT / 'AmethystWifiW3.h', NW_ABI / 'nw_abi.h']
                       + [KIT / f'Qcom{n}.h' for n in ('Smem', 'Smp2p', 'Qmp', 'Glink', 'Qrtr', 'Mdt', 'Scm')]},
-        object_sha256={o.name: sha(o) for o in objects}, archive_sha256=sha(archive), defines=['AMETHYST_TOUCH_ROUTEA=1'],
+        object_sha256={o.name: sha(o) for o in objects}, module_object_sha256={o.name: sha(o) for o in module}, archive_sha256=sha(archive), defines=['AMETHYST_TOUCH_ROUTEA=1'],
         entry_point=ENTRY, defined_globals=defined, static_initializers=False), indent=2) + '\n')
     print(f'PASS build-touch: {archive} {sha(archive)[:16]}, {len(objects)} objects, {len(defined)} globals')
 

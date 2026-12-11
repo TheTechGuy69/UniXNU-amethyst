@@ -113,6 +113,9 @@ static unsigned gG7lMapChecked, gG7lFenceNow, gG7lFenceNoForward;   // G7f-1g: t
 static unsigned gG7kSlotsTwice, gG7kTwiceSeen, gG7kPowerCalls;   // G7f-1e: slot rows with the twice counters; second WPTR stores; hook calls made
 static std::string gG7iFault;                  // G7f-1: what the stand-ins of AmethystGpuLive.cpp report ("" = all well)
 static unsigned gG7iBoards, gG7iSelfs, gG7iForwards, gG7iDiags, gG7iDiagStuck, gG7iDiagEnd, gG7iDiagDead;
+static unsigned gHoldRevotes;   // W3: doorbell stores in the hold (each one a re-vote the guard passed)
+static unsigned gG7iDiagZero;   // W3: calls at t = 0
+static uint32_t gThermalVote[4];   // W3: the vote the GMU saw after the drop (t 101) and after the return (t 121)
 static constexpr uint64_t G7I_PROCESS_TTBR0 = (16ull << 48) | 0x81234000ull;
 static std::string gHoldFault;                 // G7d-1: what the simulated hardware does during the hold
 // G7e-1: what the accelerator stand-in does ("kext", "parent", "window", "attach": that step fails; "open": an open is served; "hang": the
@@ -128,6 +131,9 @@ static constexpr uint64_t TSENS = 0x0c229000ull;
 static void tsens_set(unsigned sensor, uint32_t status) {poke(TSENS + 0xa0 + 4 * sensor, status);}
 static unsigned gFirstReadSleeps;              // G7f-1f: IOSleep(2) calls between first temperature reads
 static int gMhzArg = -1;                       // amethyst-gpu-level; -1 absent
+static int gLogDbgArg = 1;                     // W3 log diet: amethyst-gpu-logdbg (-1 absent); the cases from before W3 run with =1 (their periodic rows)
+static bool gHoldNoReply;                      // W3 thermal: the GMU answers nothing inside the hold (live-thermal-noreply)
+static uint32_t gHoldVote[2];                  // W3: the last re-vote inside the hold (level, bandwidth)
 static uint32_t gVoteSeen[2];                  // the level and bandwidth index the GMU was asked for
 static int gLogArg = 2;                       // amethyst-gpu-log; -1 absent. Earlier cases run at 2: every line and flush as before G7a
 static bool gGxFlushSeen;                     // a log flush after the "before the first GX request" line
@@ -168,8 +174,9 @@ static void hfi_answer() {
     while (h2f[10] != h2f[11]) {
         const uint32_t header = m[1024 + h2f[10]], count = (header >> 8) & 255;
         if (header == AG4F_VOTE_HEADER) {gVoteSeen[0] = m[1024 + h2f[10] + 2]; gVoteSeen[1] = m[1024 + h2f[10] + 3];}
+        if (gG7dHolding && (header & 0xfffffu) == (AG4F_VOTE_HEADER & 0xfffffu)) {gHoldVote[0] = m[1024 + h2f[10] + 2]; gHoldVote[1] = m[1024 + h2f[10] + 3];}   // W3: a re-vote (its own sequence)
         h2f[10] = (h2f[10] + ((count + 3) & ~3u)) % 1024;
-        if (gDoorbells == gNoReply) continue;
+        if (gDoorbells == gNoReply || (gHoldNoReply && gG7dHolding)) continue;
         uint32_t *out = m + 2048 + f2h[11];
         out[0] = (3u << 8) | 0x7e; out[1] = header; out[2] = (gVoteError && gDoorbells == 5) || (gSlumberError && gDoorbells == 6) ? 5 : 0; out[3] = 0xfafafafa;
         f2h[11] = (f2h[11] + 4) % 1024;
@@ -262,7 +269,10 @@ static void hw_write(uint64_t at, uint32_t v) {
 uint32_t chain_read32(uintptr_t address) {return hw_read(phys_of(reinterpret_cast<const void *>(address)));}
 void chain_write32(uintptr_t address, uint32_t value) {
     const uint64_t at = phys_of(reinterpret_cast<const void *>(address));
-    CHECK(!gG7dHolding && !(at >= TSENS && at < TSENS + 0x1000));   // G7d-1: no store during the hold, none ever into TSENS
+    // G7d-1: no store during the hold, none ever into TSENS. W3 (and G7f-2e): the one exception is the GMU doorbell for a re-vote the guard
+    // passed just now (ag5_allow counted it in revote_rung): exactly one store per passed re-vote.
+    if (gG7dHolding && at == GMU + AG4E_DOORBELL && value == 1u && amethyst_gpu_g5_guard.revote_rung == gHoldRevotes + 1u) ++gHoldRevotes;
+    else CHECK(!gG7dHolding && !(at >= TSENS && at < TSENS + 0x1000));
     if (amethyst_gpu_g5f_guard.enabled && at >= GPU0 && at < GPU0 + 0x40000) {
         const uint32_t offset = static_cast<uint32_t>(at - GPU0);
         CHECK(gOobSet == 1 && !gOobClear && !(reg(GMU + AG4F_PWR_CLK_STATUS) & 3u) && offset != AG5G_TRUST);
@@ -544,6 +554,15 @@ void chain_sleep(unsigned ms) {
         }
         if (gHoldFault == "hot" && t == 100) tsens_set(5, (1u << 21) | 700);
         if (gHoldFault == "warm" && t == 100) tsens_set(5, (1u << 21) | 699);
+        if (gG7iFault.rfind("thermal", 0) == 0) {   // W3 thermal guard: the owner's 69 / 70 / 66 / 64 C on sensor 5
+            if (t == 90) tsens_set(5, (1u << 21) | 690);
+            if (t == 100) tsens_set(5, (1u << 21) | 700);
+            if (t == 101) {gThermalVote[0] = gHoldVote[0]; gThermalVote[1] = gHoldVote[1];}
+            if (t == 110) tsens_set(5, (1u << 21) | 660);
+            if (t == 120) tsens_set(5, (1u << 21) | 640);
+            if (t == 121) {gThermalVote[2] = gHoldVote[0]; gThermalVote[3] = gHoldVote[1];}
+            if (t == 130) tsens_set(5, (1u << 21) | 524);
+        }
         if (gHoldFault == "bad" && t == 50) {tsens_set(4, 521); tsens_set(5, 524);}
         if (gHoldFault == "bad-two" && t == 50) {tsens_set(4, 521); tsens_set(5, 524);}
         if (gHoldFault == "bad-two" && t == 52) {tsens_set(4, (1u << 21) | 530); tsens_set(5, (1u << 21) | 531);}
@@ -765,6 +784,7 @@ int PE_parse_boot_argn(const char *name, void *out, int bytes) {
     if (!std::strcmp(name, "amethyst-gpu-wptr-twice")) {if (gTwiceArg < 0 || bytes != 4) return 0; std::memcpy(out, &gTwiceArg, 4); return 1;}
     if (!std::strcmp(name, "amethyst-gpu-guards")) {if (gGuardsArg < 0 || bytes != 4) return 0; std::memcpy(out, &gGuardsArg, 4); return 1;}
     if (!std::strcmp(name, "amethyst-gpu-level")) {if (gMhzArg < 0 || bytes != 4) return 0; std::memcpy(out, &gMhzArg, 4); return 1;}
+    if (!std::strcmp(name, "amethyst-gpu-logdbg")) {if (gLogDbgArg < 0 || bytes != 4) return 0; std::memcpy(out, &gLogDbgArg, 4); return 1;}
     if (std::strcmp(name, "sheng-gpu-power") || !std::strcmp(gArg, "absent") || bytes != 4) return 0;
     const uint32_t v = static_cast<uint32_t>(std::strtoul(gArg, nullptr, 0));
     std::memcpy(out, &v, 4);
@@ -1138,6 +1158,7 @@ extern "C" void amethyst_gpu_g7i_diag(unsigned t, unsigned why) {   // G7f-1b: t
     CHECK(gG7iForwards == 1 && gG7dHolding && why <= 4 && (why == 1 || why >= 3 || t % AG7I_DIAG_EVERY == 0));
     if (why == 4) {CHECK(t == 60 && gG7iFault == "leak" && !gG7iDiagLeak); ++gG7iDiagLeak;}
     ++gG7iDiags;
+    if (why == 0 && t == 0) ++gG7iDiagZero;   // W3 diet: the first dump
     if (why == 1) {CHECK(t == 40 && (gG7iFault == "stuckjob" || gG7iFault == "poisoned") && !gG7iDiagStuck); ++gG7iDiagStuck;}
     if (why == 3) {CHECK(t == 30 && gG7iFault == "poisoned" && !gG7iDiagDead); ++gG7iDiagDead;}
     if (why == 2) {CHECK(t == amethyst_gpu_g7d.hold && !gG7iDiagEnd); ++gG7iDiagEnd;}
@@ -1156,6 +1177,9 @@ int main(int argc, char **argv) {
         gQuietArg = true; gQuietAbsent = true; gGuardsArg = 0;
         gLiveArg = n == "live-off" ? 0 : 1;
         if (n == "live-ok300") gHoldArg = 300;   // the diagnostic window (amethyst-gpu-hold=300)
+        // W3: live-diet = live-ok300 with amethyst-gpu-logdbg=0 (the diet); the thermal runs at 763 MHz (level 6), logdbg absent, window 300 s
+        if (n == "live-diet") {gHoldArg = 300; gLogDbgArg = 0;}
+        if (n.rfind("live-thermal", 0) == 0) {gHoldArg = 300; gLogDbgArg = -1; gMhzArg = 6; gHoldNoReply = n == "live-thermal-noreply";}
         if (n == "live-wsync" || n == "live-ok300" || n == "live-off" || n == "live-twicesync") gWsyncArg = n == "live-ok300" ? 0 : 1;
         if (n == "live-twice" || n == "live-twicesync" || n == "live-off") gTwiceArg = 1;   // G7f-1e: =1 writes WPTR twice; refused with wptr-sync / without the forward
         if (n == "live-ok300") gTwiceArg = 0;   // live-off: =1 refused without the forward   // G7f-1d: =1 reads WPTR back; =0 refused (plain stores)
@@ -1232,12 +1256,13 @@ int main(int argc, char **argv) {
             CHECK(gHoldSeconds == 600 && gLog.find("g7f1 not forwarding") != std::string::npos == on && gLog.find("g7f1 live hold") == std::string::npos);
             CHECK(gLog.find("g7e1 verdict=1 (held 600 s") != std::string::npos && gLog.find("g7d verdict=1") != std::string::npos && gLog.find("g7f0 verdict=1") != std::string::npos);
         } else {
+            const bool diet = gLogDbgArg != 1, thermal = gG7iFault.rfind("thermal", 0) == 0, noreply = gG7iFault == "thermal-noreply";
             const int v = gG7iFault == "noserve" ? -225 : gG7iFault == "noswitch" ? -226 : gG7iFault == "refused" ? -227 : gG7iFault == "smmu" ? -228 :
-                          gG7iFault == "hot" ? -229 : gG7iFault == "stuckjob" ? -230 : gG7iFault == "poisoned" ? -233 : gG7iFault == "leak" ? -234 : 1;
-            const unsigned window = gG7iFault == "ok300" ? 300u : 600u;
+                          gG7iFault == "hot" || noreply ? -229 : gG7iFault == "stuckjob" ? -230 : gG7iFault == "poisoned" ? -233 : gG7iFault == "leak" ? -234 : 1;
+            const unsigned window = gG7iFault == "ok300" || diet ? 300u : 600u;
             const bool stuckjob = gG7iFault == "stuckjob" || gG7iFault == "poisoned", dead = gG7iFault == "poisoned";
             const bool leak = gG7iFault == "leak", wsync = gG7iFault == "wsync" || gG7iFault == "twicesync";
-            CHECK(gG7iDiags == 660 / AG7I_DIAG_EVERY + 1 + (stuckjob ? 1u : 0u) + (dead ? 1u : 0u) + (leak ? 1u : 0u) && gG7iDiagEnd == 1 && gG7iDiagStuck == (stuckjob ? 1u : 0u));
+            CHECK(gG7iDiags == (diet ? 2u : 660 / AG7I_DIAG_EVERY + 1) + (stuckjob ? 1u : 0u) + (dead ? 1u : 0u) + (leak ? 1u : 0u) && gG7iDiagEnd == 1 && gG7iDiagStuck == (stuckjob ? 1u : 0u));
             CHECK(gG7iDiagLeak == (leak ? 1u : 0u) && (gLog.find("g7f1d dead client leak at 60 s: a connection still live 10 s after its close (1 pending)") != std::string::npos) == leak);
             CHECK(gLog.find("g7f1d dead client leak") == gLog.rfind("g7f1d dead client leak"));
             // G7f-1d item 1: the slot rows every second of the hold, the verdict in them from the verdict on
@@ -1276,9 +1301,35 @@ int main(int argc, char **argv) {
             std::snprintf(line, sizeof line, "g7f1 verdict=%d at %u s (served %u, switches %u, max ", v, window, gG7iFault == "noserve" ? 0u : 2u,
                           gG7iFault == "noserve" || gG7iFault == "noswitch" ? 0u : 3 * window);
             CHECK(gLog.find(line) != std::string::npos && gG7iVerdict == v && l.verdict_at == window);
-            CHECK(gLog.find("g7f1 t=60 s: open; opens served 2 forwarded 6 (driver refused 4) refused 1;") != std::string::npos || gG7iFault == "noserve" ||
-                  gG7iFault == "smmu");
-            CHECK(gLog.find("g7f1 t=660 s:") != std::string::npos && gLog.find("g7e1 verdict=") == std::string::npos);   // the hold went on past the verdict
+            if (!diet) {
+                CHECK(gLog.find("g7f1 t=60 s: open; opens served 2 forwarded 6 (driver refused 4) refused 1;") != std::string::npos || gG7iFault == "noserve" ||
+                      gG7iFault == "smmu");
+                CHECK(gLog.find("g7f1 t=660 s:") != std::string::npos && gLog.find("g7e1 verdict=") == std::string::npos);   // the hold went on past the verdict
+                CHECK(gLog.find("periodic rows on (amethyst-gpu-logdbg=1)") != std::string::npos && gLog.find("g7f2e t=10 s level ") != std::string::npos &&
+                      gLog.find("g7d t=30 s temps ") != std::string::npos);
+            } else {   // W3 log diet: the dumps at 0 s and at the window end only, no 10/30/60 s rows; the 300 s level row and the verdict kept
+                CHECK(gLog.find("periodic rows off (W3 diet; amethyst-gpu-logdbg=1 for them)") != std::string::npos && gLog.find("g7e1 verdict=") == std::string::npos);
+                CHECK(gLog.find("g7f1 t=60 s:") == std::string::npos && gLog.find("g7f1 t=660 s:") == std::string::npos && gLog.find("g7d t=") == std::string::npos);
+                CHECK(gLog.find("g7f2e t=10 s level ") == std::string::npos && gLog.find("g7f2e t=300 s level ") != std::string::npos);
+                CHECK(gG7iDiagZero == 1 && gG7iDiagEnd == 1);   // the dumps (AmethystGpuLive.cpp, phone only): t = 0 and the window end, plus events
+                CHECK(gLog.find("g7f2h t=120 s") == std::string::npos && gLog.find("g7f2i t=120 s") == std::string::npos);
+            }
+            if (thermal) {   // W3 thermal guard at 763 MHz: 69 nothing, 70 the WARNING and 510 MHz, 66 held, 64 back to 763 MHz
+                CHECK(gLog.find("thermal guard on: at 70.0 C a WARNING and 510000 kHz, back to 763000 kHz below 65.0 C; at 75.0 C G7f-2e's rule") != std::string::npos);
+                CHECK(gLog.find("thermal WARNING t=90 s") == std::string::npos && gLog.find("g7f2e t=") < gLog.size());
+                if (!noreply) {
+                    CHECK(gLog.find("thermal WARNING t=100 s uptime ") != std::string::npos &&
+                          gLog.find(" 52.1 C 70.0 C (hottest 70.0 C >= 70.0 C) at 763000 kHz: voted 510000 kHz, reply in ") != std::string::npos);
+                    CHECK(gThermalVote[0] == 3 && gThermalVote[1] == 2 && gThermalVote[2] == 6 && gThermalVote[3] == 5);
+                    CHECK(gLog.find("thermal cooled t=120 s uptime ") != std::string::npos && gLog.find("(hottest 64.0 C < 65.0 C): voted 763000 kHz again") != std::string::npos);
+                    CHECK(gLog.find("thermal cooled t=110 s") == std::string::npos && gLog.find("voted 264000 kHz") == std::string::npos && !l.closed);
+                    CHECK(amethyst_gpu_g5_guard.revote_rung == 2 && !amethyst_gpu_g5_guard.bad_revote && gLog.find("g7f2e t=300 s level 763000 kHz") != std::string::npos);
+                } else {   // the GMU never answers the 510 vote: the clock did not come down, the service closes
+                    CHECK(gLog.find("thermal WARNING t=100 s uptime ") != std::string::npos && gLog.find(": the 510000 kHz vote FAILED (status ffff") != std::string::npos);
+                    CHECK(l.closed == AG7I_CLOSED_HOT && l.closed_at == 100 && gG7fClosed && gLog.find("voted 264000 kHz") == std::string::npos);
+                    CHECK(amethyst_gpu_g5_guard.revote_rung == 1 && gHoldRevotes == 1 && gLog.find("264000 kHz vote failed") == std::string::npos);   // closed at once: no 264 try
+                }
+            }
             if (gG7iFault == "ok" || gG7iFault == "ok300") {   // G7f-1c-a: the driver's diagnostic reads in the live hold only; the GBIF halt declined, not refused
                 uint32_t v = 0;
                 CHECK(gG7jDiagReads && g5eRead(AG5F_WIN_GPU, 0x0210u * 4u, &v) == 0 && g5eRead(AG5F_WIN_GPU, 0x094au * 4u, &v) == 0 && g5eRead(AG5F_WIN_GPU, 0x0a74u * 4u, &v) == 0);
@@ -1289,7 +1340,7 @@ int main(int argc, char **argv) {
             if (gG7iFault == "hot") CHECK(gLog.find("g7f1 service closed: 70.0 C at 100 s") != std::string::npos && l.closed == AG7I_CLOSED_HOT && gG7fClosed);
             if (gG7iFault == "smmu") CHECK(gLog.find("g7f1 service closed: SMMU fault at 20 s") != std::string::npos && l.closed == AG7I_CLOSED_FAULT);
             if (gG7iFault == "refused") CHECK(g.refused == 1 && g.first_offset == 0x00e0 && gLog.find("g7f1 REFUSED first: gpu 32-bit 000e0") != std::string::npos);
-            if (gG7iFault != "hot" && gG7iFault != "smmu") CHECK(!l.closed && gLog.find("g7f1 service closed") == std::string::npos);
+            if (gG7iFault != "hot" && gG7iFault != "smmu" && !noreply) CHECK(!l.closed && gLog.find("g7f1 service closed") == std::string::npos);
             CHECK(gLog.find("g6c pixels") == std::string::npos);
         }
         std::printf("mode 22 live %s: self %d, forward %u, held %u s, verdict %d; device hash %016llx\n", argv[2], self, l.forward, gHoldSeconds, gG7iVerdict,
@@ -1304,6 +1355,7 @@ int main(int argc, char **argv) {
         if (n == "hold-level3") gMhzArg = 3;
         if (n == "hold-level6") gMhzArg = 6;   // G7f-2f
         gHoldFault = n.rfind("hold-", 0) == 0 ? n.substr(5) : "";
+        if (gHoldFault == "diet") {gHoldFault = ""; gLogDbgArg = -1;}   // W3: the G7d hold without amethyst-gpu-logdbg: no 30 s rows, no 60 s report rows
         if (gHoldFault == "short") gHoldArg = 60;                         // amethyst-gpu-hold=60
         if (gHoldFault == "too-short") gHoldArg = 5;                      // refused: the default 600 s
         gG7eFault = n.rfind("client-", 0) == 0 ? n.substr(7) : "";
@@ -1412,12 +1464,13 @@ int main(int argc, char **argv) {
         }
         if (held) {
             char line[160];
-            CHECK(gHoldSeconds == seconds && s.seconds == seconds && gVerdictInHold == 1 && s.rows == seconds / 30 + (seconds % 30 && clean ? 1 : 0));   // a fault ends the hold before that second's row
+            const bool dbg = gLogDbgArg == 1;   // W3 diet: only the stop row (a clean end has none)
+            CHECK(gHoldSeconds == seconds && s.seconds == seconds && gVerdictInHold == 1 && s.rows == (dbg ? seconds / 30 : 0u) + (seconds % 30 && clean ? 1 : 0));   // a fault ends the hold before that second's row
             std::snprintf(line, sizeof line, "g7d stop: %s after %u s", stop, seconds);
             CHECK(gLog.find(line) != std::string::npos);
             std::snprintf(line, sizeof line, "g7d verdict=%d\n", v7);
             CHECK(gLog.find(line) != std::string::npos && ag7d_verdict(&s) == v7);
-            if (seconds >= 30) CHECK(gLog.find("g7d t=30 s temps 52.1 C 52.4 C raw 00200209 0020020c") != std::string::npos);
+            if (seconds >= 30) CHECK((gLog.find("g7d t=30 s temps 52.1 C 52.4 C raw 00200209 0020020c") != std::string::npos) == dbg);
             char l1[AG5S_COLS + 1], l2[AG5S_COLS + 1];
             const int v10 = gG7gFault == "kext" ? -201 : gG7gFault == "parent" ? -202 : gG7gFault == "window" ? -203 : gG7gFault == "attach" ? -205 :
                             gG7gFault == "open" ? -206 : gG7gFault == "noticks" ? -207 : gG7gFault == "hang" ? -208 : 1;
@@ -1431,7 +1484,7 @@ int main(int argc, char **argv) {
             std::snprintf(line, sizeof line, "g7e1 metal: stage %u ", registered ? 5u : gG7gFault == "kext" ? 1u : gG7gFault == "attach" ? 4u : 2u);
             CHECK(gLog.find(line) != std::string::npos);
             if (registered) {   // rows at the hold's start, every 60 s and at the end; two refused opens; the askers by name
-                const size_t rows = 2u + (seconds - 1u) / AG7G_ROW_EVERY;   // the start, each full minute inside the hold, the end
+                const size_t rows = 2u + (dbg ? (seconds - 1u) / AG7G_ROW_EVERY : 0u);   // the start, each full minute inside the hold (logdbg), the end
                 size_t found = 0;
                 for (size_t at = gLog.find("g7e accel t="); at != std::string::npos; at = gLog.find("g7e accel t=", at + 1)) ++found;
                 CHECK(found == rows && gG7gReports == rows);

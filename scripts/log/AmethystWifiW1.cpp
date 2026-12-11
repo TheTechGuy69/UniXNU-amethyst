@@ -36,6 +36,7 @@ extern "C" {
 #include "AmethystWifiW1.h"
 #include "AmethystWifiW1Glue.h"
 #include "AmethystWifiW2.h"
+#include "AmethystWifiW3.h"
 
 extern "C" void sheng_smc_call(uint64_t r[8]);   // AmethystSmc.c
 extern unsigned long gPhysBase, gPhysSize;       // osfmk/mach/arm/vm_param.h
@@ -148,7 +149,45 @@ int routerSend(void *, const uint8_t *packet, uint32_t length) {
 // W2: the QMI client's one outstanding request (up to a 6 KiB BDF segment), sent after the router's own packets.
 struct ClientPacket {uint32_t length; uint8_t data[QCOM_QRTR_HEADER + AW2_MAX_MSG];};
 ClientPacket gClient;
+// ---- W3 (amethyst-wifi=6): the channel belongs to the module (it is the QRTR router); this thread only moves its packets
+bool gW3;
+void (*volatile gW3Rx)(const uint8_t *, uint32_t);   // set by the module thread (attach); called here, on this thread
+void (*volatile gW3State)(int);
+IOLock *gW3Lock;                     // gW3Tx and gW3Ops (the module thread queues, this thread sends)
+Aw3Ring gW3Tx, gW3Backlog;           // backlog: channel packets before the module attached (this thread only)
+struct Aw3Op {int entry; uint32_t mask, value;};
+Aw3Op gW3Ops[16]; unsigned gW3OpCount; uint32_t gW3OpsDone, gW3OpsRefused;
+uint32_t gW3RxPackets, gW3TxPackets, gW3TxStalls, gW3BacklogReplayed;
+void w3Replay() {
+    Aw3Packet k;
+    while (gW3Rx && aw3_ring_pop(&gW3Backlog, &k)) {gW3Rx(k.data, k.length); IOFreeData(k.data, k.length); ++gW3BacklogReplayed;}
+}
+void w3Forward(const uint8_t *data, uint32_t length) {
+    ++gW3RxPackets;
+    if (gW3Rx) {w3Replay(); gW3Rx(data, length); return;}
+    uint8_t *copy = length ? static_cast<uint8_t *>(IOMallocData(length)) : nullptr;
+    if (!copy) {++gW3Backlog.dropped; return;}
+    memcpy(copy, data, length);
+    if (aw3_ring_push(&gW3Backlog, copy, length)) IOFreeData(copy, length);
+}
+// The module's packets, in order; a GLINK send that does not fit now stays at the head for the next round.
+void w3Pump() {
+    if (!gW3Lock || !gChan || !gChan->up) return;
+    for (unsigned n = 0; n < AW3_RING; ++n) {
+        IOLockLock(gW3Lock);
+        if (!gW3Tx.count) {IOLockUnlock(gW3Lock); return;}
+        const Aw3Packet head = gW3Tx.slot[gW3Tx.head];
+        IOLockUnlock(gW3Lock);
+        if (qcom_glink_send(&gGlink, gChan, head.data, head.length) != QcomGlinkOk) {++gW3TxStalls; return;}
+        IOLockLock(gW3Lock);
+        Aw3Packet k; aw3_ring_pop(&gW3Tx, &k);
+        IOLockUnlock(gW3Lock);
+        IOFreeData(k.data, k.length);
+        ++gW3TxPackets;
+    }
+}
 void pump() {
+    if (gW3) {w3Pump(); return;}
     while (gCount && gChan && gChan->up) {
         if (qcom_glink_send(&gGlink, gChan, gQueue[gHead].data, gQueue[gHead].length) != QcomGlinkOk) break;
         gHead = (gHead + 1) % 8; --gCount;
@@ -157,6 +196,7 @@ void pump() {
         gClient.length = 0;
 }
 void channelState(void *, QcomGlinkChannel *, int up) {
+    if (gW3) {if (gW3State) gW3State(up); return;}   // W3: the module says hello itself
     if (!up) return;
     gQrtr.hello_sent = gQrtr.hello_received = 0;
     gQrtr.remote_count = 0;
@@ -165,6 +205,7 @@ void channelState(void *, QcomGlinkChannel *, int up) {
 }
 bool clientReceive(const uint8_t *data, uint32_t length);   // W2, below
 void channelReceive(void *, QcomGlinkChannel *, const uint8_t *data, uint32_t length) {
+    if (gW3) {w3Forward(data, length); return;}
     if (clientReceive(data, length)) return;
     qcom_qrtr_receive(&gQrtr, data, length);
 }
@@ -481,7 +522,7 @@ int sGlink(void *) {
     if (!gChan) return -12;
     gGlinkOn = true;
     const uint64_t t = mach_absolute_time();
-    const bool up = pollUntil(AW1_GLINK_MS, [] {return gChan->up && gQrtr.hello_received;});
+    const bool up = pollUntil(AW1_GLINK_MS, [] {return gChan->up && (gW3 || gQrtr.hello_received);});   // W3: no router of ours
     IOLog("AMETHYST WIFI: w1 glink items 478/479 ok fifo=%u version=%u ipcrtr=%s hello=%u node=%u msgs in/out %u/%u broken=%u ms=%llu\n", size,
           gGlink.version_agreed, gChan->up ? "up" : "DOWN", gQrtr.hello_received, gQrtr.remote_node, gGlink.rx_messages, gGlink.tx_messages,
           gGlink.broken, msSince(t));
@@ -725,6 +766,78 @@ int sFwReady(void *) {return aw2_step_fw_ready(&gQ, &gW2s);}
         }
     }
 }
+// ======================================================================== W3 (amethyst-wifi=6, PLAN-wifi.md 38-39)
+// ---- the link the module thread uses (AmethystWifiW1Glue.h Aw3Link)
+int lSend(const void *packet, uint32_t length) {
+    if (!packet || !length || length > kIntentSize) return -22;
+    uint8_t *copy = static_cast<uint8_t *>(IOMallocData(length));
+    if (!copy) return -12;
+    memcpy(copy, packet, length);
+    IOLockLock(gW3Lock);
+    const int rc = aw3_ring_push(&gW3Tx, copy, length);
+    IOLockUnlock(gW3Lock);
+    if (rc) IOFreeData(copy, length);
+    return rc;
+}
+int lUp() {return gChan && gChan->up && !gGlink.broken;}
+int lFatal() {return (gSlave & AW1_FATAL) != 0;}
+// Entries 1..3 only (wlan, wlan_soc_wake, wlan_ep_power_save: sSmp2p's order); master-kernel (0) is W1's.
+int lSmp2p(int entry, uint32_t mask, uint32_t value) {
+    if (entry < 1 || entry > 3) {__atomic_fetch_add(&gW3OpsRefused, 1u, __ATOMIC_RELAXED); return -22;}
+    IOLockLock(gW3Lock);
+    const bool room = gW3OpCount < 16;
+    if (room) gW3Ops[gW3OpCount++] = {entry, mask, value};
+    IOLockUnlock(gW3Lock);
+    return room ? 0 : -11;
+}
+int32_t lSmp2pIn(const char *name) {
+    const int at = gP2p.in ? qcom_smp2p_find_in(&gP2p, name) : -1;
+    return at >= 0 ? (int32_t)qcom_smp2p_in_value(&gP2p, at) : -1;
+}
+volatile uint32_t gW3Cpr;   // the firmware's CX voltage, voted on this thread
+void lCpr(uint32_t mv) {uint32_t zero = 0; __atomic_compare_exchange_n(&gW3Cpr, &zero, mv ? mv : 1u, false, __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE);}
+int lFile(const char *name, const uint8_t **data, uint32_t *size) {return qFile(nullptr, name, data, size) ? -1 : 0;}
+void lAttach(void (*rx)(const uint8_t *, uint32_t), void (*state)(int)) {gW3State = state; __atomic_store_n(&gW3Rx, rx, __ATOMIC_RELEASE);}
+const Aw3Link gW3Link = {lSend, lUp, lFatal, lSmp2p, lSmp2pIn, lCpr, lFile, lAttach};
+
+// ---- this thread for the rest of the boot: GLINK every 1 ms (the module's QMI and WMI traffic), the queued SMP2P updates, the CPR vote
+// once (W2's step: 850..1050 mV, smpb3 floor 968, wlan_pdc), a heartbeat every 60 s. After a fatal: the slave-kernel watch only.
+[[noreturn]] void w3ServiceForever() {
+    uint64_t last = mach_absolute_time();
+    unsigned beats = 0;
+    bool fatalSeen = false, linkState = gChan && gChan->up, cprDone = false;
+    for (;;) {
+        service();
+        if (gW3Rx && gW3Backlog.count) w3Replay();
+        if (gW3Rx && gW3State && linkState) {static bool told; if (!told) {told = true; gW3State(1);}}
+        Aw3Op ops[16]; unsigned n = 0;
+        IOLockLock(gW3Lock);
+        n = gW3OpCount; memcpy(ops, gW3Ops, n * sizeof ops[0]); gW3OpCount = 0;
+        IOLockUnlock(gW3Lock);
+        for (unsigned i = 0; i < n; ++i) {qcom_smp2p_update(&gP2p, ops[i].entry, ops[i].mask, ops[i].value); ++gW3OpsDone;}
+        if (n) kickSmp2p();
+        if (!cprDone && gW3Cpr) {
+            cprDone = true;
+            gW2s.voltage_valid = gW3Cpr > 1; gW2s.voltage_mv = gW3Cpr > 1 ? gW3Cpr : 0;
+            const int rc = aw2_step_cpr(&gQ, &gW2s);
+            IOLog("AMETHYST WIFI: w3 cpr %u mV from the module: rc=%d (W2's CPR step)\n", gW2s.voltage_mv, rc);
+        }
+        if (!fatalSeen && (gSlave & AW1_FATAL)) {
+            fatalSeen = true;
+            IOLog("AMETHYST WIFI: w3 WPSS FATAL slave-kernel=%x: no restart, no shutdown\n", gSlave);
+            crashReason(nullptr);
+        }
+        if (msSince(last) >= 60000) {
+            last = mach_absolute_time();
+            beats += 60;
+            IOLog("AMETHYST WIFI: w3 heartbeat %u s fatal=%u slave-kernel=%x glink in/out %u/%u broken=%u module rx/tx %u/%u stalls=%u backlog=%u/%u "
+                  "dropped=%u/%u smp2p=%u/%u doorbells=%u\n", beats, (gSlave & AW1_FATAL) ? 1u : 0u, gSlave, gGlink.rx_messages, gGlink.tx_messages,
+                  gGlink.broken, gW3RxPackets, gW3TxPackets, gW3TxStalls, gW3BacklogReplayed, gW3Backlog.total, gW3Backlog.dropped, gW3Tx.dropped,
+                  gW3OpsDone, gW3OpsRefused, gDoorbells);
+        }
+        IOSleep(1);
+    }
+}
 }  // namespace
 
 int amethyst_wifi_w1_run(const Aw1Hooks *hooks, uint64_t t0) {
@@ -776,4 +889,36 @@ void amethyst_wifi_w2_run(const Aw1Hooks *hooks, uint64_t t0) {
     if (r.verdict != 1 && r.step_reached < (int)AW2_FIRST_PAS) return;
     // servicing: after a pass, and after a stop once GLINK is being opened (so the WPSS's traffic is drained); else the watch only
     serviceForever(mach_absolute_time(), r.verdict == 1 || (r.step_reached >= 14 && !(gSlave & AW1_FATAL)));
+}
+
+// W3 (amethyst-wifi=6): W1's steps to the GLINK channel (no router of ours: the module is the router), W2's rails and S1J, then the
+// module thread (AmethystWifiW3.cpp) and this thread's servicing for the boot. A stop before the module prints the w3 done line here.
+void amethyst_wifi_w3_run(const Aw1Hooks *hooks, uint64_t t0) {
+    gHooks = hooks; gW2 = true; gW3 = true;
+    gW2s = Aw2State{}; gW2s.txn = 1; gW2s.board_id = 0xff;
+    gFw.extra = &gBoards;
+    gW3Lock = IOLockAlloc();
+    IOLog("AMETHYST WIFI: w3 start (W1 to GLINK IPCRTR with no router of ours, supplies smpb3/smpb1/smpb2 %u/%u/%u mV + S1J, then ath11k on its own "
+          "thread with the WLFW session its own; no shutdown, no undo, no retries)\n", aw2_rail_mv[0], aw2_rail_mv[1], aw2_rail_mv[2]);
+    Aw3Io io{};
+    io.step[0] = sFirmware; io.step[1] = sGates; io.step[2] = sSleepclk; io.step[3] = sWlen; io.step[4] = sSmem; io.step[5] = sSmp2p;
+    io.step[6] = sIpcc; io.step[7] = sQmp; io.step[8] = sArc; io.step[9] = sPasInit; io.step[10] = sPasSetup; io.step[11] = sPasLoad;
+    io.step[12] = sPasAuth; io.step[13] = sReady; io.step[14] = sGlink; io.step[15] = sVrm; io.step[16] = sS1j;
+    io.crash = crashReason; io.log = w1Log;
+    Aw3Result r;
+    if (!gW3Lock) {r.verdict = AW3_E_THREAD; r.step_reached = -1; r.unknown = 0;}
+    else aw3_run(&io, &r);
+    gFw.extra = nullptr;      // the board files stay: the module reads them during its start
+    hooks->release(&gFw);     // the firmware pieces (the metadata page is kept)
+    int started = -1;
+    if (r.verdict == 1) started = amethyst_wifi_w3_module_start(&gW3Link, t0);
+    if (r.verdict != 1 || started)
+        IOLog("AMETHYST WIFI: w3 done verdict=%d step=%s rails=%u state=%s stores=%u refused=%u t=%llu ms (safe to shut down)\n",
+              r.verdict != 1 ? r.verdict : AW3_E_THREAD, r.verdict != 1 && r.step_reached >= 0 ? aw3_names[r.step_reached] : "module-thread",
+              gRailsAcked, r.unknown ? "DSP-STATE-UNKNOWN" : r.verdict == 1 ? "wlfw-up" : "not-started", gStores, gRefused, msSince(t0));
+    else
+        IOLog("AMETHYST WIFI: w3 module thread started at %llu ms (rails=%u stores=%u refused=%u); this thread services GLINK for the boot\n",
+              msSince(t0), gRailsAcked, gStores, gRefused);
+    if (r.verdict != 1 && r.step_reached < (int)AW3_FIRST_PAS) return;   // nothing started in the secure world
+    w3ServiceForever();
 }

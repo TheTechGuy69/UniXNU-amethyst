@@ -145,7 +145,8 @@ for a in sites:
 want = {'tlmmStore', 'mutexStore', 'ipccStore', 'rscStore'}
 got = {next((w for w in want if w in n), n) for n in names}
 if len(sites) != 4 or got != want: raise SystemExit(f'W1 store sites {names} at {[hex(s) for s in sites]}, expected one each in {sorted(want)}')
-gpu = KIT / 'gpu-g7f2k-build/libAmethystGpuG7f2k.a'
+_gs = os.environ.get('AMETHYST_GPU_OUT_STAGE', 'g7f2k')   # W3: gpu-w3-build
+gpu = KIT / f'gpu-{_gs}-build/libAmethystGpu{_gs.capitalize()}.a'
 if not re.search(r'^[0-9a-f]+ T _sheng_smc_call$', run('llvm-nm', '--defined-only', gpu), re.M): raise SystemExit('sheng_smc_call not defined in the G7f-2k archive')
 print('PASS W1 object proof: 1 branch to sheng_smc_call (in scmCall), 0x42000206 absent, the 3 SCM ids once each, 4 guarded store sites '
       '(tlmm/mutex/ipcc/rsc), no UFS/SPMI imports; sheng_smc_call defined in the G7f-2k archive', flush=True)

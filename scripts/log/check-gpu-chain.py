@@ -54,7 +54,8 @@ FAULTS = [('10', f) for f in ('stuck-reset', 'no-reply-1', 'no-reply-2', 'no-rep
                               'accel-kext', 'accel-parent', 'accel-window', 'accel-attach', 'accel-open', 'accel-hang', 'accel-noticks',
                               'trust-apple', 'trust-absent', 'trust-vulkan', 'trust-metal', 'trust-files', 'trust-failed', 'trust-mount',
                               'live-ok', 'live-off', 'live-handover', 'live-switching', 'live-accepted', 'live-stuck', 'live-noserve', 'live-noswitch',
-                              'live-refused', 'live-hot', 'live-smmu', 'live-stuckjob', 'live-ok300', 'live-poisoned', 'live-leak', 'live-wsync', 'live-twice', 'live-twicesync')]
+                              'live-refused', 'live-hot', 'live-smmu', 'live-stuckjob', 'live-ok300', 'live-poisoned', 'live-leak', 'live-wsync', 'live-twice', 'live-twicesync',
+                              'live-diet', 'live-thermal', 'live-thermal-noreply', 'hold-diet')]
 MODES = ['absent', '0', '1', '2', '3', '4', '5', '6', '7', '8', '9', '10', '11', '12', '13', '14', '15', '16', '17', '18', '19', '20', '21', '22', '23']
 
 # (name, file, old, new): each must be found exactly once and must make some mode fail.
@@ -249,7 +250,18 @@ MUTANTS = [
     ('G7f-1b: the stuck count never resets', 'AmethystGpuCxProbe.cpp', 'l.submits > l.completed && l.completed == gG7iLastCompleted ? l.stuck_s + 1 : 0;', 'l.submits > l.completed ? l.stuck_s + 1 : 0;'),
     ('G7f-1b: outstanding work ignored', 'AmethystGpuCxProbe.cpp', 'l.submits > l.completed && l.completed == gG7iLastCompleted ? l.stuck_s + 1 : 0;', 'l.completed == gG7iLastCompleted ? l.stuck_s + 1 : 0;'),
     ('G7f-1b: no dump at a stuck job', 'AmethystGpuCxProbe.cpp', '        if (amethyst_gpu_g7i_diag) amethyst_gpu_g7i_diag(l.stuck_at, 1);\n', ''),
-    ('G7f-1b: no periodic dumps', 'AmethystGpuCxProbe.cpp', '        if (amethyst_gpu_g7i_diag && !(s.seconds % AG7I_DIAG_EVERY))', '        if (amethyst_gpu_g7i_diag && !(s.seconds % (AG7I_DIAG_EVERY * 100)))'),
+    ('G7f-1b: no periodic dumps', 'AmethystGpuCxProbe.cpp', '(dbg ? !(s.seconds % AG7I_DIAG_EVERY) :', '(dbg ? !(s.seconds % (AG7I_DIAG_EVERY * 100)) :'),
+    # W3 log diet and thermal guard (PLAN-wifi.md 39)
+    ('W3 diet: periodic dumps without logdbg', 'AmethystGpuCxProbe.cpp', ': s.seconds == s.hold)) amethyst_gpu_g7i_diag(', ': !(s.seconds % AG7I_DIAG_EVERY))) amethyst_gpu_g7i_diag('),
+    ('W3 diet: logdbg on with any value', 'AmethystGpuCxProbe.cpp', '&& dbg == 1) amethyst_gpu_log_debug = 1;', ') amethyst_gpu_log_debug = 1;'),
+    ('W3 diet: no window-end level row', 'AmethystGpuCxProbe.cpp', 'if (dbg ? !(s.seconds % 10u) : s.seconds == s.hold) {', 'if (dbg ? !(s.seconds % 10u) : false) {'),
+    ('W3 diet: 30 s temperature rows kept', 'AmethystGpuCxProbe.cpp', '        if (dbg && !(s.seconds % AG7D_LOG_EVERY)) {   // W3 diet', '        if (!(s.seconds % AG7D_LOG_EVERY)) {   // W3 diet'),
+    ('W3 diet: G7d hold rows kept', 'AmethystGpuCxProbe.cpp', 'if ((amethyst_gpu_log_debug && !(s.seconds % AG7D_LOG_EVERY)) || s.stop) {', 'if (!(s.seconds % AG7D_LOG_EVERY) || s.stop) {'),
+    ('W3 thermal: the guard never acts', 'AmethystGpuCxProbe.cpp', 'if (!l.closed && heat != AG7D_BAD_TEMP && thermal.on && !thermal.limited) {', 'if (false) {'),
+    ('W3 thermal: G7f-2e rule also at 70 C', 'AmethystGpuCxProbe.cpp', '        if (!agt_old_rule(&thermal) && heat == AG7D_HOT) {\n', '        if (false) {\n'),
+    ('W3 thermal: revote level not armed', 'AmethystGpuCxProbe.cpp', '    g5.revote_level = level;\n', ''),
+    ('W3 thermal: guard checks level 1 only', 'AmethystGpuG5.h', 'const struct ag4f_level *lv = &ag4f_levels[g->revote_level];', 'const struct ag4f_level *lv = &ag4f_levels[0];'),
+    ('W3 thermal: failed drop keeps serving', 'AmethystGpuCxProbe.cpp', '"%u, fw %x): the service closes\\n", s.seconds, up / 1000000ull, a, b, hottest / 10, hottest % 10, from, AGT_LOW_KHZ,\n                      amethyst_gpu_g7e_drop[2], amethyst_gpu_g7e_drop[6], amethyst_gpu_g7e_drop[5]);\n                g7iClose(AG7I_CLOSED_HOT);', '"%u, fw %x): the service closes\\n", s.seconds, up / 1000000ull, a, b, hottest / 10, hottest % 10, from, AGT_LOW_KHZ,\n                      amethyst_gpu_g7e_drop[2], amethyst_gpu_g7e_drop[6], amethyst_gpu_g7e_drop[5]);'),
     ('G7f-1b: the window end not marked', 'AmethystGpuCxProbe.cpp', 's.seconds == s.hold ? 2u : 0u', '0u'),
     ('G7f-1b: the hold argument ignored by the live hold', 'AmethystGpuCxProbe.cpp', '        if (s.seconds == s.hold) g7iVerdict();\n', '        if (s.seconds == 600) g7iVerdict();\n'),
     # G7f-0: the trust and add-on rules (PLAN-gpu-G7f.md section 3)
@@ -452,11 +464,15 @@ def post_checks(out):
     # G7d-2: the hold writes nothing (held runs ending by time, heat or missing readings: one hash); without guards=0 the boot is G7c's
     # G7f-2e/2f: levels 3 and 6 hold too, so hold-level3 and hold-level6 join the held runs (same device accesses: the vote payload is RAM)
     g7c = [l for l in out if re.match(r'mode 22 (fault default-console|hold (hold-notemp|guards1|guards-absent)):', l)]
-    held = [l for l in out if re.match(r'mode 22 hold (hold-ok|hold-hot|hold-bad|hold-warm|hold-one-bad|hold-level3|hold-level6):', l)]
-    if len(g7c) != 4 or len({l.split('device hash ')[1] for l in g7c}) != 1 or len(held) != 7 or len({l.split('device hash ')[1] for l in held}) != 1:
+    held = [l for l in out if re.match(r'mode 22 hold (hold-ok|hold-hot|hold-bad|hold-warm|hold-one-bad|hold-level3|hold-level6|hold-diet):', l)]   # W3: the diet writes nothing either
+    if len(g7c) != 4 or len({l.split('device hash ')[1] for l in g7c}) != 1 or len(held) != 8 or len({l.split('device hash ')[1] for l in held}) != 1:
         raise SystemExit('FAIL check-gpu-chain: device accesses differ\n' + '\n'.join(g7c + held))
-    print(f'PASS G7d-2: 3 runs equal to G7c ({g7c[0].split("device hash ")[1]}), 7 held runs equal ({held[0].split("device hash ")[1]})')
+    print(f'PASS G7d-2: 3 runs equal to G7c ({g7c[0].split("device hash ")[1]}), 8 held runs equal ({held[0].split("device hash ")[1]})')
     print(f'PASS GPU levels: 4 runs, one device hash {clocks[0].split("device hash ")[1]}')
+    diet = [l for l in out if re.match(r'mode 22 live (live-ok300|live-diet):', l)]   # W3: the log diet changes no device access
+    if len(diet) != 2 or len({l.split('device hash ')[1] for l in diet}) != 1:
+        raise SystemExit('FAIL check-gpu-chain: the log diet changed device accesses\n' + '\n'.join(diet))
+    print(f'PASS W3 diet: live-ok300 and live-diet make the same device accesses ({diet[0].split("device hash ")[1]})')
 
 
 def main():
