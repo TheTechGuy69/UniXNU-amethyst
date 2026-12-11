@@ -67,7 +67,11 @@ WIFINET_MUTANTS = [
     ('passphrase of 64 accepted', '(a.key_cipher == 10 && a.key_length >= 8 && a.key_length <= 63)', '(a.key_cipher == 10 && a.key_length >= 8 && a.key_length <= 64)'),
     ('passphrase of 7 accepted', '(a.key_cipher == 10 && a.key_length >= 8 && a.key_length <= 63)', '(a.key_cipher == 10 && a.key_length >= 7 && a.key_length <= 63)'),
     ('PMK of 31 accepted', '(a.key_cipher == 6 && a.key_length == 32)', '(a.key_cipher == 6 && a.key_length >= 31)'),
-    ('any layout accepted', 'if (rq.req_len != sizeof(assoc_request) && rq.req_len != sizeof(assoc_request27)) {', 'if (0) {'),
+    ('any layout accepted', 'if (rq.req_len != sizeof(assoc_request) && rq.req_len != sizeof(assoc_request27) && rq.req_len != sizeof(assoc_request17)) {', 'if (0) {'),
+    ('iPadOS 17 layout refused', 'if (rq.req_len != sizeof(assoc_request) && rq.req_len != sizeof(assoc_request27) && rq.req_len != sizeof(assoc_request17)) {', 'if (rq.req_len != sizeof(assoc_request) && rq.req_len != sizeof(assoc_request27)) {'),
+    ('iPadOS 17 version ignored', 'if (wire.ios17.version != 1) error = EINVAL;', 'if (0) error = EINVAL;'),
+    ('iPadOS 17 read at the 24A446 offsets', 'else { out = wire.ios17.network;', 'else { out = wire.current.network;'),
+    ('iPadOS 17 result as a 24A446 event', 'gAssocModern = rq.req_len == sizeof(assoc_request27);', 'gAssocModern = rq.req_len != sizeof(assoc_request);'),
     ('version ignored', 'if (wire.current.version != 1) error = EINVAL;', 'if (0) error = EINVAL;'),
     ('radio off join accepted', '      if (!gPower) return ENETDOWN;\n      // Consult', '      // Consult'),
     ('open network sent a password', 'hasKey ? pass : nullptr, hasKey ? keyLength : 0', 'pass, hasKey ? keyLength : 0'),
@@ -116,6 +120,40 @@ def w4_build_run(m):
         subprocess.run(['clang', '-Wall', '-Wextra', '-Werror', *relax, *SAN, '-I', t, t / 'check-wifi-w4.c', '-o', t / 'x'], check=True, capture_output=True, text=True)
         return subprocess.run([t / 'x'], capture_output=True, text=True, timeout=60)
 run_mutants('check-wifi-w4', True, W4_MUTANTS, w4_build_run)
+
+
+# ---- 1b. W4b: the touch-position log (log only) on the press logic; and the press logic's own host check, which no gate ran before
+TOUCH_POS_MUTANTS = [
+    ('positions never close', 'if (t->downs < TouchPosFull) {\n            snprintf', 'if (1) {\n            snprintf'),
+    ('dip positions after the window', 'if (t->downs >= TouchPosFull || count > TouchPosRefusedFull) return;', 'if (count > TouchPosRefusedFull) return;'),
+    ('up positions after the window', 'if (t->ups <= TouchPosFull) {', 'if (1) {'),
+    ('refused counted every frame', 'if (lone && !t->prevLone) {', 'if (lone) {'),
+    ('regions with rows and columns swapped', 'return (unsigned)(r * 3 + c);', 'return (unsigned)(c * 3 + r);'),
+    ('edge flag never set', 'return r == 0 || r + 1 == s->rows || c == 0 || c + 1 == s->cols;', 'return 0;'),
+    ('points scaled by the wrong axis', 'return (int)((int64_t)v * points / range);', 'return (int)((int64_t)v * points / GoodixTouchStateH);'),
+    ('log on when off', 'if (!t->on || !s->cols || !s->rows) return;', 'if (!s->cols || !s->rows) return;'),
+    ('misses never counted', '++s->misses; s->cand_low = 0;', 's->cand_low = 0;'),
+    ('a miss on the press frame', 'if (before && !s->candidate) {', 'if (before && s->candidate < GoodixDiffHold) {'),
+    ('refused depth never recorded', 'if (d < s->lone_low) { s->lone_low', 'if (0) { s->lone_low'),
+]
+def touch_pos_build_run(m):
+    with tempfile.TemporaryDirectory(dir=os.environ.get('TMPDIR')) as tmp:
+        t = Path(tmp)
+        files = {n: (KIT / n).read_text() for n in ('AmethystTouchPos.h', 'GoodixBerlinDiff.h', 'check-touch-pos.c')}
+        if m:
+            hits = [n for n in ('AmethystTouchPos.h', 'GoodixBerlinDiff.h') if files[n].count(m[0]) == 1]
+            if len(hits) != 1 or sum(files[n].count(m[0]) for n in files) != 1: raise SystemExit(f'check-touch-pos mutant "{m[2]}": anchor not unique')
+            files[hits[0]] = files[hits[0]].replace(m[0], m[1])
+        for n, body in files.items(): (t / n).write_text(body)
+        relax = ['-Wno-unused-parameter', '-Wno-unused-variable', '-Wno-unused-function', '-Wno-unused-but-set-variable'] if m else []
+        subprocess.run(['clang', '-std=c11', '-Wall', '-Wextra', '-Werror', *relax, *SAN, '-I', t, t / 'check-touch-pos.c', '-o', t / 'x'], check=True, capture_output=True, text=True)
+        return subprocess.run([t / 'x'], capture_output=True, text=True, timeout=120)
+run_mutants('check-touch-pos', True, TOUCH_POS_MUTANTS, touch_pos_build_run)
+with tempfile.TemporaryDirectory(dir=os.environ.get('TMPDIR')) as tmp:
+    subprocess.run(['clang', '-std=c11', '-Wall', '-Wextra', *SAN, '-I', KIT, KIT / 'check-goodix-diff.c', '-o', Path(tmp) / 'x'], check=True, capture_output=True, text=True)
+    r = subprocess.run([Path(tmp) / 'x'], capture_output=True, text=True, timeout=120)
+    if r.returncode or not r.stdout.startswith('PASS'): print(r.stdout[-2000:]); raise SystemExit('check-goodix-diff failed (the press logic with the W4b diagnostic fields)')
+    print('PASS check-goodix-diff (press logic unchanged by the W4b diagnostic fields): ' + r.stdout.strip()[6:160], flush=True)
 
 
 # ---- 2. WifiNet's request table with the canary

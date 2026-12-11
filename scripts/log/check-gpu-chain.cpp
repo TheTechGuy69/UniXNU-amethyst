@@ -131,6 +131,7 @@ static constexpr uint64_t TSENS = 0x0c229000ull;
 static void tsens_set(unsigned sensor, uint32_t status) {poke(TSENS + 0xa0 + 4 * sensor, status);}
 static unsigned gFirstReadSleeps;              // G7f-1f: IOSleep(2) calls between first temperature reads
 static int gMhzArg = -1;                       // amethyst-gpu-level; -1 absent
+static int gWifiArg = -1;                       // W4b: amethyst-wifi (-1 absent); =7 in the trust-w4 runs (the add-on carries the supplicant)
 static int gLogDbgArg = 1;                     // W3 log diet: amethyst-gpu-logdbg (-1 absent); the cases from before W3 run with =1 (their periodic rows)
 static bool gHoldNoReply;                      // W3 thermal: the GMU answers nothing inside the hold (live-thermal-noreply)
 static uint32_t gHoldVote[2];                  // W3: the last re-vote inside the hold (level, bandwidth)
@@ -784,6 +785,7 @@ int PE_parse_boot_argn(const char *name, void *out, int bytes) {
     if (!std::strcmp(name, "amethyst-gpu-wptr-twice")) {if (gTwiceArg < 0 || bytes != 4) return 0; std::memcpy(out, &gTwiceArg, 4); return 1;}
     if (!std::strcmp(name, "amethyst-gpu-guards")) {if (gGuardsArg < 0 || bytes != 4) return 0; std::memcpy(out, &gGuardsArg, 4); return 1;}
     if (!std::strcmp(name, "amethyst-gpu-level")) {if (gMhzArg < 0 || bytes != 4) return 0; std::memcpy(out, &gMhzArg, 4); return 1;}
+    if (!std::strcmp(name, "amethyst-wifi")) {if (gWifiArg < 0 || bytes != 4) return 0; std::memcpy(out, &gWifiArg, 4); return 1;}
     if (!std::strcmp(name, "amethyst-gpu-logdbg")) {if (gLogDbgArg < 0 || bytes != 4) return 0; std::memcpy(out, &gLogDbgArg, 4); return 1;}
     if (std::strcmp(name, "sheng-gpu-power") || !std::strcmp(gArg, "absent") || bytes != 4) return 0;
     const uint32_t v = static_cast<uint32_t>(std::strtoul(gArg, nullptr, 0));
@@ -1070,7 +1072,9 @@ extern "C" void amethyst_gpu_g7h_trust(ag7h_trust *t) {
     t->metal = gG7hFault == "metal" ? 0u : 0x20001u;
     t->absent = gG7hFault == "absent" ? 0x20001u : 0u;
     // "files": one file neither written nor equal (the sum rule); "failed": a write failure counted (the failure rule)
-    t->files = AG7H_FILES; t->written = gG7hFault == "files" ? 5 : AG7H_FILES; t->same = 0; t->failed = gG7hFault == "failed" ? 1 : 0;
+    // W4b: "w4" = the W4 add-on (8 files) with amethyst-wifi=7; "w4-short" = only M1's 6 with =7; "w4-unset" = 8 files without =7
+    const int n = gG7hFault == "w4" || gG7hFault == "w4-unset" ? AG7H_FILES_W4 : AG7H_FILES;
+    t->files = n; t->written = gG7hFault == "files" ? n - 1 : n; t->same = 0; t->failed = gG7hFault == "failed" ? 1 : 0;
     t->error = gG7hFault == "failed" ? 28 : 0;
     t->stage = gG7hFault == "mount" ? 3 : 5; t->status = gG7hFault == "mount" ? 1 : 0;
     t->stage2 = 1; t->status2 = 2; t->stage3 = 1; t->status3 = 2;   // no daemons or wallpaper in this add-on
@@ -1362,6 +1366,7 @@ int main(int argc, char **argv) {
         gG7fFault = n.rfind("service-", 0) == 0 ? n.substr(8) : "";   // G7d-3
         gG7gFault = n.rfind("accel-", 0) == 0 ? n.substr(6) : "";     // G7e-1
         gG7hFault = n.rfind("trust-", 0) == 0 ? n.substr(6) : "";     // G7f-0
+        if (gG7hFault == "w4" || gG7hFault == "w4-short") gWifiArg = 7;
         tsens_set(4, (1u << 21) | 521); tsens_set(5, (1u << 21) | 524);   // 52.1 C and 52.4 C, as Android read
         if (n == "hold-notemp" || n == "hold-notemp-once") tsens_set(5, 524);   // one sensor's reading is not valid (-once: valid from the 2nd try)
         gFirstReadSleeps = 0;
@@ -1519,13 +1524,17 @@ int main(int argc, char **argv) {
 
             // G7f-0: the trust line once, after the base and before the load, with its verdict on the end screen
             const int v11 = gG7hFault == "apple" ? -211 : gG7hFault == "absent" ? -212 : gG7hFault == "vulkan" ? -213 : gG7hFault == "metal" ? -214 :
-                            gG7hFault == "files" || gG7hFault == "failed" ? -215 : gG7hFault == "mount" ? -216 : 1;
+                            gG7hFault == "files" || gG7hFault == "failed" || gG7hFault == "w4-short" || gG7hFault == "w4-unset" ? -215 :
+                            gG7hFault == "mount" ? -216 : 1;
             CHECK(gG7hCalls == 1 && amethyst_gpu_g7h.ran && ag7h_verdict(&amethyst_gpu_g7h) == v11);
             std::snprintf(line, sizeof line, "g7f0 verdict=%d\n", v11);
             CHECK(gLog.find(line) != std::string::npos);
             CHECK(gLog.find("g7e1 before the hold: submit timeouts") < gLog.find("g7f0 trust: apple ") &&
                   gLog.find("g7f0 trust: apple ") < gLog.find("g7e1 loading com.apple.iokit.IOGPUFamily next"));
-            if (v11 == 1) CHECK(gLog.find("g7f0 trust: apple 20001 vulkan 20001 metal 20001 absent 0; addon files 6 written 6 same 0 failed 0 error 0; "
+            if (v11 == 1) CHECK(gLog.find(gG7hFault == "w4" ?
+                                          "g7f0 trust: apple 20001 vulkan 20001 metal 20001 absent 0; addon files 8 (expected 8) written 8 same 0 failed 0 error 0; "
+                                          "mounts extensions 5/0 daemons 1/2 wallpaper 1/2\n" :
+                                          "g7f0 trust: apple 20001 vulkan 20001 metal 20001 absent 0; addon files 6 (expected 6) written 6 same 0 failed 0 error 0; "
                                           "mounts extensions 5/0 daemons 1/2 wallpaper 1/2\n") != std::string::npos);
             std::snprintf(l1, sizeof l1, "G7E %s CODE %d T %d", v10 == 1 && v11 == 1 ? "OK" : "FAIL", v10, v11);
             std::snprintf(l2, sizeof l2, "ACCEL R %u HC %u", registered ? 7u : 0u, gG7gTicks);

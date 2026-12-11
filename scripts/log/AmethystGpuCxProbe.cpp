@@ -2359,9 +2359,12 @@ void g7hTrust() {
     ag7h_trust &t = amethyst_gpu_g7h;
     t = {};
     amethyst_gpu_g7h_trust(&t);
+    uint32_t wifiMode = 0;
+    if (!PE_parse_boot_argn("amethyst-wifi", &wifiMode, sizeof wifiMode)) wifiMode = 0;
+    t.expected = wifiMode == 7 ? AG7H_FILES_W4 : AG7H_FILES;   // W4's add-on also carries the supplicant and its config
     gG7hVerdict = ag7h_verdict(&t);
-    IOLog("AMETHYST GPU-CX: g7f0 trust: apple %x vulkan %x metal %x absent %x; addon files %d written %d same %d failed %d error %d; "
-          "mounts extensions %d/%d daemons %d/%d wallpaper %d/%d\n", t.apple, t.vulkan, t.metal, t.absent, t.files, t.written, t.same, t.failed,
+    IOLog("AMETHYST GPU-CX: g7f0 trust: apple %x vulkan %x metal %x absent %x; addon files %d (expected %d) written %d same %d failed %d error %d; "
+          "mounts extensions %d/%d daemons %d/%d wallpaper %d/%d\n", t.apple, t.vulkan, t.metal, t.absent, t.files, t.expected, t.written, t.same, t.failed,
           t.error, t.stage, t.status, t.stage2, t.status2, t.stage3, t.status3);
     AGV("AMETHYST GPU-CX: g7f0 verdict=%d\n", gG7hVerdict);
     char line1[AG5S_COLS + 1], line2[AG5S_COLS + 1];

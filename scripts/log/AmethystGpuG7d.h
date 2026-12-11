@@ -359,11 +359,13 @@ static inline int ag7g_verdict(const struct ag7g_result *r, const struct ag7g_re
 #define AG7H_APPLE {0x00, 0x1a, 0x98, 0x18, 0xb5, 0x74, 0xc0, 0xc8, 0xc7, 0x2c, 0xea, 0xad, 0xad, 0x0c, 0xdb, 0x45, 0xf0, 0x9a, 0x5d, 0xe9}    // original static module 1, entry 0
 #define AG7H_ABSENT {0x4c, 0x69, 0xaa, 0x19, 0x5a, 0x0c, 0x93, 0x23, 0xfd, 0x91, 0xe3, 0x72, 0x64, 0x61, 0x19, 0xfa, 0x8e, 0x72, 0x6d, 0x91}   // sha256("amethyst G7f-0 absent control")[:20]
 #define AG7H_FILES 6
+#define AG7H_FILES_W4 8   // W4 (amethyst-wifi=7): M1's 6 + wifi-bin/wifiFirmwareLoader + etc/wifi/wpa_supplicant.conf (make-w4-addon.py)
 struct ag7h_trust {
     unsigned ran;
     uint32_t apple, vulkan, metal, absent;                      // lookup results
     int files, written, same, failed, error;                    // native_gpu_addon_files .. _error
     int stage, status, stage2, status2, stage3, status3;        // extensions, daemons, wallpaper mounts (5 = mounted)
+    int expected;                                               // files the add-on must hold (0 = AG7H_FILES); set by the caller
 };
 // 1 PASS; -210 not run; -211 the Apple control not found (the lookup does not see the static cache); -212 the absent control found; -213 the
 // Vulkan library's hash missing; -214 the plugin's hash missing; -215 the add-on not installed whole (files, failures, written + same);
@@ -374,7 +376,8 @@ static inline int ag7h_verdict(const struct ag7h_trust *t) {
     if (t->absent) return -212;
     if (!(t->vulkan & 1u)) return -213;
     if (!(t->metal & 1u)) return -214;
-    if (t->files != AG7H_FILES || t->failed || t->written + t->same != AG7H_FILES) return -215;
+    const int want = t->expected ? t->expected : AG7H_FILES;
+    if (t->files != want || t->failed || t->written + t->same != want) return -215;
     return t->stage == 5 && t->status == 0 ? 1 : -216;
 }
 // ---- G7f-1 (PLAN-gpu-G7f.md sections 8-9): the first user client, backboardd, with amethyst-gpu-live=1 only (absent = G7f-0 unchanged). ----

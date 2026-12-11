@@ -650,14 +650,6 @@ def summarize(msgbuf, verdict=None, crashes=None):
         for n in names:
             d[n] = d.get(n, 0) + 1
         return d
-    resp = [(n, sg) for _, n, sg in exc if n in ("backboardd", "SpringBoard")]
-    other = by_name(n for _, n, _ in exc if n not in ("backboardd", "SpringBoard"))
-    rtext = str(len(resp))
-    if resp:
-        rtext += f" ({fmt_counts(by_name(n for n, _ in resp))}; sig {','.join(sorted({sg for _, sg in resp}))})"
-    if other:
-        rtext += f"; other exceptions: {fmt_counts(other)}"
-    rows.append(("resprings", rtext))
     if crashes is None:
         root = os.path.dirname(run_dir)
         crashes = glob.glob(os.path.join(root, "crashes", "**", "*.ips"), recursive=True)
@@ -665,6 +657,24 @@ def summarize(msgbuf, verdict=None, crashes=None):
     else:
         where = "this pull"
     cc = crash_counts(crashes)
+    # resprings: per process, the larger of its exception lines and its crash reports. An abort (SIGABRT, e.g. RenderBox's precondition)
+    # leaves a crash report but no amethyst-exc line; a fault leaves both (counted once).
+    resp = [(n, sg) for _, n, sg in exc if n in ("backboardd", "SpringBoard")]
+    other = by_name(n for _, n, _ in exc if n not in ("backboardd", "SpringBoard"))
+    per = {}
+    for n in ("backboardd", "SpringBoard"):
+        e = sum(1 for m, _ in resp if m == n)
+        k = max(e, cc.get(n, 0) if where == "this pull" else 0)   # a shared crashes/ folder holds other pulls' reports too
+        if k:
+            per[n] = k
+    rtext = str(sum(per.values()))
+    if per:
+        sigs = sorted({sg for _, sg in resp})
+        extra = sum(per.values()) - len(resp)
+        rtext += f" ({fmt_counts(per)}" + (f"; sig {','.join(sigs)}" if sigs else "") + (f"; {extra} from crash reports only" if extra else "") + ")"
+    if other:
+        rtext += f"; other exceptions: {fmt_counts(other)}"
+    rows.append(("resprings", rtext))
     rows.append(("crash reports", f"{sum(cc.values())} {where}: {fmt_counts(cc)}"))
     # BB / SW (the end screen's line 2)
     rows.append(("BB/SW", f"BB {kv[2]} SW {kv[3]}" if kv else "n/a (no g7f1 verdict line)"))

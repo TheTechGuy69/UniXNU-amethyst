@@ -134,6 +134,38 @@ class RealStages(unittest.TestCase):
         self.assertNotEqual(r.returncode, 0)
 
 
+class RespringCount(unittest.TestCase):
+    """W4b: a SpringBoard abort (SIGABRT: a crash report, no amethyst-exc line) is a respring; a fault with both counts once."""
+    def run_summary(self, msg, crashes):
+        import contextlib, importlib.util, io
+        spec = importlib.util.spec_from_file_location("ub", os.path.join(os.path.dirname(os.path.abspath(__file__)), "unixnu_build.py"))
+        ub = importlib.util.module_from_spec(spec); spec.loader.exec_module(ub)
+        d = tempfile.mkdtemp(); m = os.path.join(d, "msgbuf.txt")
+        with open(m, "w") as f: f.write(msg)
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            ub.summarize(m, "FAIL", crashes)
+        shutil.rmtree(d)
+        return out.getvalue()
+
+    def test_abort_counts(self):
+        o = self.run_summary("[ 1.0]: hello\n", ["/x/mobile/SpringBoard-2026-12-11-041816.ips", "/x/mobile/SiriSearchFeedback-2026-12-11-041846.ips"])
+        self.assertIn("resprings:     1 (SpringBoard 1; 1 from crash reports only)", o)
+
+    def test_fault_counted_once(self):
+        msg = "[ 2.0]: amethyst-exc: pid 27 (SpringBoard) exc 1 codes 0x1 0x0 sig 11\n"
+        o = self.run_summary(msg, ["/x/mobile/SpringBoard-2026-12-11-041816.ips"])
+        self.assertIn("resprings:     1 (SpringBoard 1; sig 11)", o)
+
+    def test_two_aborts_and_backboardd_fault(self):
+        msg = "[ 2.0]: amethyst-exc: pid 30 (backboardd) exc 1 codes 0x1 0x0 sig 11\n"
+        o = self.run_summary(msg, ["/x/SpringBoard-2026-12-11-041816.ips", "/x/SpringBoard-2026-12-11-041916.ips", "/x/backboardd-2026-12-11-041816.ips"])
+        self.assertIn("resprings:     3 (SpringBoard 2, backboardd 1; sig 11; 2 from crash reports only)", o)
+
+    def test_no_crashes(self):
+        self.assertIn("resprings:     0\n", self.run_summary("[ 1.0]: hello\n", []))
+
+
 class FakeWorld(unittest.TestCase):
     """Fake image, stages file, milestones folder and git repo, all in the scratch folder."""
 

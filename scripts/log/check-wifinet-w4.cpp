@@ -41,7 +41,12 @@ extern "C" int boot_kthread_report(const char *, char *out, unsigned size) {if (
 extern "C" unsigned boot_cpu_kick(char *out, unsigned size) {if (size) out[0] = 0; return 0;}
 static std::vector<uint32_t> gKev;
 extern "C" int host_kev_post(struct kev_msg *m) __asm__("_kev_post_msg");
-extern "C" int host_kev_post(struct kev_msg *m) {gKev.push_back(m->kev_class == 6 ? m->event_code : 1000 + m->event_code); return 0;}
+static int gAssocEventBytes = -1;   // the payload length of the last association-done event (9)
+extern "C" int host_kev_post(struct kev_msg *m) {
+    gKev.push_back(m->kev_class == 6 ? m->event_code : 1000 + m->event_code);
+    if (m->kev_class == 6 && m->event_code == 9) gAssocEventBytes = (int)m->dv[1].data_length;
+    return 0;
+}
 
 // ---- the fake module
 static nw_bss_info gBss[48];
@@ -92,13 +97,16 @@ static void makeAddressLike() {strcpy(gAddressLike, "aa~bb~cc~dd~ee~ff"); for (c
 static uint64_t gRng = 0x9e3779b97f4a7c15ull;
 static uint8_t rnd() {gRng ^= gRng << 13; gRng ^= gRng >> 7; gRng ^= gRng << 17; return (uint8_t)(gRng >> 24);}
 
-static void join(const char *ssid, const uint8_t *key, uint32_t keyLen, uint32_t cipher, bool modern, int expect, const char *what) {
-    union { assoc_request legacy; assoc_request27 current; } w; memset(&w, 0, sizeof w);
-    assoc_parameters &a = modern ? w.current.network : w.legacy.network;
-    if (modern) {w.current.version = 1; w.current.auth_lower = 1; w.current.auth_upper = 8;} else {w.legacy.version = 1; w.legacy.auth_lower = 1; w.legacy.auth_upper = 8;}
+// layout: 0 legacy (592), 1 24A446 (656), 2 iPadOS 17 (856)
+static void join(const char *ssid, const uint8_t *key, uint32_t keyLen, uint32_t cipher, int layout, int expect, const char *what, uint32_t version = 1) {
+    union { assoc_request legacy; assoc_request27 current; assoc_request17 ios17; } w; memset(&w, 0, sizeof w);
+    assoc_parameters &a = layout == 1 ? w.current.network : layout == 2 ? w.ios17.network : w.legacy.network;
+    if (layout == 1) {w.current.version = version; w.current.auth_lower = 1; w.current.auth_upper = 8;}
+    else if (layout == 2) {w.ios17.version = version; w.ios17.auth_lower = 1; w.ios17.auth_upper = 8; memset(w.ios17.rest, 0x5a, sizeof w.ios17.rest);}
+    else {w.legacy.version = version; w.legacy.auth_lower = 1; w.legacy.auth_upper = 8;}
     a.ssid_length = (uint32_t)strlen(ssid); memcpy(a.ssid, ssid, a.ssid_length);
     a.key_length = keyLen; a.key_cipher = cipher; if (keyLen && keyLen <= 64) memcpy(a.key, key, keyLen);
-    const int e = request(true, kAssociate, &w, modern ? sizeof(assoc_request27) : sizeof(assoc_request));
+    const int e = request(true, kAssociate, &w, layout == 1 ? sizeof(assoc_request27) : layout == 2 ? sizeof(assoc_request17) : sizeof(assoc_request));
     if (e != expect) {printf("FAIL join %s: %d, expected %d\n", what, e, expect); ++failures;}
 }
 
@@ -180,6 +188,35 @@ int main() {
     gStatus.state = NW_STA_IDLE;
     join("Cafe Open", nullptr, 0, 0, true, 0, "open network");
     CHECK(gConnects == 3 && gGotPassNull);
+    // the iPadOS 17 layout (856 bytes, W4 boot 2026-12-11): a WPA2 passphrase reaches the module exactly; the result as on the legacy path
+    gStatus.state = NW_STA_IDLE;
+    join("Phone Hotspot", cb, cl, 10, 2, 0, "WPA2 passphrase, iPadOS 17 layout");
+    CHECK(gConnects == 4 && gGotPass == canary && gGotSsid == "Phone Hotspot" && !gGotBssid);
+    gStatus.state = NW_STA_UP; gAssocEventBytes = -1; on_connect_done(NW_RES_OK);
+    CHECK(gAssocEventBytes == 0);   // iPadOS 17: an empty association event, then the framework's get of the result (PLAN-wifi.md 3.2)
+    CHECK(request(false, kAssociateResult, nullptr, 0, 0, &back) == 0 && back.req_val == kAssocOk);
+    {   // the field positions from raw bytes, not from the struct: version at 0, the SSID length at 0x0c, the SSID at 0x10, the key length at
+        // 0x3c, the cipher at 0x40, the key at +72 (0x48)
+        uint8_t raw[856]; memset(raw, 0, sizeof raw);
+        const uint32_t one = 1, sl = 4, kl = 9, ci = 10;
+        memcpy(raw, &one, 4); memcpy(raw + 0x0c, &sl, 4); memcpy(raw + 0x10, "Lab5", 4);
+        memcpy(raw + 0x3c, &kl, 4); memcpy(raw + 0x40, &ci, 4); memcpy(raw + 72, "rawpass-9", 9);
+        gStatus.state = NW_STA_IDLE;
+        CHECK(request(true, kAssociate, raw, sizeof raw) == 0 && gConnects == 5 && gGotSsid == "Lab5" && gGotPass == "rawpass-9");
+        CHECK(request(true, kAssociate, raw, 855) == EINVAL && request(true, kAssociate, raw, 857) == EINVAL && gConnects == 5);
+    }
+    gStatus.state = NW_STA_IDLE;
+    {
+        const int c17 = gConnects;
+        join("x", cb, cl, 10, 2, EINVAL, "iPadOS 17 layout, version 2", 2);
+        join("x", cb, 7, 10, 2, EINVAL, "iPadOS 17 layout, passphrase of 7");
+        join("x", cb, 64, 10, 2, EINVAL, "iPadOS 17 layout, passphrase of 64");
+        join("x", pmk, 31, 6, 2, EINVAL, "iPadOS 17 layout, PMK of 31");
+        join("x", cb, cl, 4, 2, EINVAL, "iPadOS 17 layout, unknown cipher");
+        join("", cb, cl, 10, 2, EINVAL, "iPadOS 17 layout, empty SSID");
+        join("0123456789abcdef0123456789abcdefX", cb, cl, 10, 2, EINVAL, "iPadOS 17 layout, SSID of 33");
+        CHECK(gConnects == c17);
+    }
     // refusals: nothing reaches the module
     gStatus.state = NW_STA_IDLE;
     const int before = gConnects;
@@ -220,7 +257,8 @@ int main() {
     CHECK(!logHas("Canary-Pass", 11) && !logHas("7f3a 9c", 7));
     CHECK(!logHas(canaryHex.data(), canaryHex.size()) && !logHas(canaryHexUp.data(), canaryHexUp.size()));
     CHECK(!logHas(pmkHex.data(), pmkHex.size()) && !logHas(pmkHex.data(), 16) && !logHas(pmk, 32) && !logHas(pmk, 8));
-    CHECK(!logHas("HomeNetwork", 11) && !logHas("Office", 6) && !logHas("Cafe Open", 9));
+    CHECK(!logHas("HomeNetwork", 11) && !logHas("Office", 6) && !logHas("Cafe Open", 9) && !logHas("Phone Hotspot", 13) && !logHas("Lab5", 4));
+    CHECK(!logHas("rawpass", 7));
     unsigned leaks = 0;
     for (int i = 0; i < gBssCount; ++i) {
         const nw_bss_info &b = gBss[i];
@@ -233,12 +271,13 @@ int main() {
     CHECK(gLogText.find(gAddressLike) == std::string::npos);
     // the rows that should be there
     CHECK(gLogText.find("wifi-net: join: layout 656, ssid length 14, bssid given 0, key length 23 cipher 10") != std::string::npos);
+    CHECK(gLogText.find("wifi-net: join: layout 856, ssid length 13, bssid given 0, key length 23 cipher 10") != std::string::npos);
     CHECK(gLogText.find("wifi-net: scan result 1: ") != std::string::npos && gLogText.find(" h=") != std::string::npos);
     CHECK(gLogText.find("wifi-net: request ") != std::string::npos);
     free(res);
     if (failures) {printf("FAIL check-wifinet-w4: %d failures (%u log lines)\n", failures, gLogLines); return 1;}
     printf("PASS check-wifinet-w4: WifiNet request table on a fake module through if_ioctl (power, getters, short buffers, a %d-network fuzzed "
-           "scan, joins: 24A446 + legacy layouts, passphrase, PMK, open, 7 refusals, radio off); %u log lines hold no passphrase canary (raw, hex, "
+           "scan, joins: iPadOS 17 (856, raw field offsets) + 24A446 + legacy layouts, passphrase, PMK, open, 7 + 9 refusals, radio off); %u log lines hold no passphrase canary (raw, hex, "
            "PMK hex), no SSID and no BSSID, while the module received each key exactly\n", gBssCount, gLogLines);
     return 0;
 }

@@ -77,6 +77,11 @@ struct GoodixDiffState {
     struct GoodixDiffPress report;              // the position iOS gets: live past the slop, held while the finger fades
     int moving;                                 // the press has left its slop
     struct GoodixDiffPress ring[GoodixDiffRing];// last presses, newest at (presses-1) % ring
+    // W4b touch-position log (diagnostic only: written here, never read by the press logic):
+    int16_t lone_low; uint16_t lone_at;         // this frame's deepest dip refused as lone (0 = none)
+    int16_t cand_low; uint16_t cand_at;         // the current candidate's deepest node (not yet a press)
+    int16_t miss_low; uint16_t miss_at;         // the last candidate that ended without becoming a press
+    unsigned misses;
 };
 
 static inline void goodix_diff_reset(struct GoodixDiffState *s, unsigned rows, unsigned cols) {
@@ -163,10 +168,12 @@ static inline int goodix_diff_frame(struct GoodixDiffState *s, const uint8_t *gr
     }
     goodix_diff_compute(s, grid);
     int32_t low = 0; unsigned at = 0, lone = 0;
+    s->lone_low = 0; s->lone_at = 0;
     for (unsigned i = 0; i < s->nodes; ++i) {
         int32_t d = goodix_diff_at(s, grid, i);
         if (d < low && d <= -GoodixDiffRelease && !goodix_diff_supported(s, grid, i)) {
             lone = 1;                                       // lone dip: not a finger
+            if (d < s->lone_low) { s->lone_low = (int16_t)(d < INT16_MIN ? INT16_MIN : d); s->lone_at = (uint16_t)i; }
             continue;
         }
         if (d < low) { low = d; at = i; }
@@ -195,8 +202,12 @@ static inline int goodix_diff_frame(struct GoodixDiffState *s, const uint8_t *gr
     }
     int started = 0;
     if (!s->pressed) {
+        const unsigned before = s->candidate;
         s->candidate = low <= -GoodixDiffPress ? s->candidate + 1 : 0;
+        if (s->candidate && (before == 0 || low < s->cand_low)) { s->cand_low = (int16_t)low; s->cand_at = (uint16_t)at; }
+        if (before && !s->candidate) { s->miss_low = s->cand_low; s->miss_at = s->cand_at; ++s->misses; s->cand_low = 0; }
         if (s->candidate >= GoodixDiffHold) {
+            s->cand_low = 0;
             s->pressed = 1; started = 1; ++s->presses; s->candidate = 0;
             s->current.index = (uint16_t)at; s->current.value = (int16_t)low;
             goodix_diff_centroid(s, grid, at, &s->current);
