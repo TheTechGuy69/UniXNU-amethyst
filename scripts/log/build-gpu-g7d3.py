@@ -118,7 +118,9 @@ IMPORTS = {
     '_proc_name',   # G7f-2j: the exit watch (backboardd/SpringBoard pids)
 } | PUBLISH_IMPORTS
 # Defined by this image's display archive (package/AmethystDisplayOnlyProbe.cpp), not by the kernel file checked below.
-IMAGE_DEFINED = {'_native_adreno_publish_classes'}
+# G8a: amethyst_gpu_g8_row is a weak reference of the probe (the [g8] row); the G8 display archive (XNU_G8_PRESENTER=1, NativeGOPPresenter.cpp)
+# defines it; without that archive it resolves to 0 and the watcher skips the call.
+IMAGE_DEFINED = {'_native_adreno_publish_classes', '_amethyst_gpu_g8_row'}
 
 
 def run(cmd):
