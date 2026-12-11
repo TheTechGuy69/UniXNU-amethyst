@@ -22,17 +22,18 @@ iPadOS 17.7.11 running on the Xiaomi Redmi Note 14 Pro+ 5G (`amethyst`, SM7635),
 | Boot to SpringBoard | ✅ | home screen in about 2 min |
 | Display | ✅ | backboardd composites on the GPU; CPU copy to the panel waits for the GPU fence (most flicker gone) |
 | Touch | ✅ | Goodix, single finger; keyboard, Control Center, Spotlight work; one-argument **touch preset** (G7f-2t) ✅ |
-| Known issue KB-1 | 🟡 | typing on the keyboard (e.g. Messages) can respring SpringBoard (GPU DeviceLost); fix planned in G8 |
+| Known issue KB-1 | 🟡 | typing on the keyboard (e.g. Messages) or App Library search can respring SpringBoard (GPU DeviceLost); fix planned in G8b |
+| Known issue | 🟡 | the keyboard is hard to hit: some taps land on the wrong key; a touch-position log is in (W4b), fix after analysis |
 | SMP | ✅ | 8/8 cores |
 | Memory | ✅ | 8 GiB usable (was 4.75 GiB), in-memory compressor on |
 | GPU (Adreno 810) | 🟡 in progress | backboardd, SpringBoard and system clients on the GPU at 763 MHz (G7f-2), thermal guard (70 °C → 510 MHz, back below 65 °C); GPU presenter next (G8) |
 | Date/time | ✅ | set at boot from the PMIC RTC counter + a saved offset (or a PC stamp); refused safely if the counter resets |
 | Time zone | 🟡 | defaults to US/Pacific; local time zone comes with the next seed |
 | Blur | 🟡 | visible, but collapses to one colour (brown); fix in progress (M1) |
-| Icons | ❌ | `lsd` waits for an `IONetworkController` before icon services start; re-check once Wi-Fi exposes en0 (W4) |
+| Icons | ❌ | `lsd` waits for an `IONetworkController` before icon services start; en0 exists since W4, re-check pending |
 | Shut down / reboot | ❌ | hangs at "shutting down"; force reboot for now |
 | Persistence | ❌ | Data lives in RAM |
-| Wi-Fi | 🟡 in progress | WCN6750: firmware up and the ath11k driver **scans 2.4 + 5 GHz** (W3); no en0 for iOS yet (Settings/Control Center toggle flips back off); WPA2 join from Settings next (W4) |
+| Wi-Fi | 🟡 in progress | WCN6750 with the ath11k driver: **joins a WPA2 network from Settings** (W4: checkmark, the router lists the phone, held 300 s with 0 drops); no internet yet: DHCP next (W5) |
 | Audio | 🔜 planned | same-SoC reference (asteroids speakers) |
 | Battery / buttons / reboot | 🔜 planned | references found (HakiOS, PSCI) |
 | BT / cellular / camera | ❌ | research only, see roadmap |
@@ -78,19 +79,19 @@ Every hardware stage runs behind its own boot argument, a store guard, bounded w
 | W1 / W1b | **WPSS started** through TrustZone (PAS 6): firmware pinned + hashed before the call, ready in 30 ms, GLINK/QRTR up, **WLAN firmware service (WLFW 69) announced**, 60 s quiet; no shutdown path in the image ✅ (milestone) |
 | W2 / W2c | **WCN supplies + WLFW handshake**: rails 968/1856/1256 mV acked, S1J set, board data `bdwlan.elf` downloaded, **firmware ready (FW_INIT_DONE)** ✅ (milestone) |
 | W3 | **ath11k scan**: the Linux ath11k driver (asteroids' module, 102 objects) runs the firmware session itself on its own kernel thread; DMA window + SMMU route; self-test scan found **2 networks, 2.4 + 5 GHz** (names logged only as length + hash); 300 s soak with no firmware fault ✅ (milestone) |
-| Known | no `en0` for iOS yet: Settings shows no Wi-Fi list and the Control Center toggle flips back off |
-| W4–W5 | en0 + WPA2 join from Settings → DHCP/DNS (internet) 🔜 |
+| W4 / W4b | **WPA2 connected from Settings**: `en0` for iOS, wifid → the control socket → wpa_supplicant 2.12 (built in CI, pinned by CDHash); iPadOS 17's 856-byte join request; connected in 20 s, **held 300 s, 0 drops** (names, addresses and keys never logged) ✅ (milestone) |
+| W5 | DHCP/DNS (internet) 🔜 |
 
 Reference path: [filipnavara/UniXNU-asteroids](https://github.com/filipnavara/UniXNU-asteroids) (Nothing Phone 3a, SM7635), whose Qualcomm SMEM/SMP2P/QMP/GLINK/QRTR/MDT libraries W1 uses unchanged. Plan: `PLAN-wifi.md`.
 
 ## Roadmap
 
-Next, in order: **G8b** (GPU presenter, 60 Hz) → G8c (120 Hz) → … → **W4 (en0 + WPA2 join from Settings), target Dec 25** → G8d (brightness) → W5 (internet).
+Next, in order: **G8a** (GPU presenter, first boot) → **G8b** (KB-1 fix + steady 60 Hz) → G8c (vsync 60 Hz) → G8d (brightness + 30-minute acceptance run, target Dec 25) → W5 (internet).
 
 | Series | What | Difficulty |
 |---|---|---|
-| G8a–G8d | GPU presenter: hand-off state machine (G8a, host), 60 Hz (G8b), 120 Hz (G8c), brightness (G8d) | hard |
-| W4–W5 | Wi-Fi en0 + WPA2 join from Settings, internet (porting the asteroids path) | medium |
+| G8a–G8d | GPU presenter (G8a), KB-1 + 60 Hz (G8b), vsync (G8c), brightness + acceptance (G8d) | hard |
+| W5 | Wi-Fi internet (DHCP/DNS) | medium |
 | HWB1–HWB3 | hardware buttons (removes the automatic Home press) | easy |
 | B1–B5 | battery % and charging | partly easy |
 | — | reboot / power-off (PSCI), time zone, About serial/model | easy |
