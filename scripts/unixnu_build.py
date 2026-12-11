@@ -420,6 +420,24 @@ def cmd_milestone(a):
     except (ValueError, StopIteration):
         sys.exit(f"REFUSED: {tilde(prev)} has no msgbuf=1048576 / sheng-crash-export= or offline-apfs-load / offline-owner-root-audit word")
     bootargs = " ".join(pw[:i_msg] + base_words(xp(st["script"])) + pw[i_off:]) + "\n"
+    # A script word that still holds a shell variable (W4: amethyst-wifi-lc=$WIFI_LC) takes its value from the build log's own
+    # "kernel args:" line, where it was expanded; refused if the log has no such key.
+    if "$" in bootargs:
+        blog = build_log_of(a.stage, st)
+        built = []
+        if os.path.isfile(blog):
+            with open(blog, encoding="utf-8", errors="ignore") as f:
+                built = [ln.split("kernel args: ", 1)[1].split() for ln in f if "kernel args: " in ln]
+        vals = {w.split("=", 1)[0]: w for w in (built[-1] if built else []) if "=" in w}
+        out = []
+        for w in bootargs.split():
+            if "$" in w:
+                k = w.split("=", 1)[0]
+                if k not in vals or "$" in vals[k]:
+                    sys.exit(f"REFUSED: {w} is a shell variable and the build log {tilde(blog)} has no expanded {k}=")
+                w = vals[k]
+            out.append(w)
+        bootargs = " ".join(out) + "\n"
 
     img_name = os.path.basename(image)
     rep_name = os.path.basename(report)
