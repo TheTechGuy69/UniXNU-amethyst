@@ -56,7 +56,8 @@ struct ag5_guard {
     unsigned bad_message;   // why the slumber ring was refused: 1 queue header, 2 write index, 3 packet
     unsigned revote_armed;  // G7f-2e: the probe arms exactly one doorbell for the level-1 vote at 70 C (cleared by that ring)
     unsigned revote_rung;   // G7f-2e: level-1 votes rung
-    unsigned bad_revote;    // G7f-2e: why it was refused: 1 queue header, 2 write index, 3 packet
+    unsigned bad_revote;    // G7f-2e: why it was refused: 1 queue header, 2 write index, 3 packet, 4 level outside the table (W3 thermal guard)
+    unsigned revote_level;  // W3 thermal guard: the ag4f_levels index the armed ring may vote (0 = G7f-2e's level 1; 1 = 510 MHz; 2 = 763 MHz)
 };
 static inline void ag5_init(struct ag5_guard *g, struct ag4f_guard *f) {*g = (struct ag5_guard){0}; g->f = f;}
 // Queue 0 holds exactly PREPARE_SLUMBER after the vote.
@@ -80,14 +81,16 @@ static inline unsigned ag5_check_revote(const struct ag5_guard *g) {
     const volatile uint32_t *q = m + AG4E_QUEUE_WORDS;
     const uint32_t at = (write - 4u) & (AG4E_QUEUE_WORDS - 1u);
     const uint32_t w0 = q[at], w1 = q[(at + 1u) & (AG4E_QUEUE_WORDS - 1u)], w2 = q[(at + 2u) & (AG4E_QUEUE_WORDS - 1u)], w3 = q[(at + 3u) & (AG4E_QUEUE_WORDS - 1u)];
-    if ((w0 & 0xfffffu) != (AG4F_VOTE_HEADER & 0xfffffu) || w1 != AG4F_VOTE_ACK_TYPE || w2 != ag4f_levels[0].perf || w3 != ag4f_levels[0].bw) return 3;
+    if (g->revote_level >= AG4F_LEVELS) return 4;
+    const struct ag4f_level *lv = &ag4f_levels[g->revote_level];
+    if ((w0 & 0xfffffu) != (AG4F_VOTE_HEADER & 0xfffffu) || w1 != AG4F_VOTE_ACK_TYPE || w2 != lv->perf || w3 != lv->bw) return 3;
     return 0;
 }
 // Asked before EVERY device store. Until enabled, G4f's guard alone decides.
 static inline int ag5_allow(struct ag5_guard *g, unsigned window, uint32_t offset, uint32_t value) {
     struct ag4f_guard *f = g->f;
     struct ag4d_guard *d = f->e->load;
-    if (g->revote_armed && window == AG4D_WIN_GMU && offset == AG4E_DOORBELL && value == 1u) {   // G7f-2e: one armed ring, the level-1 vote only
+    if (g->revote_armed && window == AG4D_WIN_GMU && offset == AG4E_DOORBELL && value == 1u) {   // G7f-2e: one armed ring, the armed level's vote only (W3: revote_level)
         g->revote_armed = 0;
         g->bad_revote = ag5_check_revote(g);
         if (!g->bad_revote) {++g->revote_rung; return 1;}

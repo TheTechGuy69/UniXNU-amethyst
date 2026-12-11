@@ -1077,3 +1077,491 @@ Check PASS, 0 resprings. All 10 writes and 5 reverts read back exactly, the hold
 - **W1-4:** 60 s post-ready watch before the done line (recommended). Alt: 300 s (longer boot), or done at ready.
 - **W1-5:** proxy votes (cx/mx 384, load_state on) left on after ready, as asteroids until its handover message (recommended). Alt: drop them after ready (risk: the WPSS loses power mid-start).
 - **Estimate:** 10-14 h of host work (port + tests), 1-3 boots.
+
+## 30. W1 decisions and build (owner 2026-12-09)
+**Decisions (all recommendations):**
+- **W1-1:** sleep clock kept set for the boot (no revert): `an3b_set_keep`. The allow-list is narrowed to N3b's 5 forward tuples, cap 5.
+- **W1-2:** doorbells polled every 1 ms; no interrupt attached.
+- **W1-3:** one firmware read from `image/qca6750` on sde6, no retries.
+- **W1-4:** 60 s watch after ready, then the done line.
+- **W1-5:** proxy votes (cx/mx 384, load_state on) left on after ready.
+
+**Build changes from §29:**
+- **Read-only work first.** Step 0 reads `wpss.b00..b12` (12 files) and `wpss.mdt` once and checks each file's size and SHA-256 against its pin. Step 1 runs all the read-only gates before the first write:
+  - carveout outside `gPhysBase..+gPhysSize`;
+  - the windows mapped;
+  - the APPS-WPSS partition;
+  - 617 not showing a running WPSS;
+  - cx.lvl/mx.lvl and level 384 in cmd-db;
+  - AOSS magic;
+  - mdt parsed, metadata copied into a contiguous page.
+
+  Engine order: firmware, gates, sleepclk, wlen, smem, smp2p, ipcc, qmp, arc, pas-init, pas-setup, pas-load, pas-auth, ready, glink, wlfw, watch (17 steps, `AmethystWifiW1.h`).
+- **GLINK items.** 478/479 are allocated (or reused) at the glink step, as asteroids does.
+- **IPCC.** The receive enables (24,2) and (24,0) are followed by the SMP2P kick (24,2), as asteroids does: §29.1 row 5 said (24,0).
+- **SPI 579 is not read in the watch.** The GIC distributor base is not verified on this tree (§14, `PLAN-wifi.md:441`). The watch uses the SMP2P fatal bit and the 617 state only.
+- **SCM.**
+  - x0 is taken only from `aw1_scm_fn` = {0x42000201, 0x42000202, 0x42000205}, after `aw1_scm_allowed(call, pas == 6)`.
+  - is_call_avail is not used.
+  - EBUSY: at most 20 tries, 30 ms apart; INTERRUPTED: resumed in its session (monitor protocol, not a firmware retry).
+  - The metadata page is kept after auth.
+- **Stop rule.** A failure stops the run; nothing is undone or shut down. From pas-init on, the run logs `DSP STATE UNKNOWN`. From pas-auth on, the crash reason (item 626) is read first.
+- **After the done line** the W1 thread ends. The WPSS keeps running unserviced: no GLINK/SMP2P answers until a later stage takes over. The IPCC receive enables stay on.
+
+**Files:**
+- `AmethystWifiW1.h` (engine + pure gates);
+- `AmethystWifiW1.cpp` (kernel glue);
+- `AmethystWifiW1Glue.h`;
+- W0 mode 4 hooks (`w1Sleepclk`, `w1Firmware`);
+- `AmethystSpmiWrite.h` keep mode;
+- the Qcom C files from asteroids 699a7b7, unchanged plus provenance lines;
+- `check-wifi-w1.c`;
+- `build-gpu-w1.py`;
+- `configs/w1.overlay`, `~/unixnu/verify-w1/build-w1.sh`;
+- stages.toml `[w1]` (boot offset, milestone `w1-wpss-wlfw`).
+
+## 31. W1 result (2026-12-09)
+- **W1 boot 1:** stopped at the read-only gates step (-12) and wrote nothing. The 2-page contiguous metadata block was refused by the zap's allocation recipe.
+- **W1b (touch DMA recipe for the metadata block):** check **PASS**.
+  - PAS 6: init/setup/auth x0=0, 24336 KiB loaded.
+  - Ready in **30 ms** (slave-kernel 6 = ready + handover).
+  - IPCRTR up, QRTR node 13.
+  - Services 66:6f01 43:1902 15:8001 51:301 **69:301 (WLFW)**.
+  - 60 s watch quiet; 0 resprings.
+  - Milestone `w1-wpss-wlfw`.
+- **Handover seen (bit 2):** the WPSS holds its own votes from here. Asteroids drops the proxy votes at handover; W1 left them on (W1-5).
+- **Next: W2.** WCN supplies (S1J, VRMs), then the WLFW QMI handshake (ind_register, host_cap, BDF/caldata download, wlan_cfg/mode) through QRTR to 69:301. The WPSS must be serviced continuously from then on.
+
+## 32. W2 plan: WCN supplies, permanent WPSS servicing, WLFW handshake to FW_READY (not built; owner reviews, 2026-12-09)
+
+**Mode:** `amethyst-wifi=5`. W1's 16 steps run unchanged up to `wlfw` (WLFW 69:301 announced). The 60 s watch is replaced by W2's steps and a servicing loop that runs for the whole boot.
+**Reference:** asteroids 699a7b7 `AsteroidsWifi.cpp` (supplies, S1J, CPR/PDC), and Linux v7.0.14 ath11k `qmi.c`/`core.c` (the pin asteroids builds; WCN6750 hw_params: `fixed_fw_mem`, no M3, `fixed_bdf_addr=false` so the BDF goes over QMI, `supports_regdb`, hybrid bus, instance 3 = 0x301).
+**Stop point:** the firmware's FW_READY indication. Nothing after it: no wlan_cfg/wlan_mode, no register window mapped, no SMMU route, no DMA memory, no interrupts. Those are W3 (ath11k takes over).
+
+### 32.1 Steps after `wlfw` (stop rule as W1: first failure stops, nothing undone, nothing retried, no shutdown; DSP STATE UNKNOWN from here on)
+| # | Step | What | Pass |
+|---|---|---|---|
+| 16 | vrm | RPMh votes, as asteroids: smpb3 968 mV, smpb1 1872 mV, smpb2 1256 mV. Each rail gets mode 7 (HPM), then mV, then enable. cmd-db addresses 40200/40000/40100 (W0a), sent through W1's TCS 1 with polled completion | 9 commands, each completes |
+| 17 | s1j | PMR735B GPIO1, APID 56 (owner 0; W0b found two map entries and logs both). Pre-state must be `80 01 01 04 00 80` (W1b). Writes 0x40=01, 0x44=80, 0x46=80, read back after each. Only 0x44 actually changes (output level high). Kept on, like the sleep clock | read-back equal |
+| 18 | ind-register | QMI 0x20: client_id 0x4b4e454c; fw_ready, cal_done and fw_init_done enabled; request_mem not asked (`fixed_fw_mem`) | result 0 |
+| 19 | host-cap | QMI 0x34: num_clients 1, mem_cfg_mode 0, bdf_support 1, cal_done 0, nm_modem = 0x10 (PME_D3COLD) only; no M3 | result 0 |
+| 20 | cap | QMI 0x24: log chip_id, family, **board_id**, soc_id, fw_version, timestamp, build id, voltage_mv, eeprom_read_timeout | result 0, board_info valid |
+| 21 | device-info | QMI 0x4C: log bar_addr/bar_size (expect size 0x200000). **Not mapped** | result 0, size 0x200000 |
+| 22 | cpr | If voltage_mv is valid (600-1100): smpb3 at max(cpr, 968) through TCS 1, and AOP `{class: wlan_pdc, res: s3b.v, upval: max(cpr,950)}` over W1's QMP channel (asteroids/icnss2) | vote completes, QMP rc 0 |
+| 23 | regdb | QMI 0x25, type 4: `image/qca6750/regdb.bin` (pinned, 24278 B). As in ath11k, a refused regdb is logged and the run continues | logged |
+| 24 | bdf | QMI 0x25, type 0 (BIN): `image/qca6750/bdwlan.b%02x` (or `b%03x` from id 0x100), chosen by board_id (asteroids' name). 6144-byte segments with seg_id; `end` set on the last | each segment result 0 |
+| 25 | caldata | If eeprom_read_timeout is valid: type 3 (EEPROM), 64 zero bytes, so the firmware reads its own OTP (ath11k). Otherwise stop: no caldata file is pinned | result 0 |
+| 26 | fw-ready | Wait up to 10 s for indication 0x21; log 0x3E/0x38 (cal done / init done) if they arrive | 0x21 seen |
+
+Done line: `AMETHYST WIFI: w2 done verdict=1 step=fw-ready board=0x.. bdf=bdwlan.b.. chip=.. fw=.. cpr=..mV bar=..+200000 ...`. Servicing then continues.
+
+### 32.2 Servicing (the W1 thread no longer ends)
+- **What it does:** drains doorbells and serves GLINK rx/tx, QRTR control (hello, new/del server, bye) and QMI replies and indications. It watches the SMP2P fatal bit and slave-kernel (SMEM 617).
+- **Cadence:** 1 ms through the handshake, then (W2-6) for the rest of the boot.
+- **Logging:** a heartbeat line every 60 s (doorbells, GLINK in/out, QRTR rx, fatal). Lines are rate-limited.
+- **On fatal or 617 leaving 6:** log the crash reason (SMEM 626) and `DSP STATE UNKNOWN`. Keep only the fatal/617 watch, with no restart and no shutdown, and `w2 done verdict=-...` (if after the done line: a `w2 fault` line).
+- **Pass also needs:** heartbeats at 60/120/180 s with fatal=0. The check reads to 300 s like the GPU rows.
+
+### 32.3 Firmware (rule W1-3: read once, no retries, pins checked before any PAS call)
+- Before PAS, also read `regdb.bin` and every `bdwlan.b*` in the pins (25 files: b01..b20, b101, bin; 58180 B each). That is about 1.5 MB, all hashed against configs/wifi-fw-pins.txt. The board file is picked from that set after `cap` (W2-3).
+- A board id outside the pinned set, or 0xFF (not reported), stops at `bdf` (W2-4).
+
+### 32.4 Writes new in W2 (the full list)
+- **RSC TCS 1:** 9 VRM commands plus at most 1 CPR command, for smpb3/smpb1/smpb2 at the addresses above only. The store gate gets these addresses and values; W1's ARC entries stay.
+- **SPMI:** APID 56, regs 0x40/0x44/0x46 with the asteroids values (keep mode, cap 3). The ppid is checked against the APID-map word 01058800.
+- **QMP:** 1 message (wlan_pdc), on W1's channel.
+- **QRTR/GLINK:** QMI messages to 69:301 only. The BDF is about 10 segments of 6 KB; regdb is 4.
+- **Not in W2:** SMMU, the register window (bar), DMA memory, interrupts, any SCM call (the SCM table is unchanged, still 3 ids, still no shutdown).
+
+### 32.5 Host test and proofs (as W1's)
+- **check-wifi-w2.c**, built on a model WLFW server over the QRTR/GLINK loopback:
+  - decodes each request against the TLV layout taken from ath11k's ei tables (constants with a provenance line);
+  - answers with fixture replies, including board ids 0x01/0x101/0xFF/0x55, eeprom valid or not, and CPR absent, low or high;
+  - faults at every step;
+  - large-message GLINK tx (intent request).
+- **Mutants:** cover the store gate (TCS addresses, SPMI tuples), the board-id-to-name mapping, the segment split and the `end` flag, and the servicing fatal path.
+- **Source/object proofs:**
+  - still 1 SMC site with the same 3 ids, and 0x42000206 absent;
+  - store sites = W1's 4 plus none new (the VRM and S1J writes go through the existing rscStore/SPMI keep paths);
+  - no `IODeviceMemory` window for the bar, the SMMU or the GICD.
+- **Chain:** [w2] stage, `--full --no-cache`, then the boot command.
+
+### 32.6 Expectations and risks
+- **Timing:** ready at about 116 s (as W1b); handshake in under 2 s; FW_READY at about 118 s; done line before 2 min. Pull from 5 min.
+- **Board file:** a wrong board file can make the firmware assert after `bdf`. The result is fatal=1 with the crash reason logged and DSP STATE UNKNOWN; reboot.
+- **Supplies:** the VRMs are voted at asteroids' stock voltages and S1J drives only its enable pin. If the firmware asserts before FW_READY, the crash reason says where.
+- **GLINK:** 6 KB messages need a remote intent of that size. The asteroids GLINK library requests one, the same path ath11k used there; the host test covers it.
+- **CPU:** a permanent 1 ms poll wakes 1000 times a second (W2-6).
+
+### 32.7 Decisions (recommendation first)
+- **W2-1 QMI client.** Recommended: our own bounded client for these 8 messages (about 500 lines on the asteroids QRTR library). It needs no SMMU, DMA or register window, so W2 stays this small. ath11k's QMI replaces it in W3 (N1 holds from W3). Alt: bring the full Ath11kWifi module in W2 with a stop hook at FW_READY. That pulls in the SMMU route, the 48 MiB DMA arena, the Linux fetch and the shim now.
+- **W2-2 TCS for the VRMs.** Recommended: TCS 1, with polled completion (proven by W1's ARC votes). Alt: TCS 2 with fixed waits as asteroids does (touch uses TCS 2 at boot).
+- **W2-3 Board files.** Recommended: pre-read and hash all 25 `bdwlan.b*` plus regdb before PAS. Alt: read only the chosen one after `cap`, which is a read after PAS.
+- **W2-4 Unknown board id.** Recommended: stop. Alt: fall back to `bdwlan.bin`. (`.bNN` BIN files as asteroids, not the `.eNN` ELF set.)
+- **W2-5 CPR.** Recommended: apply it (smpb3 vote plus AOP wlan_pdc), as asteroids does. Alt: log it only and leave it to W3.
+- **W2-6 Servicing cadence after FW_READY.** Recommended: 10 ms until W3, since nothing is expected before then. Alt: 1 ms throughout, as asteroids.
+
+## 33. W2 decisions, owner gates and build (owner 2026-12-10)
+**Decisions (all recommendations):** W2-1 our own bounded QMI client; W2-2 TCS 1 with polled completion; W2-3 every pinned board file and regdb.bin read and hashed before PAS; W2-4 an unknown board id or 0xFF stops (no `bdwlan.bin` fallback); W2-5 CPR applied; W2-6 servicing every 10 ms after FW_READY.
+
+**Owner gates added:**
+- **S1J pre-state:** exactly `80 01 01 04 00 80` on APID 56 owned by EE 0, with APID-map word `01058800` (read again, read-only, at the step). Anything else: no write.
+- **Votes before S1J:** each of the 3 rail requests (mode 7, mV, enable; response requested, wait_for_cmpl) must show all its commands completed (CMD_STATUS bit 16) and the TCS idle. A refused store, a busy TCS, a missing completion or a timeout stops at `vrm`, and S1J is never reached (the S1J step also checks `acked == 3` itself).
+- **CPR:** applied only when 850 ≤ voltage_mv ≤ 1050, else stop at `cpr` with nothing voted. Also, the vote is max(cpr, 968) and must stay ≤ 1040 mV, which is live.dtb's vdd-cx-mx maximum, so 1041-1050 also stops. A capability reply without voltage_mv votes nothing and continues (logged).
+- **Regulator cross-check (done before building)** against live.dtb `qcom,wcn6750`:
+
+| Rail | live.dtb config (µV) | Plan §32 | W2 |
+|---|---|---|---|
+| smpb3 vdd-cx-mx | 968000-1040000 | 968 mV | 968 mV |
+| smpb1 vdd-1.8-xo | 1856000-2040000 | **1872 mV** (asteroids; the Xiaomi base tree's `qcom,init-voltage`) | **1856 mV** (owner's choice: icnss2's own request) |
+| smpb2 vdd-1.3-rfa | 1256000-1408000 | 1256 mV | 1256 mV |
+| S1J vdd-ipa-2p2 | 2200000 fixed (GPIO switch) | GPIO1 high | GPIO1 high |
+
+**Build changes from §32:**
+- **The RSC store gate** now checks every TCS 1 command slot against an (address, value) table: W1's ARC pairs, W2's 9 VRM pairs, and the CPR smpb3 value only after the CPR gate accepted it. The msgid must be write + response. A request loop stops at the first refused store, so the trigger never follows it. That applies to W1's ARC request too.
+- **regdb:** a refusal (result failure) is logged and the run continues, as ath11k does. A transport failure (no response in 10 s, WPSS fatal, link down) stops.
+- **cap** stops when board_info is absent (-61), before any CPR vote or file.
+- **QMI wire:** ath11k v7.0.14 ei tables; header 7 bytes; optional TLVs in table order. bdf data TLV = u16 length + bytes. EEPROM caldata = type 3, no data TLV, total 64, end 1. Messages go to WLFW's announced node:port from our port 0x4001. A data packet for our port is taken before the router library. A confirm_rx is answered with RESUME_TX (Linux layout). A request with no answer in 10 s is dropped from the send slot, so it is never sent later.
+- **Servicing:** after the done line, every 10 ms, with a heartbeat each 60 s. On fatal, ready bit lost, WLFW gone or GLINK broken: `w2 fault`, the crash reason, DSP STATE UNKNOWN, then only a 1 s slave-kernel watch. No restart, no shutdown. Nothing started (a stop before pas-init): the thread ends.
+
+**Files:**
+- `AmethystWifiW2.h` (engine, gates, S1J, CPR, board names, QMI client);
+- W2 glue in `AmethystWifiW1.cpp` (`amethyst_wifi_w2_run`, VRM/CPR through `tcsRequest`, QMI transport, servicing);
+- `AmethystWifiW1Glue.h` (board files, the s1j hook);
+- `AmethystWifiW0.cpp` (mode 5, board files in the firmware read, `w2S1j` on page 0xc538000);
+- `check-wifi-w2.c`, `build-gpu-w2.py`;
+- `configs/w2.overlay`, `~/unixnu/verify-w2/build-w2.sh`;
+- stages.toml `[w2]` (boot offset, milestone `w2-wlfw-fw-ready`).
+
+**Proofs:**
+- check-wifi-w2 under ASan/UBSan, with 53/53 mutants caught. It covers:
+  - the engine (27 steps x 3 faults);
+  - the command gate;
+  - the rails = live.dtb;
+  - S1J on a model arbiter;
+  - CPR and board names;
+  - QMI bytes;
+  - the whole handshake against a model WLFW server on the real GLINK/QRTR libraries (13 fixtures, including small remote intents).
+- W1: 23/23. N3b: 20/20, with source counts updated to 7 writable maps.
+- W1 object: still 4 guarded store sites, 1 SMC, no 0x42000206.
+- W0 object: 2 store sites.
+- W2 source proof.
+
+## 34. W2 boot 1 (2026-12-10): rails + S1J PASS, stopped at cap -61 (check FAIL, no milestone)
+- **Before the stop, all pass:**
+  - pins, firmware and board files (27 files hashed);
+  - W1 to WLFW (node 13 port 8);
+  - VRM smpb3/smpb1/smpb2: all 9 commands acknowledged, refused 0;
+  - S1J: pre-state `80 01 01 04 00 80`, 3 writes read back, set to `80 01 01 04 80 80`;
+  - ind_register and host_cap answered with rc=0.
+- **Capability reply:**
+  - chip 0x1, family 0xb, **board_info absent** (ath11k turns that into board_id 0xFF), soc 0x40140120;
+  - fw 301d7fff, timestamp 2025-11-26 05:12, build WLAN.MSL.3.0.1-00093.3;
+  - voltage_mv 961 (inside 850-1050);
+  - **eeprom_read_timeout absent.**
+- **Result:** the §33 gate "cap stops without board info" stopped the run (-520, rc -61) before any CPR vote or file. The crash-reason read returned the default SFR text ("SFR Init: wdog or kernel error suspected"); it is not a crash.
+- **Afterwards:** the WPSS stayed healthy for 6 minutes of servicing (heartbeats to 360 s, fatal=0, slave-kernel=6, WLFW up). 0 resprings, no panic.
+- **Reading:** this firmware never reports a board id, so W2-4 ("unknown/0xFF stops") cannot pass on this phone as written.
+  - ath11k accepts board_id 0xFF.
+  - The vendor icnss2 driver is believed to load `bdwlan.bin` for 0xFF (to be confirmed from its source). `bdwlan.bin` is pinned: 58180 B, sha 778b4caf.
+  - Without eeprom_read_timeout, ath11k sends no EEPROM request. For a BIN board file it would look for `caldata.bin`, which is not pinned; for an ELF board file it sends no caldata at all.
+- **W2b needs an owner decision.** (a) board info absent/0xFF uses pinned `bdwlan.bin`; (b) eeprom absent: send no calibration data and go straight to the FW_READY wait.
+
+## 35. W2b (owner 2026-12-10): board id 0xFF/missing loads bdwlan.elf; no EEPROM timeout means no caldata
+**Source check.** Vendor driver: wlan-platform `icnss2`, the WCN6750 driver (sonyxperiadev mirror, branch wlan-platform.lnx.1.0.r57-rel; qmi.c sha256 3e298958…).
+- `icnss_wlfw_cap_send_sync` sets board_id = 0xFF when board_info is absent (qmi.c:799-802), as ath11k does.
+- `icnss_get_bdf_file_name`:
+  - ELF type: 0xFF loads `bdwlan.elf`; ids below 0xFF load `bdwlan.e%02x`.
+  - BIN type: 0xFF loads `bdwlan.bin`; other ids load `bdwlan.b%02x` (from 0x100: `bdwlan.%03x`).
+- The default type is `ICNSS_BDF_TYPE_DEFAULT = ICNSS_BDF_ELF` (main.c:86, 6233). BIN applies only to WCN3990 (Adrastea, main.c:6260).
+- The sequence: regdb first (result ignored), then the board file (main.c:1427-1431). icnss2 never sends EEPROM or caldata.
+
+**Changes:**
+- **Board id 0xFF (or board_info missing):** the board file step loads pinned `bdwlan.elf` (59932 B, sha 96dcdebe…), which must start with `\x7fELF`, as type ELF in 10 segments. The cap step no longer stops on a missing board_info. An id above 0xfff still stops, and a named id that is not pinned still stops (W2-4 is unchanged for those).
+- **No eeprom_read_timeout:** no caldata is sent; the run goes straight to the FW_READY wait (10 s, else stop with -60).
+- **Board files read before PAS** now include `bdwlan.elf`: 28 files, 1596890 bytes.
+- Everything else is unchanged.
+
+**Proofs:**
+- check-wifi-w2 (ASan/UBSan) adds these fixtures: 0xFF loads bdwlan.elf; board_info absent with no EEPROM timeout and CPR 961, as this phone reported, passes; bdwlan.elf that is not ELF stops; no EEPROM timeout with no FW_READY stops at -526.
+- 56 mutants.
+
+Stage `[w2b]`, image `boot-m5-w2b.img`, milestone `w2-wlfw-fw-ready` on PASS.
+
+## 36. W2b boot (2026-12-10): handshake complete to FW_INIT_DONE; stopped at fw-ready -60 (waited for 0x21)
+- **Every step passes up to the board data:**
+  - 28 board files; rails 3/3; S1J set;
+  - ind_register, host_cap, cap (board absent, CPR 961, no EEPROM timeout);
+  - device-info: BAR 61e00000+200000, not mapped;
+  - CPR: vote smpb3 968 mV, acked; wlan_pdc 961;
+  - regdb: rc=0, 4 segments;
+  - board file: bdwlan.elf, type ELF, 59932 B in 10 segments, rc=0;
+  - caldata none (ELF).
+- **Then:** FW_READY (0x21) did not come within 10 s, so the run stopped at -526 (rc -60). The firmware **did send FW_INIT_DONE (0x38)**: `ind=001`, `inds 1`.
+- **Afterwards:** the WPSS stayed healthy for 8 min of servicing (heartbeats to 480 s, fatal=0, slave-kernel=6, WLFW up). 0 resprings, no panic. The crash-reason text is the default SFR string.
+- **ath11k** (qmi.c `ath11k_qmi_driver_event_work`): FW_INIT_DONE is the event that runs `ath11k_core_qmi_firmware_ready`. FW_READY is handled the same way only on older targets. WCN6750's hw_params are coldboot_cal_mm = true and cbcal_restart_fw = false (core.c:622-624), so FW_INIT_DONE is this chip's ready signal. Its next host steps (calibration mode, wlan_cfg, wlan_mode ON) belong to W3.
+- **Other notes:**
+  - The time of the 0x38 arrival was not logged.
+  - The msgbuf wrapped (msgbuf 97..630 s), so the early touch, GPU and RTC rows are lost and the clock line is absent. The owner calls that cosmetic and will re-learn the clock at the next boot.
+- **W2c (owner decision):** the fw-ready step passes on FW_INIT_DONE (0x38) or FW_READY (0x21), logging which arrived and how many ms after the board data. Everything else is unchanged.
+
+## 37. W2c (owner 2026-12-10): fw-ready on FW_INIT_DONE or FW_READY; 4 MiB msgbuf; WRAPPED verdict; stamped boot
+- **fw-ready step:** passes on FW_INIT_DONE (0x38) or FW_READY (0x21), whichever comes first, and logs which one and how many ms after the board data ended (negative = before). Any other indication, e.g. COLD_BOOT_CAL_DONE 0x3E alone, stops with -74; none in 10 s stops with -60. The rest of the Wi-Fi path is unchanged.
+- **msgbuf:**
+  - `patches/xnu/amethyst-msgbuf-4m.patch`: MAX_MSG_BSIZE 1 → 4 MiB. Without a `msgbuf=` boot-arg the kernel allocates 4 MiB at OSLOG startup (copying the early static buffer). A boot-arg still sets the size, up to 4 MiB.
+  - The stage scripts drop `msgbuf=1048576`; the milestone tool now anchors on `sheng-crash-export=` too.
+- **Log window (BootLog.c):**
+  - Message area 1024 blocks (4 MiB) at block 1, slots from 1025. The 32 MiB window is unchanged: (8192 − 1025) / 16 = 447 slots, about 15 min of 2 s rounds.
+  - Each round writes only the blocks from the last written end. A failed write, a full (wrapping) kernel buffer or a shorter text rewrites the whole area.
+  - `check-msg-write.py` runs the real function against a model medium.
+  - BootLog.o is rebuilt by build-gpu-w2.py. Rebuilding the unchanged source first gave identical `__text`, so the old prebuilt object did match HEAD.
+- **check:** when header.txt shows the message area full (wrapped), missing expect rows are listed as `LOST (msgbuf wrapped)` and the verdict is `WRAPPED`, exit 3. That is neither PASS nor FAIL, and no milestone. A forbidden row still fails. Tests are in test_unixnu_build.py.
+- **Stage `[w2c]`:** booted stamped (RTC re-learn), image `boot-m5-w2c.img`, milestone `w2-wlfw-fw-ready` on PASS.
+
+## 38. W3 plan (2026-12-10, proposed, not built): ath11k takes over after the WPSS is up
+**Source:** the owner's fork TheTechGuy69/UniXNU-asteroids-wifi.
+- Default branch `asteroids-wifi` = filipnavara's upstream at 2ad492b.
+- Our work goes on a new local branch `amethyst-w3`, created from 2ad492b and not pushed.
+- The module is `drivers/Ath11kWifi`: Linux ath11k + mac80211 + cfg80211 from linux-stable v7.0.14, fetched at build time and pinned by `tools/source-lock.json` with a sha256 per file. The board glue is `package/AsteroidsWifi.cpp` (1047 lines).
+
+**Licences**
+- Every file keeps its SPDX line. There is no relicensing.
+- The repo and the board glue are BSD-2-Clause-Patent. The fetched Linux sources are GPL-2.0-only (cfg80211/mac80211) and BSD-3-Clause-Clear (ath11k). They stay as fetched, under `out/`, and are not committed.
+- Files from the fork that have no SPDX line stay as they are; we don't add a licence to them.
+- Our new files get `SPDX-License-Identifier: BSD-2-Clause-Patent`, the fork's own licence. Any file we derive from a GPL-2.0 file stays GPL-2.0.
+
+**What W3 is.** The original plan's "ath11k start" stage (§5, old W2). W2 proved the steps before it on our phone with our own client:
+- WPSS PAS 6, GLINK/QRTR, WLFW, rails, S1J and CPR;
+- board id 0xFF, so bdwlan.elf is loaded; no caldata; FW_INIT_DONE.
+
+W3 drops our W2 QMI client and lets ath11k's own qmi.c run the whole WLFW session, as on asteroids. After that come wlan_cfg/wlan_mode, the CE rings and WMI, then a self-test scan.
+
+**Stop point and PASS**
+- Module start returns 0.
+- ath11k logs the firmware version and board id.
+- regdb and BDF are accepted.
+- FW_INIT_DONE, then mission mode and WMI ready.
+- At least 1 network in the self-test scan, written to the log.
+- 0 SMMU faults.
+- No WPSS fatal for 300 s, unless the owner keeps "done line, no soak" (W3-6).
+- Home screen with 0 resprings.
+- Nothing after the scan: no en0, no WifiNet, no join. Those are W4/W5.
+
+**Work**
+1. **Fork, branch `amethyst-w3`.** Only what the iPadOS 17 / xnu-10063 build needs:
+   - a `kernel_target` replacement: `build-ath11k-wifi.py` imports `kernel_target.TRIPLE`, which is not in the fork;
+   - our clang instead of `xcrun`;
+   - nothing in ath11k's logic.
+
+   Expected diff: under 100 lines, in build scripts and the shim only. The module is platform-neutral C behind `lx_platform`/`nw_board`.
+2. **Main repo: the pin and the build.**
+   - The fork goes in as a pinned path, either a submodule `vendor/asteroids-wifi` or a checkout pinned by commit (W3-1).
+   - A new `scripts/log/build-wifi-w3.py` compiles the module with the recorded kernel recipe's target and flags, and checks the source lock (network fetch from kernel.org only on a cache miss).
+   - It links the objects into the touch/display archive, as `build-touch.py` does.
+   - Gate: the module's host fixtures (`tools/test-*.py`: buffers, runtime, locks, threads, control) plus a link check that no symbol is left unresolved against our kernel.
+3. **Board glue: `scripts/log/AmethystWifiW3.cpp`.** Ported from `AsteroidsWifi.cpp`, keeping its structure and its `wifi-*` args. Replaced with our proven parts:
+   - QRTR send/receive comes from our QcomGlink/QcomQrtr (W1), not `asteroids_wpss_*`;
+   - rails, S1J and the CPR vote come from AmethystWifiW2.h steps 16-21. For the CPR vote, ath11k's `cpr_voltage` callback calls our vote;
+   - `pFwGet` reads from our W0 pre-read cache (pinned hashes). `board.bin` gives `bdwlan.elf`, the same lookup asteroids uses;
+   - `rproc_up` and `smp2p_wlan` come from our W1 state.
+
+   Same as asteroids, so no new hardware fact:
+   - DMA window 48 MiB at 0x8ac00000 (mpss_mem, below 4 GiB because the chip has a 32-bit mask);
+   - SMMU streams 0x1400/0x1401: W0 found no SMR, so a new SMR+S2CR goes to the pass-through bank, as touch 2a did;
+   - MSI doorbell 0x17110040.
+4. **Interrupts.** Decision 5 is kept: 1 ms polling (`wifi-irq=0`). No GIC/SPI work in W3.
+5. **Order on the wifi thread.** W1 WPSS up → W2 steps 16-21 (rails, S1J, CPR) → DMA window + SMMU → `nw_wifi_start` (ath11k QMI from host-cap) → wait for `stage>=4` → ep power-save exit and SoC wake (asteroids' `wifi-awake`) → self-test scan → log networks → idle loop with fault and WPSS watch.
+6. **Stage `[w3]`.**
+   - Expect rows: module start, fw version, board id ff, regdb/bdf accepted, FW_INIT_DONE, WMI ready, scan ≥1, smmu faults 0, `w3 done verdict=1`. Touch, GPU and clock rows are kept.
+   - Mutant-checked like W2 (host model of the board callbacks and the stop logic).
+   - Milestone `w3-ath11k-scan` on PASS.
+
+**Risks**
+- The first time the WCN's RF front end runs:
+  - a missing sleep clock shows as scan asserts (asteroids wifi78);
+  - a missing PA supply shows as `whal_wmac_transition_to_fw_ctrl`. asteroids' `enablePaSupply` and `sleepClock` PMIC writes are W3-4.
+- A 48 MiB DMA window in mpss_mem. The modem is not started on our boots; W0 found no other user.
+- Code size and wired memory of mac80211/cfg80211 in the kernel archive.
+- **Estimate:** 14-22 h, 2-4 boots.
+
+**Decisions open**
+- **W3-1 Pin.** Recommended: a submodule `vendor/asteroids-wifi` at the amethyst-w3 commit, like NativeAdreno. Alt: copy only `drivers/Ath11kWifi` into the repo (SPDX kept).
+- **W3-2 QMI owner.** Recommended: ath11k runs the whole WLFW session and our W2 client is off (`amethyst-wifi=6`). Alt: keep our client to FW_INIT_DONE and hand over. ath11k does not support joining mid-session, so this alt means patching qmi.c.
+- **W3-3 Rails/CPR source.** Recommended: our W2 steps (proven, mutant-checked); ath11k's `cpr_voltage` calls our vote. Alt: asteroids' `voteVrms`/`applyCpr`.
+- **W3-4 PA supply + sleep clock.** These are asteroids' `enablePaSupply` (PMIC 0x40/0x44/0x46 writes) and `sleepClock`. Recommended: log-only reads first in W3a; write only if the scan asserts. Alt: write them as asteroids does from the start.
+- **W3-5 Self-test scan.** Recommended: on (`wifi-scan=1`), networks logged with the SSID shown only as a length + hash (no plaintext SSIDs in pushed logs). Alt: plaintext SSIDs.
+- **W3-6 Soak.** Recommended: 300 s with no WPSS fatal. Alt: the done line only, as in N3b/W2.
+
+## 39. W3 decisions (owner 2026-12-10): all recommendations
+- W3-1: submodule `vendor/asteroids-wifi`, the owner's fork, branch amethyst-w3. Every SPDX header is kept; no relicensing. A file derived from a GPL-2.0 file stays GPL-2.0. The Linux sources are fetched and hash-pinned, never committed.
+- W3-2: ath11k runs the firmware session alone, with our W2 client off.
+- W3-3: rails, S1J and CPR use our W2 steps.
+- W3-4: PA supply and sleep clock are read and logged only; they are written only if the scan asserts.
+- W3-5: SSIDs are logged as length + hash.
+- W3-6: 300 s soak with no WPSS fatal.
+
+The W3 image also takes two other changes:
+- **Log diet:** the periodic G4-G7 (incl. G7f-1) timer rows go behind a debug switch (default off). Rows that a current check or milestone needs are kept.
+- **Thermal guard:** at 70 °C, log a WARNING and drop the GPU to 510 MHz. Return to 763 MHz below 65 °C.
+
+## 40. W4 plan (2026-12-11, proposed, not built): en0 for iOS, join a WPA2 network from Settings
+
+Goal: Settings shows Wi-Fi, lists networks, and the Control Center toggle works. Joining the owner's WPA2 network from Settings shows
+"connected". DHCP/DNS stay in W5. Icons are re-checked in the same boot.
+
+### 40.1 What asteroids already proved (fork history, iPadOS 27)
+- e5ed213: sheng's `WifiNet.cpp` (BSD-2-Clause-Patent) gives en0. It uses ifnet_allocate_extended + bpf and its own
+  IONetworkStack/IONetworkInterface/IO80211Interface/IO80211Controller registry shells.
+  - wifid's Apple80211 requests (SIOCSA80211/SIOCGA80211 on en0) are turned into module calls through nw_abi.h.
+  - A request that isn't handled is refused and logged.
+- 0a95279 / 3615d13: WPA2 runs in the module's `wpa_supplicant` 2.12 (-Dsheng backend).
+  - It reaches the module over the kernel control socket `org.unixnu.wifi.control` (CTL_FLAG_PRIVILEGED).
+  - It runs as a launchd job and needs `sheng-no-lc=1`: AMFI's launch constraint refuses a non-platform daemon.
+- 485c39c: launchd starts wifid only if the device tree has a node named `wlan` (`_LimitLoadToDeviceTree`).
+- wifi91: Settings needs the radio's address in /chosen/mac-address-wifi0 and /arm-io/wlan local-mac-address
+  (MobileGestalt WifiAddress). Without them Settings had no Wi-Fi row.
+- wifi87: group frames needed ath11k's IV rebuild, which is already in our pinned module.
+
+### 40.2 What our side has (checked 2026-12-11)
+- The kernel has every KPI WifiNet uses: ifnet_allocate_extended, ifnet_attach/input, ctl_register, ctl_enqueuedata,
+  bpfattach, kev_msg_post, mbuf_allocpacket.
+- The kernel defines no IONetwork*/IO80211* classes, so WifiNet's shells don't clash.
+- patches/xnu/zzyc-owner-skip-launch-constraints.patch is applied to our kernel, which reads `sheng-no-lc`.
+- dts/amethyst.dts has no `wlan` node.
+- The firmware gives no MAC: W3 logged "a made-up one is used".
+- In our 102-object build, nw_wifi_connect is nw_mainline's. A join posts a JOIN request on the control endpoint, which the
+  supplicant consumes. The old in-kernel handshake (nw_sta.c) is excluded by the fork's check-mainline-link.py.
+
+### 40.3 Supplicant: compared
+| | A. wpa_supplicant over the control socket (asteroids/sheng) | B. in-kernel handshake (old nw_sta.c) | C. Apple's own (wifid + eapolclient over a full IO80211 family) |
+|---|---|---|---|
+| proven | wifi79-91 on the same chip/firmware | early asteroids only; removed from mainline | never on a port |
+| module change | none (the path that is built) | revive excluded code; mainline cfg80211 bypassed | none, but IO80211Family emulation is very large |
+| userspace | one signed binary + launchd job | none | none |
+| needs | CI (macOS codesign + iOS SDK), trust entry, sheng-no-lc=1 | nothing extra | private IO80211 ABI of iOS 17 |
+| passphrase path | wifid -> Apple80211 ioctl -> WifiNet -> control msg -> supplicant (memory only) | wifid -> ioctl -> kernel | wifid -> eapolclient |
+
+**Recommendation: A.** It is the path the module was built and tested for. B is dead code, and C is months of work.
+
+### 40.4 W4 pieces
+1. **WifiNet in the touch archive.** A fork branch amethyst-w4 holds the amethyst changes:
+   - SSID/BSSID only as length + hash in every log row. WifiNet's scan-result row prints the SSID today; it is patched.
+   - The join-test path (wifi-aj, join.txt) is compiled out.
+   - Apple80211 requests are logged as a count per type every 60 s, plus the first 64 individually (log diet), each with its
+     result.
+   - The CC toggle: the power get/set requests map to nw_wifi_power, with the request numbers taken from the log.
+   - en0 is started on our W3 module thread once the interface is up. The module stays on its one executor; WifiNet calls into
+     nw_abi under the module's boundary lock, as on asteroids.
+2. **Device tree.** A `wlan` node under /arm-io (name only + local-mac-address) and /chosen/mac-address-wifi0. The address is
+   needed before wifid starts (around 60 s), but the module comes up around 118 s. So the address cannot come from the module.
+3. **MAC address** (decision W4-3): a stable locally-administered address derived from a device-unique value (UFS serial or
+   SoC serial, by SHA-256), written into the DT at boot and set on the vif. It is logged only as a hash.
+4. **Control transport.** The closed transport from W3 boot 1 is replaced by the real control socket
+   `org.unixnu.wifi.control`: root only, one client, the protocol unchanged. The kernel side does not log message bodies.
+   A source proof enforces this.
+5. **Supplicant.** `build-wifi-userspace.py` is adapted for ios17:
+   - built in CI (macOS) and shipped in the existing add-on (/private/var/ngpu) with its trust-cache entry;
+   - a launchd job pointing at the add-on path directly, so no /usr/libexec overlay patch is needed (the asteroids overlay is
+     for the iOS 27 kernel);
+   - `-q -s`: no debug, warnings to syslog;
+   - the config holds no networks and `update_config` is off, so the passphrase is never written to disk by us.
+6. **Kernel args**: `amethyst-wifi=7` (W4 mode) and `sheng-no-lc=1`, about 30 bytes, so 856 -> about 886 of 1000.
+7. **Icons in the same boot:**
+   - G7f-2k2's matching-dictionary log (exc-log bits) for lsd's io_service_add_notification;
+   - the IO80211Controller shell is re-parented under an `IONetworkController` shell class, so a class match on
+     IONetworkController finds en0's controller.
+   - Expect row: whether lsd still spins and iconservicesagent launches. Report only, not a pass condition.
+8. **Join.** The owner types the passphrase in Settings on the phone. It is never logged or committed. The test checks
+   the status, not the key.
+
+### 40.5 Checks and gate
+- Host: a WifiNet request-table test (fake module):
+  - scan -> results -> join -> status ASSOC/UP; power on/off;
+  - refused requests; buffer-length bounds;
+  - SSID/BSSID never in log text (fuzzed with SSIDs that contain hex, ':' and format characters); a passphrase canary never
+    in any log output.
+- Control socket: one client only, refusals, lengths, a reconnect after the supplicant dies (KeepAlive).
+- Mutants on both.
+- Source proofs:
+  - no format argument from the key buffer anywhere in WifiNet/W4 glue;
+  - no `%s` on an SSID buffer;
+  - the join test compiled out;
+  - the control socket privileged.
+- The chain gate for all stages; the full --no-cache gate before the boot-cmd.
+
+### 40.6 Expected rows and pass
+- en0 attached, wlan node present, wifid opens Apple80211 (request counts), the supplicant connects to the control socket.
+- Settings scan results logged as hashes; the join request (ssid len + hash, key length only).
+- `wifi: handshake complete` / status UP; the W4 done line `verdict=1 step=connected`.
+- The owner sees "connected" in Settings. The Control Center toggle off/on is logged and the state follows it.
+- Stop codes -700..-7xx (to be defined): en0 attach, DT node, control socket, supplicant absent (no client in 120 s), join
+  refused, handshake timeout, key install.
+
+### 40.7 Decisions (owner)
+- W4-1: supplicant A (wpa_supplicant over the control socket). Recommended.
+- W4-2: `sheng-no-lc=1`. It clears AMFI launch constraints for every process, not just the supplicant. The alternative, a
+  narrower patch that skips only this one identifier, is more work and safer. Recommended: the narrow patch (CDHash or
+  identifier org.unixnu.wifi.supplicant), if it fits in W4.
+- W4-3: MAC = a stable derived locally-administered address (recommended) vs random per boot.
+- W4-4: supplicant build in CI on macOS (the owner pushes and runs it) vs a Linux cross-build with ldid/rcodesign (unproven
+  here). Recommended: CI.
+- W4-5: interrupts stay polled (1 ms) in W4; SPIs later. Recommended.
+- W4-6: pass = "connected" in Settings plus the done line plus 300 s connected with no WPSS fatal (no DHCP). Recommended.
+
+## 41. W4 decisions (owner 2026-12-11): all recommendations
+- W4-1: wpa_supplicant over the control socket `org.unixnu.wifi.control`.
+- W4-2: a narrow launch-constraint exemption for the supplicant only. No `sheng-no-lc`.
+- W4-3: a stable derived locally-administered MAC, logged only as a hash.
+- W4-4: the supplicant is built in macOS CI. The owner pushes and runs it. The workflow holds no secrets.
+- W4-5: interrupts stay polled (1 ms).
+- W4-6: pass = "connected" in Settings + the done line + 300 s connected with no WPSS fatal. No DHCP.
+- The passphrase is typed on the phone only, never logged and never committed. The gate includes the passphrase canary.
+
+## 42. W4 build (2026-12-11)
+**Changed from section 40 (owner to note):**
+- How the supplicant starts. The iPadOS 17.7.11 launchd reads its jobs from the signed cache `/System/Library/xpc/launchd.plist`
+  (561 jobs), so a LaunchDaemons overlay cannot add a job. W4 uses an existing job instead: `com.apple.wifiFirmwareLoader` (root,
+  KeepAlive on crash, started by an IOKit match on the name `AppleBCMWLANCoreFirmwareLoader`). The add-on's `wifi-bin/` is union-mounted
+  over `/usr/libexec` (sealed entries stay visible), so `/usr/libexec/wifiFirmwareLoader` is the supplicant. The board publishes the
+  matching service once its control socket is up. Section 40 said "a launchd job pointing at the add-on path, no /usr/libexec
+  overlay"; that is not possible here without changing the signed cache.
+- The launch-constraint exemption (W4-2) is keyed on the CDHash: `amethyst-wifi-lc=<40 hex>` in the boot arguments. Only an image
+  whose CDHash is exactly that passes; every other process is checked as before; `sheng-no-lc` stays unset (the image script refuses it).
+  The same CDHash is the only entry of a new owner trust module.
+
+**Pieces:**
+- Kernel: `patches/xnu/amethyst-wifi-w4.patch` (the LC exemption in `mac_proc_check_launch_constraints`; the `wifi-bin` overlay in
+  `native_gpu_addon_prepare` at scratch 0xa00, only with `amethyst-wifi=7`).
+- Glue: `AmethystWifiW4.cpp/.h`. With mode 7, W3's thread runs to the self-test scan (W3's 300 s soak is replaced by W4's hold), then:
+  WifiNet's classes in an OSMetaClass window, `sheng_wifi_net_start` (en0), the control socket (asteroids' callbacks; bodies never
+  logged), the launch service, and the judge. The real transport is installed before the module starts. The socket registers after the scan.
+- WifiNet (fork `amethyst-w4`, df46d1d + f6e60a4): `NW_LOG_HASHED`, `NW_NO_AUTOJOIN`, `NW_REQUEST_LOG_LIMIT=64`,
+  `NW_NETWORK_CONTROLLER_SHELL`; its static initializer is staged out of `__mod_init_func` (build-touch.py, `AMETHYST_W4=1`).
+- Address (W4-3): UniXNU `devicetree.py` with `UNIXNU_WLAN_NODE=1` adds `/arm-io/wlan` (compatible qcom,wcn6750, local-mac-address)
+  and `/chosen/mac-address-wifi0`. The address is SHA-256 of a label + the unique chip ID, locally administered, unicast. It is the
+  same each boot, written before any daemon, served to the module as `wlan_mac.bin`, and logged only as a hash.
+- Supplicant: `.github/workflows/wifi-supplicant.yml` (macOS CI, the owner runs it, no secrets). Then
+  `scripts/log/make-w4-addon.py <artifact dir> ~/unixnu/gpu-addon-w4`: the M1 add-on + `wifi-bin/wifiFirmwareLoader` (0755) +
+  `etc/wifi/wpa_supplicant.conf` (0644, no network). The owner bundle is M1's + one module with the supplicant's CDHash.
+  `check-owner-trust.py --w4` checks both, and `supplicant.cdhash` feeds `amethyst-wifi-lc`.
+
+**Stop codes:** -700 address (DT) · -701 classes · -702 en0 · -703 control socket · -704 launch service · -705 no supplicant in 120 s ·
+-706 no join from Settings in 30 min · -707 a join not up in 60 s (a new join or a drop restarts the 60 s) · -708 more than 3 drops ·
+-650/-651/-652 WPSS fatal / SMMU fault / link down (W3's) · W3's own codes (-620..-653) before the scan.
+Pass: `w4 done verdict=1 step=connected` = station state UP held 300 s, plus "connected" in Settings (owner).
+
+**Gate:** `build-gpu-w4.py`:
+- check-wifi-w4.c with 26 mutants;
+- check-wifinet-w4.cpp: WifiNet's request table on a fake module, with the passphrase canary (raw, hex, the PMK hex form) and a
+  40-network fuzzed scan, checked against every log line; 17 WifiNet mutants (leaks and refusals);
+- the W4 source proofs;
+- W3's whole gate into touch-build-w4;
+- the object/link check.
+The macOS half runs in the CI workflow: the module's control-endpoint, cfg80211-control and supplicant fixtures, with the supplicant
+fixture's passphrases as a second canary over all their output. These fixtures need Darwin headers.
+
+**Risks:**
+- wifid on 17.7.11 may use an association or event layout WifiNet does not know (WifiNet was written against 24A446). It logs
+  `unsupported association layout: N bytes` and refuses. That would cost a second boot.
+- The seed disables `com.apple.iconservices.iconservicesagent`. That alone may explain the missing icons, apart from lsd's
+  IONetworkController wait.

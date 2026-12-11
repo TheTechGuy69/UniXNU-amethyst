@@ -1,0 +1,91 @@
+amethyst W4 (PLAN-wifi.md sections 40-42): launch-constraint pass for the pinned Wi-Fi supplicant only (amethyst-wifi-lc=<CDHash>),
+and the add-on's wifi-bin over /usr/libexec with amethyst-wifi=7. Applied after UniXNU's zzy/zzyc patches.
+
+--- a/security/mac_process.c
++++ b/security/mac_process.c
+@@ -78,6 +78,7 @@
+ #include <kern/task.h>
+ #include <kern/zalloc.h>
+ #include <pexpert/pexpert.h>
++#include <sys/codesign.h>
+ 
+ #include <os/hash.h>
+ 
+@@ -898,6 +899,38 @@
+ // entry are valid: the constraint category of an owner or cryptex binary is not the platform one. The original release
+ // AMFI ignores its own amfi_* boot arguments, so the check is cleared here when the board asks for it. An option of the
+ // instrumented board only: the boot argument, not the default, decides.
++/*
++ * amethyst W4 (PLAN-wifi.md sections 40-42, owner decision W4-2): the one owner binary the board starts under an existing system job,
++ * the Wi-Fi supplicant (launchd's com.apple.wifiFirmwareLoader job, its program shown from the add-on), is refused by the launch
++ * constraint of a system service like any owner binary. It passes this check only when the CDHash of the image being executed is the
++ * one the boot pins (amethyst-wifi-lc=<40 lowercase hex digits>); every other process is checked as before, and without the argument
++ * nothing changes. The CDHash also has to be in the owner trust module for the binary to run at all.
++ */
++volatile uint32_t amethyst_wifi_lc_passed;
++static int
++amethyst_wifi_lc_exempt(struct image_params *imgp)
++{
++	char want[48] = {0};
++	if (!PE_parse_boot_arg_str("amethyst-wifi-lc", want, sizeof(want)) || strnlen(want, sizeof(want)) != 40 || imgp->ip_vp == NULLVP) {
++		return 0;
++	}
++	struct cs_blob *blob = csvnode_get_blob(imgp->ip_vp, imgp->ip_arch_offset);
++	const uint8_t *cd = blob ? csblob_get_cdhash(blob) : NULL;
++	if (cd == NULL) {
++		return 0;
++	}
++	static const char hex[] = "0123456789abcdef";
++	for (int i = 0; i < 20; i++) {
++		if (want[2 * i] != hex[cd[i] >> 4] || want[2 * i + 1] != hex[cd[i] & 15]) {
++			return 0;
++		}
++	}
++	if (os_atomic_inc(&amethyst_wifi_lc_passed, relaxed) <= 4) {
++		printf("AMETHYST WIFI: w4 launch constraint: the pinned supplicant (pid %d) passes\n", proc_getpid(current_proc()));
++	}
++	return 1;
++}
++
+ int
+ mac_proc_check_launch_constraints(proc_t curp, struct image_params *imgp, os_reason_t *reasonp)
+ {
+@@ -905,6 +938,9 @@
+ 	if (PE_parse_boot_argn("sheng-no-lc", &skip, sizeof(skip)) && skip != 0) {
+ 		return 0;
+ 	}
++	if (amethyst_wifi_lc_exempt(imgp)) {
++		return 0;
++	}
+ 	char *fatal_failure_desc = NULL;
+ 	size_t fatal_failure_desc_len = 0;
+ 
+--- a/bsd/kern/kern_exec.c
++++ b/bsd/kern/kern_exec.c
+@@ -7242,6 +7242,9 @@
+ volatile int native_gpu_addon2_status = -1;
+ volatile int native_gpu_addon3_stage = 0;
+ volatile int native_gpu_addon3_status = -1;
++/* amethyst W4: the add-on's wifi-bin over /usr/libexec */
++volatile int amethyst_wifi_bin_stage = 0;
++volatile int amethyst_wifi_bin_status = -1;
+ static void
+ native_gpu_addon_mount(proc_t p, user_addr_t scratch, user_addr_t offset, const char *source, size_t source_size,
+     const char *point, size_t point_size, const char *visible, const char *own, volatile int *stage, volatile int *status)
+@@ -7762,6 +7765,16 @@
+ 	    "7570.iPadOS_17_Flat_Background-1024w-1366h@2x~ipad.ca/assets/J120.HEIC",
+ 	    "/Library/Wallpaper/Collections/iPadOS_17~ipad.wallpaperCollection/Wallpapers/7570.iPadOS_17_Flat-1024w-1366h@2x~ipad.wallpaper/"
+ 	    "7570.iPadOS_17_Flat_Background-1024w-1366h@2x~ipad.ca/J120.png", &native_gpu_addon3_stage, &native_gpu_addon3_status);
++	/* amethyst W4 (PLAN-wifi.md sections 40-42): with amethyst-wifi=7 and an add-on that has wifi-bin/, that directory over /usr/libexec:
++	 * the Wi-Fi supplicant as /usr/libexec/wifiFirmwareLoader, the program of the existing com.apple.wifiFirmwareLoader job (root,
++	 * restarted when it crashes), which launchd starts when a service named AppleBCMWLANCoreFirmwareLoader appears (the board publishes
++	 * one once its control socket is up). The sealed entries stay visible below it (probe: lockdownd). */
++	uint32_t amethyst_wifi = 0;
++	if (PE_parse_boot_argn("amethyst-wifi", &amethyst_wifi, sizeof(amethyst_wifi)) && amethyst_wifi == 7) {
++		static const char wifi_source[] = "/private/var/ngpu/wifi-bin", wifi_point[] = "/usr/libexec";
++		native_gpu_addon_mount(p, scratch, 0xa00, wifi_source, sizeof(wifi_source), wifi_point, sizeof(wifi_point),
++		    "/usr/libexec/lockdownd", "/usr/libexec/wifiFirmwareLoader", &amethyst_wifi_bin_stage, &amethyst_wifi_bin_status);
++	}
+ 	if (!amethyst_cryptex_os_grafted) {
+ 		native_cryptex_os_view(p, scratch);
+ 	}

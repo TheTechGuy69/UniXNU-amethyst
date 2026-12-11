@@ -23,7 +23,7 @@ Environment (for tests): UNIXNU_STAGES (other stages file), UNIXNU_CHECKS
                                  rtc-learn --save (unless --no-rtc-save). Exit code = check's.
   summary <log>                  the same summary for a log already pulled (read only)
   check <stage> <log>            the log folder (or msgbuf.txt) against the stage's expect/forbid lines;
-                                 PASS or FAIL (exit 0 / 1), recorded as a stamp next to the image's sha256
+                                 PASS, FAIL or WRAPPED (exit 0 / 1 / 3; WRAPPED = only rows lost to a wrapped msgbuf missing), stamped next to the image sha256
   milestone <stage> "<desc>" [--apply]    only after a PASS stamp for this exact image and a full --no-cache chain PASS for this tree
                                  (or --skip-chain-gate "<reason>", recorded in MILESTONE.md and the README row; boot-cmd takes it too)
   test [--fast|--full] [--no-cache]   host tests: check-gpu-chain.py (that tier) then check-gpu-replay.py; --full --no-cache writes the gate stamp
@@ -265,6 +265,17 @@ def find_msgbuf(log):
     return found[0]
 
 
+def msg_fill(run_dir):
+    """(msg_bytes, area bytes) from header.txt next to the msgbuf, or None. BootLog.c copy_msgbuf keeps the newest text, at most msg_blocks
+    4096-byte blocks: the area full means the kernel buffer wrapped and the early boot is lost."""
+    hdr = os.path.join(run_dir, "header.txt")
+    if not os.path.isfile(hdr):
+        return None
+    htext = open(hdr, encoding="utf-8", errors="ignore").read()
+    mb, mk = last(r"(?m)^msg_bytes=(\d+)$", htext), last(r"(?m)^msg_blocks=(\d+)$", htext)
+    return (int(mb), int(mk) * 4096) if mb is not None and mk is not None else None
+
+
 def cmd_check(a):
     _, st = stage_of(a.stage)
     image = xp(st["image"])
@@ -276,8 +287,17 @@ def cmd_check(a):
         text = f.read()
     ok = True
     rows = []
+    # A wrapped msgbuf (the area full) lost its oldest lines: an expect row missing then is reported apart (LOST, not judged) instead of
+    # failing the stage; the verdict is WRAPPED (no PASS, so no milestone). Forbidden rows and slot rows are judged as always.
+    fill = msg_fill(os.path.dirname(msgbuf))
+    wrapped = bool(fill and fill[0] >= fill[1])
+    lost = 0
     for line in st.get("expect", []):
         hit = line in text
+        if not hit and wrapped:
+            lost += 1
+            rows.append((line, "LOST (msgbuf wrapped)"))
+            continue
         ok &= hit
         rows.append((line, "found" if hit else "MISSING"))
     for line in st.get("forbid", []):
@@ -310,8 +330,11 @@ def cmd_check(a):
     w = min(max(len(r[0]) for r in rows) if rows else 10, 90)
     for line, res in rows:
         print(f"  {line[:90]:<{w}}  {res}")
-    verdict = "PASS" if ok else "FAIL"
+    verdict = "FAIL" if not ok else "WRAPPED" if lost else "PASS"
     print(verdict)
+    if verdict == "WRAPPED":
+        print(f"  {lost} expected rows not judged: the msgbuf wrapped ({fill[0]} of {fill[1]} bytes), the early boot is lost; not a FAIL, "
+              "not a PASS (no milestone)")
     sha = sha256_file(image)
     os.makedirs(checks_dir(), exist_ok=True)
     sp = stamp_path(image)
@@ -324,7 +347,7 @@ def cmd_check(a):
             subprocess.run([sys.executable, os.path.join(REPLAY, "ingest.py"), os.path.dirname(os.path.abspath(msgbuf))], check=False, timeout=300)
         except Exception as e:
             print(f"ingest: skipped ({e})")
-    return 0 if ok else 1
+    return 0 if verdict == "PASS" else 3 if verdict == "WRAPPED" else 1
 
 
 # --------------------------------------------------------------- milestone
@@ -391,11 +414,30 @@ def cmd_milestone(a):
         sys.exit(f"REFUSED: the previous milestone has no boot-args.txt ({tilde(prev)})")
     pw = words(prev)
     try:
-        i_msg = pw.index("msgbuf=1048576")
+        # the image's own words start at msgbuf=1048576 (before amethyst-msgbuf-4m) or at sheng-crash-export= (after it)
+        i_msg = next(i for i, w in enumerate(pw) if w == "msgbuf=1048576" or w.startswith("sheng-crash-export="))
         i_off = next(i for i, w in enumerate(pw) if w.startswith(("offline-apfs-load", "offline-owner-root-audit")))
     except (ValueError, StopIteration):
-        sys.exit(f"REFUSED: {tilde(prev)} has no msgbuf=1048576 or offline-apfs-load / offline-owner-root-audit word")
+        sys.exit(f"REFUSED: {tilde(prev)} has no msgbuf=1048576 / sheng-crash-export= or offline-apfs-load / offline-owner-root-audit word")
     bootargs = " ".join(pw[:i_msg] + base_words(xp(st["script"])) + pw[i_off:]) + "\n"
+    # A script word that still holds a shell variable (W4: amethyst-wifi-lc=$WIFI_LC) takes its value from the build log's own
+    # "kernel args:" line, where it was expanded; refused if the log has no such key.
+    if "$" in bootargs:
+        blog = build_log_of(a.stage, st)
+        built = []
+        if os.path.isfile(blog):
+            with open(blog, encoding="utf-8", errors="ignore") as f:
+                built = [ln.split("kernel args: ", 1)[1].split() for ln in f if "kernel args: " in ln]
+        vals = {w.split("=", 1)[0]: w for w in (built[-1] if built else []) if "=" in w}
+        out = []
+        for w in bootargs.split():
+            if "$" in w:
+                k = w.split("=", 1)[0]
+                if k not in vals or "$" in vals[k]:
+                    sys.exit(f"REFUSED: {w} is a shell variable and the build log {tilde(blog)} has no expanded {k}=")
+                w = vals[k]
+            out.append(w)
+        bootargs = " ".join(out) + "\n"
 
     img_name = os.path.basename(image)
     rep_name = os.path.basename(report)
@@ -601,18 +643,15 @@ def summarize(msgbuf, verdict=None, crashes=None):
         kern = f"g7f1 verdict line absent (g7f0 verdict={v})" if v is not None else "no g7f0/g7f1 verdict line"
     rows.append(("verdict", (f"check {verdict}; " if verdict else "") + kern))
     # uptime and whether the msgbuf wrapped
-    up = full = None
+    up = None
     hdr = os.path.join(run_dir, "header.txt")
     if os.path.isfile(hdr):
-        htext = open(hdr, encoding="utf-8", errors="ignore").read()
-        up = last(r"(?m)^uptime_s=(\d+)$", htext)
-        mb, mk = last(r"(?m)^msg_bytes=(\d+)$", htext), last(r"(?m)^msg_blocks=(\d+)$", htext)
-        if mb is not None and mk is not None:
-            full = (int(mb), int(mk) * 4096)   # BootLog.c copy_msgbuf: the newest text, at most msg_blocks 4096-byte blocks
+        up = last(r"(?m)^uptime_s=(\d+)$", open(hdr, encoding="utf-8", errors="ignore").read())
+    full = msg_fill(run_dir)
     first = re.search(r"^\[\s*([\d.]+)\]", text, re.M)
     lastts = re.findall(r"^\[\s*([\d.]+)\]", text, re.M)
     span = f"msgbuf {float(first.group(1)):.0f}..{float(lastts[-1]):.0f} s" if first else "msgbuf has no timestamps"
-    # Wrapped only when the copied text fills the message area (the images' msgbuf=1048576 equals it): a kernel buffer that wrapped is
+    # Wrapped only when the copied text fills the message area (the kernel's 4 MiB default equals it since amethyst-msgbuf-4m): a kernel buffer that wrapped is
     # all text. A late first timestamp alone is not loss: the kernel's timestamps run ~95 s ahead of uptime on this board (G7f-1g boot 1:
     # first line at 95 s, 671456 of 1048576 bytes).
     if full and full[0] >= full[1]:
@@ -629,14 +668,6 @@ def summarize(msgbuf, verdict=None, crashes=None):
         for n in names:
             d[n] = d.get(n, 0) + 1
         return d
-    resp = [(n, sg) for _, n, sg in exc if n in ("backboardd", "SpringBoard")]
-    other = by_name(n for _, n, _ in exc if n not in ("backboardd", "SpringBoard"))
-    rtext = str(len(resp))
-    if resp:
-        rtext += f" ({fmt_counts(by_name(n for n, _ in resp))}; sig {','.join(sorted({sg for _, sg in resp}))})"
-    if other:
-        rtext += f"; other exceptions: {fmt_counts(other)}"
-    rows.append(("resprings", rtext))
     if crashes is None:
         root = os.path.dirname(run_dir)
         crashes = glob.glob(os.path.join(root, "crashes", "**", "*.ips"), recursive=True)
@@ -644,6 +675,24 @@ def summarize(msgbuf, verdict=None, crashes=None):
     else:
         where = "this pull"
     cc = crash_counts(crashes)
+    # resprings: per process, the larger of its exception lines and its crash reports. An abort (SIGABRT, e.g. RenderBox's precondition)
+    # leaves a crash report but no amethyst-exc line; a fault leaves both (counted once).
+    resp = [(n, sg) for _, n, sg in exc if n in ("backboardd", "SpringBoard")]
+    other = by_name(n for _, n, _ in exc if n not in ("backboardd", "SpringBoard"))
+    per = {}
+    for n in ("backboardd", "SpringBoard"):
+        e = sum(1 for m, _ in resp if m == n)
+        k = max(e, cc.get(n, 0) if where == "this pull" else 0)   # a shared crashes/ folder holds other pulls' reports too
+        if k:
+            per[n] = k
+    rtext = str(sum(per.values()))
+    if per:
+        sigs = sorted({sg for _, sg in resp})
+        extra = sum(per.values()) - len(resp)
+        rtext += f" ({fmt_counts(per)}" + (f"; sig {','.join(sigs)}" if sigs else "") + (f"; {extra} from crash reports only" if extra else "") + ")"
+    if other:
+        rtext += f"; other exceptions: {fmt_counts(other)}"
+    rows.append(("resprings", rtext))
     rows.append(("crash reports", f"{sum(cc.values())} {where}: {fmt_counts(cc)}"))
     # BB / SW (the end screen's line 2)
     rows.append(("BB/SW", f"BB {kv[2]} SW {kv[3]}" if kv else "n/a (no g7f1 verdict line)"))
@@ -744,7 +793,7 @@ def cmd_pull(a):
         return 1
     print()
     crc = cmd_check(argparse.Namespace(stage=a.stage, log=msgbuf))
-    verdict = {0: "PASS", 1: "FAIL"}.get(crc, f"not run ({crc})")
+    verdict = {0: "PASS", 1: "FAIL", 3: "WRAPPED"}.get(crc, f"not run ({crc})")
     print()
     was_stamped = summarize(msgbuf, verdict, crashes)
     if was_stamped:

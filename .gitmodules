@@ -15,3 +15,7 @@
 	path = drivers/Adreno740
 	url = https://github.com/TheTechGuy69/NativeAdreno.git
 	branch = main
+[submodule "vendor/asteroids-wifi"]
+	path = vendor/asteroids-wifi
+	url = https://github.com/TheTechGuy69/UniXNU-asteroids-wifi.git
+	branch = amethyst-w3

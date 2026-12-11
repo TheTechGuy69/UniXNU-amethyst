@@ -255,7 +255,8 @@ static char boot_log_reset_probe_text[240], boot_log_reset_result[120], boot_log
 struct boot_log_msgbuf {int msg_magic, msg_size, msg_bufx, msg_bufr; char *msg_bufc;};
 extern struct boot_log_msgbuf *msgbufp;
 
-enum {LogBlock = 4096, LogMsgFirst = 1, LogMsgBlocks = 256, LogSlotFirst = 257, LogSlotBlocks = 16, LogPeriodMs = 2000, LogMaxErrors = 3,
+// W2c (amethyst-msgbuf-4m.patch): the message area matches the kernel's 4 MiB msgbuf (1024 blocks); the slot ring follows it.
+enum {LogBlock = 4096, LogMsgFirst = 1, LogMsgBlocks = 1024, LogSlotFirst = 1025, LogSlotBlocks = 16, LogPeriodMs = 2000, LogMaxErrors = 3,
       LogExportStage = 64};   // export bytes staged per write: 256 KiB
 struct boot_log_header {
   char magic[8];                 // "SHLOG001"
@@ -1636,6 +1637,26 @@ static size_t compose(char *out, size_t cap, uint32_t slot, unsigned now) {
   return at;
 }
 
+// W2c: the round's message write. Until the kernel buffer wraps the text only grows from offset 0, so only the blocks from the last
+// written end onward change: those are written (the 4 MiB area would otherwise be rewritten every 2 s). A shorter text (a wrap shifts
+// every byte) or a failed write rewrites the whole area. Returns the write's result.
+static uint32_t msg_written;   // bytes on the medium after the last good message write
+static int msg_write(uint32_t bytes) {
+  uint32_t from = 0;
+  const uint32_t cap = LogMsgBlocks * LogBlock;
+  // the kernel buffer full (every byte text) means it wraps: each round shifts the text, so the whole area is rewritten
+  const int wrapping = msgbufp && msgbufp->msg_size > 0 && bytes >= (uint32_t)msgbufp->msg_size;
+  if (msg_written && bytes >= msg_written && msg_written < cap && !wrapping) from = msg_written / LogBlock;
+  if (from && bytes == msg_written) return 1;   // nothing new this round
+  uint32_t to = (bytes + LogBlock - 1) / LogBlock;
+  if (to > LogMsgBlocks) to = LogMsgBlocks;
+  if (!from) to = LogMsgBlocks;   // a full write: the NUL padding too
+  if (to <= from) return 1;       // nothing new
+  const int ok = native_ufs_log_write(LogMsgFirst + from, to - from, boot_log_buffer + (uint64_t)from * LogBlock);
+  msg_written = ok ? bytes : 0;
+  return ok;
+}
+
 // The message buffer, oldest byte first, NUL-padded to LogMsgBlocks blocks; returns the bytes copied.
 static uint32_t copy_msgbuf(uint8_t *out) {
   memset(out, 0, LogMsgBlocks * LogBlock);
@@ -1791,7 +1812,7 @@ static void writer(void *arg, wait_result_t result) {
     compose((char *)boot_log_buffer, LogSlotBlocks * LogBlock, h.slots_written, now);
     ok &= native_ufs_log_write(LogSlotFirst + (uint64_t)(h.slots_written % slot_count) * LogSlotBlocks, LogSlotBlocks, boot_log_buffer);
     h.msg_bytes = copy_msgbuf(boot_log_buffer);
-    ok &= native_ufs_log_write(LogMsgFirst, LogMsgBlocks, boot_log_buffer);
+    ok &= msg_write(h.msg_bytes);
     if (ok) ++h.slots_written;
     else ++h.write_errors;
     // The newest complete export is already on the medium; the header names it.

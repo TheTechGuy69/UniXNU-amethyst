@@ -1,0 +1,132 @@
+# W4 (PLAN-wifi.md sections 40-42, owner decision W4-4): the Wi-Fi supplicant for iPadOS 17 (wpa_supplicant 2.12 with the module's
+# native backend, vendor/asteroids-wifi branch amethyst-w4), built and ad-hoc signed on a hosted macOS runner. The owner pushes and runs it.
+# No secrets: the output is a GPL binary built from pinned, hash-checked sources (tools/source-lock.json), a network-free config and a
+# report with the CDHash. Nothing Apple's is in it, so it is uploaded as it is. The image build pins the CDHash (trust module + the
+# launch-constraint exemption), so a different binary is refused on the phone.
+name: Wi-Fi supplicant
+
+on:
+  workflow_dispatch:
+    inputs:
+      runner:
+        description: Hosted runner (macos-26 is arm64; macos-26-intel when the arm64 pool has no capacity)
+        type: choice
+        options:
+          - macos-26
+          - macos-26-intel
+        default: macos-26
+      xcode:
+        description: Xcode version of the macos-26 image (/Applications/Xcode_<version>.app)
+        required: true
+        default: "26.6"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: wifi-supplicant-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  supplicant:
+    runs-on: ${{ inputs.runner || 'macos-26' }}
+    timeout-minutes: 60
+    env:
+      DEVELOPER_DIR: /Applications/Xcode_${{ inputs.xcode || '26.6' }}.app/Contents/Developer
+    steps:
+      - name: Check out the device repository (the asteroids-wifi submodule only)
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          path: device
+          submodules: false
+          persist-credentials: false
+
+      - name: The asteroids-wifi submodule at its pin
+        working-directory: device
+        run: |
+          git submodule update --init --depth 1 vendor/asteroids-wifi
+          git -C vendor/asteroids-wifi rev-parse HEAD
+
+      - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
+        with:
+          python-version: "3.13"
+
+      - name: Host tools
+        run: |
+          [ -d "$DEVELOPER_DIR" ] || { echo "::error::Xcode not found at $DEVELOPER_DIR"; exit 1; }
+          sw_vers
+          xcodebuild -version
+          xcrun --sdk iphoneos --show-sdk-version
+
+      - name: Sources (hash-checked against tools/source-lock.json)
+        working-directory: device/vendor/asteroids-wifi/drivers/Ath11kWifi
+        run: python3 tools/fetch-sources.py
+
+      - name: Supplicant for iPadOS 17 (arm64, fixed arguments), signed ad hoc
+        working-directory: device/vendor/asteroids-wifi
+        run: |
+          # UNIXNU_WIFI_JOIN is never set: ios17 ignores it anyway and stages no network key.
+          unset UNIXNU_WIFI_JOIN
+          python3 scripts/build-wifi-userspace.py "$RUNNER_TEMP/wifi-ios17" ios17
+          bin="$RUNNER_TEMP/wifi-ios17/bin/unixnu-wpa_supplicant"
+          python3 - "$bin" <<'PY'
+          import struct, sys
+          head = open(sys.argv[1], 'rb').read(16)
+          magic, cpu, sub = struct.unpack_from('<III', head)
+          assert (magic, cpu, sub & 0xffffff) == (0xfeedfacf, 0x100000c, 0), 'expected a thin arm64 (not arm64e) Mach-O'
+          print('thin arm64 Mach-O')
+          PY
+          codesign --display --verbose=4 "$bin" 2>&1 | grep -E '^(Identifier|CDHash|Page size|Format)='
+          ls -la "$RUNNER_TEMP/wifi-ios17" "$RUNNER_TEMP/wifi-ios17/bin" "$RUNNER_TEMP/wifi-ios17/etc/wifi"
+          [ ! -e "$RUNNER_TEMP/wifi-ios17/firmware/join.txt" ] || { echo "::error::a join file was staged"; exit 1; }
+          {
+            echo "device $(git -C ../.. rev-parse HEAD)"
+            echo "asteroids-wifi $(git rev-parse HEAD)"
+            shasum -a 256 "$bin" "$RUNNER_TEMP/wifi-ios17/etc/wifi/wpa_supplicant.conf"
+          } | tee "$RUNNER_TEMP/wifi-ios17/inputs.txt"
+
+      - name: The config holds no network and no key
+        run: |
+          conf="$RUNNER_TEMP/wifi-ios17/etc/wifi/wpa_supplicant.conf"
+          cat "$conf"
+          if grep -Eiq 'network=|psk|passphrase|password|sae_password|wep_key|ctrl_interface' "$conf"; then echo "::error::the shipped config names a network, a key or a control interface"; exit 1; fi
+
+      # W4 gate, the macOS half (PLAN-wifi.md 40.5): the module's own fixtures need Darwin headers, so they run here, not in the Linux chain.
+      #  - test-control-endpoint.py: the control endpoint (one client at a time, refusals, lengths, a new session after the old one closes);
+      #  - test-cfg80211-control.py: the cfg80211 commands the supplicant sends (keys installed by length, never logged);
+      #  - test-supplicant.py: the real supplicant (SME + WPA2 4-way handshake, the native backend) against an offline access point, with the
+      #    passphrases "offline-passphrase" (joins) and "wrong-passphrase" (refused). Their outputs together are the canary corpus: neither
+      #    passphrase may appear in any of it, as text or as hex.
+      - name: Module fixtures and the passphrase canary
+        working-directory: device/vendor/asteroids-wifi/drivers/Ath11kWifi
+        run: |
+          set -o pipefail
+          corpus="$RUNNER_TEMP/canary-corpus.txt"; : > "$corpus"
+          for t in test-control-endpoint.py test-cfg80211-control.py test-supplicant.py; do
+            echo "== $t"
+            python3 "tools/$t" 2>&1 | tee -a "$corpus" | tail -5
+          done
+          find out -name report.json -newer tools/test-control-endpoint.py -exec cat {} + >> "$corpus" 2>/dev/null || true
+          python3 - "$corpus" <<'PY'
+          import sys
+          text = open(sys.argv[1], 'rb').read()
+          lines = text.count(b'\n')
+          for secret in (b'offline-passphrase', b'wrong-passphrase'):
+              for form in (secret, secret.hex().encode(), secret.hex().upper().encode()):
+                  if form in text:
+                      sys.exit(f'::error::canary {secret.decode()} found in the fixtures\' output ({form[:12].decode()}...)')
+          if lines < 3: sys.exit('::error::the canary corpus is empty: the fixtures printed nothing')
+          print(f'PASS passphrase canary: {lines} lines of fixture output, reports included; neither passphrase as text or hex')
+          PY
+
+      - name: Upload
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: amethyst-wifi-supplicant-ios17
+          path: |
+            ${{ runner.temp }}/wifi-ios17/bin/unixnu-wpa_supplicant
+            ${{ runner.temp }}/wifi-ios17/etc/wifi/wpa_supplicant.conf
+            ${{ runner.temp }}/wifi-ios17/report.json
+            ${{ runner.temp }}/wifi-ios17/inputs.txt
+          if-no-files-found: error
+          retention-days: 7

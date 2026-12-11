@@ -51,10 +51,12 @@ with tempfile.TemporaryDirectory() as tmp:
     exe3 = Path(tmp) / 'check-gpu-g7f2k'
     subprocess.run(['cc', '-Wall', '-Wextra', '-Wno-unused-function', '-I', KIT, KIT / 'check-gpu-g7f2k.c', '-o', exe3], check=True)
     print(subprocess.run([exe3], check=True, capture_output=True, text=True).stdout.strip(), flush=True)
-env = dict(os.environ, AMETHYST_ADRENO_SRC=TREE.name, AMETHYST_GPU_STAGE='g7f2k')
+OUT_STAGE = os.environ.get('AMETHYST_GPU_OUT_STAGE', 'g7f2k')   # W3: 'w3' = the same archive from the W3 sources (thermal guard, log diet) into gpu-w3-build
+if OUT_STAGE not in ('g7f2k', 'w3'): raise SystemExit(f'AMETHYST_GPU_OUT_STAGE {OUT_STAGE}: g7f2k or w3')
+env = dict(os.environ, AMETHYST_ADRENO_SRC=TREE.name, AMETHYST_GPU_STAGE=OUT_STAGE)
 rc = subprocess.run([sys.executable, KIT / 'build-gpu-g7d3.py'], env=env).returncode
 if rc: sys.exit(rc)
-ARCHIVE = KIT / 'gpu-g7f2k-build/libAmethystGpuG7f2k.a'
+ARCHIVE = KIT / f'gpu-{OUT_STAGE}-build/libAmethystGpu{OUT_STAGE.capitalize()}.a'
 exported = set(subprocess.run(['llvm-nm', '-g', '--defined-only', '-j', ARCHIVE], capture_output=True, text=True, check=True).stdout.split())
 missing = sorted({'_native_adreno_fences', '_native_adreno_fences_detail'} - exported)
 if missing: raise SystemExit(f'{ARCHIVE.name}: no {missing}: the display copy would not wait')

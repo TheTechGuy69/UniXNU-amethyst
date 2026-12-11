@@ -23,6 +23,7 @@ extern "C" {
 #include "GoodixBerlinIcInfo.h"
 #include "GoodixBerlinFrame.h"
 #include "GoodixBerlinDiff.h"
+#include "AmethystTouchPos.h"
 int amethyst_goodix_read(struct geni_spi *spi,uint32_t address,uint8_t *out,
     size_t bytes,uint8_t *tx,uint8_t *rx,size_t capacity);
 void amethyst_touch_row_set(unsigned index,const char *format,...);
@@ -221,6 +222,9 @@ int frameClear() {
     return geni_spi_transfer(engine,ftx,frx,total,0);
 }
 bool hidEnabled,hidDown;
+// W4b: the touch-position log (amethyst-touch-pos=1; log only, AmethystTouchPos.h)
+TouchPos touchPos;
+void touchPosEmit(const char *line){IOLog("%s",line);}
 // V54: contact identifiers cycle through 1..hidIds (amethyst-touch-ids=N, 1..200; default 8). V30-V53 gave every press the next of 1..200,
 // and iOS stopped taking touches after a few dozen presses (V52: 37 downs, V52b: ~30) while the kernel delivered every press and release:
 // real controllers reuse a few small identifiers, and the climbing ones ran past what iOS keeps per touch path.
@@ -320,6 +324,7 @@ void frameWorker(void *,wait_result_t) {
         if(fstats.last.gridOk) {
             press=goodix_diff_frame(&diff,frame+goodix_berlin_frame_grid_offset(&layout));
             if(hidEnabled)hidPublish();
+            if(touchPos.on)touch_pos_frame(&touchPos,&diff,press?1:0,nowMs(),touchPosEmit);
             if(recordPressS && !recordUntilMs && diff.presses)recordUntilMs=nowMs()+(uint64_t)recordPressS*1000;
             if(recordButton && !recordUntilMs && &amethyst_hid_events && amethyst_hid_events[4]!=recordButtonBase)recordUntilMs=nowMs();
             if(!recordUntilMs || nowMs()<recordUntilMs)
@@ -394,6 +399,10 @@ extern "C" int amethyst_touch_events_start(struct geni_spi *spi,unsigned mode,co
     hidEnabled=mode==2 && PE_parse_boot_argn("sheng-touch-hid",&hid,sizeof hid) && hid==1;
     {unsigned ids=0;if(PE_parse_boot_argn("amethyst-touch-ids",&ids,sizeof ids) && ids>=1)hidIds=ids>200?200:ids;}
     goodix_diff_reset(&diff,mode==2?layout.drvNum:0,mode==2?layout.senNum:0);
+    memset(&touchPos,0,sizeof touchPos);
+    {unsigned pos=0;touchPos.on=hidEnabled && PE_parse_boot_argn("amethyst-touch-pos",&pos,sizeof pos) && pos==1;}
+    if(touchPos.on)IOLog("AmethystTouch: pos log on (amethyst-touch-pos=1, log only): positions for the first %u presses, then 3x3 region counts every %u s; grid %ux%u\n",
+                         (unsigned)TouchPosFull,(unsigned)(TouchPosRowMs/1000),diff.rows,diff.cols);
     unsigned record=0;
     // V20: exporting from this thread while iOS read its root froze userspace at the
     // first UI frame; the recorder is now opt-in (amethyst-touch-record=1) for bench use.

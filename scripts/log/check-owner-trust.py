@@ -4,6 +4,7 @@ only by one new module holding exactly the CDHashes of the add-on's two Mach-O f
 Read-only; prints PASS lines (for the build log and the report) or exits 1. Never copies the inputs anywhere.
 
   check-owner-trust.py ADDON OWNER_BUNDLE ORIGINAL_BUNDLE
+  check-owner-trust.py --w4 W4_ADDON W4_OWNER ORIGINAL_BUNDLE M1_ADDON M1_OWNER SUPPLICANT_CDHASH_HEX   (W4: M1 + the supplicant)
 
 Also checks that the constants the boot reads (AmethystGpuG7d.h AG7H_*) are the same hashes, and that the two controls hold: the Apple control
 hash is in the original module, the absent control is in no module."""
@@ -117,5 +118,40 @@ def main():
     print(f'PASS boot constants: AG7H_VULKAN, AG7H_METAL = the add-on; control {c["AG7H_APPLE"].hex()} in the original; absent {c["AG7H_ABSENT"].hex()} in none')
 
 
+# ---- W4 (PLAN-wifi.md 40-42, owner decision W4-2): the M1 pair above plus the Wi-Fi supplicant.
+W4_FILES = {'wifi-bin/wifiFirmwareLoader': 0o755, 'etc/wifi/wpa_supplicant.conf': 0o644}
+W4_CONF_BAD = (b'network=', b'psk', b'passphrase', b'password', b'sae_password', b'wep_key', b'ctrl_interface')
+
+
+def w4_check(addon, owner, original, m1_addon, m1_owner, pinned_hex):
+    """The W4 add-on is the M1 add-on's entries unchanged plus exactly the supplicant (0755) and its network-free config (0644); the W4 owner
+    bundle is the M1 owner bundle with one more module, after the M1 one, holding exactly the supplicant's CDHash (type 2, as M1's entries);
+    the CDHash recomputed from the add-on is the one the boot pins (amethyst-wifi-lc). Returns the CDHash."""
+    for name, data in (('addon', m1_addon), ('owner', m1_owner), ('original', original)):
+        if hashlib.sha256(data).hexdigest() != PINS[name]: fail(f'M1 {name} sha256 is not the pinned {PINS[name][:16]}')
+    files, m1 = addon_files(addon), addon_files(m1_addon)
+    extra = sorted(set(files) - set(m1))
+    if extra != sorted(W4_FILES) or any(files[p] != m1[p] for p in m1): fail(f'the W4 add-on is not M1 + {sorted(W4_FILES)} (new: {extra})')
+    for p, mode in W4_FILES.items():
+        if files[p][0] != mode: fail(f'{p} mode {files[p][0]:o}, expected {mode:o}')
+    conf = files['etc/wifi/wpa_supplicant.conf'][1].lower()
+    for bad in W4_CONF_BAD:
+        if bad in conf: fail(f'the supplicant config contains {bad.decode()!r}')
+    sup = cdhash(files['wifi-bin/wifiFirmwareLoader'][1])
+    if not re.fullmatch(r'[0-9a-f]{40}', pinned_hex or '') or sup.hex() != pinned_hex: fail(f'the supplicant CDHash {sup.hex()} is not the pinned {pinned_hex}')
+    om, m1m, gm = modules(owner), modules(m1_owner), modules(original)
+    if len(om) != len(m1m) + 1: fail(f'W4 owner has {len(om)} modules, M1 {len(m1m)}')
+    if om[0][0] != m1m[0][0] or [m for m, _ in om[2:]] != [m for m, _ in m1m[1:]]: fail('the M1 modules are not byte-for-byte in the W4 bundle')
+    wifi = om[1][1]
+    if len(wifi) != 1 or wifi[0][:20] != sup or wifi[0][20:] != m1m[0][1][0][20:]: fail('the new module is not exactly the supplicant CDHash (M1 entry form)')
+    if any(sup == e[:20] for _, es in gm for e in es): fail('the supplicant CDHash is an Apple entry')
+    print(f'PASS W4 add-on = M1 ({len(m1)} entries unchanged) + wifi-bin/wifiFirmwareLoader (0755) + etc/wifi/wpa_supplicant.conf (0644, no network, no key)')
+    print(f'PASS W4 owner bundle = M1 module + 1 module (the supplicant {sup.hex()}) + the original {len(gm)} modules byte-for-byte; = amethyst-wifi-lc')
+    return sup
+
+
 if __name__ == '__main__':
-    main()
+    if len(sys.argv) == 8 and sys.argv[1] == '--w4':
+        w4_check(*(Path(p).read_bytes() for p in sys.argv[2:7]), sys.argv[7])
+    else:
+        main()

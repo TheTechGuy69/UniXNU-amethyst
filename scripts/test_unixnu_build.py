@@ -134,6 +134,38 @@ class RealStages(unittest.TestCase):
         self.assertNotEqual(r.returncode, 0)
 
 
+class RespringCount(unittest.TestCase):
+    """W4b: a SpringBoard abort (SIGABRT: a crash report, no amethyst-exc line) is a respring; a fault with both counts once."""
+    def run_summary(self, msg, crashes):
+        import contextlib, importlib.util, io
+        spec = importlib.util.spec_from_file_location("ub", os.path.join(os.path.dirname(os.path.abspath(__file__)), "unixnu_build.py"))
+        ub = importlib.util.module_from_spec(spec); spec.loader.exec_module(ub)
+        d = tempfile.mkdtemp(); m = os.path.join(d, "msgbuf.txt")
+        with open(m, "w") as f: f.write(msg)
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            ub.summarize(m, "FAIL", crashes)
+        shutil.rmtree(d)
+        return out.getvalue()
+
+    def test_abort_counts(self):
+        o = self.run_summary("[ 1.0]: hello\n", ["/x/mobile/SpringBoard-2026-12-11-041816.ips", "/x/mobile/SiriSearchFeedback-2026-12-11-041846.ips"])
+        self.assertIn("resprings:     1 (SpringBoard 1; 1 from crash reports only)", o)
+
+    def test_fault_counted_once(self):
+        msg = "[ 2.0]: amethyst-exc: pid 27 (SpringBoard) exc 1 codes 0x1 0x0 sig 11\n"
+        o = self.run_summary(msg, ["/x/mobile/SpringBoard-2026-12-11-041816.ips"])
+        self.assertIn("resprings:     1 (SpringBoard 1; sig 11)", o)
+
+    def test_two_aborts_and_backboardd_fault(self):
+        msg = "[ 2.0]: amethyst-exc: pid 30 (backboardd) exc 1 codes 0x1 0x0 sig 11\n"
+        o = self.run_summary(msg, ["/x/SpringBoard-2026-12-11-041816.ips", "/x/SpringBoard-2026-12-11-041916.ips", "/x/backboardd-2026-12-11-041816.ips"])
+        self.assertIn("resprings:     3 (SpringBoard 2, backboardd 1; sig 11; 2 from crash reports only)", o)
+
+    def test_no_crashes(self):
+        self.assertIn("resprings:     0\n", self.run_summary("[ 1.0]: hello\n", []))
+
+
 class FakeWorld(unittest.TestCase):
     """Fake image, stages file, milestones folder and git repo, all in the scratch folder."""
 
@@ -282,6 +314,29 @@ forbid = []
         self.assertEqual(r.returncode, 2)
         self.assertIn("missing", r.stdout)
 
+    def test_check_wrapped_msgbuf(self):
+        # W2c: an expect row missing while the msgbuf wrapped (msg_bytes fills msg_blocks) is LOST, not judged: verdict WRAPPED, exit 3
+        mb = os.path.join(self.untag, "msgbuf.txt")
+        hdr = os.path.join(self.untag, "header.txt")
+        open(mb, "w").write("all good\nthe end\n")   # "line one" (the early boot) is gone
+        r = self.c("check", "fk", self.logdir)
+        self.assertEqual(r.returncode, 1, r.stdout)   # no header: a plain FAIL
+        self.assertIn("MISSING", r.stdout)
+        open(hdr, "w").write("uptime_s=500\nmsg_blocks=1024\nmsg_bytes=1000000\n")
+        self.assertEqual(self.c("check", "fk", self.logdir).returncode, 1)   # not full: still a FAIL
+        open(hdr, "w").write("uptime_s=500\nmsg_blocks=1024\nmsg_bytes=4194304\n")
+        r = self.c("check", "fk", self.logdir)
+        self.assertEqual(r.returncode, 3, r.stdout)
+        self.assertIn("LOST (msgbuf wrapped)", r.stdout)
+        self.assertIn("1 expected rows not judged", r.stdout)
+        self.assertIn(" WRAPPED fk ", open(self.stamp_file()).read())
+        open(mb, "a").write("x panic( y\n")   # a forbidden row still fails
+        r = self.c("check", "fk", self.logdir)
+        self.assertEqual(r.returncode, 1)
+        self.assertIn(" FAIL fk ", open(self.stamp_file()).read())
+        open(mb, "w").write("line one\nall good\n")   # nothing lost: PASS though full
+        self.assertEqual(self.c("check", "fk", self.logdir).returncode, 0)
+
     def test_check_slot_last_re(self):
         # G7f-1i: slot_last_re matches only the last slot block (an early "FW n 0 " no longer fails a stage)
         st = open(self.stages).read().replace('[fk]\n', '[fk]\nslot_last_re = ["^FW n [1-9][0-9]* .* refused 0$"]\n', 1)
@@ -390,6 +445,19 @@ forbid = []
         r = self.c("milestone", "fk", "again", "--apply")
         self.assertEqual(r.returncode, 1)
         self.assertIn("already exists", r.stdout + r.stderr)
+
+    def test_milestone_without_msgbuf_word(self):
+        # amethyst-msgbuf-4m: the 4 MiB msgbuf is the kernel default, the image's words start at sheng-crash-export= (previous and new)
+        open(os.path.join(self.ms, "36-gpu-prev", "boot-args.txt"), "w").write(
+            "-v pre sheng-crash-export=10 old=1 offline-apfs-load=1 offline-owner-root-audit=1\n")
+        open(self.script, "w").write('#!/bin/bash\nBASE="sheng-crash-export=10 a=1 b=2"\n')
+        open(os.path.join(self.w, "fk-build.log"), "w").write("== kernel args: -v pre sheng-crash-export=10 a=1 b=2 suf=1\n")
+        self.assertEqual(self.c("check", "fk", self.logdir).returncode, 0)
+        self.chain_stamp()
+        r = self.c("milestone", "fk", "no msgbuf word", "--apply")
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertEqual(open(os.path.join(self.ms, "37-gpu-fk-test", "boot-args.txt")).read(),
+                         "-v pre sheng-crash-export=10 a=1 b=2 offline-apfs-load=1 offline-owner-root-audit=1\n")
 
     def test_milestone_refuses_existing_tag(self):
         self.assertEqual(self.c("check", "fk", self.logdir).returncode, 0)
