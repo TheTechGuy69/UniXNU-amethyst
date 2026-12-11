@@ -203,7 +203,7 @@ G8 alternates with Wi-Fi after G7f-2 (icon fix if simple, then touch preset): W0
   - a G8 display-archive build in the tree (`XNU_G8_PRESENTER=1`, --no-cache);
   - the chain gate on the merged tree.
 
-## 13. Re-plan G8a → G8d toward the Dec 25 bar (2026-12-11, PROPOSED, planning only, nothing built)
+## 13. Re-plan G8a → G8d toward the Dec 25 bar (2026-12-11, DECIDED §13.1, planning only, nothing built)
 Scope change from §4 (owner request 2026-12-11): G8a now ends with the first presenter boot (old G8b). G8b becomes KB-1 + buffering at a steady 60 Hz. G8c is the vsync binding. G8d is brightness plus the 30-minute acceptance boot. 120 Hz is parked after G8d.
 Stop codes -800..-899 are proposed here for the G8 judge in the G7f watcher (W4 uses -700, G7f uses -2xx).
 
@@ -239,3 +239,10 @@ Stop codes -800..-899 are proposed here for the G8 judge in the G7f watcher (W4 
 - **C. G8c vsync rate:** 60 Hz. Alt: 120 Hz in G8c (pacing only, §5).
 - **D. 30-minute acceptance boot:** inside G8d. Alt: its own stage after G8d (one more boot, but brightness is then isolated from the soak).
 - **E. KB-1 fix path:** decided by the G8b probe as above. Alt: go straight to the m2v residency fix without the probe (saves a boot if the guess is right, costs two if wrong).
+
+### 13.1 Owner decisions (2026-12-11): all five as recommended
+- **A. Order:** W4 → G8a → G8b → G8c → G8d → W5. This replaces §11.
+- **B. The bar:** WidgetRenderer stays on the refused list. Icons and blur are not bar criteria.
+- **C. G8c vsync:** 60 Hz (`sheng-vsync=60`). 120 Hz stays parked after G8d.
+- **D. The 30-minute acceptance run:** inside G8d.
+- **E. KB-1:** the probe first (G8b b1). The fix path follows from what it shows.
