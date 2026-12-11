@@ -2587,6 +2587,7 @@ static void g7f2jWatch(unsigned seconds) {
 }
 extern "C" void amethyst_gpu_g7f2i_memory(unsigned) __attribute__((weak));   // G7f-2i (AmethystGpuLive.cpp)
 extern "C" void amethyst_gpu_g7f2k_closes(unsigned) __attribute__((weak));   // G7f-2k (AmethystGpuLive.cpp)
+extern "C" void amethyst_gpu_g8_row(unsigned) __attribute__((weak));        // G8a: the [g8] row (NativeGOPPresenter.cpp, G8 display archive)
 static void g7f2hRefused(unsigned seconds) {
     if (!&amethyst_accel_refused || !&amethyst_accel_refused_lock) {IOLog("AMETHYST GPU-CX: g7f2h t=%u s refused openers: absent\n", seconds); return;}
     struct ag7f2h_refused r;
@@ -2745,6 +2746,7 @@ unsigned g7iHold() {
         }
         g7f2jWatch(s.seconds);   // G7f-2j: render server / SpringBoard exits
         if (amethyst_gpu_g7f2k_closes) amethyst_gpu_g7f2k_closes(s.seconds);   // G7f-2k: are a closed client's buffers freed
+        if (amethyst_gpu_g8_row && !(s.seconds % 60u)) amethyst_gpu_g8_row(s.seconds);   // G8a: every 60 s, only when the presenter is linked
         if (s.seconds == 30u || (dbg && s.seconds == 120u) || s.seconds == 300u) g7f2hRefused(s.seconds);   // W3 diet: 120 s only with logdbg   // G7f-2h: refused openers; G7f-2i: openers, memory
         if (dbg && !(s.seconds % AG7D_LOG_EVERY)) {   // W3 diet: logdbg only
             ++s.rows;

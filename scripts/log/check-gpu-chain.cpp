@@ -1167,7 +1167,17 @@ extern "C" void amethyst_gpu_g7i_diag(unsigned t, unsigned why) {   // G7f-1b: t
     if (why == 3) {CHECK(t == 30 && gG7iFault == "poisoned" && !gG7iDiagDead); ++gG7iDiagDead;}
     if (why == 2) {CHECK(t == amethyst_gpu_g7d.hold && !gG7iDiagEnd); ++gG7iDiagEnd;}
 }
-static int g7iHostEnd(void) {CHECK(gG7iForwards == 1); return gHoldSeconds >= 660;}   // the phone's hold has no end
+// G8a: the [g8] row hook (NativeGOPPresenter.cpp in the G8 display archive; weak in the probe): called every 60 s of the live hold, nowhere else
+static std::vector<unsigned> gG8Rows;
+extern "C" void amethyst_gpu_g8_row(unsigned t) {CHECK(gG7dHolding); gG8Rows.push_back(t);}
+static int g7iHostEnd(void) {
+    CHECK(gG7iForwards == 1);
+    if (gHoldSeconds < 660) return 0;   // the phone's hold has no end
+    std::vector<unsigned> want;
+    for (unsigned t = 60; t <= 660; t += 60) want.push_back(t);
+    CHECK(gG8Rows == want);             // every 60 s, closed service or not (the row is the presenter's)
+    return 1;
+}
 
 int main(int argc, char **argv) {
     CHECK(argc == 2 || argc == 3);

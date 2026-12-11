@@ -32,6 +32,16 @@ static unsigned legacyArg(const char *name, unsigned preset, unsigned fallback) 
 }
 extern "C" kmod_info_t g_kernel_kmod_info;
 extern "C" void native_legacy_display_static_init(void) __asm__("__GLOBAL__sub_I_NativeLegacyDisplay.cpp");
+#if AMETHYST_G8_PRESENTER
+// G8a (PLAN-gpu-G8.md 3.1-3.3): the GPU hand-off presenter (drivers/NativeMobileDisplay/NativeGOPPresenter.cpp) in the G8 display archive
+// only (build-native-legacy-display.py with XNU_G8_PRESENTER=1). Created at phase 4 beside the display, and only with sheng-fb-gpu=1;
+// without it this archive behaves as the display-only one (every frame takes the CPU copy). Glue from scripts/log/AmethystDisplayProbe.cpp.
+extern "C" void native_gop_presenter_static_init(void) __asm__("__GLOBAL__sub_I_NativeGOPPresenter.cpp");
+extern "C" IOService *native_gop_presenter_create(void);
+extern "C" bool native_gop_gpu_offer(IOService *,void *display,IOMemoryDescriptor *,uint64_t stride,uint32_t width,uint32_t height);
+extern "C" void native_gop_presenter_set_source(IOService *presenter,IOService *nub);
+static IOService *gpuHandoffPresenter;
+#endif
 extern "C" IOService *native_legacy_display_allocate(void);
 // G7d-3 (scripts/log/PLAN-gpu-G7d.md section 16): NativeAdrenoPublish.o's class constructors, its __mod_init_func stripped (build-gpu-g7d3.py),
 // run in this same OSMetaClass window. Weak: absent from every image without the G7d-3 GPU archive. The GPU probe publishes only when set.
@@ -385,10 +395,16 @@ __attribute__((noinline)) void native_legacy_transfer_observed(IOReturn status,c
         boot_progress_stage(message);
     }
 }
+#if AMETHYST_G8_PRESENTER
+bool native_legacy_gpu_offer(void *display,IOMemoryDescriptor *memory,uint64_t stride,uint32_t width,uint32_t height) {
+    return gpuHandoffPresenter && native_gop_gpu_offer(gpuHandoffPresenter,display,memory,stride,width,height);
+}
+#else
 // Display-only build: no GPU hand-off presenter; every frame takes the CPU copy into the GOP framebuffer.
 bool native_legacy_gpu_offer(void *,IOMemoryDescriptor *,uint64_t,uint32_t,uint32_t) {
     return false;
 }
+#endif
 void native_legacy_gpu_fallback_observed(int status) {
     native_legacy_gpu_last_status=(uint32_t)status;native_legacy_gpu_fallbacks=native_legacy_gpu_fallbacks+1;
 }
@@ -603,6 +619,9 @@ void native_legacy_display_probe(void) {
     if(!handle){native_legacy_display_checkpoint();return;}
     native_legacy_display_static_init();amethyst_aks_static_init();amethyst_hid_static_init();
     if(native_adreno_publish_static_init)native_adreno_publish_static_init();
+#if AMETHYST_G8_PRESENTER
+    native_gop_presenter_static_init();
+#endif
     native_legacy_meta_status=OSMetaClass::postModLoad(handle);
     if(native_legacy_meta_status){native_legacy_display_checkpoint();return;}
     if(native_adreno_publish_static_init)native_adreno_publish_classes=1;
@@ -682,7 +701,23 @@ void native_legacy_display_late_probe(void) {
                     if(attached){native_legacy_stage=5;started=display->start(nub);native_legacy_start_result=started;}
                     if(started && phase==4) {
                         activeLegacyDisplay=display;activeGOPNub=nub;native_legacy_stage=10;
+#if AMETHYST_G8_PRESENTER
+                        {
+                            unsigned gpu=0;PE_parse_boot_argn("sheng-fb-gpu",&gpu,sizeof gpu);
+                            if(gpu==1) {
+                                IOService *handoff=native_gop_presenter_create();
+                                // Not a child of the display subsystem's node: the original display code enumerates that node's children (int-075/077:
+                                // SpringBoard found no display and crashed with the presenter attached there, registered or not).
+                                IOService *home=IOService::getResourceService();
+                                bool handoffAttached=false;
+                                if(handoff && home)native_gop_presenter_set_source(handoff,nub);
+                                if(handoff && home && handoff->init() && (handoffAttached=handoff->attach(home)) && handoff->start(home))gpuHandoffPresenter=handoff;
+                                else {if(handoffAttached)handoff->detach(home);OSSafeReleaseNULL(handoff);}
+                            }
+                        }
+#else
                         // Display-only build: no sheng-fb-gpu hand-off presenter.
+#endif
                         finishUnitScalePolicy(true);
                         OSSafeReleaseNULL(displayTreeParent);
                         native_legacy_display_checkpoint();return;

@@ -10,6 +10,7 @@
 #include "OriginalAcceleratorABI.h"
 #include <IOKit/IOUserClient.h>
 #include <string.h>
+#include "../../drivers/NativeMobileDisplay/NativeGOPGate.h"   // G8a: the hand-off open (0x4148) is backboardd's only
 extern "C" {
 #include "AmethystGpuG7d.h"
 }
@@ -33,6 +34,7 @@ volatile uint8_t amethyst_accel_refused_lock;
 struct ag7f2j_watch amethyst_accel_watch;   // G7f-2j: backboardd's and SpringBoard's pids (under amethyst_accel_refused_lock)
 struct ag7f2i_openers amethyst_accel_openers;   // G7f-2i: forwarded openers by name (under amethyst_accel_refused_lock)
 uint32_t amethyst_accel_open_type[AG7G_OPENS];
+volatile uint32_t amethyst_accel_handoff_refused;   // G8a: hand-off opens (type 0x4148) refused for a forwarded client that is not backboardd
 }
 
 class AGXAccelerator : public IOAcceleratorES {
@@ -57,6 +59,7 @@ IOReturn AGXAccelerator::newUserClient(task_t owningTask, void *securityID, UInt
     ag7f2j_note_open(&amethyst_accel_watch, name, proc_selfpid());
     __atomic_clear(&amethyst_accel_refused_lock, __ATOMIC_RELEASE);
     if (__atomic_load_n(&amethyst_accel_forward, __ATOMIC_ACQUIRE) && ag7f2d_forwarded(name, __atomic_load_n(&amethyst_accel_clients, __ATOMIC_RELAXED))) {   // G7f-1, G7f-2d
+        if (!ngg_open_allowed(name, type)) {__atomic_fetch_add(&amethyst_accel_handoff_refused, 1u, __ATOMIC_RELAXED); return kIOReturnNotPermitted;}
         __atomic_fetch_add(&amethyst_accel_forwarded[0], 1u, __ATOMIC_RELAXED);
         const IOReturn forwarded = native_adreno_new_user_client(this, owningTask, securityID, type, properties, handler, 0);
         if (forwarded == kIOReturnSuccess) __atomic_fetch_add(&amethyst_accel_opens[1], 1u, __ATOMIC_RELAXED);

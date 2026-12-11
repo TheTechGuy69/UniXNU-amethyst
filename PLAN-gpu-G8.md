@@ -175,3 +175,76 @@ G8 alternates with Wi-Fi after G7f-2 (icon fix if simple, then touch preset): W0
 - **G8b also takes the buffering improvements** left from G7f-2c/2c-2 (frame backlog, skipped frames, frame times), with the 60 Hz presenter. They are separate from the presenter's own gates, and their results are logged apart from it.
 - Parked until after W4 and G8d: WidgetRenderer encoder, brown blur, DVFS, GX clock above 763 MHz.
 - The build gate in section 10 ("nothing is built until G7f-2 passes") now means: after the touch preset closes G7f-2.
+
+## 12. G8a progress (2026-12-10, host only, nothing booted)
+- **Binding report (3.4), `scripts/log/check-g8-binding.py`, read-only, PASS.** Both uke addresses are the original IOMobileFramebufferLegacy functions in our kernelcache. The check runs on the audited candidate 0ca5f0ba, which is f18b4df8 relinked with no original instruction modified (audit JSON).
+  - `0xfffffff005796720` vsync sender:
+    - 404 bytes, sha256 59f1a7b1…, callees 3;
+    - 4 arguments; walks the client list at +5592 and sends 6 words to each; "dropped VBL message";
+    - one caller, a 4-argument forwarder at 0xfffffff00578b06c.
+  - `0xfffffff00579ebb8` setDisplayRefreshProperties:
+    - 484 bytes, sha256 00a13a4c…;
+    - calls original slot 301 (getRefreshAttributes); the 6 refresh keys; setProperty("IOMFBDisplayRefresh");
+    - its own `__PRETTY_FUNCTION__` names it;
+    - no caller in the original image. Only a platform subclass would call it, which is our display (NativeLegacyDisplay.cpp:327).
+  - Shifted or swapped addresses fail.
+  - Nothing is bound. G8c's builder must re-require these hashes before binding.
+- **The [g8] row (3.6).**
+  - `NativeGOPRow.h` holds the counters, the latency buckets (4/8/17/33/50/100/250 ms, then the max) and the formatter. The swap state keeps the last successful offer time.
+  - The presenter logs `AMETHYST G8: [g8] t=… presenter=on|off offers done failed abandoned expired refused off-refused stale cpu waits timeouts lat p50<= p95<= max (n) refused-callers=presenter/accelerator`. The accelerator count is a weak reference.
+  - The GPU watcher calls the weak `amethyst_gpu_g8_row` every 60 s, so it is absent unless the G8 display archive is linked.
+  - Vsync, brightness and DCS fields join at G8c/G8d.
+- **Tests.**
+  - check-gop-swap: row, buckets, percentiles, formatter, offer time on success only.
+  - Chain (live hold, 660 s): rows at exactly 60…660 s, only while holding. Two new mutants caught (252 total).
+  - The presenter compiles with the kernel's flags; `amethyst_gpu_g8_row` is defined; the accelerator counter is a weak import. `build-native-legacy-display.py` (G8 mode) now requires the symbol.
+- **Left for G8a:**
+  - the kernel function diff (`sheng-fb-gpu` absent = only the new, unreached objects);
+  - a G8 display-archive build in the tree (`XNU_G8_PRESENTER=1`, --no-cache);
+  - the chain gate on the merged tree.
+
+## 13. Re-plan G8a → G8d toward the Dec 25 bar (2026-12-11, DECIDED §13.1, planning only, nothing built)
+Scope change from §4 (owner request 2026-12-11): G8a now ends with the first presenter boot (old G8b). G8b becomes KB-1 + buffering at a steady 60 Hz. G8c is the vsync binding. G8d is brightness plus the 30-minute acceptance boot. 120 Hz is parked after G8d.
+Stop codes -800..-899 are proposed here for the G8 judge in the G7f watcher (W4 uses -700, G7f uses -2xx).
+
+| Stage | Goal | What changes on the phone | Pass | Stop codes (proposed) | Boots | Risks |
+|---|---|---|---|---|---|---|
+| **G8a** (host, then boot 1) | Finish the host items, then prove the hand-off presenter on hardware at 60 Hz | Host: kernel function diff with `sheng-fb-gpu` absent (only the new, unreached objects differ from the W4 kernel), G8 display archive built `--no-cache` (`XNU_G8_PRESENTER=1`), chain gate on the merged tree. Boot: `sheng-fb-gpu=1`; backboardd's plugin blits each frame into the GOP framebuffer through the GPU; the CPU copy is only the fallback | `[g8]` rows every 60 s for 600 s: presenter=on all run; offers ≥ 1000; done = offers − abandoned; failed 0; CPU fallbacks 0 after the first completion; swap done p50 ≤ 15 ms, p95 ≤ 33 ms; 0 SMMU faults; 0 stuck jobs (or each one recovered); the G7f rows unchanged; DSI0 timing snapshot logged (real panel rate, decision 7); owner: correct text and icons (no V51 garbling), UI moves | -801 presenter never attached by 180 s; -802 presenter off after 3 failures; -803 a wait timeout with no fallback; -804 SMMU fault on a scanout page; -805 a stuck fence not recovered in 10 s; -806 frame-time p95 > 100 ms for 60 s | host 0; 1-2 boots | wire mismatch → garbled frames (guarded by the G8a wire check); first presenter boot failed upstream (V51); the user VM writing the uncached scanout never tested here |
+| **G8b** | Zero resprings from KB-1 (keyboard/Messages → SpringBoard DeviceLost, §61 of PLAN-gpu-G7f) and a steady 60 Hz | **b1 probe** = G7f-2u folded in: per connection, the first non-zero driver status on submit/wait/map/import (process, selector, status, t), printed in the next dump; repro = Messages, one key, home; and App Library search (W4 boot 2026-12-11: SpringBoard abort at 190 s, the same RenderBox "unable to create quad buffer", buffer refused DeviceLost). **b0 W4b GPU failure** (boot 2026-12-11, owner: out of W4's scope, in G8b): g7f1 -228 = GPU SMMU context bank 0 (stream match SID 0 = GPU) translation fault at 69 s, FSR 80000402 (stalled), FAR 0x04bd3000, FSYNR0 00150002; service closed; stuck job at 79 s (submitted 85, completed 83); dead-client leak; then backboardd's **CPU fallback** crashed (SIGSEGV, far 0x0, pc 0x1063d2bb0, resprings 1). W4 (same GPU archive) had g7f1 verdict=1, so not every boot. b1 adds CBFRSYNRA (the faulting SID) and the FAR's buffer (owner, size, freed?) to the fault row; the fallback must survive a closed service (no NULL use) — a fault is -814 in G8b. **b2 fix**, chosen by b1: no driver error before DeviceLost → metal2vulkan host-import residency (keep a no-copy import's pages until the last GPU use; plugin change = CI + new add-on + trust pin); a driver error first → driver fix (local, NativeAdreno). **b3 buffering**: frame backlog ≤ 1, skip a frame instead of queueing (the G7f-2c/2c-2 leftovers), paced at 1/60 s | b1: the first error found (or its absence) for the repro. b2/b3: the repro ×10 plus 10 min of typing gives 0 resprings and 0 DeviceLost lines; frame interval p50 16.7 ± 1 ms on a home-screen swipe; skipped < 5%; backlog p95 ≤ 1; G8a's numbers held | -810 DeviceLost on any connection; -811 a respring (SpringBoard/backboardd exit); -812 skipped ≥ 20% for 60 s; -813 backlog > 3 for 60 s; -814 a GPU SMMU fault or a CPU-fallback crash after the service closes | 3-4 (probe 1, fix 1-2, buffering 1) | the m2v fix needs an owner CI run and a new add-on (pin and trust bundle change, as in M1); DeviceLost may have more than one cause (one probe boot per cause) |
+| **G8c** | Vsync from the original IOMobileFramebufferLegacy sender at a steady 60 Hz | Bind `0xfffffff005796720` / `0xfffffff00579ebb8` only after the builder re-checks the §12 hashes; `sheng-vsync=60`; the slot-301 software pacing replaced | Vsync sent 60 ± 1 /s while clients are queued, idle when not; refresh properties set once; G8b's frame numbers held or better; 0 panics | -820 a hash mismatch at build (no image); -821 vsync rate outside 55-65 for 60 s; -822 vsync sent with no queued client for 10 s | 1-2 | a wrong binding panics (guarded by the hash re-check); the timer is not locked to the panel (no TE line) so tearing stays possible |
+| **G8d** | Brightness, then the **acceptance boot** for the Dec 25 bar | `amethyst-panel=3`: DCS 0x51 only, levels 8..4095, no display-off; then the bar test below with Wi-Fi (W4) on | Slider works (owner); every DCS write DMA-done; plus **the bar** | -830 a DCS DMA timeout; -831 level < 8 sent; the G8a/G8b codes stay armed | 1-2 | the DSI FIFO sequence can blank the panel until reboot; the 30-minute run is the first long GPU soak (thermal) |
+
+**G8a boot 1 also carries `amethyst-touch-pos=1`** (owner 2026-12-11; log only, no touch change). Before anything else, the owner taps the calibration list: 4 corners, 4 edge middles, centre, then on the keyboard 123 ×3, q, p, a, l, z, m, space (20 presses; positions are logged for the first 64). The stage expects the pos log on, `pos down 1` and the regions row; the owner's tap list is compared with the `pos down/refused/missed` rows afterwards (offset/scale vs dead zone).
+
+**The Dec 25 bar, "GPU-accelerated iPadOS"** (one acceptance boot, stamped, 30 minutes of scripted use: home-screen swipes, Settings, Messages with typing, Photos/Notes open and close, Control Center, app switcher):
+1. **Every UI client renders through Metal on the Adreno.** CPU switches (SW) 0, no CoreImage/EAGL CPU fallback lines, and refused opens limited to an approved list (today: WidgetRenderer, parked).
+2. **The GPU puts every frame on the panel.** Presenter on for the whole run, CPU fallbacks 0 after attach.
+3. **60 Hz.** Frame interval p50 16.7 ± 1 ms and skipped < 5% over the run; vsync 60 ± 1 /s while active.
+4. **Stable.** 0 resprings, 0 panics, 0 DeviceLost, 0 SMMU faults, every hang recovered by the driver (with none visible to the owner).
+5. **Thermal.** Peak < 70 C at 763 MHz, with no thermal drop needed.
+6. **Visual (owner).** Correct text and images, no garbling or freeze. Icons and blur are **not** GPU criteria (lsd/networking and m2v blur are parked), but both are visible on a demo: decision B below.
+
+**Parked until after G8d:** the WidgetRenderer encoder (G7f-2l); brown blur; DVFS (G7f-2g: 70/75/80/85 C, load = queue depth + give-ups); the clock climb above 763 MHz (895/960/1050), each run under the thermal guard (70/65 C, back to 510/763), with a 1050 MHz stress boot only after DVFS is in; 120 Hz (`sheng-vsync=120`, expected 60-70 fps at best, §5); icons, if W4 (en0 for lsd's IONetworkController watch) does not bring them back.
+
+**Order.** The owner proposed W4 → G8b → W5 → G8c → G8d. Recommended: **W4 → G8a → G8b → G8c → G8d → W5**.
+- G8a's presenter boot has to come before G8b: G8b's buffering and frame numbers are measured with the presenter on.
+- W5 (DHCP) is not part of the Dec 25 bar. Each G8 stage builds on the one before, so putting a Wi-Fi boot between them only delays the deadline path by a boot or more. W4 is already in every image, so the acceptance boot still runs with Wi-Fi connected.
+- If the Dec 25 deal needs internet (Safari), keep W5 where the owner put it, after G8b.
+
+**Boots and time.** W4 1-2, G8a 1-2, G8b 3-4, G8c 1-2, G8d 1-2: **7-12 boots in 14 days**, about one boot a day. The tight part is G8b if the fix is in metal2vulkan, which needs a CI round trip. A KB-1 fix that can't be found in 2 boots means the 0-respring bar is at risk.
+
+**Command line.** W4 is at 882/1000 bytes. G8 adds `sheng-fb-gpu=1` (15), `sheng-vsync=60` (15) and `amethyst-panel=3` (17), for ~929, under the 980 warning. `amethyst-gpu-hold` can be dropped if needed (§10.8).
+
+**Decisions (recommendation first).**
+- **A. Order:** W4 → G8a → G8b → G8c → G8d → W5. Alt: the owner's order with W5 after G8b.
+- **B. Bar items 1 and 6:** WidgetRenderer stays on the refused list and icons/blur are not bar criteria. Alt: add icons to the bar (needs W4 to fix them, or an IONetworkController stub).
+- **C. G8c vsync rate:** 60 Hz. Alt: 120 Hz in G8c (pacing only, §5).
+- **D. 30-minute acceptance boot:** inside G8d. Alt: its own stage after G8d (one more boot, but brightness is then isolated from the soak).
+- **E. KB-1 fix path:** decided by the G8b probe as above. Alt: go straight to the m2v residency fix without the probe (saves a boot if the guess is right, costs two if wrong).
+
+### 13.1 Owner decisions (2026-12-11): all five as recommended
+- **A. Order:** W4 → G8a → G8b → G8c → G8d → W5. This replaces §11.
+- **B. The bar:** WidgetRenderer stays on the refused list. Icons and blur are not bar criteria.
+- **C. G8c vsync:** 60 Hz (`sheng-vsync=60`). 120 Hz stays parked after G8d.
+- **D. The 30-minute acceptance run:** inside G8d.
+- **E. KB-1:** the probe first (G8b b1). The fix path follows from what it shows.

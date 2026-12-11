@@ -1,0 +1,124 @@
+// SPDX-License-Identifier: BSD-2-Clause-Patent
+// G8a (PLAN-gpu-G8.md sections 3.3, 4, 10.3): the GPU hand-off swap state machine, pure C so check-gop-swap.c drives the same code the
+// presenter runs. The caller holds the presenter's lock around every call; resources (memory descriptor, task mapping) are opaque here and
+// released by the caller from the record a transition hands back.
+//
+// One frame at a time: offer (display) -> deliver (client WAIT_SWAP) -> complete (client COMPLETE_SWAP) or abandon (client died) or expire
+// (no completion within the deadline). Owner decisions: a failed or aborted completion, or an expiry, is one presenter failure; the display
+// takes the CPU copy for that frame; after NGS_FAILURE_LIMIT (3) failures in a boot the presenter is off for the rest of the boot (every
+// offer refused, so every frame is CPU-copied). An expired swap keeps its resources until the late completion or the abandon arrives (the GPU
+// may still be reading the frame through the client's mapping), and no new offer is accepted meanwhile; the display was already told.
+#ifndef NATIVE_GOP_SWAP_H
+#define NATIVE_GOP_SWAP_H
+#include <stdint.h>
+
+#define NGS_FAILURE_LIMIT 3u
+#define NGS_DEADLINE_MS 100u
+
+typedef struct {
+    int offered, delivered, expired;
+    uint64_t sequence, offered_at_ms;
+    void *display, *memory, *map;
+    uint64_t stride;
+    uint32_t width, height;
+} NgsSwap;
+
+typedef struct {
+    int gpu_mode, online, gpu_client, disabled;
+    NgsSwap swap;
+    uint64_t next_sequence;
+    unsigned failures;
+    uint64_t offers, completions, failed, abandoned, expired, refused, refused_off, stale;
+    uint64_t done_offered_ms;            // the last successful swap's offer time (the [g8] latency)
+} NgsState;
+
+// What a transition hands back to the caller (outside the lock): resources to release, and whether/how to tell the display.
+typedef struct {
+    int release;          // release memory/map
+    void *memory, *map;
+    int notify;           // call native_legacy_gpu_complete(display, status)
+    void *display;
+    int status;
+    int switched_off;     // this transition reached the failure limit
+} NgsAction;
+
+enum {NGS_OK = 0, NGS_BAD = -1, NGS_NONE = -2};
+#define NGS_STATUS_ABORTED ((int)0xe00002eb)   /* kIOReturnAborted */
+#define NGS_STATUS_TIMEOUT ((int)0xe00002d6)   /* kIOReturnTimeout */
+
+static inline void ngs_fail(NgsState *s, NgsAction *a) {
+    if (++s->failures >= NGS_FAILURE_LIMIT && !s->disabled) {s->disabled = 1; a->switched_off = 1;}
+}
+
+// Display: offer a finished frame. 1 accepted (the caller retained memory), 0 refused (CPU copy).
+static inline int ngs_offer(NgsState *s, void *display, void *memory, uint64_t stride, uint32_t width, uint32_t height, uint64_t now_ms) {
+    if (!s->gpu_mode || !display || !memory) return 0;
+    if (s->disabled) {++s->refused_off; return 0;}
+    if (!s->online || !s->gpu_client || s->swap.offered) {++s->refused; return 0;}
+    NgsSwap n = {1, 0, 0, ++s->next_sequence, now_ms, display, memory, 0, stride, width, height};
+    s->swap = n;
+    ++s->offers;
+    return 1;
+}
+
+// Client WAIT_SWAP: 1 when a frame is waiting to be delivered (the client marks itself waiting either way).
+static inline int ngs_ready(NgsState *s) {s->gpu_client = 1; return s->swap.offered && !s->swap.delivered && !s->swap.expired;}
+// Client: take the waiting frame (caller maps it after dropping the lock). NGS_NONE when nothing is waiting.
+static inline int ngs_deliver(NgsState *s, uint64_t *sequence) {
+    if (!ngs_ready(s)) return NGS_NONE;
+    s->swap.delivered = 1;
+    *sequence = s->swap.sequence;
+    return NGS_OK;
+}
+// Client: the mapping is made; still the same live swap? NGS_OK stores the map; else the caller drops its map (NGS_BAD).
+static inline int ngs_attach_map(NgsState *s, uint64_t sequence, void *map) {
+    if (!map || !s->swap.offered || s->swap.expired || s->swap.sequence != sequence) {++s->stale; return NGS_BAD;}
+    s->swap.map = map;
+    return NGS_OK;
+}
+
+// Client COMPLETE_SWAP. NGS_BAD for a sequence that is not the delivered swap (nothing changes).
+static inline int ngs_complete(NgsState *s, uint64_t sequence, int status, NgsAction *a) {
+    NgsAction z = {0, 0, 0, 0, 0, 0, 0};
+    *a = z;
+    if (!s->swap.offered || !s->swap.delivered || s->swap.sequence != sequence) {++s->stale; return NGS_BAD;}
+    const NgsSwap done = s->swap;
+    NgsSwap empty = {0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0};
+    s->swap = empty;
+    a->release = 1; a->memory = done.memory; a->map = done.map;
+    if (done.expired) return NGS_OK;                     // the display already took the CPU copy and the failure was counted
+    a->notify = 1; a->display = done.display; a->status = status;
+    if (status) {++s->failed; ngs_fail(s, a);} else {++s->completions; s->done_offered_ms = done.offered_at_ms;}   // failures are counted per boot, a success does not reset them
+    return NGS_OK;
+}
+
+// The client went away: any swap is returned (display told Aborted unless already expired); counts as a failure when a live swap was held.
+static inline int ngs_abandon(NgsState *s, NgsAction *a) {
+    NgsAction z = {0, 0, 0, 0, 0, 0, 0};
+    *a = z;
+    s->gpu_client = 0;
+    if (!s->swap.offered) return NGS_NONE;
+    const NgsSwap done = s->swap;
+    NgsSwap empty = {0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0};
+    s->swap = empty;
+    a->release = 1; a->memory = done.memory; a->map = done.map;
+    if (done.expired) return NGS_OK;
+    ++s->abandoned;
+    a->notify = 1; a->display = done.display; a->status = NGS_STATUS_ABORTED;
+    ngs_fail(s, a);
+    return NGS_OK;
+}
+
+// Deadline check (a timer, at offer + NGS_DEADLINE_MS): an offered swap not completed in time is expired: the display is told Timeout and
+// takes the CPU copy; the resources stay with the swap until the late completion or the abandon.
+static inline int ngs_expire(NgsState *s, uint64_t sequence, uint64_t now_ms, NgsAction *a) {
+    NgsAction z = {0, 0, 0, 0, 0, 0, 0};
+    *a = z;
+    if (!s->swap.offered || s->swap.expired || s->swap.sequence != sequence || now_ms - s->swap.offered_at_ms < NGS_DEADLINE_MS) return NGS_NONE;
+    s->swap.expired = 1;
+    ++s->expired;
+    a->notify = 1; a->display = s->swap.display; a->status = NGS_STATUS_TIMEOUT;
+    ngs_fail(s, a);
+    return NGS_OK;
+}
+#endif

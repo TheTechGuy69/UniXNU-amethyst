@@ -67,7 +67,14 @@ require(fork.resolve() == target.resolve(), 'drivers/NativeMobileDisplay must be
 record = json.loads((ROOT / 'build/xnu/ios-obj/DEVELOPMENT_ARM64_BCM2837/iokit/DEVELOPMENT/IOPlatformExpert.cpo.json').read_text().strip().rstrip(','))
 
 
-def compile_cpp(source, output, language=None, include=None):
+# G8a (PLAN-gpu-G8.md 3.1-3.3): XNU_G8_PRESENTER=1 builds the G8 display archive: the probe with AMETHYST_G8_PRESENTER=1 (the hand-off
+# presenter created at phase 4 with sheng-fb-gpu=1) plus NativeGOPPresenter.o, late-staged like the display object. Unset: the display-only
+# archive as before: the probe's code is the same except __LINE__ constants (the G8 blocks shift line numbers); the presenter is
+# neither compiled nor referenced.
+G8 = os.environ.get('XNU_G8_PRESENTER', '0') == '1'
+
+
+def compile_cpp(source, output, language=None, include=None, defines=()):
     cmd = []
     args = record['arguments']
     i = 0
@@ -85,7 +92,7 @@ def compile_cpp(source, output, language=None, include=None):
         i += 1
     cmd += ['-Wall', '-Wextra', '-Werror', '-Wno-unused-parameter', '-Wno-unnecessary-virtual-specifier', '-Wno-c99-designator',
             '-Wno-reorder-init-list', '-Wno-deprecated-enum-enum-conversion', '-Wno-missing-designated-field-initializers',
-            '-I', str(ROOT / '.cache/xnu-work/osfmk')] + (['-I', str(include)] if include else [])
+            '-I', str(ROOT / '.cache/xnu-work/osfmk')] + (['-I', str(include)] if include else []) + [f'-D{d}' for d in defines]
     (OUT / (Path(output).stem + '-compile-command.json')).write_text(json.dumps(cmd, indent=2) + '\n')
     result = subprocess.run(cmd, cwd=record['directory'], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, timeout=300)
     (OUT / (Path(output).stem + '-compile.log')).write_text(result.stdout)
@@ -472,7 +479,14 @@ ownership = ROOT / 'kits/amethyst/BootScanoutOwnership.c'
 # source rather than taken from build/apple-key-store-state: that component step runs after this script in board.toml.
 keystore = ROOT / 'drivers/AppleKeyStoreState/NativeKeyStoreEvents.cpp'
 keystore_state = ROOT / 'kits/amethyst/AmethystKeyStoreState.cpp'
-compile_cpp(probe, OUT / 'AmethystDisplayOnlyProbe.o')
+compile_cpp(probe, OUT / 'AmethystDisplayOnlyProbe.o', defines=('AMETHYST_G8_PRESENTER=1',) if G8 else ())
+presenter = ROOT / 'drivers/NativeMobileDisplay/NativeGOPPresenter.cpp'
+presenter_late = OUT / 'NativeGOPPresenter.late.o'
+if G8:
+    compile_cpp(presenter, OUT / 'NativeGOPPresenter.o')
+    run(['llvm-objcopy', '--remove-section=__DATA,__mod_init_func', '--globalize-symbol=__GLOBAL__sub_I_NativeGOPPresenter.cpp',
+         OUT / 'NativeGOPPresenter.o', presenter_late])
+    require(code((OUT / 'NativeGOPPresenter.o').read_bytes()) == code(presenter_late.read_bytes()), 'presenter instructions unchanged by late staging')
 compile_cpp(ownership, OUT / 'BootScanoutOwnership.o', 'c++')
 compile_cpp(keystore, OUT / 'NativeKeyStoreEvents.o')
 compile_cpp(keystore_state, OUT / 'AmethystKeyStoreState.o')
@@ -488,17 +502,24 @@ for o in ('NativeKeyStoreEvents.late.o', 'AmethystKeyStoreState.o'):
     imports = run(['llvm-nm', '-u', OUT / o], text=True).split()
     require(not [n for n in imports if not allowed.match(n)], f'{o} imports only IOKit object/registry calls: {[n for n in imports if not allowed.match(n)]}')
 # The display-only probe must not reference any peripheral probe or the presenter.
-forbidden = re.compile(r'sheng_[a-z_]+_probe|native_(touch|hid_input|keystore)_probe|native_gop_|NativeGOPPresenter')
+forbidden = re.compile(r'sheng_[a-z_]+_probe|native_(touch|hid_input|keystore)_probe' + ('' if G8 else r'|native_gop_|NativeGOPPresenter'))
 probe_symbols = [n for n, _, _ in symbol_table((OUT / 'AmethystDisplayOnlyProbe.o').read_bytes(), macho((OUT / 'AmethystDisplayOnlyProbe.o').read_bytes()))]
-require(not [n for n in probe_symbols if forbidden.search(n)], 'display-only probe references no peripheral probe or presenter')
+require(not [n for n in probe_symbols if forbidden.search(n)], 'display-only probe references no peripheral probe' + ('' if G8 else ' or presenter'))
+if G8:
+    want = {'_native_gop_presenter_create', '_native_gop_gpu_offer', '_native_gop_presenter_set_source', '__GLOBAL__sub_I_NativeGOPPresenter.cpp'}
+    require(want <= set(probe_symbols), f'G8 probe references the presenter: missing {sorted(want - set(probe_symbols))}')
+    pres = [n for n, _, _ in symbol_table((OUT / 'NativeGOPPresenter.o').read_bytes(), macho((OUT / 'NativeGOPPresenter.o').read_bytes()))]
+    require('_amethyst_gpu_g8_row' in pres, 'G8 presenter defines amethyst_gpu_g8_row (the [g8] row the GPU watcher calls every 60 s)')
 
 archive = OUT / 'libNativeLegacyDisplay.late.a'
 archive.unlink(missing_ok=True)
 run(['xcrun', 'ar', 'rcs', archive, late, OUT / 'original-bindings.o', OUT / 'AmethystDisplayOnlyProbe.o', OUT / 'BootScanoutOwnership.o',
-     keystore_late, OUT / 'AmethystKeyStoreState.o', hid_late, OUT / 'AmethystHomeOnce.o', OUT / 'AmethystTouchHooks.o'])
+     keystore_late, OUT / 'AmethystKeyStoreState.o', hid_late, OUT / 'AmethystHomeOnce.o', OUT / 'AmethystTouchHooks.o']
+    + ([presenter_late] if G8 else []))
 sources = [ROOT / 'drivers/NativeMobileDisplay/NativeLegacyDisplay.cpp', ROOT / 'drivers/NativeMobileDisplay/NativeLegacyRequest.h',
            probe, ownership, keystore, keystore_state, hid_tree / 'NativeHidInput.cpp', home_source, hooks_source, *hid_patches,
-           ROOT / 'scripts/build-native-legacy-display.py']
+           ROOT / 'scripts/build-native-legacy-display.py'] + ([presenter, ROOT / 'drivers/NativeMobileDisplay/NativeGOPSwap.h',
+                                                                ROOT / 'drivers/NativeMobileDisplay/NativeGOPGate.h'] if G8 else [])
 (OUT / 'build-report.json').write_text(json.dumps(dict(
     source_sha256={(str(p.relative_to(ROOT)) if p.is_relative_to(ROOT) else str(p)): sha(p) for p in sources}, generated_abi_sha256=sha(OUT / 'OriginalLegacyFramebufferABI.h'),
     original_candidate_sha256=sha(candidate), original_audit_sha256=sha(audit_path),
@@ -506,5 +527,5 @@ sources = [ROOT / 'drivers/NativeMobileDisplay/NativeLegacyDisplay.cpp', ROOT / 
     bindings={n: hex(v) for n, v in sorted(bindings.items())}, base_vtable_calls={n: s for n, s in sorted(base_calls.items())},
     virtual_entries=358, owned_entries=owned, inherited_native_entries=native,
     guarded_backend_leaves=[i for i in pure if i not in (213, 337)], refresh_vsync_hooks='panic stubs (AmethystDisplayOnlyProbe.cpp)',
-    peripheral_probes=False, gop_presenter=False, keystore_stand_in='sheng-aks-nopasscode=1 only', home_presses='amethyst-home-once=N only', hid_owned_entries=howned, hid_patched_source_sha256=HID_PATCHED_SHA256, hid_patches=[p.name for p in hid_patches], touch_hooks='AmethystTouchHooks.cpp (software only)', hid_reference_candidate_sha256=hplan['candidate_sha256'], original_instructions_modified=False, display_presented=False), indent=2) + '\n')
+    peripheral_probes=False, gop_presenter=G8, keystore_stand_in='sheng-aks-nopasscode=1 only', home_presses='amethyst-home-once=N only', hid_owned_entries=howned, hid_patched_source_sha256=HID_PATCHED_SHA256, hid_patches=[p.name for p in hid_patches], touch_hooks='AmethystTouchHooks.cpp (software only)', hid_reference_candidate_sha256=hplan['candidate_sha256'], original_instructions_modified=False, display_presented=False), indent=2) + '\n')
 print(f'PASS build-native-legacy-display: {archive.relative_to(ROOT)} {sha(archive)[:16]}, owned {owned}, {len(bindings)} bindings')
