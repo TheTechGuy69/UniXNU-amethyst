@@ -2508,6 +2508,7 @@ slot_last_re = ["^FW n [1-9][0-9]* .* refused 0$"]
 # self-test scan (SSIDs as length + hash), 300 s soak with no WPSS fatal; PA supply / sleep clock: only W1/W2's proven writes, nothing new
 # (W3-4). GPU archive gpu-w3-build: log diet (amethyst-gpu-logdbg=1 for the periodic rows) and the thermal guard (70.0 C: WARNING + 510 MHz;
 # below 65.0 C: 763 MHz; 75.0 C: G7f-2e's rule). Booted stamped. PASS = check PASS (done verdict=1 after the soak), home screen, 0 resprings.
+# no "w1 qrtr services (" row: our router prints it on hello, and W3 keeps it off the channel (hello=0); W3 boot 1/2 expect fix
 builder = "scripts/log/build-gpu-w3.py"
 adreno_src = "NativeAdreno-fe5f340"
 script = "~/unixnu/verify-w3/build-w3.sh"
@@ -2591,7 +2592,6 @@ expect = [
   "AMETHYST WIFI: w1 pas init=0 setup=0 load=",
   "AMETHYST WIFI: w1 ready ms=",
   "AMETHYST WIFI: w1 glink items 478/479 ok ",
-  "AMETHYST WIFI: w1 qrtr services (",
   " pmap_managed=0 outside XNU (ok)",
   " cmddb rc=0 cx=",
   " -> cfg=00000200 io=",
