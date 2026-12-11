@@ -1565,3 +1565,10 @@ fixture's passphrases as a second canary over all their output. These fixtures n
   `unsupported association layout: N bytes` and refuses. That would cost a second boot.
 - The seed disables `com.apple.iconservices.iconservicesagent`. That alone may explain the missing icons, apart from lsd's
   IONetworkController wait.
+
+## 43. Order after W4 (owner 2026-12-11)
+W4 is done (milestone w4-wpa2-connected). Order: **G8a → G8b → W5 → G8c → G8d** (PLAN-gpu-G8 §13.2).
+- **W5 (DHCP/DNS, internet) comes after G8b, timeboxed to about 2 boots.**
+- If W5 is not done after them, G8c and G8d go first (the Dec 25 GPU bar), then W5 resumes.
+- Until then the G8 images keep W4 (amethyst-wifi=7): Wi-Fi up to the supplicant, the join optional.
+

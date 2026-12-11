@@ -248,3 +248,6 @@ Stop codes -800..-899 are proposed here for the G8 judge in the G7f watcher (W4 
 - **C. G8c vsync:** 60 Hz (`sheng-vsync=60`). 120 Hz stays parked after G8d.
 - **D. The 30-minute acceptance run:** inside G8d.
 - **E. KB-1:** the probe first (G8b b1). The fix path follows from what it shows.
+
+### 13.2 Order change (owner, 2026-12-11, after the G8a boot 1 build): replaces decision A
+**G8a → G8b → W5 → G8c → G8d.** W5 (DHCP/DNS, internet) moves before G8c, **timeboxed to about 2 boots**. If W5 is not done after them, G8c and G8d go first (the Dec 25 GPU bar: vsync 60, brightness, the 30-minute acceptance run), then W5 resumes. W4 stays in every G8 image (Wi-Fi up to the supplicant; joining optional unless the stage says otherwise).
