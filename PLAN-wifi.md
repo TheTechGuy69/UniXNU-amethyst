@@ -1507,3 +1507,12 @@ Goal: Settings shows Wi-Fi, lists networks, and the Control Center toggle works.
   here). Recommended: CI.
 - W4-5: interrupts stay polled (1 ms) in W4; SPIs later. Recommended.
 - W4-6: pass = "connected" in Settings plus the done line plus 300 s connected with no WPSS fatal (no DHCP). Recommended.
+
+## 41. W4 decisions (owner 2026-12-11): all recommendations
+- W4-1: wpa_supplicant over the control socket `org.unixnu.wifi.control`.
+- W4-2: a narrow launch-constraint exemption for the supplicant only. No `sheng-no-lc`.
+- W4-3: a stable derived locally-administered MAC, logged only as a hash.
+- W4-4: the supplicant is built in macOS CI. The owner pushes and runs it. The workflow holds no secrets.
+- W4-5: interrupts stay polled (1 ms).
+- W4-6: pass = "connected" in Settings + the done line + 300 s connected with no WPSS fatal. No DHCP.
+- The passphrase is typed on the phone only, never logged and never committed. The gate includes the passphrase canary.
