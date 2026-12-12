@@ -27,8 +27,15 @@ JUDGE_MUTANTS = [
     ('slow at 100 ms', 'else if (j->window_p95 > NGJ_SLOW_MS)', 'else if (j->window_p95 >= NGJ_SLOW_MS)'),
     ('window = totals', 'w[b] = c->lat[b] - j->prev[b];', 'w[b] = c->lat[b];'),
     ('window minimum 1', '#define NGJ_WINDOW_MIN 10u', '#define NGJ_WINDOW_MIN 1u'),
-    ('offers floor ignored', 'else if (seconds >= NGJ_VERDICT_S && c->offers < NGJ_OFFERS_MIN) code = -807;', ''),
-    ('offers judged early', 'else if (seconds >= NGJ_VERDICT_S && c->offers < NGJ_OFFERS_MIN)', 'else if (c->offers < NGJ_OFFERS_MIN)'),
+    ('offers floor ignored', 'else if (seconds >= NGJ_VERDICT_S && (c->offers < NGJ_OFFERS_MIN || !ngj_coverage_ok(c))) code = -807;', ''),
+    ('offers judged early', 'else if (seconds >= NGJ_VERDICT_S && (c->offers < NGJ_OFFERS_MIN', 'else if ((c->offers < NGJ_OFFERS_MIN'),
+    # G8a boot 3: the -807 coverage rule
+    ('offers floor 1000 again', '#define NGJ_OFFERS_MIN 300u', '#define NGJ_OFFERS_MIN 1000u'),
+    ('coverage not judged', ' || !ngj_coverage_ok(c))) code = -807;', ')) code = -807;'),
+    ('coverage 3%', '#define NGJ_CPU_PCT 2u', '#define NGJ_CPU_PCT 3u'),
+    ('warm expiries not excused', 'return cpu > c->warm ? cpu - c->warm : 0;', 'return cpu;'),
+    ('refused frames not counted as frames', 'return c->offers + c->refused + c->refused_off;', 'return c->offers;'),
+    ('coverage strict at the edge', '* 100u <= ngj_frames(c) * NGJ_CPU_PCT;', '* 100u < ngj_frames(c) * NGJ_CPU_PCT;'),
     ('later failure replaces the first', 'if (code && !j->verdict) {', 'if (code) {'),
     ('reason table shifted', 'ngj_text[-801 - code]', 'ngj_text[-800 - code]'),
     # G8a boot 2: the [g8w] row

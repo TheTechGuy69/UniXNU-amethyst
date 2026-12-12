@@ -153,11 +153,23 @@ int main(void) {
          for (unsigned k = 0; k < 20; ++k) {ngr_lat_add(&c, 95);}
          c.completions = c.offers = 20;
          CHECK(ngj_step(&j, 60, &c, &ok) == 0 && j.window_p95 == 100);}
-        {NgrJudge j = {0}; NgrCounters c = {0}; FAST(c, 999);   // -807 only at 600 s
+        {NgrJudge j = {0}; NgrCounters c = {0}; FAST(c, 299);   // -807 only at 600 s: below the sample floor
          CHECK(ngj_step(&j, 540, &c, &ok) == 0); CHECK(ngj_step(&j, 600, &c, &ok) == -807);}
+        {NgrJudge j = {0}; NgrCounters c = {0}; FAST(c, 300); CHECK(ngj_step(&j, 600, &c, &ok) == 0 && !j.verdict);}   // 300 offers, 0 CPU: pass
+        {   // G8a boot 2's counters (idle UI): offers 870, refused 8, expired 6 of them 4 warm -> cpu after warm-up 10 of 878 frames = 1.1%: pass
+            NgrJudge j = {0}; NgrCounters c = {0}; FAST(c, 864); c.offers = 870; c.refused = 8; c.expired = 6; c.warm = 4;
+            CHECK(ngj_frames(&c) == 878 && ngj_cpu_after_warmup(&c) == 10 && ngj_coverage_ok(&c));
+            CHECK(ngj_step(&j, 600, &c, &ok) == 0 && !j.verdict);
+        }
+        {   // coverage edge: 2% exactly passes, one more CPU copy fails; warm expiries are excused, other expiries are not
+            NgrCounters c = {0}; c.offers = 1000; c.completions = 1000; c.refused = 0; c.expired = 20; c.warm = 0;
+            CHECK(ngj_coverage_ok(&c)); c.expired = 21; CHECK(!ngj_coverage_ok(&c)); c.warm = 4; CHECK(ngj_coverage_ok(&c));
+            NgrJudge j = {0}; NgrCounters d = {0}; FAST(d, 400); d.refused = 9; d.refused_off = 0;   // 9 of 409 = 2.2%
+            CHECK(ngj_step(&j, 540, &d, &ok) == 0); CHECK(ngj_step(&j, 600, &d, &ok) == -807);
+        }
         {NgrJudge j = {0}; NgrCounters c = {0}; NgjGpu g = {1, 1, 2000}; c.off = 1;   // order: the first rule wins
          CHECK(ngj_step(&j, 180, &c, &g) == -801);}
-        CHECK(!strcmp(ngj_reason(-801), "no completed GPU swap by 180 s") && !strcmp(ngj_reason(-807), "fewer than 1000 offers by 600 s") && !*ngj_reason(1));
+        CHECK(!strcmp(ngj_reason(-801), "no completed GPU swap by 180 s") && !strcmp(ngj_reason(-807), "fewer than 300 offers or more than 2% CPU copies by 600 s") && !*ngj_reason(1));
         #undef FAST
     }
     if (fails) {printf("check-gop-swap: %d failures\n", fails); return 1;}

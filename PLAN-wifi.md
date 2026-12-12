@@ -1572,3 +1572,7 @@ W4 is done (milestone w4-wpa2-connected). Order: **G8a → G8b → W5 → G8c �
 - If W5 is not done after them, G8c and G8d go first (the Dec 25 GPU bar), then W5 resumes.
 - Until then the G8 images keep W4 (amethyst-wifi=7): Wi-Fi up to the supplicant, the join optional.
 
+
+### 44. W5 list additions (owner, G8a boot 2, 2026-12-12)
+- **No Wi-Fi icon in the status bar.** In G8a boot 2 the owner did not join (w4 row: joins 0, ups 0), so no icon is expected there. In W4b (joined, WPA2 up) no DHCP ran and en0 got no address. Verify in W5: icon after DHCP (IPv4 address + router on en0, en0 primary in configd's State:/Network/Global/IPv4). If it is still missing with an address, check wifid's link/power state reports (Apple80211 requests 103/51 in the w4 row).
+- **Settings scan very slow.** The self-test scan takes 3.8 s for all channels at 1 ms polling (W3 decision: interrupts not attached). Settings asked about 7 scans in 10 min and showed 2 networks. Study for W5: interrupts instead of polling (the WCN6750 CE IRQs through our GIC path), the channel list and dwell (active vs passive, DFS channels skipped), wifid's scan parameters (request 51/103 fields) and whether results reach wifid per channel or only at scan end.

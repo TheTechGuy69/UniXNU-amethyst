@@ -64,17 +64,26 @@ static inline int ngr_row(char *out, size_t size, unsigned seconds, const NgrCou
 //  -803 an offered swap neither completed nor expired after 1000 ms (the 100 ms deadline did not fire: the display got no fallback);
 //  -804 a GPU SMMU fault (the GPU watcher's fault close; any GPU fault, not only on a scanout page);
 //  -805 a stuck GPU job (the watcher's: work outstanding, no completion for 10 s); -806 swap offer->done p95 > 100 ms over a 60 s window
-//  (windows with >= 10 swaps); -807 fewer than 1000 offers by 600 s. verdict=1 at 600 s when none of them happened.
+//  (windows with >= 10 swaps); -807 at 600 s: fewer than NGJ_OFFERS_MIN offers (a sample floor), or more than NGJ_CPU_PCT % of the frames
+//  CPU-copied after the warm-up (coverage). verdict=1 at 600 s when none of them happened.
+//  G8a boot 3 (owner 2026-12-12): boot 2's -807 was the judge, not the presenter: an idle UI composites few frames (offers 863 at 180 s,
+//  870 at 600 s) and no frame went around the presenter (cpu 14 = refused 8 + expired 6, constant from 180 s). The fixed 1000-offer floor
+//  is replaced by the sample floor 300 + the coverage rule; the owner swipes for 2 min to give the latency windows data.
 #define NGJ_ATTACH_S 180u
 #define NGJ_VERDICT_S 600u
 #define NGJ_PENDING_MS 1000u
 #define NGJ_SLOW_MS 100u
 #define NGJ_WINDOW_MIN 10u
-#define NGJ_OFFERS_MIN 1000u
+#define NGJ_OFFERS_MIN 300u
+#define NGJ_CPU_PCT 2u
+// Frames the display driver brought to the presenter (offered or refused), and those CPU-copied after the warm-up (warm expiries are excused).
+static inline uint64_t ngj_frames(const NgrCounters *c) {return c->offers + c->refused + c->refused_off;}
+static inline uint64_t ngj_cpu_after_warmup(const NgrCounters *c) {const uint64_t cpu = ngr_cpu(c); return cpu > c->warm ? cpu - c->warm : 0;}
+static inline int ngj_coverage_ok(const NgrCounters *c) {return ngj_cpu_after_warmup(c) * 100u <= ngj_frames(c) * NGJ_CPU_PCT;}
 typedef struct {uint32_t gpu_faults, gpu_stuck; uint64_t pending_ms;} NgjGpu;   // pending_ms: age of a live, not expired swap (0 = none)
 typedef struct {int verdict, final; unsigned at; uint32_t prev[NGR_BUCKETS], prev_count; uint32_t window_p95;} NgrJudge;
 static const char *const ngj_text[] = {"no completed GPU swap by 180 s", "presenter off after 3 failures", "an offered swap neither done nor expired after 1000 ms",
-                                       "GPU SMMU fault", "stuck GPU job (no completion for 10 s)", "swap p95 > 100 ms over 60 s", "fewer than 1000 offers by 600 s"};
+                                       "GPU SMMU fault", "stuck GPU job (no completion for 10 s)", "swap p95 > 100 ms over 60 s", "fewer than 300 offers or more than 2% CPU copies by 600 s"};
 static inline const char *ngj_reason(int code) {return code <= -801 && code >= -807 ? ngj_text[-801 - code] : "";}
 // p95 of this window's swaps (bucket upper bound; the last bucket reports 251 = "above 250 ms"); 0 when fewer than NGJ_WINDOW_MIN.
 static inline uint32_t ngj_window_p95(NgrJudge *j, const NgrCounters *c) {
@@ -97,7 +106,7 @@ static inline int ngj_step(NgrJudge *j, unsigned seconds, const NgrCounters *c, 
     else if (g->gpu_faults) code = -804;
     else if (g->gpu_stuck) code = -805;
     else if (j->window_p95 > NGJ_SLOW_MS) code = -806;
-    else if (seconds >= NGJ_VERDICT_S && c->offers < NGJ_OFFERS_MIN) code = -807;
+    else if (seconds >= NGJ_VERDICT_S && (c->offers < NGJ_OFFERS_MIN || !ngj_coverage_ok(c))) code = -807;
     if (code && !j->verdict) {j->verdict = code; j->at = seconds; return code;}
     return 0;
 }
