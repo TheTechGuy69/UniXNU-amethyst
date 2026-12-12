@@ -72,6 +72,9 @@ extern "C" {volatile uint32_t native_legacy_copy_fence[14];}
 // G7f-2c-2 (sections 43-44): native_legacy_lat (NativeLegacyRequest.h) for the probe: [0..7] swap-to-retire latency buckets (ms <16 <33 <50
 // <100 <200 <500 <1000 >=1000), [8] the longest (ms), [9..14] backlog at the first poll (0..4, 5+), [15] untracked (more than 8 open).
 extern "C" {volatile uint32_t native_legacy_copy_lat[16];}
+// G8a boot 4: the render backlog (submitted - retired) at the current swap's first fence poll, -1 unknown; the G8 presenter keeps it per
+// offered frame for its [g8x] rows (NativeGOPPresenter.cpp). Log only.
+extern "C" {volatile int32_t native_legacy_backlog=-1;}
 // 32-bit BGRA, plain ('BGRA') or in Apple's lossless-compressed spelling ('&BGA', one plane): the GPU that renders the surface here writes plain rows
 // either way (no compression is implemented), so the bytes are the same.
 static inline bool nativeBgra(uint32_t format,uint32_t planes) {
@@ -139,6 +142,7 @@ class NativeLegacyDisplay : public IOMobileFramebufferLegacy {
         uint64_t ns=0;absolutetime_to_nanoseconds(mach_absolute_time(),&ns);
         uint64_t waited=0;
         const bool newSwap=fenceState.request!=request;
+        if(newSwap)native_legacy_backlog=known?(int32_t)(submitted-retired):-1;
         const int step=native_legacy_fence_step(&fenceState,request,known,submitted,retired,ns/1000,fenceBoundUs,&waited);
         if(known) {
             if(newSwap && step!=NATIVE_LEGACY_FENCE_UNKNOWN && step!=NATIVE_LEGACY_FENCE_STALLED)

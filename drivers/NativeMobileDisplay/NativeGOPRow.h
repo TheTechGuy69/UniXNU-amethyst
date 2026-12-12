@@ -19,6 +19,8 @@ static const uint32_t ngr_bound[NGR_BUCKETS] = {4u, 8u, 17u, 33u, 50u, 100u, 250
 typedef struct {
     uint64_t offers, completions, failures, abandoned, expired, refused, refused_off, stale;
     uint64_t warm;                       // expiries during the warm-up swaps (NativeGOPSwap.h), not failures
+    uint64_t late, late_bad, overdue, dead;   // G8a boot 4: what became of the expiries (NativeGOPSwap.h)
+    uint64_t presenter_failures;         // the presenter's failure count (3 = off): GPU errors, client deaths, overdue swaps
     uint64_t handoff_refused;            // hand-off calls from a process other than backboardd (presenter)
     uint32_t accel_refused;              // 0x4148 opens refused by the accelerator for other forwarded clients
     uint32_t off;                        // 1 = switched off after the failure limit
@@ -49,10 +51,13 @@ static inline uint64_t ngr_cpu(const NgrCounters *c) {return c->refused + c->ref
 // Returns the length written (snprintf), or -1 when it does not fit.
 static inline int ngr_row(char *out, size_t size, unsigned seconds, const NgrCounters *c) {
     const int n = snprintf(out, size,
-        "[g8] t=%u s presenter=%s offers=%llu done=%llu failed=%llu abandoned=%llu expired=%llu warm=%llu refused=%llu off-refused=%llu stale=%llu "
+        "[g8] t=%u s presenter=%s offers=%llu done=%llu failed=%llu abandoned=%llu expired=%llu warm=%llu late=%llu late-bad=%llu overdue=%llu dead=%llu "
+        "failures=%llu refused=%llu off-refused=%llu stale=%llu "
         "cpu=%llu waits=%llu timeouts=%llu lat p50<=%u p95<=%u max=%u ms (n=%u) refused-callers=%llu/%u",
         seconds, c->off ? "off" : "on", (unsigned long long)c->offers, (unsigned long long)c->completions, (unsigned long long)c->failures,
-        (unsigned long long)c->abandoned, (unsigned long long)c->expired, (unsigned long long)c->warm, (unsigned long long)c->refused, (unsigned long long)c->refused_off,
+        (unsigned long long)c->abandoned, (unsigned long long)c->expired, (unsigned long long)c->warm, (unsigned long long)c->late,
+        (unsigned long long)c->late_bad, (unsigned long long)c->overdue, (unsigned long long)c->dead, (unsigned long long)c->presenter_failures,
+        (unsigned long long)c->refused, (unsigned long long)c->refused_off,
         (unsigned long long)c->stale, (unsigned long long)ngr_cpu(c), (unsigned long long)c->waits, (unsigned long long)c->wait_timeouts,
         ngr_pct(c, 50), ngr_pct(c, 95), c->lat_max, c->lat_count, (unsigned long long)c->handoff_refused, c->accel_refused);
     return n < 0 || (size_t)n >= size ? -1 : n;
@@ -69,6 +74,9 @@ static inline int ngr_row(char *out, size_t size, unsigned seconds, const NgrCou
 //  G8a boot 3 (owner 2026-12-12): boot 2's -807 was the judge, not the presenter: an idle UI composites few frames (offers 863 at 180 s,
 //  870 at 600 s) and no frame went around the presenter (cpu 14 = refused 8 + expired 6, constant from 180 s). The fixed 1000-offer floor
 //  is replaced by the sample floor 300 + the coverage rule; the owner swipes for 2 min to give the latency windows data.
+//  G8a boot 4 (owner 2026-12-12): an expiry is no longer a failure (NativeGOPSwap.h): late frames are CPU copies inside the 2% rule. -803
+//  now also covers an expired swap with no completion by 1000 ms (overdue, after the warm-up); -808 at 600 s: any presenter failure in the
+//  boot (GPU error, client death, overdue) even when fewer than 3 left the presenter on. Pass = failures 0, CPU copies (late included) <= 2%.
 #define NGJ_ATTACH_S 180u
 #define NGJ_VERDICT_S 600u
 #define NGJ_PENDING_MS 1000u
@@ -80,11 +88,12 @@ static inline int ngr_row(char *out, size_t size, unsigned seconds, const NgrCou
 static inline uint64_t ngj_frames(const NgrCounters *c) {return c->offers + c->refused + c->refused_off;}
 static inline uint64_t ngj_cpu_after_warmup(const NgrCounters *c) {const uint64_t cpu = ngr_cpu(c); return cpu > c->warm ? cpu - c->warm : 0;}
 static inline int ngj_coverage_ok(const NgrCounters *c) {return ngj_cpu_after_warmup(c) * 100u <= ngj_frames(c) * NGJ_CPU_PCT;}
-typedef struct {uint32_t gpu_faults, gpu_stuck; uint64_t pending_ms;} NgjGpu;   // pending_ms: age of a live, not expired swap (0 = none)
+typedef struct {uint32_t gpu_faults, gpu_stuck; uint64_t pending_ms;} NgjGpu;   // pending_ms: age of a live swap, expired or not (0 = none)
 typedef struct {int verdict, final; unsigned at; uint32_t prev[NGR_BUCKETS], prev_count; uint32_t window_p95;} NgrJudge;
 static const char *const ngj_text[] = {"no completed GPU swap by 180 s", "presenter off after 3 failures", "an offered swap neither done nor expired after 1000 ms",
-                                       "GPU SMMU fault", "stuck GPU job (no completion for 10 s)", "swap p95 > 100 ms over 60 s", "fewer than 300 offers or more than 2% CPU copies by 600 s"};
-static inline const char *ngj_reason(int code) {return code <= -801 && code >= -807 ? ngj_text[-801 - code] : "";}
+                                       "GPU SMMU fault", "stuck GPU job (no completion for 10 s)", "swap p95 > 100 ms over 60 s", "fewer than 300 offers or more than 2% CPU copies by 600 s",
+                                       "a presenter failure (GPU error, client death or no completion in 1000 ms) by 600 s"};
+static inline const char *ngj_reason(int code) {return code <= -801 && code >= -808 ? ngj_text[-801 - code] : "";}
 // p95 of this window's swaps (bucket upper bound; the last bucket reports 251 = "above 250 ms"); 0 when fewer than NGJ_WINDOW_MIN.
 static inline uint32_t ngj_window_p95(NgrJudge *j, const NgrCounters *c) {
     uint32_t w[NGR_BUCKETS], n = 0;
@@ -102,11 +111,12 @@ static inline int ngj_step(NgrJudge *j, unsigned seconds, const NgrCounters *c, 
     j->window_p95 = ngj_window_p95(j, c);
     if (seconds >= NGJ_ATTACH_S && !c->completions) code = -801;
     else if (c->off) code = -802;
-    else if (g->pending_ms > NGJ_PENDING_MS) code = -803;
+    else if (g->pending_ms > NGJ_PENDING_MS || c->overdue) code = -803;
     else if (g->gpu_faults) code = -804;
     else if (g->gpu_stuck) code = -805;
     else if (j->window_p95 > NGJ_SLOW_MS) code = -806;
     else if (seconds >= NGJ_VERDICT_S && (c->offers < NGJ_OFFERS_MIN || !ngj_coverage_ok(c))) code = -807;
+    else if (seconds >= NGJ_VERDICT_S && c->presenter_failures) code = -808;
     if (code && !j->verdict) {j->verdict = code; j->at = seconds; return code;}
     return 0;
 }
@@ -117,6 +127,19 @@ static inline int ngr_warm_row(char *out, size_t size, unsigned sequence, const 
     const long long dc = w->delivered && w->completed ? (long long)(w->completed_ms - w->delivered_ms) : -1;
     const int n = snprintf(out, size, "[g8w] swap=%u offer-deliver=%lld deliver-complete=%lld ms expired=%d status=%x",
                            sequence, od, dc, w->expired, (unsigned)w->status);
+    return n < 0 || (size_t)n >= size ? -1 : n;
+}
+// G8a boot 4: one resolved post-warm-up expiry ("[g8x] swap=812 t=163402 ms offer-deliver=0 deliver-done=131 ms offer-done=131 ms depth=3
+// late status=0"). t = the offer time (ms since boot); deliver-done = the plugin's work on it until the completion (-1: never delivered, or
+// overdue: nothing by 1000 ms); depth = the render backlog at the frame's first fence poll (-1 unknown). -1 when it does not fit.
+static inline int ngr_x_row(char *out, size_t size, const NgsXFrame *x) {
+    static const char *const what[] = {"?", "late", "late-bad", "overdue", "dead"};
+    const long long od = x->delivered ? (long long)(x->delivered_ms - x->offered_ms) : -1;
+    const long long dd = x->delivered && x->outcome != NGS_X_OVERDUE ? (long long)(x->done_ms - x->delivered_ms) : -1;
+    const int n = snprintf(out, size, "[g8x] swap=%llu t=%llu ms offer-deliver=%lld deliver-done=%lld ms offer-done=%llu ms depth=%d %s status=%x",
+                           (unsigned long long)x->sequence, (unsigned long long)x->offered_ms, od, dd,
+                           (unsigned long long)(x->done_ms - x->offered_ms), (int)x->depth,
+                           what[x->outcome >= 1 && x->outcome <= 4 ? x->outcome : 0], (unsigned)x->status);
     return n < 0 || (size_t)n >= size ? -1 : n;
 }
 #endif

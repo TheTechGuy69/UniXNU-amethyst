@@ -3385,12 +3385,16 @@ forbid = [
 # G8a boot 1 (PLAN-gpu-G8.md §13, owner 2026-12-11): W4b's image + the G8 display archive (XNU_G8_PRESENTER=1: the hand-off presenter and the
 # G8a judge, NativeGOPRow.h) + sheng-fb-gpu=1: backboardd's plugin blits each frame into the scanout through the GPU, the CPU copy is only the
 # fallback. amethyst-touch-pos=1 kept (owner's 20 calibration taps first). W4 Wi-Fi kept up to the supplicant; the join is optional here
-# (owner may join from Settings; a failed W4 verdict is still forbidden). Judge: [g8] rows every 60 s, verdict at 600 s, codes -801..-807.
+# (owner may join from Settings; a failed W4 verdict is still forbidden). Judge: [g8] rows every 60 s, verdict at 600 s, codes -801..-808.
 # G8a boot 2 (owner 2026-12-11; boot 1 = -802, image boot-m5-g8a-boot1-83780953.img, log logs/m5-g8a-boot1): expiries among swaps 1..4
 # (NGS_WARMUP_SWAPS; the plugin reads the scanout back before completing its first 4 frames) are warm, not failures; any later expiry,
 # a GPU error or a client death counts. [g8w] row per warm-up swap; amethyst-stage=g8a puts G8A's own status on the screen; G3c..G5f quiet.
 # G8a boot 3 (2026-12-12; boot 2 = -807 from the idle-UI offer floor, image boot-m5-g8a-boot2-b239fd37.img, log logs/m5-g8a-boot2):
 # -807 = < 300 offers or > 2% CPU copies after the warm-up at 600 s. Owner swipes 2 min between 120 and 300 s.
+# G8a boot 4 (2026-12-12; boot 3 = -802 at 343 s, 3 post-warm-up expiries under the swipe = GPU queueing behind the render backlog, image
+# boot-m5-g8a-boot3-2fa91d85.img, log logs/m5-g8a-boot3): an expiry is not a failure; a late completion counts late= (a CPU copy, inside the
+# 2% rule); failures = GPU error, client death, or no completion by 1000 ms (-803); -808 = any failure by 600 s. [g8x] rows per expiry
+# (timings + render backlog depth). amethyst-touch-pos=2: =1 + bottom-row phase rows (owner taps 123 and other bottom keys).
 # The G7f rows are W4b's (unchanged). No DSI0 timing snapshot in this boot (AmethystPanel is not linked; one change per boot).
 builder = "scripts/log/build-gpu-g8a.py"
 adreno_src = "NativeAdreno-fe5f340"
@@ -3522,9 +3526,10 @@ expect = [
   "g7f1 self-test: ignored (TTBR0 unchanged);",
   "g7f0 verdict=1",
   " addon files 8 (expected 8) written ",
-  "AmethystTouch: pos log on (amethyst-touch-pos=1, log only): positions for the first 64 presses",
+  "AmethystTouch: pos log on (amethyst-touch-pos=2, log only): positions for the first 64 presses",
   "AmethystTouch: pos down 1: node r",
   "AmethystTouch: pos regions t=",
+  "AmethystTouch: phase log on: presses starting in the bottom 120 pt, one row at release (or lost after 2000 ms); positions only in the 64-press window",
   "g7f1 forwarding backboardd's opens to the driver",
   "g7f1h display copy: waits for the swap's fence (native_adreno_fences)",
   "g7f1 live hold: GX stays on at 763000 kHz until reboot, verdict at 300 s",
@@ -3549,6 +3554,7 @@ expect = [
   "AMETHYST G8: [g8] t=180 s presenter=on ",
   "AMETHYST G8: [g8] t=600 s presenter=on ",
   "AMETHYST G8: g8a verdict=1 at 600 s (offers ",
+  " failures 0 cpu ",
 ]
 forbid = [
   "AMETHYST WIFI: w4 done verdict=-",

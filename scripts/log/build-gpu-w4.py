@@ -135,6 +135,20 @@ TOUCH_POS_MUTANTS = [
     ('misses never counted', '++s->misses; s->cand_low = 0;', 's->cand_low = 0;'),
     ('a miss on the press frame', 'if (before && !s->candidate) {', 'if (before && s->candidate < GoodixDiffHold) {'),
     ('refused depth never recorded', 'if (d < s->lone_low) { s->lone_low', 'if (0) { s->lone_low'),
+    # G8a boot 4 (owner 2026-12-12): the bottom-row phase rows (amethyst-touch-pos=2, log only)
+    ('phase rows without the =2 switch', '    if (!t->phase) return;\n', '\n'),
+    ('phase rows for every press', 'if (started && py >= TouchPosPointsH - TouchPhaseBandPt) {', 'if (started) {'),
+    ('phase band 240 pt', 'TouchPhaseBandPt = 120,', 'TouchPhaseBandPt = 240,'),
+    ('phase band 100 pt', 'TouchPhaseBandPt = 120,', 'TouchPhaseBandPt = 100,'),
+    ('phase positions after the window', 'p->full = t->downs < TouchPosFull;', 'p->full = 1;'),
+    ('phase lost never logged', 'if (ms - p->downMs >= TouchPhaseLostMs) touch_phase_row(t, "lost (no release in 2 s)", ms, emit);', ''),
+    ('phase release never logged', '} else if (t->wasPressed) touch_phase_row(t, "up", ms, emit);', '}'),
+    ('phase max-move ignores x', 'if (dx > p->maxMove) p->maxMove = dx;', ''),
+    ('phase max-move ignores y', 'if (dy > p->maxMove) p->maxMove = dy;', ''),
+    ('phase third from y', 'int c = px * 3 / TouchPosPointsW;', 'int c = py * 3 / TouchPosPointsH;'),
+    ('phase row cap ignored', 'if (t->phaseRows >= TouchPhaseRows) return;', ''),
+    ('phase path never grows', 'if (p->npts < TouchPhasePoints) {p->pts[p->npts][0] = px; p->pts[p->npts][1] = py; ++p->npts;} else ++p->more;', '++p->more;'),
+    ('phase moving never set', 'if (s->moving) p->moving = 1;', ''),
 ]
 def touch_pos_build_run(m):
     with tempfile.TemporaryDirectory(dir=os.environ.get('TMPDIR')) as tmp:

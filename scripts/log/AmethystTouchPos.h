@@ -10,6 +10,16 @@
 //
 // Rows: "pos down", "pos up", "pos refused" (a finger-deep dip with no finger-sized neighbour: goodix_diff_supported said no), "pos missed"
 // (a candidate that never held GoodixDiffHold frames), and the 60 s "pos regions" row.
+//
+// G8a boot 4 (amethyst-touch-pos=2 = everything of =1 plus the phase rows; owner 2026-12-12): "123" taps reach iOS (boot 2: 5 downs at
+// y~995 pt, none refused or missed) yet the layout does not switch. For a press that STARTS in the bottom TouchPhaseBandPt points (the
+// keyboard's bottom row) one "phase" row at its end: duration, the number of reports iOS got while down, the largest displacement from the
+// down point (pt, max of |dx| and |dy|), whether the press left its slop (moving), and how it ended: "up" (a release was sent), or "lost"
+// (still down after TouchPhaseLostMs: logged then, tracking stops; the touch path itself is unchanged). The HID path sends a touch count of 1
+// while down and 0 at the release (no separate in-range bit), so these fields are all iOS can see; a clean, still, short press that iOS
+// ignores points at iOS (gesture zone or key hit-testing, G8d's layout survey). Privacy as above: inside the 64-press window the row has the
+// down point and the path (up to TouchPhasePoints distinct points, then a count); after it only the band third (left/middle/right), never
+// a position; at most TouchPhaseRows rows per boot.
 #pragma once
 #include <stdint.h>
 #if defined(KERNEL)
@@ -25,6 +35,17 @@ enum {
     TouchPosRowMs = 60000,
     TouchPosPointsW = 1366,     // iPad7,1 landscape points (NativeHidInput's TouchState range 0..30480 x 0..20320 covers them)
     TouchPosPointsH = 1024,
+    TouchPhaseBandPt = 120,     // presses starting at y >= 1024 - 120 pt (the bottom row)
+    TouchPhasePoints = 16,
+    TouchPhaseLostMs = 2000,
+    TouchPhaseRows = 128,
+};
+struct TouchPhase {
+    int active, full;           // tracking a bottom-band press; full = inside the position window
+    unsigned reports, npts, more, third;
+    int x0, y0, lastX, lastY, maxMove, moving;
+    int pts[TouchPhasePoints][2];
+    uint64_t downMs;
 };
 struct TouchPos {
     unsigned on, downs, ups, refused, missed, logged;
@@ -32,6 +53,8 @@ struct TouchPos {
     unsigned lastMisses;
     int wasPressed, prevLone;
     uint64_t downMs, lastRowMs;
+    unsigned phase, phaseRows;  // G8a boot 4: amethyst-touch-pos=2
+    struct TouchPhase ph;
 };
 typedef void (*touch_pos_emit)(const char *line);
 
@@ -64,9 +87,55 @@ static inline void touch_pos_dip(struct TouchPos *t, const struct GoodixDiffStat
              touch_pos_region_name[touch_pos_region(x, y)]);
     emit(line);
 }
+static const char *const touch_phase_third[3] = {"left", "middle", "right"};
+static inline void touch_phase_row(struct TouchPos *t, const char *end, uint64_t ms, touch_pos_emit emit) {
+    struct TouchPhase *p = &t->ph;
+    p->active = 0;
+    if (t->phaseRows >= TouchPhaseRows) return;
+    ++t->phaseRows;
+    char line[420];
+    int n = snprintf(line, sizeof line, "AmethystTouch: phase %u: bottom %s third, %llu ms, %u reports, max-move %d pt, moving %d, end %s",
+                     t->phaseRows, touch_phase_third[p->third], (unsigned long long)(ms - p->downMs), p->reports, p->maxMove, p->moving, end);
+    if (p->full && n > 0 && (size_t)n < sizeof line) {
+        n += snprintf(line + n, sizeof line - (size_t)n, "; down pt %d,%d path", p->x0, p->y0);
+        for (unsigned i = 0; i < p->npts && n > 0 && (size_t)n < sizeof line; ++i)
+            n += snprintf(line + n, sizeof line - (size_t)n, " %d,%d", p->pts[i][0], p->pts[i][1]);
+        if (p->more && n > 0 && (size_t)n < sizeof line) n += snprintf(line + n, sizeof line - (size_t)n, " (+%u)", p->more);
+    }
+    if (n > 0 && (size_t)n + 2 <= sizeof line) {line[n] = '\n'; line[n + 1] = 0;} else {line[sizeof line - 2] = '\n'; line[sizeof line - 1] = 0;}
+    emit(line);
+}
+// G8a boot 4: the phase rows (log only). Called first in touch_pos_frame, before it updates downs and wasPressed.
+static inline void touch_phase_frame(struct TouchPos *t, const struct GoodixDiffState *s, int started, uint64_t ms, touch_pos_emit emit) {
+    struct TouchPhase *p = &t->ph;
+    if (!t->phase) return;
+    int x, y; goodix_diff_screen(s, &s->report, &x, &y);
+    const int px = touch_pos_points(x, GoodixTouchStateW, TouchPosPointsW), py = touch_pos_points(y, GoodixTouchStateH, TouchPosPointsH);
+    if (started && py >= TouchPosPointsH - TouchPhaseBandPt) {
+        int c = px * 3 / TouchPosPointsW; c = c < 0 ? 0 : c > 2 ? 2 : c;
+        __builtin_memset(p, 0, sizeof *p);
+        p->active = 1; p->full = t->downs < TouchPosFull; p->third = (unsigned)c; p->downMs = ms;
+        p->x0 = p->lastX = px; p->y0 = p->lastY = py;
+        p->pts[0][0] = px; p->pts[0][1] = py; p->npts = 1;
+    } else if (started) p->active = 0;
+    if (!p->active) return;
+    if (s->pressed) {
+        ++p->reports;
+        if (s->moving) p->moving = 1;
+        const int dx = px > p->x0 ? px - p->x0 : p->x0 - px, dy = py > p->y0 ? py - p->y0 : p->y0 - py;
+        if (dx > p->maxMove) p->maxMove = dx;
+        if (dy > p->maxMove) p->maxMove = dy;
+        if (px != p->lastX || py != p->lastY) {
+            p->lastX = px; p->lastY = py;
+            if (p->npts < TouchPhasePoints) {p->pts[p->npts][0] = px; p->pts[p->npts][1] = py; ++p->npts;} else ++p->more;
+        }
+        if (ms - p->downMs >= TouchPhaseLostMs) touch_phase_row(t, "lost (no release in 2 s)", ms, emit);
+    } else if (t->wasPressed) touch_phase_row(t, "up", ms, emit);
+}
 // Called once per analysed frame, after goodix_diff_frame (started = its return value).
 static inline void touch_pos_frame(struct TouchPos *t, const struct GoodixDiffState *s, int started, uint64_t ms, touch_pos_emit emit) {
     if (!t->on || !s->cols || !s->rows) return;
+    touch_phase_frame(t, s, started, ms, emit);
     char line[240];
     if (started) {
         int x, y; goodix_diff_screen(s, &s->report, &x, &y);

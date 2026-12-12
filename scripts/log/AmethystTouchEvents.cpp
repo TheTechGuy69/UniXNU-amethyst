@@ -400,9 +400,12 @@ extern "C" int amethyst_touch_events_start(struct geni_spi *spi,unsigned mode,co
     {unsigned ids=0;if(PE_parse_boot_argn("amethyst-touch-ids",&ids,sizeof ids) && ids>=1)hidIds=ids>200?200:ids;}
     goodix_diff_reset(&diff,mode==2?layout.drvNum:0,mode==2?layout.senNum:0);
     memset(&touchPos,0,sizeof touchPos);
-    {unsigned pos=0;touchPos.on=hidEnabled && PE_parse_boot_argn("amethyst-touch-pos",&pos,sizeof pos) && pos==1;}
-    if(touchPos.on)IOLog("AmethystTouch: pos log on (amethyst-touch-pos=1, log only): positions for the first %u presses, then 3x3 region counts every %u s; grid %ux%u\n",
-                         (unsigned)TouchPosFull,(unsigned)(TouchPosRowMs/1000),diff.rows,diff.cols);
+    // G8a boot 4: =2 adds the bottom-row phase rows (AmethystTouchPos.h touch_phase_frame).
+    {unsigned pos=0;touchPos.on=hidEnabled && PE_parse_boot_argn("amethyst-touch-pos",&pos,sizeof pos) && (pos==1 || pos==2);touchPos.phase=touchPos.on && pos==2;}
+    if(touchPos.on)IOLog("AmethystTouch: pos log on (amethyst-touch-pos=%u, log only): positions for the first %u presses, then 3x3 region counts every %u s; grid %ux%u\n",
+                         touchPos.phase?2u:1u,(unsigned)TouchPosFull,(unsigned)(TouchPosRowMs/1000),diff.rows,diff.cols);
+    if(touchPos.phase)IOLog("AmethystTouch: phase log on: presses starting in the bottom %u pt, one row at release (or lost after %u ms); positions only in the %u-press window\n",
+                            (unsigned)TouchPhaseBandPt,(unsigned)TouchPhaseLostMs,(unsigned)TouchPosFull);
     unsigned record=0;
     // V20: exporting from this thread while iOS read its root froze userspace at the
     // first UI frame; the recorder is now opt-in (amethyst-touch-record=1) for bench use.

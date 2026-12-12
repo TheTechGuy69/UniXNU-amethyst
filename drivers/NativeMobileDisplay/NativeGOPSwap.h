@@ -22,6 +22,22 @@
 // Owner 2026-12-11: per warm-up frame the presenter logs a [g8w] row: offer->deliver (the plugin's wait) and deliver->complete (the plugin's GPU
 // copy + its scanout readback; the GPU copy alone is the few ms of the [g8] lat rows), and whether it expired. Only the kernel's two timestamps
 // exist: the plugin does not report its readback time (moving the readback after the completion is a G8b item: CI + a new add-on).
+// G8a boot 4 (owner 2026-12-12, PLAN-gpu-G8.md §13.6; boot 3 = -802: 3 expiries in 3207 swaps under a swipe, GPU queueing behind the render
+// backlog): an expiry is no longer a failure. The display takes the CPU copy at the deadline as before; the swap then either completes late
+// (status 0: counted late, no failure; it is one of the CPU-copied frames the judge's 2% rule limits), or completes with an error (late_bad:
+// a GPU error, a failure), or its client dies (dead: a failure), or nothing arrives by NGS_OVERDUE_MS after the offer (overdue: a failure, once;
+// the expired swap still blocks every later offer until it is released). A failure is therefore a GPU error, a client death or no completion
+// within 1000 ms. Warm-up swaps (1..NGS_WARMUP_SWAPS) keep their excuse for the expiry and for the overdue mark (boot 3: swap 1 took 809 ms);
+// a GPU error or a client death counts from the first swap. Each post-warm-up expiry is reported once it resolves ([g8x] row, first
+// NGS_X_ROWS): the kernel's timestamps and the render backlog the display driver measured for that frame.
+#define NGS_OVERDUE_MS 1000u
+#define NGS_X_ROWS 32u
+enum {NGS_X_LATE = 1, NGS_X_BAD = 2, NGS_X_OVERDUE = 3, NGS_X_DEAD = 4};
+typedef struct {
+    uint64_t sequence, offered_ms, delivered_ms, done_ms;
+    int delivered, outcome, status;
+    int32_t depth;                       // render backlog at this frame's first fence poll (submitted - retired), -1 unknown
+} NgsXFrame;
 
 typedef struct {
     uint64_t offered_ms, delivered_ms, completed_ms;
@@ -30,6 +46,9 @@ typedef struct {
 
 typedef struct {
     int offered, delivered, expired;
+    int overdue;                         // G8a boot 4: no completion by NGS_OVERDUE_MS (counted once)
+    int32_t depth;                       // set by the presenter after an accepted offer (NgsXFrame.depth)
+    uint64_t delivered_at_ms;
     uint64_t sequence, offered_at_ms;
     void *display, *memory, *map;
     uint64_t stride;
@@ -43,6 +62,8 @@ typedef struct {
     unsigned failures;
     uint64_t offers, completions, failed, abandoned, expired, refused, refused_off, stale;
     uint64_t warm;                       // expiries among the warm-up swaps (not failures)
+    uint64_t late, late_bad, overdue, dead;   // G8a boot 4: what became of the post-warm-up expiries (late_bad/dead: any expired swap)
+    uint64_t x_rows;                     // [g8x] rows handed out (at most NGS_X_ROWS)
     uint64_t warmup_swaps;               // swaps 1..warmup_swaps are warm-up (the presenter sets NGS_WARMUP_SWAPS at start)
     uint64_t done_offered_ms;            // the last successful swap's offer time (the [g8] latency)
     NgsWarmFrame warm_frame[NGS_WARMUP_SWAPS];   // swap 1..NGS_WARMUP_SWAPS timing ([g8w] rows)
@@ -61,7 +82,11 @@ typedef struct {
     void *display;
     int status;
     int switched_off;     // this transition reached the failure limit
+    int x_row;            // G8a boot 4: log x as a [g8x] row
+    NgsXFrame x;
 } NgsAction;
+static inline void ngs_action_clear(NgsAction *a) {__builtin_memset(a, 0, sizeof *a);}
+static inline void ngs_swap_clear(NgsSwap *w) {__builtin_memset(w, 0, sizeof *w);}
 
 enum {NGS_OK = 0, NGS_BAD = -1, NGS_NONE = -2};
 #define NGS_STATUS_ABORTED ((int)0xe00002eb)   /* kIOReturnAborted */
@@ -70,13 +95,24 @@ enum {NGS_OK = 0, NGS_BAD = -1, NGS_NONE = -2};
 static inline void ngs_fail(NgsState *s, NgsAction *a) {
     if (++s->failures >= NGS_FAILURE_LIMIT && !s->disabled) {s->disabled = 1; a->switched_off = 1;}
 }
+static inline int ngs_warmup(const NgsState *s, uint64_t sequence) {return sequence <= s->warmup_swaps;}
+// The [g8x] row of an expired post-warm-up swap that resolves now (at most NGS_X_ROWS per boot).
+static inline void ngs_x(NgsState *s, const NgsSwap *w, int outcome, int status, uint64_t now_ms, NgsAction *a) {
+    if (ngs_warmup(s, w->sequence) || s->x_rows >= NGS_X_ROWS) return;
+    ++s->x_rows;
+    a->x_row = 1;
+    a->x.sequence = w->sequence; a->x.offered_ms = w->offered_at_ms; a->x.delivered_ms = w->delivered_at_ms; a->x.done_ms = now_ms;
+    a->x.delivered = w->delivered; a->x.outcome = outcome; a->x.status = status; a->x.depth = w->depth;
+}
 
 // Display: offer a finished frame. 1 accepted (the caller retained memory), 0 refused (CPU copy).
 static inline int ngs_offer(NgsState *s, void *display, void *memory, uint64_t stride, uint32_t width, uint32_t height, uint64_t now_ms) {
     if (!s->gpu_mode || !display || !memory) return 0;
     if (s->disabled) {++s->refused_off; return 0;}
     if (!s->online || !s->gpu_client || s->swap.offered) {++s->refused; return 0;}
-    NgsSwap n = {1, 0, 0, ++s->next_sequence, now_ms, display, memory, 0, stride, width, height};
+    NgsSwap n; ngs_swap_clear(&n);
+    n.offered = 1; n.depth = -1; n.sequence = ++s->next_sequence; n.offered_at_ms = now_ms; n.display = display; n.memory = memory;
+    n.stride = stride; n.width = width; n.height = height;
     s->swap = n;
     ++s->offers;
     {NgsWarmFrame *w = ngs_warm_frame(s, n.sequence); if (w) w->offered_ms = now_ms;}
@@ -85,12 +121,17 @@ static inline int ngs_offer(NgsState *s, void *display, void *memory, uint64_t s
 
 // Client WAIT_SWAP: 1 when a frame is waiting to be delivered (the client marks itself waiting either way).
 static inline int ngs_ready(NgsState *s) {s->gpu_client = 1; return s->swap.offered && !s->swap.delivered && !s->swap.expired;}
-// Client: take the waiting frame (caller maps it after dropping the lock). NGS_NONE when nothing is waiting.
+// Client: take the waiting frame (caller maps it after dropping the lock). NGS_NONE when nothing is waiting. ngs_deliver_at also keeps the time.
 static inline int ngs_deliver(NgsState *s, uint64_t *sequence) {
     if (!ngs_ready(s)) return NGS_NONE;
     s->swap.delivered = 1;
     *sequence = s->swap.sequence;
     return NGS_OK;
+}
+static inline int ngs_deliver_at(NgsState *s, uint64_t *sequence, uint64_t now_ms) {
+    const int rc = ngs_deliver(s, sequence);
+    if (rc == NGS_OK) s->swap.delivered_at_ms = now_ms;
+    return rc;
 }
 // Client: the mapping is made; still the same live swap? NGS_OK stores the map; else the caller drops its map (NGS_BAD).
 static inline int ngs_attach_map(NgsState *s, uint64_t sequence, void *map) {
@@ -100,48 +141,71 @@ static inline int ngs_attach_map(NgsState *s, uint64_t sequence, void *map) {
 }
 
 // Client COMPLETE_SWAP. NGS_BAD for a sequence that is not the delivered swap (nothing changes).
-static inline int ngs_complete(NgsState *s, uint64_t sequence, int status, NgsAction *a) {
-    NgsAction z = {0, 0, 0, 0, 0, 0, 0};
-    *a = z;
+// G8a boot 4: the completion of an expired swap (the display took the CPU copy at the deadline): late, or late_bad (a GPU error, a failure
+// unless the overdue mark already counted one). Takes the clock for the [g8x] row: ngs_complete_at; ngs_complete uses the offer time.
+static inline int ngs_complete_at(NgsState *s, uint64_t sequence, int status, uint64_t now_ms, NgsAction *a) {
+    ngs_action_clear(a);
     if (!s->swap.offered || !s->swap.delivered || s->swap.sequence != sequence) {++s->stale; return NGS_BAD;}
     const NgsSwap done = s->swap;
-    NgsSwap empty = {0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0};
-    s->swap = empty;
+    ngs_swap_clear(&s->swap);
     a->release = 1; a->memory = done.memory; a->map = done.map;
-    if (done.expired) return NGS_OK;                     // the display already took the CPU copy and the failure was counted
+    if (done.expired) {
+        if (status) {++s->late_bad; if (!done.overdue) ngs_fail(s, a);}
+        else if (!ngs_warmup(s, done.sequence) && !done.overdue) ++s->late;
+        if (!done.overdue) ngs_x(s, &done, status ? NGS_X_BAD : NGS_X_LATE, status, now_ms, a);
+        return NGS_OK;
+    }
     a->notify = 1; a->display = done.display; a->status = status;
     if (status) {++s->failed; ngs_fail(s, a);} else {++s->completions; s->done_offered_ms = done.offered_at_ms;}   // failures are counted per boot, a success does not reset them
     return NGS_OK;
 }
+static inline int ngs_complete(NgsState *s, uint64_t sequence, int status, NgsAction *a) {
+    return ngs_complete_at(s, sequence, status, s->swap.offered ? s->swap.offered_at_ms : 0, a);
+}
 
 // The client went away: any swap is returned (display told Aborted unless already expired); counts as a failure when a live swap was held.
-static inline int ngs_abandon(NgsState *s, NgsAction *a) {
-    NgsAction z = {0, 0, 0, 0, 0, 0, 0};
-    *a = z;
+// G8a boot 4: an expired swap's client dying is a failure too (dead), unless the overdue mark already counted one; the display is not told again.
+static inline int ngs_abandon_at(NgsState *s, uint64_t now_ms, NgsAction *a) {
+    ngs_action_clear(a);
     s->gpu_client = 0;
     if (!s->swap.offered) return NGS_NONE;
     const NgsSwap done = s->swap;
-    NgsSwap empty = {0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0};
-    s->swap = empty;
+    ngs_swap_clear(&s->swap);
     a->release = 1; a->memory = done.memory; a->map = done.map;
-    if (done.expired) return NGS_OK;
+    if (done.expired) {
+        ++s->dead;
+        if (!done.overdue) {ngs_fail(s, a); ngs_x(s, &done, NGS_X_DEAD, NGS_STATUS_ABORTED, now_ms, a);}
+        return NGS_OK;
+    }
     ++s->abandoned;
     a->notify = 1; a->display = done.display; a->status = NGS_STATUS_ABORTED;
     ngs_fail(s, a);
     return NGS_OK;
 }
+static inline int ngs_abandon(NgsState *s, NgsAction *a) {return ngs_abandon_at(s, s->swap.offered ? s->swap.offered_at_ms : 0, a);}
 
 // Deadline check (a timer, at offer + NGS_DEADLINE_MS): an offered swap not completed in time is expired: the display is told Timeout and
 // takes the CPU copy; the resources stay with the swap until the late completion or the abandon.
 static inline int ngs_expire(NgsState *s, uint64_t sequence, uint64_t now_ms, NgsAction *a) {
-    NgsAction z = {0, 0, 0, 0, 0, 0, 0};
-    *a = z;
+    ngs_action_clear(a);
     if (!s->swap.offered || s->swap.expired || s->swap.sequence != sequence || now_ms - s->swap.offered_at_ms < NGS_DEADLINE_MS) return NGS_NONE;
     s->swap.expired = 1;
     ++s->expired;
     a->notify = 1; a->display = s->swap.display; a->status = NGS_STATUS_TIMEOUT;
     {NgsWarmFrame *w = ngs_warm_frame(s, s->swap.sequence); if (w) w->expired = 1;}
-    if (s->swap.sequence <= s->warmup_swaps) ++s->warm; else ngs_fail(s, a);
+    if (ngs_warmup(s, s->swap.sequence)) ++s->warm;   // G8a boot 4: after the warm-up an expiry alone is not a failure (late, overdue or dead decides)
+    return NGS_OK;
+}
+// G8a boot 4: the second timer (offer + NGS_OVERDUE_MS): an expired swap still not completed is overdue, one failure (not for warm-up swaps).
+// NGS_NONE when the swap is gone, not expired, already marked, or the time has not come.
+static inline int ngs_overdue(NgsState *s, uint64_t sequence, uint64_t now_ms, NgsAction *a) {
+    ngs_action_clear(a);
+    if (!s->swap.offered || !s->swap.expired || s->swap.overdue || s->swap.sequence != sequence || now_ms - s->swap.offered_at_ms < NGS_OVERDUE_MS) return NGS_NONE;
+    s->swap.overdue = 1;
+    if (ngs_warmup(s, sequence)) return NGS_OK;
+    ++s->overdue;
+    ngs_fail(s, a);
+    ngs_x(s, &s->swap, NGS_X_OVERDUE, 0, now_ms, a);
     return NGS_OK;
 }
 
