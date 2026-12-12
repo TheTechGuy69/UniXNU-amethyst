@@ -251,3 +251,10 @@ Stop codes -800..-899 are proposed here for the G8 judge in the G7f watcher (W4 
 
 ### 13.2 Order change (owner, 2026-12-11, after the G8a boot 1 build): replaces decision A
 **G8a → G8b → W5 → G8c → G8d.** W5 (DHCP/DNS, internet) moves before G8c, **timeboxed to about 2 boots**. If W5 is not done after them, G8c and G8d go first (the Dec 25 GPU bar: vsync 60, brightness, the 30-minute acceptance run), then W5 resumes. W4 stays in every G8 image (Wi-Fi up to the supplicant; joining optional unless the stage says otherwise).
+
+### 13.3 G8a boot 1 result and boot 2 (owner, 2026-12-11)
+**Boot 1 = -802** (log `~/unixnu/logs/m5-g8a-boot1`, image `boot-m5-g8a-boot1-83780953.img`): 4 offers, 1 done (94 ms), 3 expired → presenter off at 141 s, CPU copy for the rest of the boot (cpu=1911 at 600 s). Cause: the plugin (`GpuScanoutClient.h` `serveOne`) runs `verify()`, which reads 400 rows of the uncached scanout with 32-bit loads, **before** `COMPLETE_SWAP` for its first 4 frames, so it uses up the 100 ms deadline.
+
+**Boot 2 (kernel side only, no CI):** expiries among swaps 1..4 of the boot (`NGS_WARMUP_SWAPS`; sequences never restart) are counted as `warm=`, not as failures. Any later expiry, any GPU error and any client death count from swap 1. Each warm-up swap logs `[g8w] swap=N offer-deliver=… deliver-complete=… ms expired=… status=…`. deliver-complete is the plugin's GPU copy plus its readback; the GPU copy alone is the few ms of the `lat` rows. The screen shows `G8A P=ON V=<code> T=<s>` / `CPU=<n> <temps>` (`amethyst-stage=g8a`), and g7f1's code stays in the log. G3c..G5f are quiet at log level 1 (verdicts, failures, TrustZone calls, the g5b readback kept).
+
+**G8b list, added:** **b4 move the plugin's scanout readback after the completion** (or drop it after the first frame): CI + a new add-on (pin and trust bundle change, as in M1). Then `NGS_WARMUP_SWAPS` can go back to 0. Also from the W4b/G8a boots: **KB-1 in App Library search** (b1 repro) and **misplaced keyboard taps / "123" key bottom-left**: map the owner's calibration taps (`amethyst-touch-pos=1`) against the keyboard layout before b2.

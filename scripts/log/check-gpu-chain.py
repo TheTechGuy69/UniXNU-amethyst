@@ -55,7 +55,7 @@ FAULTS = [('10', f) for f in ('stuck-reset', 'no-reply-1', 'no-reply-2', 'no-rep
                               'trust-apple', 'trust-absent', 'trust-vulkan', 'trust-metal', 'trust-files', 'trust-failed', 'trust-mount', 'trust-w4', 'trust-w4-short', 'trust-w4-unset',
                               'live-ok', 'live-off', 'live-handover', 'live-switching', 'live-accepted', 'live-stuck', 'live-noserve', 'live-noswitch',
                               'live-refused', 'live-hot', 'live-smmu', 'live-stuckjob', 'live-ok300', 'live-poisoned', 'live-leak', 'live-wsync', 'live-twice', 'live-twicesync',
-                              'live-diet', 'live-thermal', 'live-thermal-noreply', 'hold-diet')]
+                              'live-diet', 'live-quiet', 'live-thermal', 'live-thermal-noreply', 'hold-diet')]
 MODES = ['absent', '0', '1', '2', '3', '4', '5', '6', '7', '8', '9', '10', '11', '12', '13', '14', '15', '16', '17', '18', '19', '20', '21', '22', '23']
 
 # (name, file, old, new): each must be found exactly once and must make some mode fail.
@@ -231,6 +231,9 @@ MUTANTS = [
     ('G8a: [g8] row every 30 s', 'AmethystGpuCxProbe.cpp', 'if (amethyst_gpu_g8_row && !(s.seconds % 60u))', 'if (amethyst_gpu_g8_row && !(s.seconds % 30u))'),
     ('G8a: [g8] row never called', 'AmethystGpuCxProbe.cpp', 'if (amethyst_gpu_g8_row && !(s.seconds % 60u))', 'if (false)'),
     ('G8a judge: GPU faults not passed', 'AmethystGpuCxProbe.cpp', 'l.faults + (l.closed == AG7I_CLOSED_FAULT ? 1u : 0u), l.stuck);', '0u, l.stuck);'),
+    ('G8a boot 2: stage screen never used', 'AmethystGpuCxProbe.cpp', '            if (gAgStage[0]) {   // G8a boot 2', '            if (false) {   // G8a boot 2'),
+    ('G8a boot 2: amethyst-stage ignored', 'AmethystGpuCxProbe.cpp', 'if (PE_parse_boot_arg_str("amethyst-stage", stage, sizeof stage) && !ags_name(stage, gAgStage))', 'if (false)'),
+    ('G8a boot 2: quiet bring-up never ends', 'AmethystGpuCxProbe.cpp', '    if (gAgQuietBringup) gAgLog = gAgLogLevel;   // quiet bring-up ends', '    if (false) gAgLog = gAgLogLevel;   // quiet bring-up ends'),
     ('G8a judge: stuck job not passed', 'AmethystGpuCxProbe.cpp', 'l.faults + (l.closed == AG7I_CLOSED_FAULT ? 1u : 0u), l.stuck);', 'l.faults + (l.closed == AG7I_CLOSED_FAULT ? 1u : 0u), 0u);'),
     ('G7f-1g map: the map idle never installed', 'AmethystGpuCxProbe.cpp', '        if (&native_adreno_map_idle) native_adreno_map_idle = g7lMapIdle;      // G7f-1g\n', ''),
     ('G7f-1g map: the map idle keeps the 50 ms merge', 'AmethystGpuCxProbe.cpp', '    ++gG7lMapPolls;\n    if (gG7fClosed)', '    ++gG7lMapPolls;\n    if (g7fIdle(nullptr)) return 1;\n    if (gG7fClosed)'),
@@ -476,10 +479,11 @@ def post_checks(out):
         raise SystemExit('FAIL check-gpu-chain: device accesses differ\n' + '\n'.join(g7c + held))
     print(f'PASS G7d-2: 3 runs equal to G7c ({g7c[0].split("device hash ")[1]}), 8 held runs equal ({held[0].split("device hash ")[1]})')
     print(f'PASS GPU levels: 4 runs, one device hash {clocks[0].split("device hash ")[1]}')
-    diet = [l for l in out if re.match(r'mode 22 live (live-ok300|live-diet):', l)]   # W3: the log diet changes no device access
-    if len(diet) != 2 or len({l.split('device hash ')[1] for l in diet}) != 1:
-        raise SystemExit('FAIL check-gpu-chain: the log diet changed device accesses\n' + '\n'.join(diet))
-    print(f'PASS W3 diet: live-ok300 and live-diet make the same device accesses ({diet[0].split("device hash ")[1]})')
+    # W3: the log diet changes no device access; G8a boot 2: nor does the quiet bring-up (live-quiet = the phone's level 1, no logdbg)
+    diet = [l for l in out if re.match(r'mode 22 live (live-ok300|live-diet|live-quiet):', l)]
+    if len(diet) != 3 or len({l.split('device hash ')[1] for l in diet}) != 1:
+        raise SystemExit('FAIL check-gpu-chain: the log diet or the quiet bring-up changed device accesses\n' + '\n'.join(diet))
+    print(f'PASS W3 diet + quiet bring-up: live-ok300, live-diet and live-quiet make the same device accesses ({diet[0].split("device hash ")[1]})')
 
 
 def main():

@@ -93,10 +93,16 @@ extern "C" {
 #include <IOKit/IOBufferMemoryDescriptor.h>
 #include "NativeAdrenoMemory.h"
 #include "NativeAdrenoSha256.h"
+#include "AmethystStageScreen.h"
 
 // G7a: amethyst-gpu-log. 2 = every line and flush as the earlier stages did; 1 (default) = a line per step, no per-store dumps or flushes; 0 = verdicts,
 // failures and the line before each TrustZone call. The level changes what is logged and flushed, never a device access. The screen text is unchanged.
 unsigned gAgLog = 1;
+// G8a boot 2 (owner 2026-12-11): quiet bring-up. In a live-hold boot at level 1 without amethyst-gpu-logdbg=1, G3c..G5f run at level 0
+// (verdicts, failures, the line before each TrustZone call: AGV) and level 1 comes back before G6a. Kept at every level: the G5b SMMU readback
+// (bank 0's stream match, the evidence that names a GPU fault's stream, PLAN-gpu-G8 §13 G8b b0). gAgLogLevel is the level the boot asked for.
+unsigned gAgLogLevel = 1;
+bool gAgQuietBringup;
 // W3 log diet (owner 2026-12-10): amethyst-gpu-logdbg=1 brings back the periodic G4-G7 timer rows (the 10 s driver dump, the 10 s level row, the
 // 30 s temperature row, the 60 s report rows, the 120 s openers). Default 0: the rows a current check or milestone needs are kept (the dumps at
 // 0 s and at the window end, every event dump, the 300 s level row, the 30/300 s openers, the verdict). AmethystGpuLive.cpp reads it too.
@@ -918,7 +924,7 @@ unsigned g5bContext() {
     if (!gBaseIo5b.read32(gBaseIo5b.cookie, AG5C_CB + 0x058, &v)) r.fsr_after = v;
     IOLog("AMETHYST GPU-CX: g5b context s%u %s st=%x spans=%u routes=%u oas=%u enabled=%u pool=%u MiB\n", r.step, r.step < 8 ? kStep[r.step] : "?", r.status, r.spans,
           r.routes, r.oas, r.enabled, r.pool_bytes_mib);
-    IOLog("AMETHYST GPU-CX: g5b readback ttbr0=%08x%08x sctlr=%08x cbar=%08x smr=%08x s2cr=%08x tcr=%08x tcr2=%08x gfsr=%08x fsr=%08x match=%d\n", r.ttbr0_hi, r.ttbr0_lo,
+    AGV("AMETHYST GPU-CX: g5b readback ttbr0=%08x%08x sctlr=%08x cbar=%08x smr=%08x s2cr=%08x tcr=%08x tcr2=%08x gfsr=%08x fsr=%08x match=%d\n", r.ttbr0_hi, r.ttbr0_lo,
           r.sctlr, r.cbar, r.smr, r.s2cr, r.tcr, r.tcr2, r.gfsr_after, r.fsr_after, ag5c_readback_ok(&g, &r));
     AGV("AMETHYST GPU-CX: g5b guard stores=%u prefix=%u/%u refused=%u recovering=%u tlbi=%u sync=%u\n", g.stores, g.next, AG5C_PREFIX, g.refused, g.recovering, g.tlbi, g.sync);
     if (g.refused) AGV("AMETHYST GPU-CX: g5b REFUSED first: %u-bit store at %05x value %016llx\n", g.first_refused_bytes * 8, g.first_refused_offset,
@@ -2588,6 +2594,10 @@ static void g7f2jWatch(unsigned seconds) {
 extern "C" void amethyst_gpu_g7f2i_memory(unsigned) __attribute__((weak));   // G7f-2i (AmethystGpuLive.cpp)
 extern "C" void amethyst_gpu_g7f2k_closes(unsigned) __attribute__((weak));   // G7f-2k (AmethystGpuLive.cpp)
 extern "C" void amethyst_gpu_g8_row(unsigned, uint32_t, uint32_t) __attribute__((weak));        // G8a: the [g8] row (NativeGOPPresenter.cpp, G8 display archive)
+// G8a boot 2: the current stage's on-screen status (NativeGOPPresenter.cpp in the G8 display archive; weak: absent -> "<STAGE> LIVE").
+extern "C" int amethyst_stage_status(int *on, int *verdict, uint64_t *cpu) __attribute__((weak));
+extern "C" int PE_parse_boot_arg_str(const char *, char *, int);   // pexpert (boolean_t = int on arm64); the chain test fakes it
+char gAgStage[AGS_NAME_MAX + 1];   // amethyst-stage=<name>; empty = the G7f-1 screen lines
 static void g7f2hRefused(unsigned seconds) {
     if (!&amethyst_accel_refused || !&amethyst_accel_refused_lock) {IOLog("AMETHYST GPU-CX: g7f2h t=%u s refused openers: absent\n", seconds); return;}
     struct ag7f2h_refused r;
@@ -2760,9 +2770,15 @@ unsigned g7iHold() {
         else if (dbg && !(s.seconds % AG7G_ROW_EVERY)) {if (amethyst_gpu_g7g.registered) g7gRows(s.seconds); g7iRow(s.seconds);}   // W3 diet: logdbg only
         if (!(s.seconds % AG7D_SCREEN_EVERY) && s.seconds != s.hold) {
             char line1[AG5S_COLS + 1], line2[AG5S_COLS + 1];
-            if (l.verdict_at) snprintf(line1, sizeof line1, "G7F1 %s CODE %d T+%u", gG7iVerdict == 1 ? "OK" : "FAIL", gG7iVerdict, s.seconds);
-            else snprintf(line1, sizeof line1, "G7F1 LIVE T+%u S", s.seconds);
-            snprintf(line2, sizeof line2, thermal.throttled ? "GPU %s C %s C HOT" : "GPU %s C %s C", a, b);   // W3: HOT = held at 510 MHz
+            if (gAgStage[0]) {   // G8a boot 2: the stage's own status (g7f1's code stays in the log)
+                int on = 0, verdict = 0; uint64_t cpu = 0;
+                const int have = amethyst_stage_status && amethyst_stage_status(&on, &verdict, &cpu);
+                ags_lines(line1, sizeof line1, line2, sizeof line2, gAgStage, have, on, verdict, cpu, s.seconds, a, b, thermal.throttled);
+            } else {
+                if (l.verdict_at) snprintf(line1, sizeof line1, "G7F1 %s CODE %d T+%u", gG7iVerdict == 1 ? "OK" : "FAIL", gG7iVerdict, s.seconds);
+                else snprintf(line1, sizeof line1, "G7F1 LIVE T+%u S", s.seconds);
+                snprintf(line2, sizeof line2, thermal.throttled ? "GPU %s C %s C HOT" : "GPU %s C %s C", a, b);   // W3: HOT = held at 510 MHz
+            }
             g5dShow(line1, line2);
         }
         if (gG7iEnd && gG7iEnd()) break;   // the host test's end; never on the phone
@@ -2792,6 +2808,7 @@ unsigned g5aHeld(void *) {
     if (h || !gWithCp) return h;
     const unsigned p = g5eCpStart();
     const unsigned z = !p && gWithZap ? g5fZap() : p;
+    if (gAgQuietBringup) gAgLog = gAgLogLevel;   // quiet bring-up ends: G6a onwards at the asked level
     const unsigned a = !z && gWithRt ? g6aRenderTarget() : z;
     const unsigned b = !a && gWithFill ? g6bFill() : a;
     if (b || !gWithFrame) return b;
@@ -3092,6 +3109,7 @@ void cxThread(void *, wait_result_t) {
         }
         if (pool) pool->release();
     }
+    if (gAgQuietBringup) {AGV("AMETHYST GPU-CX: bring-up rows G3c-G5f quiet (level 0 until G6a: verdicts, failures, TrustZone calls; amethyst-gpu-logdbg=1 for them)\n"); gAgLog = 0;}   // quiet bring-up: G3c..G5f at level 0 (restored before G6a, and below if the sequence ends earlier)
     if (gMode >= AGC_MODE_G3C && r.verdict == 1) r.verdict = g3cContext(r, amethyst_gpu_cx_pool);
     if (gMode >= AGC_MODE_G4A && r.verdict == 1) r.verdict = g4aSurvey(r);
     if (gMode >= AGC_MODE_G4B && r.verdict == 1) r.verdict = g4bClocks(r);
@@ -3107,6 +3125,7 @@ void cxThread(void *, wait_result_t) {
     if (gMode == AGC_MODE_G5D && r.verdict == 1) r.verdict = g4fStage(r, true, true, true, true, true, false, false, false, false, false);   // mode 17 only: mode 18 contains it
     if (gMode == AGC_MODE_G5E && r.verdict == 1) r.verdict = g4fStage(r, true, true, true, true, true, true, false, false, false, false);   // mode 18 only: mode 19 contains it
     if (gMode >= AGC_MODE_G5F && r.verdict == 1) r.verdict = g4fStage(r, true, true, true, true, true, true, true, gMode >= AGC_MODE_G6A, gMode >= AGC_MODE_G6B, gMode >= AGC_MODE_G6C);
+    gAgLog = gAgLogLevel;
     AGV("AMETHYST GPU-CX: writes=%u smmu_stores=%u verdict=%d (gpu core not mapped; gpucc stores = the four of agc_stores[]; smmu stores only through the g3c guard)\n",
           r.writes, amethyst_gpu_g3c_guard.stores, r.verdict);
     for (unsigned w = 0; w <= AGC_WIN_SMMU; ++w) {gVa[w] = 0; if (gMap[w]) {gMap[w]->release(); gMap[w] = nullptr;}}
@@ -3132,6 +3151,10 @@ void amethyst_gpu_read_start(void) {
     unsigned level = 1;
     if (PE_parse_boot_argn("amethyst-gpu-log", &level, sizeof level) && level > 2u) level = 2u;   // an unknown value logs the most
     gAgLog = level;
+    gAgLogLevel = level;
+    {char stage[32] = {}; if (PE_parse_boot_arg_str("amethyst-stage", stage, sizeof stage) && !ags_name(stage, gAgStage))
+        AGV("AMETHYST GPU-CX: amethyst-stage refused (1-%u letters, digits or -): the screen keeps the G7f-1 lines\n", AGS_NAME_MAX);}
+    if (gAgStage[0]) AGV("AMETHYST GPU-CX: screen: stage %s (its own status; g7f1 in the log only)\n", gAgStage);
     unsigned dbg = 0;   // W3 log diet: only amethyst-gpu-logdbg=1 brings the periodic rows back
     if (PE_parse_boot_argn("amethyst-gpu-logdbg", &dbg, sizeof dbg) && dbg == 1) amethyst_gpu_log_debug = 1;
     AGV("AMETHYST GPU-CX: log level %u; periodic rows %s\n", level, amethyst_gpu_log_debug ? "on (amethyst-gpu-logdbg=1)" : "off (W3 diet; amethyst-gpu-logdbg=1 for them)");
@@ -3145,7 +3168,7 @@ void amethyst_gpu_read_start(void) {
     unsigned guards = 1;   // G7d-1: only amethyst-gpu-guards=0 holds GX on after the frame; absent or any other value = G7c
     if (PE_parse_boot_argn("amethyst-gpu-guards", &guards, sizeof guards) && guards == 0) {
         // G7f-2e (PLAN-gpu-G7f.md sections 46-47): the live hold also at level 3 (510 MHz), G7f-2f (49-50) at level 6 (763 MHz); at 70 C it votes level 1 once (g7eDrop)
-        if (gMode == AGC_MODE_G6C && (gAgLevel->perf == 1 || gAgLevel->perf == 3 || gAgLevel->perf == 6)) {gG7dHold = true; AGV("AMETHYST GPU-CX: amethyst-gpu-guards=0: G7d-2, the in-kernel client test, then GX held\n");}
+        if (gMode == AGC_MODE_G6C && (gAgLevel->perf == 1 || gAgLevel->perf == 3 || gAgLevel->perf == 6)) {gG7dHold = true; gAgQuietBringup = gAgLogLevel == 1u && !amethyst_gpu_log_debug; AGV("AMETHYST GPU-CX: amethyst-gpu-guards=0: G7d-2, the in-kernel client test, then GX held\n");}
         unsigned hold = 0;
         const int given = PE_parse_boot_argn("amethyst-gpu-hold", &hold, sizeof hold);
         amethyst_gpu_g7d.hold = ag7d_hold_seconds(given, hold);

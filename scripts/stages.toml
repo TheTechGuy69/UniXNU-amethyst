@@ -3386,6 +3386,9 @@ forbid = [
 # G8a judge, NativeGOPRow.h) + sheng-fb-gpu=1: backboardd's plugin blits each frame into the scanout through the GPU, the CPU copy is only the
 # fallback. amethyst-touch-pos=1 kept (owner's 20 calibration taps first). W4 Wi-Fi kept up to the supplicant; the join is optional here
 # (owner may join from Settings; a failed W4 verdict is still forbidden). Judge: [g8] rows every 60 s, verdict at 600 s, codes -801..-807.
+# G8a boot 2 (owner 2026-12-11; boot 1 = -802, image boot-m5-g8a-boot1-83780953.img, log logs/m5-g8a-boot1): expiries among swaps 1..4
+# (NGS_WARMUP_SWAPS; the plugin reads the scanout back before completing its first 4 frames) are warm, not failures; any later expiry,
+# a GPU error or a client death counts. [g8w] row per warm-up swap; amethyst-stage=g8a puts G8A's own status on the screen; G3c..G5f quiet.
 # The G7f rows are W4b's (unchanged). No DSI0 timing snapshot in this boot (AmethystPanel is not linked; one change per boot).
 builder = "scripts/log/build-gpu-g8a.py"
 adreno_src = "NativeAdreno-fe5f340"
@@ -3537,6 +3540,9 @@ expect = [
   "amethyst-home: Home press 1 of 5 requested",
   "AMETHYST M0: color t=",
   "g7f2a map waits outside the lock ",
+  "AMETHYST G8: [g8w] swap=1 ",
+  "AMETHYST GPU-CX: bring-up rows G3c-G5f quiet (level 0 until G6a",
+  "AMETHYST GPU-CX: screen: stage G8A (its own status; g7f1 in the log only)",
   "AMETHYST G8: [g8] t=60 s presenter=on ",
   "AMETHYST G8: [g8] t=180 s presenter=on ",
   "AMETHYST G8: [g8] t=600 s presenter=on ",

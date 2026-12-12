@@ -14,6 +14,19 @@
 
 #define NGS_FAILURE_LIMIT 3u
 #define NGS_DEADLINE_MS 100u
+// G8a boot 2 (boot 1: -802 after 3 expiries of the first 4 swaps): the plugin (GpuScanoutClient.h serveOne) reads the uncached scanout back
+// and compares it with the surface for its first 4 frames BEFORE it completes them, which takes about the whole deadline. An expiry among
+// the first NGS_WARMUP_SWAPS offered swaps is counted as warm (the display still takes the CPU copy at the deadline) and not as a failure.
+// A GPU error or a client death counts from the first swap.
+#define NGS_WARMUP_SWAPS 4u
+// Owner 2026-12-11: per warm-up frame the presenter logs a [g8w] row: offer->deliver (the plugin's wait) and deliver->complete (the plugin's GPU
+// copy + its scanout readback; the GPU copy alone is the few ms of the [g8] lat rows), and whether it expired. Only the kernel's two timestamps
+// exist: the plugin does not report its readback time (moving the readback after the completion is a G8b item: CI + a new add-on).
+
+typedef struct {
+    uint64_t offered_ms, delivered_ms, completed_ms;
+    int delivered, completed, expired, status;
+} NgsWarmFrame;
 
 typedef struct {
     int offered, delivered, expired;
@@ -29,8 +42,16 @@ typedef struct {
     uint64_t next_sequence;
     unsigned failures;
     uint64_t offers, completions, failed, abandoned, expired, refused, refused_off, stale;
+    uint64_t warm;                       // expiries among the warm-up swaps (not failures)
+    uint64_t warmup_swaps;               // swaps 1..warmup_swaps are warm-up (the presenter sets NGS_WARMUP_SWAPS at start)
     uint64_t done_offered_ms;            // the last successful swap's offer time (the [g8] latency)
+    NgsWarmFrame warm_frame[NGS_WARMUP_SWAPS];   // swap 1..NGS_WARMUP_SWAPS timing ([g8w] rows)
 } NgsState;
+
+// The warm-up record of swap `sequence`, or 0 when it is not a warm-up swap (sequences count per boot from 1 and never restart).
+static inline NgsWarmFrame *ngs_warm_frame(NgsState *s, uint64_t sequence) {
+    return sequence >= 1 && sequence <= s->warmup_swaps && sequence <= NGS_WARMUP_SWAPS ? &s->warm_frame[sequence - 1] : 0;
+}
 
 // What a transition hands back to the caller (outside the lock): resources to release, and whether/how to tell the display.
 typedef struct {
@@ -58,6 +79,7 @@ static inline int ngs_offer(NgsState *s, void *display, void *memory, uint64_t s
     NgsSwap n = {1, 0, 0, ++s->next_sequence, now_ms, display, memory, 0, stride, width, height};
     s->swap = n;
     ++s->offers;
+    {NgsWarmFrame *w = ngs_warm_frame(s, n.sequence); if (w) w->offered_ms = now_ms;}
     return 1;
 }
 
@@ -118,7 +140,22 @@ static inline int ngs_expire(NgsState *s, uint64_t sequence, uint64_t now_ms, Ng
     s->swap.expired = 1;
     ++s->expired;
     a->notify = 1; a->display = s->swap.display; a->status = NGS_STATUS_TIMEOUT;
-    ngs_fail(s, a);
+    {NgsWarmFrame *w = ngs_warm_frame(s, s->swap.sequence); if (w) w->expired = 1;}
+    if (s->swap.sequence <= s->warmup_swaps) ++s->warm; else ngs_fail(s, a);
     return NGS_OK;
+}
+
+// The presenter's timestamps for a warm-up swap: after a successful ngs_deliver, and after an NGS_OK ngs_complete (late completions too).
+// ngs_warm_completed returns 1 exactly once per warm-up swap: the caller logs its [g8w] row from a copy of the record.
+static inline void ngs_warm_delivered(NgsState *s, uint64_t sequence, uint64_t now_ms) {
+    NgsWarmFrame *w = ngs_warm_frame(s, sequence);
+    if (w && !w->delivered) {w->delivered = 1; w->delivered_ms = now_ms;}
+}
+static inline int ngs_warm_completed(NgsState *s, uint64_t sequence, int status, uint64_t now_ms, NgsWarmFrame *copy) {
+    NgsWarmFrame *w = ngs_warm_frame(s, sequence);
+    if (!w || w->completed) return 0;
+    w->completed = 1; w->completed_ms = now_ms; w->status = status;
+    *copy = *w;
+    return 1;
 }
 #endif

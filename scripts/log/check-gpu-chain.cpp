@@ -775,6 +775,14 @@ void IOLog(const char *format, ...) {
     if (std::strstr(line, "g5f ok calls=5/5")) fixture.mode = gG6Fault == "alloc-fail" ? ZeroPhysical : ScatterUnlessContiguous;
     chain_clock_us += 8000;   // the G4d log: one line every 6 to 10 ms (text console + serial spam)
 }
+// G8a boot 2: amethyst-stage (the on-screen stage name) and the stage's status hook (the G8 presenter's on the phone)
+static std::string gStageArg;
+static unsigned gStageCalls;
+extern "C" int PE_parse_boot_arg_str(const char *name, char *out, int bytes) {
+    if (std::strcmp(name, "amethyst-stage") || gStageArg.empty() || bytes <= (int)gStageArg.size()) return 0;
+    std::memcpy(out, gStageArg.c_str(), gStageArg.size() + 1); return 1;
+}
+extern "C" int amethyst_stage_status(int *on, int *verdict, uint64_t *cpu) {CHECK(gG7dHolding); ++gStageCalls; *on = 1; *verdict = 1; *cpu = 7; return 1;}
 static const char *gArg;
 int PE_parse_boot_argn(const char *name, void *out, int bytes) {
     if (!std::strcmp(name, "amethyst-gpu-log")) {if (gLogArg < 0 || bytes != 4) return 0; std::memcpy(out, &gLogArg, 4); return 1;}
@@ -1177,6 +1185,9 @@ static int g7iHostEnd(void) {
     std::vector<unsigned> want;
     for (unsigned t = 60; t <= 660; t += 60) want.push_back(t);
     CHECK(gG8Rows == want);             // every 60 s, closed service or not (the row is the presenter's)
+    // G8a boot 2: with amethyst-stage the screen asks the stage for its status every 5 s of the hold (not at the verdict second); without, never
+    if (gG7iFault == "ok") CHECK(gStageCalls >= 120 && gLog.find("screen: stage G8A (its own status; g7f1 in the log only)") != std::string::npos);
+    else CHECK(!gStageCalls && gLog.find("screen: stage") == std::string::npos);
     // G8a judge inputs: an SMMU fault (closed at 20 s) reaches every row as faults >= 1 (-804); a stuck job (40 s) as stuck 1 (-805); clean runs 0/0
     for (const auto &f : gG8Flags) {
         if (gG7iFault == "smmu") CHECK(f.first >= 1 && !f.second);
@@ -1200,12 +1211,14 @@ int main(int argc, char **argv) {
         if (n == "live-ok300") gHoldArg = 300;   // the diagnostic window (amethyst-gpu-hold=300)
         // W3: live-diet = live-ok300 with amethyst-gpu-logdbg=0 (the diet); the thermal runs at 763 MHz (level 6), logdbg absent, window 300 s
         if (n == "live-diet") {gHoldArg = 300; gLogDbgArg = 0;}
+        if (n == "live-quiet") {gHoldArg = 300; gLogDbgArg = -1; gLogArg = -1;}   // G8a boot 2: as the phone (no amethyst-gpu-log = level 1, no logdbg)
         if (n.rfind("live-thermal", 0) == 0) {gHoldArg = 300; gLogDbgArg = -1; gMhzArg = 6; gHoldNoReply = n == "live-thermal-noreply";}
         if (n == "live-wsync" || n == "live-ok300" || n == "live-off" || n == "live-twicesync") gWsyncArg = n == "live-ok300" ? 0 : 1;
         if (n == "live-twice" || n == "live-twicesync" || n == "live-off") gTwiceArg = 1;   // G7f-1e: =1 writes WPTR twice; refused with wptr-sync / without the forward
         if (n == "live-ok300") gTwiceArg = 0;   // live-off: =1 refused without the forward   // G7f-1d: =1 reads WPTR back; =0 refused (plain stores)
         gG7iEnd = g7iHostEnd;
         gG7iFault = n.rfind("live-", 0) == 0 ? n.substr(5) : "";
+        if (gG7iFault == "ok") gStageArg = "g8a";   // G8a boot 2: the stage's own screen in the clean live run
         if (gG7iFault == "hot") gHoldFault = "hot";
         if (gG7iFault == "smmu") gHoldFault = "smmu";
         tsens_set(4, (1u << 21) | 521); tsens_set(5, (1u << 21) | 524);
@@ -1278,6 +1291,13 @@ int main(int argc, char **argv) {
             CHECK(gLog.find("g7e1 verdict=1 (held 600 s") != std::string::npos && gLog.find("g7d verdict=1") != std::string::npos && gLog.find("g7f0 verdict=1") != std::string::npos);
         } else {
             const bool diet = gLogDbgArg != 1, thermal = gG7iFault.rfind("thermal", 0) == 0, noreply = gG7iFault == "thermal-noreply";
+            // G8a boot 2: quiet bring-up in a live boot at level 1 without logdbg: G3c..G5f at level 0 (no "g4a clk" rows), the TrustZone-call lines
+            // and verdicts kept, the G5b readback kept, level 1 back from G6a ("g6a map st=")
+            {const bool quiet = diet && gAgLog == 1u; const bool said = gLog.find("bring-up rows G3c-G5f quiet (level 0 until G6a") != std::string::npos;
+             CHECK(said == quiet && gLog.find("g5b readback ttbr0=") != std::string::npos && gLog.find("g5f smc 5/5 auth_and_reset fn=") != std::string::npos);
+             if (quiet) CHECK(gLog.find("AMETHYST GPU-CX: g4a clk ") == std::string::npos && gLog.find("g5d step 1 begins") == std::string::npos &&
+                              gLog.find("g6a map st=") != std::string::npos && gLog.find("g5f verdict=1") != std::string::npos);
+             else if (gAgLog >= 1u) CHECK(gLog.find("AMETHYST GPU-CX: g4a clk ") != std::string::npos);}
             const int v = gG7iFault == "noserve" ? -225 : gG7iFault == "noswitch" ? -226 : gG7iFault == "refused" ? -227 : gG7iFault == "smmu" ? -228 :
                           gG7iFault == "hot" || noreply ? -229 : gG7iFault == "stuckjob" ? -230 : gG7iFault == "poisoned" ? -233 : gG7iFault == "leak" ? -234 : 1;
             const unsigned window = gG7iFault == "ok300" || diet ? 300u : 600u;
@@ -1366,6 +1386,7 @@ int main(int argc, char **argv) {
         }
         std::printf("mode 22 live %s: self %d, forward %u, held %u s, verdict %d; device hash %016llx\n", argv[2], self, l.forward, gHoldSeconds, gG7iVerdict,
                     static_cast<unsigned long long>(gHwHash));
+        if (std::getenv("CHAIN_LOG")) std::fputs(gLog.c_str(), stdout);   // check-gpu-chain.py 22 live-<fault>: the whole log
         return 0;
     }
     if (argc == 3 && !std::strcmp(gArg, "22") && (!std::strncmp(argv[2], "hold", 4) || !std::strncmp(argv[2], "guards", 6) || !std::strncmp(argv[2], "client", 6) || !std::strncmp(argv[2], "service", 7) || !std::strncmp(argv[2], "accel", 5) || !std::strncmp(argv[2], "trust", 5))) {

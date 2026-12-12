@@ -116,11 +116,12 @@ IMPORTS = {
     '_disableConsoleOutput',   # G6d: the video console off while the frame is on the screen (amethyst-gpu-quiet=1)
     '__ZdlPvm',   # G5b: operator delete in NativeAdrenoGpuContext (process VMs; not reached by bring-up)
     '_proc_name',   # G7f-2j: the exit watch (backboardd/SpringBoard pids)
+    '_PE_parse_boot_arg_str',   # G8a boot 2: amethyst-stage (the on-screen stage name)
 } | PUBLISH_IMPORTS
 # Defined by this image's display archive (package/AmethystDisplayOnlyProbe.cpp), not by the kernel file checked below.
 # G8a: amethyst_gpu_g8_row is a weak reference of the probe (the [g8] row); the G8 display archive (XNU_G8_PRESENTER=1, NativeGOPPresenter.cpp)
 # defines it; without that archive it resolves to 0 and the watcher skips the call.
-IMAGE_DEFINED = {'_native_adreno_publish_classes', '_amethyst_gpu_g8_row'}
+IMAGE_DEFINED = {'_native_adreno_publish_classes', '_amethyst_gpu_g8_row', '_amethyst_stage_status'}   # G8a boot 2: the stage's screen status (weak)
 
 
 def run(cmd):

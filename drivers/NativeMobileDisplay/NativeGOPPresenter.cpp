@@ -60,6 +60,7 @@ class NativeGOPPresenter : public IOService {
 public:
     void setMemorySource(IOService *source) {memorySource=source;}
     void logRow(unsigned seconds,uint32_t gpuFaults,uint32_t gpuStuck);
+    int status(int *on,int *verdict,uint64_t *cpu);
     static IOReturn handoffCall(uint32_t op,task_t task,const void *in,size_t inSize,void *out,size_t outSize);
     static IOMemoryDescriptor *handoffMemory();
     bool offer(void *display,IOMemoryDescriptor *,uint64_t stride,uint32_t width,uint32_t height);
@@ -111,7 +112,7 @@ bool NativeGOPPresenter::start(IOService *provider) {
     if(gpuMode) {expiry=thread_call_allocate(expireThunk,this);if(!expiry)return false;}
     mode={NGP_VERSION,NGP_BGRX8888,video.v_width,video.v_height,video.v_rowBytes,mapping->getLength()};
     native_gop_physical=mapping->getPhysicalAddress();native_gop_virtual=mapping->getVirtualAddress();
-    IOLockLock(gate);st.gpu_mode=gpuMode;st.online=1;IOLockUnlock(gate);
+    IOLockLock(gate);st.gpu_mode=gpuMode;st.online=1;st.warmup_swaps=NGS_WARMUP_SWAPS;IOLockUnlock(gate);
     online=true;native_gop_ready=1;if(gpuMode)gHandoff=this;registerService();return true;
 }
 void NativeGOPPresenter::stop(IOService *provider) {
@@ -207,6 +208,7 @@ IOReturn NativeGOPPresenter::waitSwap(task_t task,uint64_t timeoutMs,NGPSwap *ou
     }
     uint64_t sequence=0;
     if(!online || ngs_deliver(&st,&sequence)!=NGS_OK) {IOLockUnlock(gate);return kIOReturnNotReady;}
+    ngs_warm_delivered(&st,sequence,ngsNowMs());   // G8a boot 2: warm-up timing ([g8w])
     IOMemoryDescriptor *memory=static_cast<IOMemoryDescriptor *>(st.swap.memory);memory->retain();
     const uint64_t stride=st.swap.stride;const uint32_t width=st.swap.width,height=st.swap.height;
     IOLockUnlock(gate);
@@ -226,8 +228,11 @@ IOReturn NativeGOPPresenter::completeSwap(uint64_t sequence,int status) {
     IOLockLock(gate);
     const int rc=ngs_complete(&st,sequence,status,&a);
     if(rc==NGS_OK && a.notify && !a.status)ngr_lat_add(&lat,ngsNowMs()-st.done_offered_ms);
+    NgsWarmFrame warm={};
+    const int warmRow=rc==NGS_OK && ngs_warm_completed(&st,sequence,status,ngsNowMs(),&warm);   // G8a boot 2: once per warm-up swap
     publish();
     IOLockUnlock(gate);
+    if(warmRow){char line[128];if(ngr_warm_row(line,sizeof line,(unsigned)sequence,&warm)>0)IOLog("AMETHYST G8: %s\n",line);}
     if(rc!=NGS_OK)return kIOReturnBadArgument;
     act(a);return kIOReturnSuccess;
 }
@@ -252,7 +257,7 @@ void NativeGOPPresenter::logRow(unsigned seconds,uint32_t gpuFaults,uint32_t gpu
     c=lat;
     if(st.swap.offered && !st.swap.expired){const uint64_t now=ngsNowMs();g.pending_ms=now>st.swap.offered_at_ms?now-st.swap.offered_at_ms:0;}
     c.offers=st.offers;c.completions=st.completions;c.failures=st.failed;c.abandoned=st.abandoned;c.expired=st.expired;
-    c.refused=st.refused;c.refused_off=st.refused_off;c.stale=st.stale;c.off=st.disabled?1:0;
+    c.refused=st.refused;c.refused_off=st.refused_off;c.stale=st.stale;c.warm=st.warm;c.off=st.disabled?1:0;
     IOLockUnlock(gate);
     c.handoff_refused=native_gop_handoff_refused;c.accel_refused=&amethyst_accel_handoff_refused?amethyst_accel_handoff_refused:0;
     c.waits=native_gop_wait_stats[0];c.wait_timeouts=native_gop_wait_stats[1];
@@ -269,6 +274,18 @@ void NativeGOPPresenter::logRow(unsigned seconds,uint32_t gpuFaults,uint32_t gpu
     }
 }
 extern "C" void amethyst_gpu_g8_row(unsigned seconds,uint32_t gpuFaults,uint32_t gpuStuck) {if(NativeGOPPresenter *p=gHandoff)p->logRow(seconds,gpuFaults,gpuStuck);}
+// G8a boot 2: the on-screen status (the GPU watcher's thread, as logRow): presenter on/off, the live verdict (the judge's first failure; the
+// switch-off shows -802 at once, before the next row judges it), the CPU-fallback count. 0 without a GPU-mode presenter.
+int NativeGOPPresenter::status(int *on,int *verdict,uint64_t *cpu) {
+    NgrCounters c={};
+    IOLockLock(gate);
+    c.refused=st.refused;c.refused_off=st.refused_off;c.failures=st.failed;c.abandoned=st.abandoned;c.expired=st.expired;
+    const int off=st.disabled;
+    IOLockUnlock(gate);
+    *on=!off;*verdict=judge.verdict?judge.verdict:off?-802:1;*cpu=ngr_cpu(&c);
+    return 1;
+}
+extern "C" int amethyst_stage_status(int *on,int *verdict,uint64_t *cpu) {NativeGOPPresenter *p=gHandoff;return p&&on&&verdict&&cpu?p->status(on,verdict,cpu):0;}
 extern "C" void native_gop_presenter_set_source(IOService *presenter,IOService *nub) {
     if(NativeGOPPresenter *p=OSDynamicCast(NativeGOPPresenter,presenter))p->setMemorySource(nub);
 }

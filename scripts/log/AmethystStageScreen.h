@@ -1,0 +1,46 @@
+// SPDX-License-Identifier: BSD-2-Clause-Patent
+// G8a boot 2 (owner 2026-12-11): the on-screen status shows the current stage's own verdict, not G7f-1's. The stage is named by the boot
+// argument amethyst-stage=<name> (letters, digits, '-', at most 8, shown upper-case); a stage that reports a status (amethyst_stage_status,
+// e.g. the G8 presenter) shows presenter on/off, its live verdict (1, or its first failure code) and its CPU-fallback count. Without
+// amethyst-stage the screen keeps G7f-1's lines (older images). g7f1's code stays in the log. Two lines of AG5S_COLS (25) characters; the
+// screen font has no '.', '+' or ':' (drawn blank). Pure C; host-tested by check-stage-screen.c.
+#ifndef AMETHYST_STAGE_SCREEN_H
+#define AMETHYST_STAGE_SCREEN_H
+#include <stddef.h>
+#include <stdint.h>
+#ifdef KERNEL
+#include <libkern/libkern.h>
+#else
+#include <stdio.h>
+#endif
+
+#define AGS_NAME_MAX 8u
+
+// The boot argument's text -> the shown name (upper-case letters, digits, '-'). 0 when empty, too long or any other character.
+static inline int ags_name(const char *arg, char out[AGS_NAME_MAX + 1]) {
+    size_t n = 0;
+    out[0] = 0;
+    if (!arg) return 0;
+    for (; arg[n]; ++n) {
+        char c = arg[n];
+        if (n >= AGS_NAME_MAX) {out[0] = 0; return 0;}
+        if (c >= 'a' && c <= 'z') c = (char)(c - 'a' + 'A');
+        if (!((c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '-')) {out[0] = 0; return 0;}
+        out[n] = c;
+    }
+    out[n] = 0;
+    return n > 0;
+}
+
+// line1: "<STAGE> P=ON V=1 T=120" (with a status) or "<STAGE> LIVE T=120"; line2: "CPU=12 63.5 64.3 HOT" or "GPU 63.5 C 64.3 C HOT".
+static inline void ags_lines(char *l1, size_t n1, char *l2, size_t n2, const char *stage, int have, int on, int verdict, uint64_t cpu,
+                             unsigned seconds, const char *t1, const char *t2, int hot) {
+    if (have) {
+        snprintf(l1, n1, "%s P=%s V=%d T=%u", stage, on ? "ON" : "OFF", verdict, seconds);
+        snprintf(l2, n2, "CPU=%llu %s %s%s", (unsigned long long)cpu, t1, t2, hot ? " HOT" : "");
+    } else {
+        snprintf(l1, n1, "%s LIVE T=%u", stage, seconds);
+        snprintf(l2, n2, hot ? "GPU %s C %s C HOT" : "GPU %s C %s C", t1, t2);
+    }
+}
+#endif

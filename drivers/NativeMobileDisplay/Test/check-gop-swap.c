@@ -85,7 +85,7 @@ int main(void) {
         c.waits = 40; c.wait_timeouts = 9; c.handoff_refused = 2; c.accel_refused = 3;
         CHECK(ngr_cpu(&c) == 9);
         CHECK(ngr_row(line, sizeof line, 120, &c) > 0);
-        CHECK(!strcmp(line, "[g8] t=120 s presenter=on offers=30 done=21 failed=1 abandoned=1 expired=2 refused=5 off-refused=0 stale=1 cpu=9 "
+        CHECK(!strcmp(line, "[g8] t=120 s presenter=on offers=30 done=21 failed=1 abandoned=1 expired=2 warm=0 refused=5 off-refused=0 stale=1 cpu=9 "
                             "waits=40 timeouts=9 lat p50<=17 p95<=4294967295 max=4294967295 ms (n=21) refused-callers=2/3"));
         c.off = 1; CHECK(ngr_row(line, sizeof line, 60, &c) > 0 && strstr(line, "presenter=off") != NULL);
         CHECK(ngr_row(line, 40, 60, &c) == -1);
@@ -94,6 +94,39 @@ int main(void) {
         CHECK(ngs_complete(&s, q, 0, &b) == NGS_OK && s.done_offered_ms == 1000);
         s.gpu_client = 1; CHECK(ngs_offer(&s, &disp, &mem1, 4096, 1080, 2400, 2000)); CHECK(ngs_deliver(&s, &q) == NGS_OK);
         CHECK(ngs_complete(&s, q, -1, &b) == NGS_OK && s.done_offered_ms == 1000);   // a failure does not move it
+    }
+    {   // G8a boot 2: warm-up. Boot 1's pattern (4 offers: 1 done at 94 ms, 3 expired) no longer switches off; swap 5's expiry counts.
+        NgsState w = fresh(); NgsAction b; uint64_t q = 0; w.warmup_swaps = NGS_WARMUP_SWAPS;
+        for (uint64_t i = 1; i <= 4; ++i) {
+            w.gpu_client = 1; CHECK(ngs_offer(&w, &disp, &mem1, 4096, 1220, 2712, 1000 * i)); CHECK(ngs_deliver(&w, &q) == NGS_OK && q == i);
+            if (i == 2) {CHECK(ngs_complete(&w, q, 0, &b) == NGS_OK && b.notify && !b.status); continue;}
+            CHECK(ngs_expire(&w, q, 1000 * i + 100, &b) == NGS_OK && b.notify && b.status == NGS_STATUS_TIMEOUT && !b.switched_off);
+            CHECK(ngs_complete(&w, q, 0, &b) == NGS_OK && b.release && !b.notify);   // the late completion releases, tells nobody
+        }
+        CHECK(w.warm == 3 && w.expired == 3 && w.failures == 0 && !w.disabled && w.completions == 1);
+        {   // [g8w] warm-up timing: offer 1000, delivered 1001, late completion 1097 -> offer-deliver 1, deliver-complete 96, expired
+            NgsState t = fresh(); NgsWarmFrame f; char row[128]; t.warmup_swaps = NGS_WARMUP_SWAPS;
+            t.gpu_client = 1; CHECK(ngs_offer(&t, &disp, &mem1, 4096, 1220, 2712, 1000)); CHECK(ngs_deliver(&t, &q) == NGS_OK && q == 1);
+            ngs_warm_delivered(&t, q, 1001);
+            CHECK(ngs_expire(&t, q, 1100, &b) == NGS_OK && !b.switched_off);
+            CHECK(ngs_complete(&t, q, 0, &b) == NGS_OK && ngs_warm_completed(&t, q, 0, 1097, &f));
+            CHECK(!ngs_warm_completed(&t, q, 0, 1098, &f));                       // once per swap
+            CHECK(ngr_warm_row(row, sizeof row, 1, &f) > 0 && !strcmp(row, "[g8w] swap=1 offer-deliver=1 deliver-complete=96 ms expired=1 status=0"));
+            CHECK(ngr_warm_row(row, 20, 1, &f) == -1);
+            NgsWarmFrame never = {5, 0, 0, 0, 0, 1, 0};                            // offered, never delivered
+            CHECK(ngr_warm_row(row, sizeof row, 4, &never) > 0 && strstr(row, "offer-deliver=-1 deliver-complete=-1") != NULL);
+            CHECK(ngs_warm_frame(&t, 0) == 0 && ngs_warm_frame(&t, 5) == 0 && ngs_warm_frame(&t, 4) != 0);   // only swaps 1..4
+            ngs_warm_delivered(&t, 5, 1); CHECK(!ngs_warm_completed(&t, 5, 0, 2, &f));                        // swap 5: no row
+            NgsState z = fresh(); CHECK(ngs_warm_frame(&z, 1) == 0);               // warm-up not set by the presenter: none
+        }
+        w.gpu_client = 1; CHECK(ngs_offer(&w, &disp, &mem1, 4096, 1220, 2712, 9000)); CHECK(ngs_deliver(&w, &q) == NGS_OK && q == 5);
+        CHECK(ngs_expire(&w, 5, 9100, &b) == NGS_OK && w.failures == 1 && w.warm == 3);   // after the warm-up an expiry is a failure
+        CHECK(ngs_complete(&w, 5, 0, &b) == NGS_OK);
+        NgsState e = fresh(); e.warmup_swaps = NGS_WARMUP_SWAPS;   // a GPU error and a client death count during the warm-up
+        e.gpu_client = 1; CHECK(ngs_offer(&e, &disp, &mem1, 4096, 1220, 2712, 0)); CHECK(ngs_deliver(&e, &q) == NGS_OK);
+        CHECK(ngs_complete(&e, q, 5, &b) == NGS_OK && e.failures == 1 && e.failed == 1);
+        e.gpu_client = 1; CHECK(ngs_offer(&e, &disp, &mem1, 4096, 1220, 2712, 10)); CHECK(ngs_abandon(&e, &b) == NGS_OK && e.failures == 2 && e.warm == 0);
+        CHECK(NGS_WARMUP_SWAPS == 4u && NGS_DEADLINE_MS == 100u && NGS_FAILURE_LIMIT == 3u);
     }
     {   // G8a boot 1 judge (NativeGOPRow.h ngj_step)
         NgjGpu ok = {0, 0, 0};
@@ -129,6 +162,6 @@ int main(void) {
     }
     if (fails) {printf("check-gop-swap: %d failures\n", fails); return 1;}
     printf("PASS check-gop-swap: offer/deliver/complete, double offer, stale+duplicate completion, GPU failure, expiry + late completion, "
-           "client death, 3-failure switch-off (once), refusals while off; hand-off gate (backboardd only); G8a judge -801..-807\n");
+           "client death, 3-failure switch-off (once), refusals while off; hand-off gate (backboardd only); G8a judge -801..-807; warm-up (first 4 swaps)\n");
     return 0;
 }

@@ -31,6 +31,20 @@ JUDGE_MUTANTS = [
     ('offers judged early', 'else if (seconds >= NGJ_VERDICT_S && c->offers < NGJ_OFFERS_MIN)', 'else if (c->offers < NGJ_OFFERS_MIN)'),
     ('later failure replaces the first', 'if (code && !j->verdict) {', 'if (code) {'),
     ('reason table shifted', 'ngj_text[-801 - code]', 'ngj_text[-800 - code]'),
+    # G8a boot 2: the [g8w] row
+    ('warm row: deliver-complete from offer', '(long long)(w->completed_ms - w->delivered_ms) : -1;', '(long long)(w->completed_ms - w->offered_ms) : -1;'),
+    ('warm row: expired not shown', 'sequence, od, dc, w->expired, (unsigned)w->status);', 'sequence, od, dc, 0, (unsigned)w->status);'),
+]
+# G8a boot 2 (owner 2026-12-11): the warm-up covers swaps 1..4 only; an expiry after it, a GPU error or a client death always count.
+SWAP_MUTANTS = [
+    ('warm-up 5 swaps', '#define NGS_WARMUP_SWAPS 4u', '#define NGS_WARMUP_SWAPS 5u'),
+    ('warm-up 3 swaps', '#define NGS_WARMUP_SWAPS 4u', '#define NGS_WARMUP_SWAPS 3u'),
+    ('every expiry warm', 'if (s->swap.sequence <= s->warmup_swaps) ++s->warm; else ngs_fail(s, a);', '++s->warm;'),
+    ('warm expiry is also a failure', 'if (s->swap.sequence <= s->warmup_swaps) ++s->warm; else ngs_fail(s, a);', 'if (s->swap.sequence <= s->warmup_swaps) ++s->warm; ngs_fail(s, a);'),
+    ('warm-up without the presenter setting', 'sequence >= 1 && sequence <= s->warmup_swaps && sequence <= NGS_WARMUP_SWAPS', 'sequence >= 1 && sequence <= NGS_WARMUP_SWAPS'),
+    ('warm row twice', '    if (!w || w->completed) return 0;', '    if (!w) return 0;'),
+    ('warm offer time not kept', '{NgsWarmFrame *w = ngs_warm_frame(s, n.sequence); if (w) w->offered_ms = now_ms;}', ''),
+    ('warm expiry not marked', '{NgsWarmFrame *w = ngs_warm_frame(s, s->swap.sequence); if (w) w->expired = 1;}', ''),
 ]
 
 
@@ -48,22 +62,30 @@ with tempfile.TemporaryDirectory() as tmp:
     if r != 'pass':
         raise SystemExit(f'check-gop-swap: {r}')
     print('PASS check-gop-swap (ASan/UBSan): swap state machine, hand-off gate, [g8] row, G8a judge -801..-807')
-    row = (NMD / 'NativeGOPRow.h').read_text()
     caught = 0
-    for name, old, new in JUDGE_MUTANTS:
-        if row.count(old) != 1:
-            raise SystemExit(f'judge mutant "{name}": anchor not unique ({row.count(old)})')
-        m = tmp / 'm'
-        shutil.rmtree(m, ignore_errors=True)
-        m.mkdir()
-        for f in NMD.glob('*.h'):
-            shutil.copy(f, m / f.name)
-        (m / 'NativeGOPRow.h').write_text(row.replace(old, new))
-        got = gop_swap(m, tmp / 'mut')
-        if got == 'pass':
-            raise SystemExit(f'judge mutant "{name}" SURVIVED')
-        caught += 1
-    print(f'PASS judge mutants: {caught}/{len(JUDGE_MUTANTS)} caught')
+    for header, mutants in (('NativeGOPRow.h', JUDGE_MUTANTS), ('NativeGOPSwap.h', SWAP_MUTANTS)):
+        text = (NMD / header).read_text()
+        for name, old, new in mutants:
+            if text.count(old) != 1:
+                raise SystemExit(f'mutant "{name}": anchor not unique in {header} ({text.count(old)})')
+            m = tmp / 'm'
+            shutil.rmtree(m, ignore_errors=True)
+            m.mkdir()
+            for f in NMD.glob('*.h'):
+                shutil.copy(f, m / f.name)
+            (m / header).write_text(text.replace(old, new))
+            got = gop_swap(m, tmp / 'mut')
+            if got == 'pass':
+                raise SystemExit(f'mutant "{name}" ({header}) SURVIVED')
+            caught += 1
+    print(f'PASS judge + warm-up mutants: {caught}/{len(JUDGE_MUTANTS) + len(SWAP_MUTANTS)} caught')
+    # G8a boot 2: the on-screen stage status (AmethystStageScreen.h)
+    r = subprocess.run(['cc', '-Wall', '-Wextra', '-Werror', *SAN, '-I', str(KIT), str(KIT / 'check-stage-screen.c'), '-o', str(tmp / 'stage')],
+                       capture_output=True, text=True)
+    r = r if r.returncode else subprocess.run([str(tmp / 'stage')], capture_output=True, text=True)
+    if r.returncode or 'PASS check-stage-screen' not in r.stdout:
+        raise SystemExit(f'check-stage-screen FAILED\n{r.stdout[-2000:]}{r.stderr[-2000:]}')
+    print(r.stdout.strip().splitlines()[-1])
 
 for script in ('check-g8-wire.py', 'check-g8-binding.py'):
     r = subprocess.run([sys.executable, '-I', KIT / script], capture_output=True, text=True)
@@ -82,11 +104,17 @@ for what, ok in [
     ('watcher passes fault and stuck flags', 'amethyst_gpu_g8_row(s.seconds, l.faults + (l.closed == AG7I_CLOSED_FAULT ? 1u : 0u), l.stuck);' in probe),
     ('weak declaration matches', 'extern "C" void amethyst_gpu_g8_row(unsigned, uint32_t, uint32_t) __attribute__((weak));' in probe),
     ('presenter definition matches', 'extern "C" void amethyst_gpu_g8_row(unsigned seconds,uint32_t gpuFaults,uint32_t gpuStuck)' in pres),
+    # G8a boot 2
+    ('presenter sets the warm-up (swaps 1..4)', 'st.warmup_swaps=NGS_WARMUP_SWAPS;' in pres),
+    ('delivery time kept for warm-up swaps', 'ngs_deliver(&st,&sequence)!=NGS_OK) {IOLockUnlock(gate);return kIOReturnNotReady;}\n    ngs_warm_delivered(&st,sequence,ngsNowMs());' in pres),
+    ('[g8w] row after a valid completion only', 'const int warmRow=rc==NGS_OK && ngs_warm_completed(&st,sequence,status,ngsNowMs(),&warm);' in pres
+                                                and 'if(warmRow){char line[128];if(ngr_warm_row(line,sizeof line,(unsigned)sequence,&warm)>0)IOLog("AMETHYST G8: %s\\n",line);}' in pres),
+    ('stage status hook defined', 'extern "C" int amethyst_stage_status(int *on,int *verdict,uint64_t *cpu)' in pres),
     ('the judge changes no presenter state', 'judge.' not in pres.split('void NativeGOPPresenter::logRow')[0].split('NgrJudge judge={};')[1]),
 ]:
     if not ok:
         raise SystemExit(f'source proof failed: {what}')
-print('PASS G8a source proofs (8)')
+print('PASS G8a source proofs (12)')
 
 rc = subprocess.run([sys.executable, KIT / 'build-gpu-w4.py']).returncode
 if rc:
