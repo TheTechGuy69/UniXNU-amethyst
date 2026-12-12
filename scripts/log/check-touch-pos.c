@@ -96,8 +96,9 @@ int main(void) {
     {const char *m = strstr(out, "AmethystTouch: phase 6: "); int mv = -1, mo = -1;
      CHECK(m && sscanf(strstr(m, " max-move "), " max-move %d pt, moving %d", &mv, &mo) == 2 && mv > 100 && mo == 1);
      CHECK(m && strstr(m, " end up; down pt ") != NULL);
-     int spaces = 0; const char *pth = m ? strstr(m, " path") : NULL; for (const char *q = pth; q && *q && *q != '\n'; ++q) spaces += *q == ' ';
-     CHECK(spaces >= 3);}
+     int points = 0, plus = 0; const char *pth = m ? strstr(m, " path") : NULL;    // 10 distinct points, all listed (no "(+n)")
+     for (const char *q = pth; q && *q && *q != '\n'; ++q) {points += *q == ','; plus += *q == '+';}
+     CHECK(points >= 8 && plus == 0);}
     // held past 2 s: one "lost" row, then nothing at its release
     out[0] = 0; fill(); blob(9, 38, -1400); for (int f = 0; f < 110; ++f) frame();
     CHECK(strstr(out, "AmethystTouch: phase 7: bottom middle third, ") != NULL && strstr(out, " end lost (no release in 2 s); down pt ") != NULL);
