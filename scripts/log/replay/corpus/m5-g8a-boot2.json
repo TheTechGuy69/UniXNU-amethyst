@@ -349,7 +349,7 @@
   "ticks": 0
  },
  "last_t": 700,
- "log": "m5-g8a",
+ "log": "m5-g8a-boot2",
  "mount_fail": {
   "n": 0,
   "slot": 0,

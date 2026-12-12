@@ -3389,6 +3389,8 @@ forbid = [
 # G8a boot 2 (owner 2026-12-11; boot 1 = -802, image boot-m5-g8a-boot1-83780953.img, log logs/m5-g8a-boot1): expiries among swaps 1..4
 # (NGS_WARMUP_SWAPS; the plugin reads the scanout back before completing its first 4 frames) are warm, not failures; any later expiry,
 # a GPU error or a client death counts. [g8w] row per warm-up swap; amethyst-stage=g8a puts G8A's own status on the screen; G3c..G5f quiet.
+# G8a boot 3 (2026-12-12; boot 2 = -807 from the idle-UI offer floor, image boot-m5-g8a-boot2-b239fd37.img, log logs/m5-g8a-boot2):
+# -807 = < 300 offers or > 2% CPU copies after the warm-up at 600 s. Owner swipes 2 min between 120 and 300 s.
 # The G7f rows are W4b's (unchanged). No DSI0 timing snapshot in this boot (AmethystPanel is not linked; one change per boot).
 builder = "scripts/log/build-gpu-g8a.py"
 adreno_src = "NativeAdreno-fe5f340"
