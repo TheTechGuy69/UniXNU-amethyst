@@ -342,6 +342,34 @@ cancel a copy once committed. "Skip instead of wait" therefore has to happen bef
   gaps >= 100 ms are idle (kept out), skipped = 60 Hz periods beyond the first, dropped = CPU copies in the window. Measured only.
 - `sheng-vsync=60` on (the display report's `vsync hz=60 sent=...` in the slots). Pass = G8a's rules held + the probe rows present.
 
+### 13.8 G8b-1 result (2026-12-13, image 5d66258e, log logs/m5-g8b1/untagged-463b8f2f) and the G8b-2 plan (NOT BUILT, awaiting owner)
+**Owner:** App Library repro from ~3:50; 1 respring; then the UI froze for good (timer kept running). Check PASS (judge blind to it).
+**What hung: backboardd's render side, in user space.** Uptime clock:
+- 232 s first stall snapshots (fences needing >= 10 polls; all completed later); 238 s Spotlight opens (App Library search).
+- **~254 s: the last GPU submission (fence 2637) and the last fence poll of any client.** Fence 2637 completed; to the end: outstanding 0,
+  ring/submit not poisoned, hangs 0, no driver call in flight (dump at 300 s: inflight 0). Display queue refused 0 (no [g8q]); presenter
+  idle with nothing pending (offers stuck at 1243 from <= 316 s; failures 0). So not the GPU, not a fence, not the presenter/display queue.
+- backboardd stays alive: its scanout plugin thread keeps waiting for swaps to 660 s; its conn 1 made ~16k more timed-out calls (selector not
+  recorded) until 315 s (~60 s after the stop), then nothing. The driver never refused backboardd (its only errors: selector 17 unsupported
+  at open, every client, baseline).
+- 267.7 s SpringBoard SIGSEGV pc 0 in RenderBox RB::RenderFrame::encode (+0x29080: the nil render encoder, as WidgetRenderer) = KB-1.
+  Before it: no driver error, 5 timed-out waits (last 267.8 s). It came 13 s AFTER backboardd stopped.
+**KB-1 answer:** no driver error before the crash -> metal2vulkan/bridge (CI). The freeze is the bigger bug and is also user side.
+**Other:** [g8i] works: t=120 p50 17.00 ms (60 Hz pacing holds at light load); App Library load t=180/240 p50 35 ms, skipped 52-55%.
+vsync hz=60 ran. No SMMU fault this boot (b0 not reproduced); `g8b far` fired on fault-free stall snapshots (FAR 0): useless as built.
+123: no bottom-row tap before the freeze (first at 266.8 s), so untested.
+**G8b-2 plan (ONE CI run + kernel):**
+- CI a. KB-1: the bridge never hands RenderBox/CA a nil encoder or command buffer; on failure a no-op encoder that marks its command buffer
+  failed, and the reason (call, VkResult) streamed to the driver's client text row.
+- CI b. Freeze probe in backboardd: the plugin's watchdog thread, when no submission for >= 3 s while frames are owed, streams what the
+  render thread waits on (VkFence / timeline semaphore / shared event: id, wanted vs current value, age) + its backtrace offsets, every 5 s.
+- CI c. b4 readback after COMPLETE_SWAP, frame 1 only. CI d. b3 per-frame plugin timing in NGPComplete.reserved.
+- Kernel e. status log: per connection the last call time (any selector) and the last timed-out selector; `g8b far` only on a real fault,
+  printing FSR/FAR. Kernel f. judge -816 "UI frozen": >= 20 s with touch presses and no offers and no GPU submissions (+ a one-time row:
+  last submission time, each connection's last call).
+- Moved out to G8b-3 (kernel only): b3 "skip instead of wait" and the skipped < 5% rule, so G8b-2 isolates the freeze and KB-1.
+- Pass (G8b-2): 0 resprings, 0 DeviceLost, no -816 over App Library x10 + 10 min typing; G8a's rules held.
+
 **Order after G8b (owner 2026-12-13):** W5 (timebox ~2 boots: DHCP/DNS, status-bar icon, faster scans) → **H1 hardware buttons + PSCI
 shutdown/reboot** (new, ~1-2 boots; plan written before it starts) → G8c (60 Hz vsync from the original sender) → G8d (screen dimension fixes
 incl. the keyboard cut off on the right + the 30-min acceptance run) → G8e (120 Hz stretch). Dec 25 bar = through G8d.
