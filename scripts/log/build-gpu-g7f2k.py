@@ -19,7 +19,13 @@ OLD = PROJECT / '.scratch/gpu-src/NativeAdreno-e999be7'
 EXPECTED_DIFF = {'NativeAdrenoPublish.cpp'}
 # G8b-1 (PLAN-gpu-G8 §13.7, build-gpu-g8b1.py sets AMETHYST_G8B1=1): the same archive from NativeAdreno 8f2d1fa = fe5f340 + the KB-1 status
 # log and the b0 FAR buffer lookup; only these files may differ from fe5f340.
-if os.environ.get('AMETHYST_G8B1') == '1':
+# G8b-2 (§13.8, build-gpu-g8b2.py sets AMETHYST_G8B2=1): NativeAdreno 25a3360 = 60f96ee + status rows from the first call (last call time,
+# timeout selector) and the FAR record's FSR/FAR.
+if os.environ.get('AMETHYST_G8B2') == '1':
+    PIN = KIT / 'gpu-g8b2-pin.txt'
+    OLD = PROJECT / '.scratch/gpu-src/NativeAdreno-60f96ee'
+    EXPECTED_DIFF = {'NativeAdrenoDiag.h', 'NativeAdrenoStatusLog.h', 'NativeAdrenoSubmit.cpp'}
+elif os.environ.get('AMETHYST_G8B1') == '1':
     PIN = KIT / 'gpu-g8b1-pin.txt'
     OLD = PROJECT / '.scratch/gpu-src/NativeAdreno-fe5f340'
     EXPECTED_DIFF = {'NativeAdrenoDiag.h', 'NativeAdrenoPublish.cpp', 'NativeAdrenoStatusLog.h', 'NativeAdrenoSubmit.cpp', 'NativeAdrenoVm.cpp', 'NativeAdrenoVm.h'}
@@ -78,7 +84,11 @@ if '_amethyst_gpu_g7e_drop' not in nm: raise SystemExit(f'{ARCHIVE.name}: no ame
 print(f'PASS g7f2e: {ARCHIVE.name} defines _amethyst_gpu_g7e_drop (the 70 C level-1 re-vote)', flush=True)
 if '_amethyst_gpu_g7f2k_closes' not in nm: raise SystemExit(f'{ARCHIVE.name}: no amethyst_gpu_g7f2k_closes: the closed-client buffer log is missing')
 print(f'PASS g7f2k: {ARCHIVE.name} defines _amethyst_gpu_g7f2k_closes (closed-client buffer log)', flush=True)
-if os.environ.get('AMETHYST_G8B1') == '1':
+if os.environ.get('AMETHYST_G8B2') == '1':
+    want = {'_native_adreno_status_log', '_native_adreno_far_buffer', '_native_adreno_vm_owner', '_amethyst_g8b_status', '_amethyst_g8b_frozen'}
+    if not want <= set(nm): raise SystemExit(f'{ARCHIVE.name}: G8b-2 symbols missing: {sorted(want - set(nm))}')
+    print(f'PASS g8b2: {ARCHIVE.name} defines the status log, the FAR record, the owner lookup, the g8b printer and the -816 second', flush=True)
+elif os.environ.get('AMETHYST_G8B1') == '1':
     want = {'_native_adreno_status_log', '_native_adreno_far_buffer', '_native_adreno_vm_owner', '_amethyst_g8b_status'}
     if not want <= set(nm): raise SystemExit(f'{ARCHIVE.name}: G8b-1 probe symbols missing: {sorted(want - set(nm))}')
     print(f'PASS g8b1: {ARCHIVE.name} defines the status log, the FAR buffer record, the address-space owner and the g8b printer', flush=True)

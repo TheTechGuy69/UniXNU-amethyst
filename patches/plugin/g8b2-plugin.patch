@@ -1,0 +1,468 @@
+diff --git a/drivers/AdrenoMetal/GpuScanoutClient.h b/drivers/AdrenoMetal/GpuScanoutClient.h
+index 7b259b5..f50270b 100644
+--- a/drivers/AdrenoMetal/GpuScanoutClient.h
++++ b/drivers/AdrenoMetal/GpuScanoutClient.h
+@@ -35,6 +35,7 @@ struct Stats {
+     uint64_t mismatchRows;   // rows of those frames that differ (CPU reads only: nothing is rendered or copied by the CPU)
+     uint32_t lastMs;    // the GPU copy's time for the last frame
+     uint64_t totalMs;   // and for all frames (the mean is totalMs / (frames + failures))
++    uint64_t stale;     // G8b-2: completions the presenter answered NGP_STALE (a frame it dropped or replaced; serving goes on)
+ };
+ 
+ class Client {
+@@ -89,6 +90,7 @@ public:
+         note(0x6730);   // a frame was offered
+         const uint64_t offeredUs = clock_gettime_nsec_np(CLOCK_UPTIME_RAW) / 1000;
+         if (NBWaitInFlight) NBWaitInFlight(offeredUs);
++        const uint64_t inflightUs = clock_gettime_nsec_np(CLOCK_UPTIME_RAW) / 1000 - offeredUs;
+         const uint64_t began = mach_absolute_time();
+         const gpupresent::Result r = presenter_->present({(const void *)(uintptr_t)swap.address, (size_t)((swap.bytes + page - 1) & ~(page - 1)),
+                                                           (size_t)swap.stride, swap.width, swap.height, swap.reserved, swap.format});
+@@ -99,28 +101,45 @@ public:
+             stats_->totalMs += stats_->lastMs;
+         }
+         stats_->lastResult = (int)r;
+-        if (r == gpupresent::kOk && swap.format == NGP_BGRX8888 && stats_->verified < 4) verify(swap);
+         note(0x6731);   // the GPU copy returned
+         const uint64_t copiedUs = clock_gettime_nsec_np(CLOCK_UPTIME_RAW) / 1000;
+-        NGPComplete done = {swap.sequence, r == gpupresent::kOk ? 0u : 0xe00002bcu /* kIOReturnError */, 0};
++        // G8b-2 (UniXNU-amethyst §13.8): the completion carries the frame's timing (NativeGOPWire.h ngp_timing). The scanout check runs on the
++        // first frame only and reads the uncached scanout after the completion (G8a boot 1's first frames expired while it read before
++        // completing); the frame's pages leave this task at the completion, so their rows are hashed before it (cached memory).
++        const bool check = r == gpupresent::kOk && swap.format == NGP_BGRX8888 && !stats_->verified;
++        if (check) hashSurface(swap);
++        NGPComplete done = {swap.sequence, r == gpupresent::kOk ? 0u : 0xe00002bcu /* kIOReturnError */,
++                            ngp_timing(inflightUs, presenter_->importUs, presenter_->encodeUs, presenter_->gpuUs)};
+         const int completed = transport_.call(transport_.context, NGP_METHOD_COMPLETE_SWAP, &done, sizeof done, nullptr, 0);
+         if (NBTraceSwap) NBTraceSwap(offeredUs, copiedUs, clock_gettime_nsec_np(CLOCK_UPTIME_RAW) / 1000, (uint32_t)swap.sequence, (uint32_t)r);
++        if ((unsigned)completed == NGP_STALE) {++stats_->stale; return true;}
+         if (completed) {++stats_->failures; stats_->error = completed; return false;}
++        if (check) verify(swap);
+         if (r == gpupresent::kOk) ++stats_->frames; else ++stats_->failures;
+         return true;
+     }
+ private:
+     // Reads the scanout back with aligned 32-bit loads (the framebuffer is device memory; wider loads can fault) and compares the top rows with the
+     // surface the GPU copied. The lower part of the panel is skipped: the diagnostic renderer paints there. Evidence only; nothing is written.
++    // G8b-2: the surface's rows as hashes taken before the completion (hashSurface), the scanout's after it. A CPU-path frame the display
++    // wrote in between counts as mismatched rows (none is expected on the first frame: the display waits for this completion).
++    static constexpr uint32_t kCheckRows = 400;
++    uint64_t rowHash_[kCheckRows] = {};
++    uint32_t hashedRows_ = 0;
++    static uint64_t rowHash(const volatile uint32_t *row, uint32_t words) {
++        uint64_t h = 1469598103934665603ull;
++        for (uint32_t x = 0; x < words; ++x) h = (h ^ row[x]) * 1099511628211ull;
++        return h;
++    }
++    void hashSurface(const NGPSwap &swap) {
++        hashedRows_ = swap.height < kCheckRows ? swap.height : kCheckRows;
++        const volatile uint32_t *surface = (const volatile uint32_t *)(uintptr_t)swap.address;
++        for (uint32_t y = 0; y < hashedRows_; ++y) rowHash_[y] = rowHash(surface + (size_t)y * (swap.stride / 4), swap.width);
++    }
+     void verify(const NGPSwap &swap) {
+-        const uint32_t rows = swap.height < 400 ? swap.height : 400, words = swap.width;
+         const volatile uint32_t *shown = (const volatile uint32_t *)scanout_.base;
+-        const volatile uint32_t *surface = (const volatile uint32_t *)(uintptr_t)swap.address;
+-        for (uint32_t y = 0; y < rows; ++y) {
+-            const volatile uint32_t *a = shown + (size_t)y * (scanout_.stride / 4), *b = surface + (size_t)y * (swap.stride / 4);
+-            for (uint32_t x = 0; x < words; ++x)
+-                if (a[x] != b[x]) {++stats_->mismatchRows; break;}
+-        }
++        for (uint32_t y = 0; y < hashedRows_; ++y)
++            if (rowHash(shown + (size_t)y * (scanout_.stride / 4), swap.width) != rowHash_[y]) ++stats_->mismatchRows;
+         ++stats_->verified;
+     }
+     void note(uint32_t value) {if (transport_.mark) transport_.mark(transport_.context, value);}
+diff --git a/drivers/AdrenoMetal/GpuScanoutPresenter.h b/drivers/AdrenoMetal/GpuScanoutPresenter.h
+index 8c64a98..d12c837 100644
+--- a/drivers/AdrenoMetal/GpuScanoutPresenter.h
++++ b/drivers/AdrenoMetal/GpuScanoutPresenter.h
+@@ -10,6 +10,7 @@
+ #pragma once
+ #import <Metal/Metal.h>
+ #include <unistd.h>
++#include <time.h>
+ #include <stdint.h>
+ #include <string.h>
+ #include <atomic>
+@@ -51,8 +52,12 @@ public:
+         target_ = [device newBufferWithBytesNoCopy:scanout.base length:scanout.bytes options:MTLResourceStorageModeShared deallocator:nil];
+     }
+     bool ready() const { return target_ != nil; }
++    // G8b-2 (UniXNU-amethyst §13.8): the last frame's phases in microseconds (0: not reached), for the completion's timing word.
++    uint64_t importUs = 0, encodeUs = 0, gpuUs = 0;
++    static uint64_t nowUs() { return clock_gettime_nsec_np(CLOCK_UPTIME_RAW) / 1000; }
+     // One frame: encodes the GPU copy, commits, waits for the GPU. Rows are copied as whole rows of width*4 bytes.
+     Result present(const Frame &frame) {
++        importUs = encodeUs = gpuUs = 0;
+         if (!ready()) return kBadScanout;
+         if (frame.format == NGP_RGBA16F_LINEAR || frame.format == NGP_RGBA16F_ENCODED) return convert(frame);
+         if (frame.format != NGP_BGRX8888) return kBadFrame;
+@@ -61,7 +66,9 @@ public:
+             frame.width != scanout_.width || frame.height != scanout_.height || frame.stride < row ||
+             (size_t)frame.height > frame.bytes / frame.stride || frame.stride * (frame.height - 1) + row > frame.bytes) return kBadFrame;
+         const uint32_t rows = gHalfRows.load(std::memory_order_relaxed) ? frame.height / 2 : frame.height;
++        uint64_t at = nowUs();
+         id<MTLBuffer> source = sourceFor(frame);
++        importUs = nowUs() - at; at = nowUs();
+         if (!source) return kNoResource;
+         if (!(frame.stride & 3) && !(scanout_.stride & 3) && pipeline(opaque_, opaqueFailed_, @"scanout_opaque")) {
+             id<MTLCommandBuffer> commands = [queue_ commandBuffer];
+@@ -75,7 +82,9 @@ public:
+             [encoder dispatchThreadgroups:MTLSizeMake((frame.width + 15) / 16, (rows + 7) / 8, 1) threadsPerThreadgroup:MTLSizeMake(16, 8, 1)];
+             [encoder endEncoding];
+             [commands commit];
++            encodeUs = nowUs() - at; at = nowUs();
+             [commands waitUntilCompleted];
++            gpuUs = nowUs() - at;
+             return commands.status == MTLCommandBufferStatusCompleted ? kOk : kGpuFailed;
+         }
+         id<MTLCommandBuffer> commands = [queue_ commandBuffer];
+@@ -103,18 +112,23 @@ public:
+         }
+         [blit endEncoding];
+         [commands commit];
++        encodeUs = nowUs() - at; at = nowUs();
+         [commands waitUntilCompleted];
++        gpuUs = nowUs() - at;
+         return commands.status == MTLCommandBufferStatusCompleted ? kOk : kGpuFailed;
+     }
+     // A half-float frame: one thread per pixel, 16 x 8 threads a group (the kernel skips threads past the edges).
+     Result convert(const Frame &frame) {
++        importUs = encodeUs = gpuUs = 0;
+         const size_t page = (size_t)getpagesize(), row = (size_t)frame.width * 8;
+         if (!frame.base || ((uintptr_t)frame.base & (page - 1)) || !frame.bytes || (frame.bytes & (page - 1)) ||
+             frame.width != scanout_.width || frame.height != scanout_.height || frame.stride < row || (frame.stride & 3) ||
+             (scanout_.stride & 3) || frame.stride * (frame.height - 1) + row > frame.bytes) return kBadFrame;
+         const bool encoded = frame.format == NGP_RGBA16F_ENCODED;
+         if (!pipeline(convert_, convertFailed_, @"scanout_convert") || !table(encoded)) return kNoResource;
++        uint64_t at = nowUs();
+         id<MTLBuffer> source = sourceFor(frame);
++        importUs = nowUs() - at; at = nowUs();
+         if (!source) return kNoResource;
+         id<MTLCommandBuffer> commands = [queue_ commandBuffer];
+         id<MTLComputeCommandEncoder> encoder = commands ? [commands computeCommandEncoder] : nil;
+@@ -129,7 +143,9 @@ public:
+                 threadsPerThreadgroup:MTLSizeMake(16, 8, 1)];
+         [encoder endEncoding];
+         [commands commit];
++        encodeUs = nowUs() - at; at = nowUs();
+         [commands waitUntilCompleted];
++        gpuUs = nowUs() - at;
+         return commands.status == MTLCommandBufferStatusCompleted ? kOk : kGpuFailed;
+     }
+     // A kernel of the scanout library, made once; a failure is not retried (every later half-float frame then goes back to the display
+diff --git a/drivers/AdrenoMetal/NativeBridgeMetalFrontend.mm b/drivers/AdrenoMetal/NativeBridgeMetalFrontend.mm
+index aec500d..877ef80 100644
+--- a/drivers/AdrenoMetal/NativeBridgeMetalFrontend.mm
++++ b/drivers/AdrenoMetal/NativeBridgeMetalFrontend.mm
+@@ -169,6 +169,13 @@ static std::atomic<uint64_t> gPasses,gDraws,gPassPixels,gDispatches,gBlits,gBigg
+ // Where the time goes on the CPU side of the bridge: pipeline, library and function creation (count, total and slowest, in microseconds), and the
+ // last commits with what each held and how long the GPU took (commit to completion).
+ static uint64_t nowUs() {return clock_gettime_nsec_np(CLOCK_UPTIME_RAW)/1000;}
++// G8b-2 (UniXNU-amethyst §13.8, the G8b-1 freeze): each blocking wait registered while it blocks (NativeBridgeWaiters.h), for the render
++// server's watchdog (the asteroids plugin): which thread waits on what, since when. Thread: its Mach port name in this task.
++#include "NativeBridgeWaiters.h"
++static nbwait::Table gWaiters;
++#define NBWAIT(kind,object,value) nbwait::Scope nbWaitScope(gWaiters,(kind),(uint32_t)pthread_mach_thread_np(pthread_self()),\
++                                                            (uint64_t)(object),(uint64_t)(value),nowUs())
++extern "C" unsigned native_bridge_metal_waiters(nbwait::Entry *out,unsigned max) {return nbwait::snapshot(gWaiters,out,max);}
+ struct Timed {std::atomic<uint64_t> count{0},total{0},slowest{0};
+  void add(uint64_t began){const uint64_t took=nowUs()-began;count++;total+=took;uint64_t seen=slowest.load();while(took>seen && !slowest.compare_exchange_weak(seen,took)){}}};
+ static Timed gTimePipeline,gTimeLibrary,gTimeFunction,gTimeEncodeToCommit;
+@@ -1693,7 +1700,10 @@ static void notified(void *context,uint64_t value);
+ @implementation NBSharedEvent
+ - (uint64_t)signaledValue {return nmb_shared_event_value(self.handle);}
+ - (void)setSignaledValue:(uint64_t)value {nmb_shared_event_set_value(self.handle,value);}
+-- (BOOL)waitUntilSignaledValue:(uint64_t)value timeoutMS:(uint64_t)milliseconds {BOOL result=nmb_shared_event_wait(self.handle,value,milliseconds);return result;}
++- (BOOL)waitUntilSignaledValue:(uint64_t)value timeoutMS:(uint64_t)milliseconds {
++ NBWAIT(nbwait::kEvent,(uintptr_t)self.handle,value);
++ BOOL result=nmb_shared_event_wait(self.handle,value,milliseconds);return result;
++}
+ // The block runs on the listener's dispatch queue (Metal's contract); the bridge's listener thread only forwards it there.
+ - (void)notifyListener:(MTLSharedEventListener *)listener atValue:(uint64_t)value block:(MTLSharedEventNotificationBlock)block {
+  if(!block)return;
+@@ -1994,6 +2004,7 @@ struct EncodeThread {
+  uint64_t queued=0,done=0;
+ };
+ static thread_local bool tOnEncodeThread;
++static std::atomic<EncodeThread *> gEncodeState{nullptr};   // G8b-2: the progress export reads it without starting the thread
+ static thread_local EncodeBatch *tBatch;
+ // The encoding thread does the render server's frame work for CoreAnimation's render thread, so it runs at that thread's scheduling
+ // policy and priority, as the work would on the render thread itself. Created at user-interactive QoS, it is a timeshare thread whose
+@@ -2014,6 +2025,7 @@ static void encodeAdoptReference() {
+ static EncodeThread &encodeThread() {
+  static EncodeThread *thread=[]{
+   EncodeThread *t=new EncodeThread;
++  gEncodeState.store(t,std::memory_order_release);
+   pthread_t id;pthread_attr_t attr;pthread_attr_init(&attr);
+   pthread_attr_set_qos_class_np(&attr,QOS_CLASS_USER_INTERACTIVE,0);
+   pthread_create(&id,&attr,[](void *arg)->void * {
+@@ -2027,7 +2039,7 @@ static EncodeThread &encodeThread() {
+     lock.unlock();tEncodeBatchId=batch->serial;
+     encodeAdoptReference();
+     batchStage(batch->serial,2,batch->enqueuedUs,tasks,depth);
+-    @autoreleasepool {batch->run();}
++    {NBWAIT(nbwait::kEncodeBatch,batch->serial,tasks);@autoreleasepool {batch->run();}}
+     batchStage(batch->serial,3,batch->enqueuedUs,tasks,depth);tEncodeBatchId=0;
+     lock.lock();t.spare.push_back(batch);t.done++;t.idle.notify_all();
+    }
+@@ -2068,8 +2080,18 @@ static void encodeDrain() {
+  EncodeThread &t=encodeThread();
+  std::unique_lock<std::mutex> lock(t.lock);
+  const uint64_t target=t.queued;
++ NBWAIT(nbwait::kDrain,target,t.done);
+  t.idle.wait(lock,[&]{return t.done>=target;});
+ }
++// G8b-2: commits, completions, encoding batches queued and done, whether the encoding lock was busy (then queued/done read 0), waits not
++// registered (all slots taken). Never blocks: the watchdog calls it while the render server may be stuck.
++extern "C" void native_bridge_metal_progress(uint64_t out[6]) {
++ out[0]=gCommits.load();out[1]=gCompleted.load();out[2]=out[3]=out[4]=0;out[5]=gWaiters.overflow.load();
++ if(EncodeThread *t=gEncodeState.load(std::memory_order_acquire)) {
++  std::unique_lock<std::mutex> lock(t->lock,std::try_to_lock);
++  if(lock.owns_lock()){out[2]=t->queued;out[3]=t->done;}else out[4]=1;
++ }
++}
+ template<class F> struct TracedEncodeCall {
+  std::optional<F> work;const char *label;uint32_t line;uint64_t id,command,parent,queued;
+  void operator()() {
+@@ -2097,6 +2119,7 @@ static void waitForResource(id resource) {
+  encodeDrain();   // every committed command buffer's uses recorded
+  const uint64_t began=nowUs();
+  NSArray *pending;@synchronized(gInFlight){pending=gInFlight.allObjects;}
++ NBWAIT(nbwait::kResource,(uintptr_t)(__bridge void *)resource,pending.count);
+  for(NBCommandBuffer *commandBuffer in pending) {
+   int dependency=-1;
+   {
+@@ -2908,8 +2931,17 @@ static char kUserDictionaryKey;
+ // An encoder whose runtime half `make` makes, on the encoding thread when that is on. A refused encoder is still an object: its calls
+ // fail on the null handle and the buffer completes with an error. RenderBox caches the encoder's IMPs with methodForSelector:, and on
+ // nil it called address 0 (i568: WidgetRenderer_Default crashed eight launches running, then hit its open cap and lost the device).
++// G8b-2 (UniXNU-amethyst §13.8, KB-1): no refusal returns nil any more. SpringBoard's RenderBox animation thread still called address 0 on
++// G8b-1 (RB::RenderFrame::encode, setDepthStencilState: through its cached IMP) after ce5e19e: the refusals before make (after commit,
++// a foreign attachment) returned nil. A refused encoder has no handle: its calls fail on it, endEncoding included, and the buffer
++// completes with the refusal as its error.
++- (id)refusedEncoder:(NBEncoder *)encoder because:(NSString *)why {
++ [self refuse:why];
++ encoder.commandBuffer=self;
++ return encoder;
++}
+ - (id)encoder:(NBEncoder *)encoder make:(NmbEncoder *(^)(void))make what:(NSString *)what {
+- if(self.committed){[self refuse:[what stringByAppendingString:@" after commit"]];return nil;}
++ if(self.committed)return [self refusedEncoder:encoder because:[what stringByAppendingString:@" after commit"]];
+  encoder.commandBuffer=self;
+  make=[make copy];   // the caller's block literal is on its stack; the encoding thread calls it later
+  ENCODE(NmbEncoder *handle=make();
+@@ -2926,10 +2958,20 @@ static char kUserDictionaryKey;
+  NmbCommandBuffer *handle=_handle;
+  return [self encoder:[NBComputeEncoder new] make:^{return nmb_compute_encoder_new(handle);} what:@"computeCommandEncoder"];
+ }
++// G8b-2: a concurrent encoder is served as a serial one (serial order is one of the orders concurrent dispatch allows; its explicit
++// barriers stay valid). The descriptor forms (missing until G8b-2: answered nil) take the dispatch type and ignore the sample buffers.
+ - (id<MTLComputeCommandEncoder>)computeCommandEncoderWithDispatchType:(MTLDispatchType)type {
+- if(type!=MTLDispatchTypeSerial){[self refuse:@"concurrent compute dispatch"];return nil;}
++ (void)type;
++ return [self computeCommandEncoder];
++}
++- (id<MTLComputeCommandEncoder>)computeCommandEncoderWithDescriptor:(MTLComputePassDescriptor *)d {
++ (void)d;
+  return [self computeCommandEncoder];
+ }
++- (id<MTLBlitCommandEncoder>)blitCommandEncoderWithDescriptor:(MTLBlitPassDescriptor *)d {
++ (void)d;
++ return [self blitCommandEncoder];
++}
+ - (id<MTLBlitCommandEncoder>)blitCommandEncoder {
+  gBlits++;encodedWork.blits++;
+  NmbCommandBuffer *handle=_handle;
+@@ -3029,15 +3071,15 @@ static char kUserDictionaryKey;
+  };
+  for(unsigned i=0;i<8;i++) {
+   MTLRenderPassColorAttachmentDescriptor *c=d.colorAttachments[i];
+-  if(!attachment(c,pass.colors[i])){[self refuse:@"foreign color attachment"];return nil;}
++  if(!attachment(c,pass.colors[i]))return [self refusedEncoder:[NBRenderEncoder new] because:@"foreign color attachment"];
+   pass.colors[i].clear[0]=c.clearColor.red;pass.colors[i].clear[1]=c.clearColor.green;pass.colors[i].clear[2]=c.clearColor.blue;pass.colors[i].clear[3]=c.clearColor.alpha;
+  }
+- if(!attachment(d.depthAttachment,pass.depth) || !attachment(d.stencilAttachment,pass.stencil)){[self refuse:@"foreign depth/stencil attachment"];return nil;}
++ if(!attachment(d.depthAttachment,pass.depth) || !attachment(d.stencilAttachment,pass.stencil))return [self refusedEncoder:[NBRenderEncoder new] because:@"foreign depth/stencil attachment"];
+  pass.depth.clear[0]=d.depthAttachment.clearDepth;pass.stencil.clear[0]=d.stencilAttachment.clearStencil;
+  pass.depth.resolve_filter=d.depthAttachment.depthResolveFilter;pass.stencil.resolve_filter=d.stencilAttachment.stencilResolveFilter;
+  pass.width=d.renderTargetWidth;pass.height=d.renderTargetHeight;pass.array_length=d.renderTargetArrayLength;pass.samples=singleSample() && d.defaultRasterSampleCount?1:d.defaultRasterSampleCount;
+  if(d.visibilityResultBuffer) {
+-  if(![(id)d.visibilityResultBuffer isKindOfClass:[NBBuffer class]]){[self refuse:@"foreign visibility result buffer"];return nil;}
++  if(![(id)d.visibilityResultBuffer isKindOfClass:[NBBuffer class]])return [self refusedEncoder:[NBRenderEncoder new] because:@"foreign visibility result buffer"];
+   [_resourceOwners addObject:d.visibilityResultBuffer];
+   pass.visibility=[(NBBuffer *)d.visibilityResultBuffer handle];
+  }
+@@ -3225,12 +3267,14 @@ static char kUserDictionaryKey;
+  const uint64_t began=nowUs();
+  // As Metal's waitUntilCompleted: until the command buffer completes, with an error when the GPU was restarted under it (the kernel's
+  // hangcheck ends a hang and the client whose work hung sees its device lost), never after a fixed time.
+- if(!self.failedLocally && nmb_command_buffer_wait(_handle,0)!=0) {
++ bool waitFailed;
++ {NBWAIT(nbwait::kCompleted,self.commitIndex,0);waitFailed=!self.failedLocally && nmb_command_buffer_wait(_handle,0)!=0;}
++ if(waitFailed) {
+   gWaitTimeouts++;
+   NBLOG(@"native-metal: completion wait failed (status %llu)",(unsigned long long)nmb_command_buffer_status(_handle));
+  }
+  const uint32_t cpuStart=threadCpuUs();
+- dispatch_group_wait(_handlers,DISPATCH_TIME_FOREVER);
++ {NBWAIT(nbwait::kHandlers,self.commitIndex,0);dispatch_group_wait(_handlers,DISPATCH_TIME_FOREVER);}
+  {
+   TraceRec rec={};rec.type=2;rec.t0=began;rec.t1=nowUs();rec.tid=threadIdLow();rec.a=(uint32_t)(uintptr_t)__builtin_return_address(0);
+   rec.cpu0=cpuStart;rec.cpu1=threadCpuUs();traceNote(rec.tid);tracePush(rec);
+@@ -3242,11 +3286,13 @@ static char kUserDictionaryKey;
+  if(!self.committed)return;
+  encodeDrain();
+  const uint64_t began=nowUs();
+- if(!self.failedLocally && !nmb_command_buffer_wait_scheduled(_handle)){
++ bool refused;
++ {NBWAIT(nbwait::kScheduled,self.commitIndex,0);refused=!self.failedLocally && !nmb_command_buffer_wait_scheduled(_handle);}
++ if(refused){
+   NBLOG(@"native-metal: waitUntilScheduled refused: %@",lastError());return;
+  }
+  const uint32_t cpuStart=threadCpuUs();
+- dispatch_group_wait(_schedulingHandlers,DISPATCH_TIME_FOREVER);
++ {NBWAIT(nbwait::kScheduledHandlers,self.commitIndex,0);dispatch_group_wait(_schedulingHandlers,DISPATCH_TIME_FOREVER);}
+  {
+   TraceRec rec={};rec.type=3;rec.t0=began;rec.t1=nowUs();rec.tid=threadIdLow();rec.a=(uint32_t)(uintptr_t)__builtin_return_address(0);
+   rec.cpu0=cpuStart;rec.cpu1=threadCpuUs();traceNote(rec.tid);tracePush(rec);
+@@ -3258,6 +3304,7 @@ static char kUserDictionaryKey;
+ extern "C" void NBWaitInFlight(uint64_t beforeUs) {
+  if(!earlyOn())return;
+  NSArray *pending;@synchronized(gInFlight){pending=gInFlight.allObjects;}
++ NBWAIT(nbwait::kInFlight,0,pending.count);
+  for(NBCommandBuffer *commandBuffer in pending)
+   if(commandBuffer.committed && !commandBuffer.failedLocally && commandBuffer.committedUs<=beforeUs)nmb_command_buffer_wait(commandBuffer.handle,0);
+ }
+diff --git a/drivers/AdrenoMetal/NativeBridgeWaiters.h b/drivers/AdrenoMetal/NativeBridgeWaiters.h
+new file mode 100644
+index 0000000..65ade1d
+--- /dev/null
++++ b/drivers/AdrenoMetal/NativeBridgeWaiters.h
+@@ -0,0 +1,98 @@
++// SPDX-License-Identifier: BSD-2-Clause-Patent
++// G8b-2 (UniXNU-amethyst PLAN-gpu-G8.md §13.8, the G8b-1 freeze): the frontend's blocking waits, registered while they block, so a watchdog
++// can say which thread waits on what and since when. G8b-1's freeze: every GPU fence retired, nothing in flight, and backboardd stopped
++// committing; the waits that never time out (waitUntilCompleted's handler group, encodeDrain, NBWaitInFlight) are the suspects.
++// Lock-free: a slot is claimed with a compare-and-swap, so entering never blocks behind a reader. Pure C++ (host-tested by
++// UniXNU-amethyst scripts/log/check-g8b2-waiters.cpp).
++#pragma once
++#include <atomic>
++#include <stdint.h>
++
++namespace nbwait {
++
++enum Kind : uint32_t {
++    kDrain = 1,              // encodeDrain: the encoding thread to finish what was queued (object: target batch, value: done then)
++    kCompleted = 2,          // waitUntilCompleted: the runtime's completion (object: commit index)
++    kHandlers = 3,           // waitUntilCompleted: the completed handlers to have run (object: commit index)
++    kScheduled = 4,          // waitUntilScheduled: the runtime's scheduling (object: commit index)
++    kScheduledHandlers = 5,  // waitUntilScheduled: the scheduled handlers (object: commit index)
++    kEvent = 6,              // waitUntilSignaledValue (object: the event, value: the value)
++    kResource = 7,           // a resource wait (object: the resource, value: command buffers in flight)
++    kInFlight = 8,           // NBWaitInFlight, the scanout client's wait (value: command buffers in flight)
++    kEncodeBatch = 9,        // the encoding thread running one batch (object: its serial, value: its tasks)
++};
++constexpr unsigned kSlots = 32;
++enum : uint32_t {kFree = 0, kWriting = 1, kLive = 2};
++struct Slot {
++    std::atomic<uint32_t> state{kFree};
++    std::atomic<uint32_t> kind{0}, thread{0};   // relaxed atomics: a reader may meet a slot being rewritten (and then drops it)
++    std::atomic<uint64_t> object{0}, value{0};
++    std::atomic<uint64_t> since{0};   // also the slot's generation: a reader keeps an entry only when it reads the same before and after
++};
++struct Table {
++    Slot slots[kSlots];
++    std::atomic<uint64_t> overflow{0};   // waits that found every slot taken (not registered)
++};
++struct Entry {uint32_t kind, thread; uint64_t object, value, since;};
++
++// Returns the slot, or -1 when every slot is taken (counted). now: microseconds; a 0 is stored as 1 (0 means free to a reader).
++inline int enter(Table &t, uint32_t kind, uint32_t thread, uint64_t object, uint64_t value, uint64_t now) {
++    for (unsigned i = 0; i < kSlots; ++i) {
++        uint32_t expected = kFree;
++        Slot &s = t.slots[i];
++        if (!s.state.compare_exchange_strong(expected, kWriting, std::memory_order_acquire)) continue;
++        s.kind.store(kind, std::memory_order_relaxed); s.thread.store(thread, std::memory_order_relaxed);
++        s.object.store(object, std::memory_order_relaxed); s.value.store(value, std::memory_order_relaxed);
++        s.since.store(now ? now : 1, std::memory_order_relaxed);
++        s.state.store(kLive, std::memory_order_release);
++        return (int)i;
++    }
++    t.overflow.fetch_add(1, std::memory_order_relaxed);
++    return -1;
++}
++inline void leave(Table &t, int slot) {
++    if (slot < 0 || slot >= (int)kSlots) return;
++    Slot &s = t.slots[slot];
++    s.state.store(kWriting, std::memory_order_relaxed);
++    s.since.store(0, std::memory_order_relaxed);
++    s.state.store(kFree, std::memory_order_release);
++}
++// The live waits, oldest first (at most max). A slot that changed while it was read is left out.
++inline unsigned snapshot(const Table &t, Entry *out, unsigned max) {
++    unsigned n = 0;
++    for (unsigned i = 0; i < kSlots && n < max; ++i) {
++        const Slot &s = t.slots[i];
++        if (s.state.load(std::memory_order_acquire) != kLive) continue;
++        const uint64_t since = s.since.load(std::memory_order_relaxed);
++        Entry e = {s.kind.load(std::memory_order_relaxed), s.thread.load(std::memory_order_relaxed), s.object.load(std::memory_order_relaxed),
++                   s.value.load(std::memory_order_relaxed), since};
++        std::atomic_thread_fence(std::memory_order_acquire);
++        if (s.state.load(std::memory_order_relaxed) != kLive || s.since.load(std::memory_order_relaxed) != since || !since) continue;
++        unsigned at = n++;
++        while (at && out[at - 1].since > e.since) {out[at] = out[at - 1]; --at;}
++        out[at] = e;
++    }
++    return n;
++}
++// A scope that registers one wait (frontend: NBWait in NativeBridgeMetalFrontend.mm).
++struct Scope {
++    Table &table; int slot;
++    Scope(Table &t, uint32_t kind, uint32_t thread, uint64_t object, uint64_t value, uint64_t now)
++        : table(t), slot(enter(t, kind, thread, object, value, now)) {}
++    ~Scope() {leave(table, slot);}
++    Scope(const Scope &) = delete;
++    Scope &operator=(const Scope &) = delete;
++};
++
++// The freeze rule of the render server's watchdog (UniXNU-amethyst package/AsteroidsMetalPlugin.mm): no commit for kStillUs while a wait
++// is older than kWaitUs or encoding work is queued and not done. Returns 1 when frozen.
++constexpr uint64_t kStillUs = 3000000, kWaitUs = 2000000;
++struct Watch {uint64_t commits = 0, changedUs = 0; bool armed = false;};
++inline int frozen(Watch &w, uint64_t now, uint64_t commits, uint64_t oldestWaitSince, uint64_t encodeQueued, uint64_t encodeDone) {
++    if (!w.armed || commits != w.commits) {w.armed = true; w.commits = commits; w.changedUs = now; return 0;}
++    if (now - w.changedUs < kStillUs) return 0;
++    const bool waiting = oldestWaitSince && now > oldestWaitSince && now - oldestWaitSince >= kWaitUs;
++    return waiting || encodeQueued > encodeDone;
++}
++
++}  // namespace nbwait
+diff --git a/drivers/GopFramebuffer/NativeGOPWire.h b/drivers/GopFramebuffer/NativeGOPWire.h
+index 0ce3c04..075f0bc 100644
+--- a/drivers/GopFramebuffer/NativeGOPWire.h
++++ b/drivers/GopFramebuffer/NativeGOPWire.h
+@@ -17,3 +17,22 @@ struct NGPSwap {uint64_t sequence,address,bytes,stride;uint32_t width,height,for
+ struct NGPComplete {uint64_t sequence;uint32_t status,reserved;};
+ static_assert(sizeof(NGPWait)==8 && sizeof(NGPSwap)==48 && sizeof(NGPComplete)==16,"GOP hand-off ABI");
+ static_assert(sizeof(NGPMode)==40 && sizeof(NGPPresent)==32 && sizeof(NGPTransfer)==16,"GOP transfer ABI");
++// G8b-2 (UniXNU-amethyst PLAN-gpu-G8.md §13.8): NGPComplete.reserved carries the client's timing of the frame, four 8-bit codes (0: not
++// measured): bits 0-7 the wait for the frame's own rendering (in flight), 8-15 the import of its pages, 16-23 encode + commit, 24-31 the
++// GPU's copy (waitUntilCompleted). Code c: 1..128 = (c-1)*100 us, 129..254 = 12.8 ms + (c-129) ms, 255 = 138.8 ms or more.
++// A completion answered NGP_STALE (kIOReturnNotFound) is a frame the presenter no longer holds (dropped or replaced): the client keeps serving.
++#define NGP_STALE 0xe00002f0u
++static inline uint32_t ngp_time_code(uint64_t us) {
++    if (us < 12800u) return 1u + (uint32_t)(us / 100u);
++    if (us < 138800u) return 129u + (uint32_t)((us - 12800u) / 1000u);
++    return 255u;
++}
++static inline uint64_t ngp_time_us(uint32_t code) {
++    code &= 255u;
++    if (!code) return 0;
++    if (code <= 128u) return (uint64_t)(code - 1u) * 100u;
++    return 12800u + (uint64_t)(code - 129u) * 1000u;
++}
++static inline uint32_t ngp_timing(uint64_t inflight_us, uint64_t import_us, uint64_t encode_us, uint64_t gpu_us) {
++    return ngp_time_code(inflight_us) | ngp_time_code(import_us) << 8 | ngp_time_code(encode_us) << 16 | ngp_time_code(gpu_us) << 24;
++}

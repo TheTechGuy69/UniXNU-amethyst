@@ -33,6 +33,7 @@ import uuid
 import zlib
 
 import shader_tools
+import plugin_overlay
 
 DEVICE = Path(__file__).resolve().parents[1]
 OUT = DEVICE / 'build/asteroids-metal-plugin'
@@ -52,6 +53,10 @@ if args.published:
 TURNIP = ROOT / 'build/mesa-tu-ios/src/freedreno/vulkan/libvulkan_freedreno.dylib'
 VULKAN_INCLUDE = ROOT / '.cache/mesa-work/include'
 METAL = ROOT / 'drivers/AdrenoMetal'
+# G8b-2: with patches/plugin/*.patch, the plugin compiles a patched copy of UniXNU's plugin sources (scripts/plugin_overlay.py); the
+# checkout itself is never written. The bridge library is UniXNU's own build, unchanged.
+if plugin_overlay.patches():
+    METAL = plugin_overlay.overlay(ROOT)
 BRIDGE = ROOT / 'build/adreno-metal-bridge/ios/libadreno_metal_bridge.a'
 
 

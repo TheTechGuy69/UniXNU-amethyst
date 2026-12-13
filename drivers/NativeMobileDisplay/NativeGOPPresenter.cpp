@@ -13,6 +13,7 @@
 #include "NativeGOPSwap.h"
 #include "NativeGOPGate.h"
 #include "NativeGOPRow.h"
+#include "NativeGOPTiming.h"   // G8b-2: the plugin's per-frame timing ([g8t])
 extern "C" void proc_selfname(char *,int);
 extern "C" {
 volatile uint32_t native_gop_ready,native_gop_failures;
@@ -50,18 +51,20 @@ class NativeGOPPresenter : public IOService {
     NgsState st={};
     NgrCounters lat={};   // [g8] swap offer->done latency buckets (under gate)
     NgrInterval interval={};   // G8b-1: offer-to-offer per 60 s window ([g8i]), under gate
+    NgtTiming timing={};   // G8b-2: the completions' timing words per 60 s window ([g8t]), under gate
     NgrJudge judge={};    // G8a boot 1 judge (NativeGOPRow.h), touched only from logRow (the GPU watcher's thread)
     thread_call_t expiry=nullptr;
     static void expireThunk(thread_call_param_t self,thread_call_param_t sequence);
     void act(const NgsAction &);
     void publish();
     IOReturn waitSwap(task_t,uint64_t timeoutMs,NGPSwap *);
-    IOReturn completeSwap(uint64_t sequence,int status);
+    IOReturn completeSwap(uint64_t sequence,int status,uint32_t timing);
     void abandonSwap();
 public:
     void setMemorySource(IOService *source) {memorySource=source;}
     void logRow(unsigned seconds,uint32_t gpuFaults,uint32_t gpuStuck);
     int status(int *on,int *verdict,uint64_t *cpu);
+    uint64_t framesSeen();   // G8b-2: frames the display brought (offered or refused), for the -816 rule
     static IOReturn handoffCall(uint32_t op,task_t task,const void *in,size_t inSize,void *out,size_t outSize);
     static IOMemoryDescriptor *handoffMemory();
     bool offer(void *display,IOMemoryDescriptor *,uint64_t stride,uint32_t width,uint32_t height);
@@ -236,10 +239,13 @@ IOReturn NativeGOPPresenter::waitSwap(task_t task,uint64_t timeoutMs,NGPSwap *ou
     out->width=width;out->height=height;out->format=NGP_BGRX8888;out->reserved=0;
     IOLockUnlock(gate);return kIOReturnSuccess;
 }
-IOReturn NativeGOPPresenter::completeSwap(uint64_t sequence,int status) {
+// G8b-2: timing = NGPComplete.reserved, the plugin's phases of this frame (NativeGOPWire.h ngp_timing; 0 from a plugin before G8b-2).
+IOReturn NativeGOPPresenter::completeSwap(uint64_t sequence,int status,uint32_t timing) {
     NgsAction a={};
     IOLockLock(gate);
     const int rc=ngs_complete_at(&st,sequence,status,ngsNowMs(),&a);
+    if(rc==NGS_OK)ngt_add(&this->timing,timing);
+    const uint32_t xTiming=a.x_row?timing:0;   // a late frame's [g8x] row gets the plugin's phases beside it
     if(rc==NGS_OK && a.notify && !a.status)ngr_lat_add(&lat,ngsNowMs()-st.done_offered_ms);
     NgsWarmFrame warm={};
     const int warmRow=rc==NGS_OK && ngs_warm_completed(&st,sequence,status,ngsNowMs(),&warm);   // G8a boot 2: once per warm-up swap
@@ -247,7 +253,11 @@ IOReturn NativeGOPPresenter::completeSwap(uint64_t sequence,int status) {
     IOLockUnlock(gate);
     if(warmRow){char line[128];if(ngr_warm_row(line,sizeof line,(unsigned)sequence,&warm)>0)IOLog("AMETHYST G8: %s\n",line);}
     if(rc!=NGS_OK)return kIOReturnBadArgument;
-    act(a);return kIOReturnSuccess;
+    act(a);
+    if(xTiming)IOLog("AMETHYST G8: [g8x] swap=%llu plugin in-flight=%llu import=%llu encode=%llu gpu=%llu us\n",(unsigned long long)sequence,
+                     (unsigned long long)ngp_time_us(xTiming),(unsigned long long)ngp_time_us(xTiming>>8),(unsigned long long)ngp_time_us(xTiming>>16),
+                     (unsigned long long)ngp_time_us(xTiming>>24));
+    return kIOReturnSuccess;
 }
 // The client went away with a frame outstanding: the display driver is told it failed (unless the deadline already told it), so it can use
 // its own path instead of waiting forever.
@@ -263,6 +273,8 @@ void NativeGOPPresenter::abandonSwap() {
 // G8a (PLAN-gpu-G8.md 3.6): the [g8] row, every 60 s from the GPU watcher (AmethystGpuCxProbe.cpp calls the weak amethyst_gpu_g8_row).
 // The accelerator's refusal count lives in the GPU archive: read through a weak reference (0 when that archive is not linked).
 extern "C" {extern volatile uint32_t amethyst_accel_handoff_refused __attribute__((weak));}
+// G8b-2: the GPU watcher's -816 second (AmethystGpuLive.cpp; weak: 0 without the GPU archive), and the offer count it watches.
+extern "C" {extern volatile uint32_t amethyst_g8b_frozen __attribute__((weak));}
 void NativeGOPPresenter::logRow(unsigned seconds,uint32_t gpuFaults,uint32_t gpuStuck) {
     NgrCounters c;
     NgjGpu g={gpuFaults,gpuStuck,0};
@@ -274,24 +286,37 @@ void NativeGOPPresenter::logRow(unsigned seconds,uint32_t gpuFaults,uint32_t gpu
     c.late=st.late;c.late_bad=st.late_bad;c.overdue=st.overdue;c.dead=st.dead;c.presenter_failures=st.failures;
     char irow[200];
     const int iok=ngi_row(irow,sizeof irow,seconds,&interval,ngr_cpu(&c));   // G8b-1
+    char trow[200];
+    const int tok=ngt_row(trow,sizeof trow,seconds,&timing);   // G8b-2
     IOLockUnlock(gate);
     c.handoff_refused=native_gop_handoff_refused;c.accel_refused=&amethyst_accel_handoff_refused?amethyst_accel_handoff_refused:0;
     c.waits=native_gop_wait_stats[0];c.wait_timeouts=native_gop_wait_stats[1];
     char row[448];
     if(ngr_row(row,sizeof row,seconds,&c)>0)IOLog("AMETHYST G8: %s\n",row);
     if(iok>0)IOLog("AMETHYST G8: %s\n",irow);
-    const int failed=ngj_step(&judge,seconds,&c,&g);
-    if(failed)IOLog("AMETHYST G8: g8a fail %d at %u s: %s (window p95 %u ms, pending %llu ms, gpu faults %u stuck %u)\n",failed,seconds,ngj_reason(failed),
+    if(tok>0)IOLog("AMETHYST G8: %s\n",trow);
+    int failed=ngj_step(&judge,seconds,&c,&g);
+    if(!failed)failed=ngj_frozen(&judge,seconds,&amethyst_g8b_frozen?amethyst_g8b_frozen:0u);   // G8b-2: -816 (the GPU watcher's freeze rule)
+    if(failed)IOLog("AMETHYST G8: g8a fail %d at %u s: %s (window p95 %u ms, pending %llu ms, gpu faults %u stuck %u)\n",failed,seconds,ngj_reason_all(failed),
                     judge.window_p95,(unsigned long long)g.pending_ms,gpuFaults,gpuStuck);
     if(seconds>=NGJ_VERDICT_S && !judge.final) {
         judge.final=1;
         IOLog("AMETHYST G8: g8a verdict=%d at %u s%s%s (offers %llu done %llu failed %llu abandoned %llu expired %llu late %llu failures %llu cpu %llu, p50<=%u p95<=%u max %u ms)\n",
-              judge.verdict?judge.verdict:1,seconds,judge.verdict?": ":"",ngj_reason(judge.verdict),(unsigned long long)c.offers,(unsigned long long)c.completions,
+              judge.verdict?judge.verdict:1,seconds,judge.verdict?": ":"",ngj_reason_all(judge.verdict),(unsigned long long)c.offers,(unsigned long long)c.completions,
               (unsigned long long)c.failures,(unsigned long long)c.abandoned,(unsigned long long)c.expired,(unsigned long long)c.late,
               (unsigned long long)c.presenter_failures,(unsigned long long)ngr_cpu(&c),ngr_pct(&c,50),ngr_pct(&c,95),c.lat_max);
     }
 }
 extern "C" void amethyst_gpu_g8_row(unsigned seconds,uint32_t gpuFaults,uint32_t gpuStuck) {if(NativeGOPPresenter *p=gHandoff)p->logRow(seconds,gpuFaults,gpuStuck);}
+uint64_t NativeGOPPresenter::framesSeen() {
+    if(!gate)return 0;
+    IOLockLock(gate);
+    const uint64_t n=st.offers+st.refused+st.refused_off;
+    IOLockUnlock(gate);
+    return n;
+}
+// G8b-2: the GPU watcher's -816 rule reads it every second (AmethystGpuLive.cpp, weak). 0 without a GPU-mode presenter.
+extern "C" uint64_t amethyst_g8_offers(void) {NativeGOPPresenter *p=gHandoff;return p?p->framesSeen():0;}
 // G8a boot 2: the on-screen status (the GPU watcher's thread, as logRow): presenter on/off, the live verdict (the judge's first failure; the
 // switch-off shows -802 at once, before the next row judges it), the CPU-fallback count. 0 without a GPU-mode presenter.
 int NativeGOPPresenter::status(int *on,int *verdict,uint64_t *cpu) {
@@ -332,7 +357,7 @@ IOReturn NativeGOPPresenter::handoffCall(uint32_t op,task_t task,const void *in,
     case NGP_METHOD_COMPLETE_SWAP: {
         if(!in || inSize!=sizeof(NGPComplete) || outSize)return kIOReturnBadArgument;
         NGPComplete q={};memcpy(&q,in,sizeof(q));
-        return p->completeSwap(q.sequence,(int)q.status);
+        return p->completeSwap(q.sequence,(int)q.status,q.reserved);
     }
     default:return kIOReturnUnsupported;
     }
@@ -399,7 +424,7 @@ IOReturn NativeGOPClient::completeAction(OSObject *target,void *,IOExternalMetho
     if(!client || !client->opened || !client->controller)return kIOReturnNotOpen;
     if(a->structureInputDescriptor || a->structureOutputDescriptor || !a->structureInput)return kIOReturnUnsupported;
     NGPComplete q={};memcpy(&q,a->structureInput,sizeof(q));
-    return client->controller->completeSwap(q.sequence,(int)q.status);
+    return client->controller->completeSwap(q.sequence,(int)q.status,q.reserved);
 }
 IOReturn NativeGOPClient::externalMethod(uint32_t selector,IOExternalMethodArguments *a,IOExternalMethodDispatch *,OSObject *,void *) {
     static const IOExternalMethodDispatch methods[]={{modeAction,0,0,0,sizeof(NGPMode)},

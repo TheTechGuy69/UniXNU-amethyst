@@ -18,8 +18,12 @@ from pathlib import Path
 
 KIT = Path(__file__).resolve().parent
 HOME = Path.home()
-M1_ADDON = HOME / 'unixnu/gpu-addon/asteroids-metal.addon'
-M1_OWNER = HOME / 'unixnu/gpu-addon/owner-trust.bundle'
+# G8b-2 (PLAN-gpu-G8.md §13.8): AMETHYST_ADDON_BASE=DIR takes another CI add-on pair as the base (the G8b-2 plugin, unpacked from the
+# owner's gpu-addon run into ~/unixnu/gpu-addon-g8b2); unset = M1, as for W4.
+import os
+BASE_DIR = Path(os.environ['AMETHYST_ADDON_BASE']) if os.environ.get('AMETHYST_ADDON_BASE') else HOME / 'unixnu/gpu-addon'
+M1_ADDON = BASE_DIR / 'asteroids-metal.addon'
+M1_OWNER = BASE_DIR / 'owner-trust.bundle'
 ORIGINAL = HOME / 'unixnu/UniXNU/build/original-static-system-trust/original-static-system.bundle'
 spec = importlib.util.spec_from_file_location('trust', KIT / 'check-owner-trust.py')
 trust = importlib.util.module_from_spec(spec)

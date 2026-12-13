@@ -19,6 +19,7 @@
 extern "C" {
 #include "AdrenoPM4.h"
 #include "AmethystGpuG7d.h"
+#include "AmethystG8bWatch.h"   // G8b-2: the -816 rule and the plugin text lines
 }
 
 // NativeAdrenoGpuContext.cpp's `static NativeAdrenoGpuContext *board_gpu_context`, globalized at archive time under its own (mangled) name.
@@ -256,21 +257,67 @@ static void g7iWords(const char *what, const volatile uint32_t *w, unsigned n) {
 // (AmethystGpuCxProbe.cpp); not tied to the g7f1b dump, which the W3 diet runs only at 0 and 300 s. A row is printed when its error count
 // changed (checked every 5 s) and, for timeouts only, at most once a minute. Times: the driver's clock in ms (uptime, the same base as the
 // presenter's [g8x] t= and the touch phase rows' t=).
+extern "C" bool native_adreno_fences(uint32_t *, uint32_t *) __attribute__((weak));
+// G8b-2: the display presenter's offer count and the touch driver's press count (other archives; weak: 0 without them), and the frozen
+// second the judge reads (NativeGOPPresenter.cpp logRow: -816).
+extern "C" uint64_t amethyst_g8_offers(void) __attribute__((weak));
+extern "C" {extern volatile uint32_t amethyst_touch_presses __attribute__((weak));}
+extern "C" {volatile uint32_t amethyst_g8b_frozen;}
 extern "C" void amethyst_g8b_status(unsigned t) {
-    // b0 first, every second: the driver's stall snapshot looked up the faulting address (NativeAdrenoSubmit.cpp native_adreno_far_buffer).
-    static uint32_t farShown;
+    // b0, every second: the driver's stall snapshot looked up the faulting address (NativeAdrenoSubmit.cpp native_adreno_far_buffer). G8b-2:
+    // only a snapshot that met an SMMU fault (FSR non-zero) is printed; G8b-1 printed fault-free stall snapshots (FAR 0), which say nothing.
+    static uint32_t farShown, farQuiet;
     if (native_adreno_far_buffer[0] != farShown) {
         farShown = native_adreno_far_buffer[0];
         const volatile uint32_t *f = native_adreno_far_buffer;
-        const void *vm = reinterpret_cast<const void *>(static_cast<uintptr_t>(static_cast<uint64_t>(f[10]) << 32 | f[9]));
-        IOLog("AMETHYST GPU-CX: g8b far t=%u s: snapshot %u, job's address space %s: %s handle %u base %08x%08x %u KiB owner context %u; vm next handle %u\n",
-              t, f[0], native_adreno_vm_owner(vm), f[1] ? "buffer" : "no live buffer covers the address (never mapped or freed)", f[2], f[5], f[4], f[6], f[7], f[8]);
+        if (f[11]) {
+            const void *vm = reinterpret_cast<const void *>(static_cast<uintptr_t>(static_cast<uint64_t>(f[10]) << 32 | f[9]));
+            IOLog("AMETHYST GPU-CX: g8b far t=%u s: snapshot %u fsr %08x far %08x%08x, job's address space %s: %s handle %u base %08x%08x %u KiB "
+                  "owner context %u; vm next handle %u\n", t, f[0], f[11], f[13], f[12], native_adreno_vm_owner(vm),
+                  f[1] ? "buffer" : "no live buffer covers the address (never mapped or freed)", f[2], f[5], f[4], f[6], f[7], f[8]);
+        } else ++farQuiet;
     }
-    // KB-1: a row at its first error at once, after that at most every 30 s while its errors grow; timeouts alone at most once a minute.
-    static uint32_t errorsShown[NASL_ROWS], timeoutsShown[NASL_ROWS], shownAt[NASL_ROWS], overflowShown;
-    if (t % 5u) return;
+    // The plugin's text lines, each once it reads the same on two consecutive seconds (AmethystG8bWatch.h): the render server's stream
+    // (GPU8: status, formats, its render threads' stacks "BT<n>", G8b-2's freeze rows "FZ"/"FW"/"FB<n>"), the scanout client's line (GPU7)
+    // at most every 10 s (it changes every fifth frame), and each other process's last line (its first problem: KB-1's refusal reason).
+    {
+        static G8bText report2, report, clients[8];
+        static unsigned reportAt;
+        if (g8bt_step(&report2, native_adreno_metal_diag.report2)) IOLog("AMETHYST GPU-CX: g8b text t=%u s backboardd: %s\n", t, report2.shown);
+        if (t - reportAt >= 10u && g8bt_step(&report, native_adreno_metal_diag.report)) {
+            reportAt = t;
+            IOLog("AMETHYST GPU-CX: g8b text t=%u s scanout: %s\n", t, report.shown);
+        }
+        for (unsigned i = 0; i < 8; ++i) {
+            const NativeAdrenoClientText &c = native_adreno_client_text[i];
+            if (c.name[0] && g8bt_step(&clients[i], c.text)) IOLog("AMETHYST GPU-CX: g8b text t=%u s %.19s: %s\n", t, c.name, clients[i].shown);
+        }
+    }
     const NativeAdrenoStatusLog &l = native_adreno_status_log;
     const uint32_t used = l.used < NASL_ROWS ? l.used : NASL_ROWS;
+    // G8b-2 (-816): no new offer and no new GPU submission for 20 s while the owner pressed the screen (AmethystG8bWatch.h); once, then every
+    // connection's row: what each process called last and when.
+    {
+        static G8bFreeze freeze;
+        uint32_t submitted = 0, retired = 0;
+        if (&native_adreno_fences) (void)native_adreno_fences(&submitted, &retired);
+        const uint64_t offers = &amethyst_g8_offers ? amethyst_g8_offers() : 0;
+        const uint32_t presses = &amethyst_touch_presses ? amethyst_touch_presses : 0;
+        unsigned idle = 0, pressed = 0;
+        if (g8bf_step(&freeze, t, offers, submitted, presses, &idle, &pressed)) {
+            amethyst_g8b_frozen = t;
+            IOLog("AMETHYST G8: g8b fail -816 at %u s: UI frozen: no display offer and no GPU submission for %u s while the screen was pressed %u times "
+                  "(offers %llu, last fence submitted %u retired %u)\n", t, idle, pressed, static_cast<unsigned long long>(offers), submitted, retired);
+            for (uint32_t i = 0; i < used; ++i) {
+                const NativeAdrenoStatusRow &r = l.rows[i];
+                IOLog("AMETHYST G8: g8b frozen conn %u %.19s: last call at %u ms, calls %u; timeouts %u (last sel %u at %u ms); errors %u (last sel %u status %x at %u ms)\n",
+                      i, r.name, r.last_call_ms, r.calls, r.timeouts, r.last_timeout_selector, r.last_timeout_ms, r.errors, r.last_selector, r.last_status, r.last_ms);
+            }
+        }
+    }
+    // KB-1: a row at its first error at once, after that at most every 30 s while its errors grow; timeouts alone once a minute.
+    static uint32_t errorsShown[NASL_ROWS], timeoutsShown[NASL_ROWS], shownAt[NASL_ROWS], overflowShown;
+    if (t % 5u) return;
     for (uint32_t i = 0; i < used; ++i) {
         const NativeAdrenoStatusRow &r = l.rows[i];
         const bool first = r.errors && !errorsShown[i];
@@ -281,12 +328,13 @@ extern "C" void amethyst_g8b_status(unsigned t) {
         timeoutsShown[i] = r.timeouts;
         shownAt[i] = t;
         IOLog("AMETHYST GPU-CX: g8b status t=%u s conn %u %.19s: first sel %u status %x at %u ms; last sel %u status %x at %u ms; errors %u "
-              "timeouts %u (last %u ms) calls %u\n", t, i, r.name, r.first_selector, r.first_status, r.first_ms, r.last_selector, r.last_status,
-              r.last_ms, r.errors, r.timeouts, r.last_timeout_ms, r.calls);
+              "timeouts %u (last sel %u at %u ms) calls %u (last at %u ms)\n", t, i, r.name, r.first_selector, r.first_status, r.first_ms, r.last_selector,
+              r.last_status, r.last_ms, r.errors, r.timeouts, r.last_timeout_selector, r.last_timeout_ms, r.calls, r.last_call_ms);
     }
-    if (l.overflow != overflowShown && !(t % 60u)) {
+    if (!(t % 60u) && (l.overflow != overflowShown || farQuiet)) {
         overflowShown = l.overflow;
-        IOLog("AMETHYST GPU-CX: g8b status t=%u s: %u error answers beyond the %u rows (not recorded)\n", t, l.overflow, NASL_ROWS);
+        IOLog("AMETHYST GPU-CX: g8b status t=%u s: %u calls beyond the %u rows (not recorded); %u fault-free stall snapshots so far\n", t, l.overflow,
+              NASL_ROWS, farQuiet);
     }
 }
 // D0 survey (AmethystDramSurvey.cpp, stage d0 only): this weak empty default keeps every other stage's archive behaving as before.

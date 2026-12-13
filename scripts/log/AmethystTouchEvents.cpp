@@ -15,6 +15,8 @@
 #include <pexpert/pexpert.h>
 #include <string.h>
 #include "AmethystTouchPower.h"
+// G8b-2 (PLAN-gpu-G8.md §13.8): presses so far (the diff detector's count), for the GPU watcher's -816 UI-frozen rule.
+extern "C" {volatile uint32_t amethyst_touch_presses;}
 
 extern "C" {
 #include "GeniSpi.h"
@@ -323,6 +325,7 @@ void frameWorker(void *,wait_result_t) {
         bool press=false;
         if(fstats.last.gridOk) {
             press=goodix_diff_frame(&diff,frame+goodix_berlin_frame_grid_offset(&layout));
+            amethyst_touch_presses=diff.presses;   // G8b-2: the GPU watcher's -816 rule counts presses (AmethystGpuLive.cpp, weak)
             if(hidEnabled)hidPublish();
             if(touchPos.on)touch_pos_frame(&touchPos,&diff,press?1:0,nowMs(),touchPosEmit);
             if(recordPressS && !recordUntilMs && diff.presses)recordUntilMs=nowMs()+(uint64_t)recordPressS*1000;

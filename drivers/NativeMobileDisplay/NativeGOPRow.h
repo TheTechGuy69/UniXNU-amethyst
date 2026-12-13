@@ -142,6 +142,15 @@ static const char *const ngj_text[] = {"no completed GPU swap by 180 s", "presen
                                        "GPU SMMU fault", "stuck GPU job (no completion for 10 s)", "swap p95 > 100 ms over 60 s", "fewer than 300 offers or more than 2% CPU copies by 600 s",
                                        "a presenter failure (GPU error, client death or no completion in 1000 ms) by 600 s"};
 static inline const char *ngj_reason(int code) {return code <= -801 && code >= -808 ? ngj_text[-801 - code] : "";}
+// G8b-2 (PLAN-gpu-G8.md §13.8, f): -816 UI frozen, from the GPU watcher's rule (AmethystG8bWatch.h: no display offer and no GPU submission
+// for 20 s while the screen was pressed); frozen_at = the watcher's second it fired (0 none). A verdict like the others: the first failure wins.
+#define NGJ_FROZEN_TEXT "UI frozen (no display offer and no GPU submission for 20 s while the screen was pressed)"
+static inline int ngj_frozen(NgrJudge *j, unsigned seconds, unsigned frozen_at) {
+    if (!frozen_at || j->verdict) return 0;
+    j->verdict = -816; j->at = seconds;
+    return -816;
+}
+static inline const char *ngj_reason_all(int code) {return code == -816 ? NGJ_FROZEN_TEXT : ngj_reason(code);}
 // p95 of this window's swaps (bucket upper bound; the last bucket reports 251 = "above 250 ms"); 0 when fewer than NGJ_WINDOW_MIN.
 static inline uint32_t ngj_window_p95(NgrJudge *j, const NgrCounters *c) {
     uint32_t w[NGR_BUCKETS], n = 0;

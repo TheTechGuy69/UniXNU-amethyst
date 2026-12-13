@@ -1,0 +1,58 @@
+// SPDX-License-Identifier: BSD-2-Clause-Patent
+// G8b-2 (PLAN-gpu-G8.md §13.8-13.9): two rules of the GPU watcher, pure C (host-tested by check-g8b2-watch.c).
+//  - The UI-frozen rule (-816): the G8b-1 freeze left the presenter idle with nothing pending, so G8a's judge passed it. Frozen = at least
+//    G8BF_FROZEN_S seconds with neither a new display offer nor a new GPU submission, while the owner pressed the screen at least
+//    G8BF_PRESSES times in that stretch (an idle UI nobody touches is not frozen). Armed only after the first offer. Fires once.
+//  - Plugin text lines (the render server's stream, the scanout line, each process's first problem): the plugin writes a line one character
+//    per call, so a read can catch it half-written. A line is printed when it reads the same on two consecutive watcher seconds and differs
+//    from the line printed last.
+#ifndef AMETHYST_G8B_WATCH_H
+#define AMETHYST_G8B_WATCH_H
+#include <stdint.h>
+#include <string.h>
+#define G8BF_FROZEN_S 20u
+#define G8BF_PRESSES 2u
+#define G8BF_RING 16u
+struct G8bFreeze {
+    uint64_t offers;
+    uint32_t submitted, presses;
+    unsigned progress_t;             // the last second offers or submissions moved
+    unsigned press_t[G8BF_RING];     // the seconds of the newest presses
+    unsigned press_n;
+    int armed, fired;
+};
+// One watcher second. Returns 1 the one time the rule fires; *idle_s and *pressed then say how long and how many presses.
+static inline int g8bf_step(struct G8bFreeze *f, unsigned t, uint64_t offers, uint32_t submitted, uint32_t presses, unsigned *idle_s, unsigned *pressed) {
+    if (!f->armed) {
+        f->offers = offers; f->submitted = submitted; f->presses = presses; f->progress_t = t;
+        f->armed = offers > 0;
+        return 0;
+    }
+    uint32_t added = presses - f->presses;                       // each new press at this second (a jump or reset: at most a ring's worth)
+    if (added > G8BF_RING) added = G8BF_RING;
+    for (uint32_t i = 0; i < added; ++i) f->press_t[f->press_n++ % G8BF_RING] = t;
+    f->presses = presses;
+    if (offers != f->offers || submitted != f->submitted) {f->offers = offers; f->submitted = submitted; f->progress_t = t; return 0;}
+    if (f->fired || t - f->progress_t < G8BF_FROZEN_S) return 0;
+    unsigned n = 0;
+    const unsigned kept = f->press_n < G8BF_RING ? f->press_n : G8BF_RING;
+    for (unsigned i = 0; i < kept; ++i) if (f->press_t[i] > f->progress_t) ++n;
+    if (n < G8BF_PRESSES) return 0;
+    f->fired = 1;
+    *idle_s = t - f->progress_t; *pressed = n;
+    return 1;
+}
+struct G8bText {char seen[64], shown[64];};
+// current: the line as read this second (any length, cut at 63). Returns 1 when it should be printed now (then it is the shown line).
+static inline int g8bt_step(struct G8bText *x, const volatile char *current) {
+    char now[64];
+    unsigned i = 0;
+    for (; i < 63 && current[i]; ++i) now[i] = current[i];
+    now[i] = 0;
+    const int stable = !strcmp(now, x->seen);
+    memcpy(x->seen, now, sizeof now);
+    if (!stable || !now[0] || !strcmp(now, x->shown)) return 0;
+    memcpy(x->shown, now, sizeof now);
+    return 1;
+}
+#endif

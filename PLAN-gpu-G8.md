@@ -373,3 +373,45 @@ vsync hz=60 ran. No SMMU fault this boot (b0 not reproduced); `g8b far` fired on
 **Order after G8b (owner 2026-12-13):** W5 (timebox ~2 boots: DHCP/DNS, status-bar icon, faster scans) → **H1 hardware buttons + PSCI
 shutdown/reboot** (new, ~1-2 boots; plan written before it starts) → G8c (60 Hz vsync from the original sender) → G8d (screen dimension fixes
 incl. the keyboard cut off on the right + the 30-min acceptance run) → G8e (120 Hz stretch). Dec 25 bar = through G8d.
+
+### 13.9 G8b-2 as built (2026-12-13; owner approved §13.8 a-f; image waits on the owner's gpu-addon CI run)
+
+Owner decisions (2026-12-13): a+b+c+d in one CI run with kernel e+f; skip-instead-of-wait, pacing, the skipped < 5% rule and the present mode
+`amethyst-present=mailbox|fifo` (default fifo; mailbox boot first, then fifo; no immediate) move to a kernel-only **G8b-3**; 123 has never
+switched the layout on any boot (G8a boots 2-4, G8b-1: taps after the freeze).
+
+**Plugin (CI).** The CI builds UniXNU at bd4766ae (AdrenoMetal 243d63c, GopFramebuffer e47c1b8), which is not ours: the device carries its
+changes as `patches/plugin/g8b2-plugin.patch`, applied by `scripts/plugin_overlay.py` to a temporary copy (the checkout is never written);
+`build-asteroids-metal-plugin.py` compiles that copy, the workflow records each patch's sha256 in inputs.txt (`plugin-patch <sha> <name>`).
+- a, KB-1: no encoder refusal returns nil (after commit, foreign colour/depth-stencil/visibility attachment: a refusing encoder whose calls
+  fail on its null handle); concurrent compute is served serially; `computeCommandEncoderWithDescriptor:` / `blitCommandEncoderWithDescriptor:`
+  exist (a missing selector answered nil). The refusal reason reaches the kernel as the process's text line (`g8b text`).
+- b, freeze probe: `NativeBridgeWaiters.h` (lock-free, 32 slots) registers every blocking wait (drain, completion, its handlers, scheduling,
+  its handlers, shared event, resource, in-flight, an encode batch running); `native_bridge_metal_waiters/progress` export them. The plugin's
+  watchdog (backboardd): no commit for 3 s while a wait is >= 2 s old or encoding is queued -> one round of `FZ` (counters), `FW0..3`
+  (oldest waits: kind, Mach thread, object, value, age ms), `FB<k><piece>` (24-frame stacks of the two oldest waiting threads), each line
+  held 2.1 s; at most 6 rounds, 20 s apart. Kinds: 1 drain, 2 completion, 3 completed handlers, 4 scheduling, 5 scheduled handlers, 6 event,
+  7 resource, 8 in-flight, 9 encode batch.
+- c: the scanout check runs on frame 1 only and reads the scanout after COMPLETE_SWAP; the surface rows are hashed before it (the frame's
+  pages leave the task at the completion: reading them after would fault).
+- d: NGPComplete.reserved = 4 x 8-bit time codes (in-flight wait, import, encode+commit, GPU copy; 100 us steps to 12.8 ms, then 1 ms to
+  138.8 ms). Kernel: `[g8t]` row every 60 s (p50/p95/max per phase), the late frames' `[g8x]` get a `plugin ...` row.
+- G8b-3 readiness: a COMPLETE_SWAP answered `NGP_STALE` (kIOReturnNotFound) keeps the client serving (counted), so G8b-3's mailbox can drop
+  or replace a frame from the kernel alone. Nothing else in the plugin is needed for mailbox/fifo: both are queue policies of the kernel's
+  swap state machine.
+
+**Kernel (no CI).** NativeAdreno 25a3360 (branch amethyst-g8b2, local): status rows from a connection's first call (32 rows), last call
+time, last timed-out selector; the FAR record carries the snapshot's FSR/FAR. The probe: `g8b far` only with FSR non-zero (G8b-1's
+fault-free snapshots are counted, not printed); `g8b text t=.. s <who>: <line>` for backboardd's stream, the scanout line (<= every 10 s) and
+each process's line, printed once stable over 2 consecutive seconds; e/f `-816`: no frame offered/refused and no GPU submission for 20 s
+while the screen was pressed >= 2 times since (AmethystG8bWatch.h; armed by the first offer; once) -> `g8b fail -816` + one `g8b frozen
+conn` row per connection (last call, timeouts with selector, last error); the G8a judge takes -816 as a verdict (`g8a fail -816`).
+
+**Gate:** `build-gpu-g8b2.py`: status 11/11, watch 11/11, timing 11/11, waiters (TSan) 10/10 mutants; the patch applied to `git archive`
+copies of the CI pins; 30 source proofs; then G8a's gate with AMETHYST_G8B2=1 (archive from 25a3360). Stage `g8b2`, image script
+`~/unixnu/verify-g8b2/build-g8b2.sh` (refuses until `~/unixnu/gpu-addon-g8b2/inputs.txt` records this tree's patch hash and
+check-owner-trust's PINS_G8B2 and AG7H_METAL/AG7H_VULKAN hold the CI run's hashes).
+
+**After the CI run (owner):** artifact decrypted into `~/unixnu/gpu-addon-g8b2/`; then (me) adopt: PINS_G8B2 + AG7H constants, W4 merge
+(`AMETHYST_ADDON_BASE=~/unixnu/gpu-addon-g8b2 make-w4-addon.py ~/unixnu/w4-supplicant ~/unixnu/gpu-addon-g8b2-w4`), check-g8-wire.py on the
+new unstripped plugin, full no-cache chain gate, build, boot-cmd.

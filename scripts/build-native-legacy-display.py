@@ -521,6 +521,7 @@ sources = [ROOT / 'drivers/NativeMobileDisplay/NativeLegacyDisplay.cpp', ROOT / 
            ROOT / 'scripts/build-native-legacy-display.py'] + ([presenter, ROOT / 'drivers/NativeMobileDisplay/NativeGOPSwap.h',
                                                                 ROOT / 'drivers/NativeMobileDisplay/NativeGOPGate.h',
                                                                 ROOT / 'drivers/NativeMobileDisplay/NativeGOPRow.h',     # [g8] row + G8a judge
+                                                                ROOT / 'drivers/NativeMobileDisplay/NativeGOPTiming.h',  # G8b-2 [g8t]
                                                                 ROOT / 'drivers/NativeMobileDisplay/NativeGOPWire.h'] if G8 else [])
 (OUT / 'build-report.json').write_text(json.dumps(dict(
     source_sha256={(str(p.relative_to(ROOT)) if p.is_relative_to(ROOT) else str(p)): sha(p) for p in sources}, generated_abi_sha256=sha(OUT / 'OriginalLegacyFramebufferABI.h'),

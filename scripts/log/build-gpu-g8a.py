@@ -138,7 +138,7 @@ for script in ('check-g8-wire.py', 'check-g8-binding.py'):
 pres = (NMD / 'NativeGOPPresenter.cpp').read_text()
 probe = (KIT / 'AmethystGpuCxProbe.cpp').read_text()
 for what, ok in [
-    ('presenter runs the judge at each row', 'const int failed=ngj_step(&judge,seconds,&c,&g);' in pres),
+    ('presenter runs the judge at each row', 'int failed=ngj_step(&judge,seconds,&c,&g);' in pres),   # G8b-2: not const (-816 after it)
     ('presenter logs the fail line once per code', 'IOLog("AMETHYST G8: g8a fail %d at %u s: %s' in pres),
     ('presenter logs the verdict once at 600 s', 'if(seconds>=NGJ_VERDICT_S && !judge.final) {' in pres and 'AMETHYST G8: g8a verdict=%d at %u s' in pres),
     ('pending age for any live swap, expired too (boot 4)', 'if(st.swap.offered){const uint64_t now=ngsNowMs();g.pending_ms=' in pres),

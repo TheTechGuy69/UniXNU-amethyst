@@ -371,6 +371,95 @@ static void sampleThreads(char *out, size_t size) {
     vm_deallocate(mach_task_self(), (vm_address_t)threads, count * sizeof *threads);
     mach_port_deallocate(mach_task_self(), self);
 }
+// G8b-2 (PLAN-gpu-G8.md §13.8, the G8b-1 freeze): the render server's watchdog. G8b-1 froze with every GPU fence retired and nothing in
+// flight: backboardd stopped committing, and the 10 s status stream said nothing about why. Every second it reads the frontend's progress
+// (commits, completions, encoding batches) and its registered waits (NativeBridgeWaiters.h); when nothing was committed for 3 s while a wait
+// is 2 s old or encoding is queued and not done, it streams one round: "FZ" (the counters), "FW" (the oldest four waits: kind, thread, object,
+// value, age), "FB" (the stacks of the two oldest waiting threads, 24 frames). The kernel prints a stream line once it reads the same on
+// two consecutive seconds (AmethystG8bWatch.h), so each line is held 2.1 s and the status monitor stays quiet during a round. At most six
+// rounds per process, 20 s apart.
+#include "NativeBridgeWaiters.h"
+extern "C" unsigned native_bridge_metal_waiters(nbwait::Entry *out, unsigned max);
+extern "C" void native_bridge_metal_progress(uint64_t out[6]);
+static std::atomic<bool> gFreezeStreaming{false};
+static void sampleOneThread(mach_port_t t, char *out, size_t size) {
+    out[0] = 0;
+    uint64_t frames[24];
+    unsigned n = 0;
+    arm_thread_state64_t state;
+    mach_msg_type_number_t words = ARM_THREAD_STATE64_COUNT;
+    if (thread_get_state(t, ARM_THREAD_STATE64, (thread_state_t)&state, &words) != KERN_SUCCESS) {snprintf(out, size, "t%x gone", t); return;}
+    frames[n++] = arm_thread_state64_get_pc(state);
+    frames[n++] = arm_thread_state64_get_lr(state);
+    uint64_t fp = arm_thread_state64_get_fp(state);
+    while (n < 24 && fp && !(fp & 7)) {
+        uint64_t record[2] = {};
+        vm_size_t got = 0;
+        if (vm_read_overwrite(mach_task_self(), (vm_address_t)fp, sizeof record, (vm_address_t)record, &got) != KERN_SUCCESS ||
+            got != sizeof record || !record[1])
+            break;
+        frames[n++] = record[1];
+        if (record[0] <= fp) break;
+        fp = record[0];
+    }
+    char name[64] = "?";
+    if (pthread_t p = pthread_from_mach_thread_np(t)) pthread_getname_np(p, name, sizeof name);
+    const char *last = strrchr(name, '.');
+    size_t used = (size_t)snprintf(out, size, "t%x %.10s:", t, last ? last + 1 : name);
+    for (unsigned f = 0; f < n && used + 12 < size; ++f) {
+        Dl_info info;
+        if (dladdr((const void *)ptrauth_strip((void *)frames[f], ptrauth_key_return_address), &info) && info.dli_fname)
+            used += (size_t)snprintf(out + used, size - used, "%c%llx ", imageLetter(info.dli_fname),
+                                     (unsigned long long)((uint64_t)ptrauth_strip((void *)frames[f], ptrauth_key_return_address) - (uint64_t)info.dli_fbase));
+        else
+            used += (size_t)snprintf(out + used, size - used, "?%llx ", (unsigned long long)frames[f]);
+    }
+}
+static void freezeLine(Gpu &g, const char *text) {
+    streamText(g, text);
+    usleep(2100000);
+}
+static void *freezeWatch(void *arg) {
+    Gpu *g = static_cast<Gpu *>(arg);
+    nbwait::Watch watch;
+    unsigned rounds = 0;
+    for (;;) {
+        sleep(1);
+        uint64_t p[6];
+        native_bridge_metal_progress(p);
+        nbwait::Entry e[8];
+        const unsigned n = native_bridge_metal_waiters(e, 8);
+        const uint64_t now = clock_gettime_nsec_np(CLOCK_UPTIME_RAW) / 1000;
+        if (!nbwait::frozen(watch, now, p[0], n ? e[0].since : 0, p[2], p[3])) continue;
+        if (rounds >= 6) return nullptr;
+        ++rounds;
+        gFreezeStreaming = true;
+        char text[64];
+        snprintf(text, sizeof text, "FZ r%u c%llu d%llu e%llu/%llu%s w%u o%llu s%llu", rounds, (unsigned long long)p[0], (unsigned long long)p[1],
+                 (unsigned long long)p[2], (unsigned long long)p[3], p[4] ? "b" : "", n, (unsigned long long)p[5],
+                 (unsigned long long)((now - watch.changedUs) / 1000000));
+        freezeLine(*g, text);
+        for (unsigned i = 0; i < n && i < 4; ++i) {
+            snprintf(text, sizeof text, "FW%u k%u t%x o%llx v%llu a%llu", i, e[i].kind, e[i].thread, (unsigned long long)e[i].object,
+                     (unsigned long long)e[i].value, (unsigned long long)(now > e[i].since ? (now - e[i].since) / 1000 : 0));
+            freezeLine(*g, text);
+        }
+        uint32_t shown[2] = {};
+        for (unsigned i = 0, k = 0; i < n && k < 2; ++i) {
+            if (e[i].thread == shown[0]) continue;
+            shown[k++] = e[i].thread;
+            static char stack[300];
+            sampleOneThread((mach_port_t)e[i].thread, stack, sizeof stack);
+            const size_t length = strlen(stack);
+            for (unsigned piece = 0; piece * 57 < length && piece < 5; ++piece) {
+                snprintf(text, sizeof text, "FB%u%u %.57s", k - 1, piece, stack + (size_t)piece * 57);
+                freezeLine(*g, text);
+            }
+        }
+        gFreezeStreaming = false;
+        sleep(20);
+    }
+}
 // T22b: the render server's deep (10-bit, extended range) framebuffer, which this display chain cannot show, off through the
 // CAEnableDeepFramebuffer preference next to the two compression ones, in backboardd's own domain (kept across boots on the persistent Data),
 // so a render server that read it before this plugin loaded still sees it on the next boot. Bits as marker 0x6Axx: 1 the preference was
@@ -742,7 +831,7 @@ static id deviceForPort(unsigned port) {
                     const unsigned piece = step - 1 - statusPieces;
                     snprintf(text, sizeof text, "BT%u %.57s", piece, stacks + (size_t)piece * 57);
                 }
-                streamText(*g, text);
+                if (!gFreezeStreaming) streamText(*g, text);   // G8b-2: the watchdog's round holds the stream
                 reportDisplayState(*g);
                 g->mark(0x6A00 | gDiagBits);   // the diagnostics page lists the last few markers only
             }
@@ -787,6 +876,8 @@ static id deviceForPort(unsigned port) {
             }
             return nullptr;
         }, gpu);
+        pthread_t freeze;
+        pthread_create(&freeze, &attributes, freezeWatch, gpu);   // G8b-2
         pthread_create(&scanout, &attributes, [](void *arg) -> void * {
             Gpu *g = static_cast<Gpu *>(arg);
             gScanoutThread = mach_thread_self();

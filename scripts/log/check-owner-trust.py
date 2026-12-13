@@ -9,6 +9,7 @@ Read-only; prints PASS lines (for the build log and the report) or exits 1. Neve
 Also checks that the constants the boot reads (AmethystGpuG7d.h AG7H_*) are the same hashes, and that the two controls hold: the Apple control
 hash is in the original module, the absent control is in no module."""
 import hashlib
+import os
 import re
 import struct
 import sys
@@ -20,6 +21,14 @@ KIT = Path(__file__).resolve().parent
 PINS = {'addon': 'd5c8212934eab21167c71bb2d03127cda8763007a82d415d65e667260fc0f8ff',
         'owner': '563df7cec6b1dea4c4f3d90bf169bc4f0a5aadf0bd6732e307c6b0bb05f389a2',
         'original': '7416ca4f8377146626bb284e2133c76bee6cb4e3ee0af5d648b186235a7323a7'}
+# G8b-2 (PLAN-gpu-G8.md §13.8): AMETHYST_TRUST_BASE=g8b2 checks against the G8b-2 CI run's pair instead of M1 (filled in when the owner's
+# run is adopted; empty = refused). The original bundle is the same.
+PINS_G8B2 = {'addon': '', 'owner': ''}
+if os.environ.get('AMETHYST_TRUST_BASE') == 'g8b2':
+    if not all(PINS_G8B2.values()): raise SystemExit('FAIL check-owner-trust: the G8b-2 add-on is not adopted yet (PINS_G8B2 empty)')
+    PINS = dict(PINS, **PINS_G8B2)
+elif os.environ.get('AMETHYST_TRUST_BASE'):
+    raise SystemExit(f'FAIL check-owner-trust: unknown AMETHYST_TRUST_BASE {os.environ["AMETHYST_TRUST_BASE"]!r}')
 MACHO = ('addons/NativeAdrenoMetal.bundle/libvulkan_freedreno.dylib', 'addons/NativeAdrenoMetal.bundle/NativeAdrenoMetal')
 
 

@@ -190,6 +190,8 @@ jobs:
             echo "device $(git -C device rev-parse HEAD)"
             echo "adreno740 $(git -C device/drivers/Adreno740 rev-parse HEAD)"
             echo "unixnu $(git -C unixnu rev-parse HEAD)"
+            # G8b-2: the device's patches to UniXNU's plugin sources (scripts/plugin_overlay.py), each by hash
+            for p in device/patches/plugin/*.patch; do [ -f "$p" ] && echo "plugin-patch $(shasum -a 256 "$p" | cut -d' ' -f1) $(basename "$p")"; done
             shasum -a 256 "$out/asteroids-metal.addon" "$out/owner-trust.bundle"
           } | tee "$out/inputs.txt"
 

@@ -122,6 +122,8 @@ IMPORTS = {
 # G8a: amethyst_gpu_g8_row is a weak reference of the probe (the [g8] row); the G8 display archive (XNU_G8_PRESENTER=1, NativeGOPPresenter.cpp)
 # defines it; without that archive it resolves to 0 and the watcher skips the call.
 IMAGE_DEFINED = {'_native_adreno_publish_classes', '_amethyst_gpu_g8_row', '_amethyst_stage_status'}   # G8a boot 2: the stage's screen status (weak)
+# G8b-2: the -816 rule's inputs, weak: the presenter's frames seen (display archive) and the touch press count (touch archive).
+IMAGE_DEFINED |= {'_amethyst_g8_offers', '_amethyst_touch_presses'}
 
 
 def run(cmd):
