@@ -202,7 +202,8 @@ MUTANTS = [
     ('G7f-1: forwarding after a failed self-test', 'AmethystGpuCxProbe.cpp', '    if (l.self_verdict == 1 && amethyst_gpu_g7g.registered && amethyst_gpu_g7i_forward) {', '    if (amethyst_gpu_g7g.registered && amethyst_gpu_g7i_forward) {'),
     ('G7f-1: the live hold ends at the verdict', 'AmethystGpuCxProbe.cpp', '        if (s.seconds == s.hold) g7iVerdict();\n', '        if (s.seconds == s.hold) {g7iVerdict(); break;}\n'),
     ('G7f-1: heat does not close the service', 'AmethystGpuCxProbe.cpp', '        } else if (heat == AG7D_HOT) g7iClose(AG7I_CLOSED_HOT);\n', '        } else if (0) g7iClose(AG7I_CLOSED_HOT);\n'),   # G7f-2e: at level 1 (else of the re-vote)
-    ('G7f-1: an SMMU fault ignored in the live hold', 'AmethystGpuCxProbe.cpp', '            else if ((s.fsr & AG5F_FSR_FAULTS) || s.gfsr != s.gfsr_before) {++l.faults; g7iClose(AG7I_CLOSED_FAULT);}\n', ''),
+    # G8b-1: the fault branch logs the fault record (g8b fault row) before it counts and closes; the mutant drops the count and the close
+    ('G7f-1: an SMMU fault ignored in the live hold', 'AmethystGpuCxProbe.cpp', '                ++l.faults; g7iClose(AG7I_CLOSED_FAULT);\n', ''),
     ('G7f-1: closing leaves the driver open', 'AmethystGpuCxProbe.cpp', '    gG7fClosed = true;   // every driver access refused from here on; clients get errors\n', ''),
     ('G7f-1: a fence refusal passes', 'AmethystGpuG7d.h', '    if (refused) return -227;\n', ''),
     ('G7f-1: no served open passes', 'AmethystGpuG7d.h', '    if (!l->served) return -225;\n', ''),
