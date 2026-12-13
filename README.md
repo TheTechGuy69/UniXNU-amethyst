@@ -20,13 +20,15 @@ iPadOS 17.7.11 running on the Xiaomi Redmi Note 14 Pro+ 5G (`amethyst`, SM7635),
 | Area | Status | Notes |
 |---|---|---|
 | Boot to SpringBoard | ✅ | home screen in about 2 min |
-| Display | ✅ | backboardd composites on the GPU; CPU copy to the panel waits for the GPU fence (most flicker gone) |
+| Display | ✅ | backboardd composites on the GPU and the **GPU copies every frame to the panel** (G8a); the CPU copy is only the fallback |
 | Touch | ✅ | Goodix, single finger; keyboard, Control Center, Spotlight work; one-argument **touch preset** (G7f-2t) ✅ |
 | Known issue KB-1 | 🟡 | typing on the keyboard (e.g. Messages) or App Library search can respring SpringBoard (GPU DeviceLost); fix planned in G8b |
-| Known issue | 🟡 | the keyboard is hard to hit: some taps land on the wrong key; a touch-position log is in (W4b), fix after analysis |
+| Known issue | 🟡 | late frames under heavy load: a few GPU copies miss the 100 ms deadline and the CPU copies those frames (0.3% in G8a); fix in G8b |
+| Known issue | 🟡 | the keyboard's 123 key does not switch layout (taps reach iOS cleanly; cause iOS-side, investigated in G8b) |
+| Known issue | 🟡 | the keyboard is cut off on the right (right 123 and hide-keyboard keys not visible): iPad layout vs the panel's 20:9 size, fixed in G8d |
 | SMP | ✅ | 8/8 cores |
 | Memory | ✅ | 8 GiB usable (was 4.75 GiB), in-memory compressor on |
-| GPU (Adreno 810) | 🟡 in progress | backboardd, SpringBoard and system clients on the GPU at 763 MHz (G7f-2), thermal guard (70 °C → 510 MHz, back below 65 °C); GPU presenter next (G8) |
+| GPU (Adreno 810) | 🟡 in progress | backboardd, SpringBoard and system clients on the GPU at 763 MHz (G7f-2), thermal guard (70 °C → 510 MHz, back below 65 °C); **GPU presenter drives the panel (G8a) ✅** |
 | Date/time | ✅ | set at boot from the PMIC RTC counter + a saved offset (or a PC stamp); refused safely if the counter resets |
 | Time zone | 🟡 | defaults to US/Pacific; local time zone comes with the next seed |
 | Blur | 🟡 | visible, but collapses to one colour (brown); fix in progress (M1) |
@@ -64,7 +66,8 @@ iPadOS 17.7.11 running on the Xiaomi Redmi Note 14 Pro+ 5G (`amethyst`, SM7635),
 | M0 | colour probe: brown blur is the material collapsing to the wallpaper's average colour ✅ |
 | G7f-2a | map wait no longer holds the driver's global lock ✅ |
 | G7f-2 | buffering, 510 → 763 MHz, SpringBoard and system clients on the GPU, resumable teardown, touch preset ✅ (milestones) |
-| G8 | GPU presenter: GPU-accelerated iPadOS UI (smooth, icons, blur) 🎯 |
+| G8a | **GPU presenter drives the panel**: backboardd's plugin GPU-copies every frame into the scanout; 10 min, 0 failures, 0.6% CPU copies ✅ (milestone) |
+| G8b–G8e | KB-1 + steady 60 Hz (G8b), vsync (G8c), screen size + acceptance (G8d), 120 Hz (G8e) 🎯 |
 
 Every hardware stage runs behind its own boot argument, a store guard, bounded waits and a host-side chain test (fault runs + mutants) before it ever touches the phone. Each passing stage is kept as a `milestone/*` tag.
 
@@ -86,11 +89,11 @@ Reference path: [filipnavara/UniXNU-asteroids](https://github.com/filipnavara/Un
 
 ## Roadmap
 
-Next, in order: **G8a** (GPU presenter, first boot) → **G8b** (KB-1 fix + steady 60 Hz) → G8c (vsync 60 Hz) → G8d (brightness + 30-minute acceptance run, target Dec 25) → W5 (internet).
+Next, in order: **G8b** (KB-1 fix + steady 60 Hz) → W5 (internet) → HWB buttons + reboot/power-off (PSCI) → G8c (vsync 60 Hz) → G8d (screen size fixes incl. the keyboard + 30-minute acceptance run, target Dec 25) → G8e (120 Hz, stretch).
 
 | Series | What | Difficulty |
 |---|---|---|
-| G8a–G8d | GPU presenter (G8a), KB-1 + 60 Hz (G8b), vsync (G8c), brightness + acceptance (G8d) | hard |
+| G8b–G8e | KB-1 + 60 Hz (G8b), vsync (G8c), screen size + acceptance (G8d), 120 Hz stretch (G8e); G8a done | hard |
 | W5 | Wi-Fi internet (DHCP/DNS) | medium |
 | HWB1–HWB3 | hardware buttons (removes the automatic Home press) | easy |
 | B1–B5 | battery % and charging | partly easy |
