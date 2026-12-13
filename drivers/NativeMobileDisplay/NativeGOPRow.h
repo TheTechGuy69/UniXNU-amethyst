@@ -63,6 +63,54 @@ static inline int ngr_row(char *out, size_t size, unsigned seconds, const NgrCou
     return n < 0 || (size_t)n >= size ? -1 : n;
 }
 
+// G8b-1 (PLAN-gpu-G8.md §13.7): the frame interval per 60 s window, the baseline for G8b-2's pass rules (p50 16.7 +- 1 ms, skipped < 5%).
+// An interval = offer to offer (every frame the display offers the presenter, taken or not), in 0.25 ms bins below NGI_IDLE_US; a longer gap
+// is an idle gap (nothing composited), counted apart and kept out of the percentiles and the skips. Skipped = the 60 Hz periods an interval
+// spans beyond its first (an interval of 2 periods = 1 skipped). Dropped = the frames CPU-copied in the window (ngr_cpu's growth). Measured
+// only: nothing judges it in G8b-1. The window resets after each row.
+#define NGI_BIN_US 250u
+#define NGI_IDLE_US 100000u
+#define NGI_BINS (NGI_IDLE_US / NGI_BIN_US)
+#define NGI_PERIOD_US 16667u
+typedef struct {
+    uint32_t hist[NGI_BINS];
+    uint32_t n, idle, max_us;
+    uint64_t skipped, last_us, cpu_base;
+} NgrInterval;
+static inline void ngi_offer(NgrInterval *v, uint64_t now_us) {
+    const uint64_t last = v->last_us;
+    v->last_us = now_us;
+    if (!last || now_us <= last) return;
+    const uint64_t d = now_us - last;
+    if (d >= NGI_IDLE_US) {++v->idle; return;}
+    ++v->hist[d / NGI_BIN_US]; ++v->n;
+    if (d > v->max_us) v->max_us = (uint32_t)d;
+    const uint64_t periods = (d + NGI_PERIOD_US / 2u) / NGI_PERIOD_US;
+    if (periods > 1u) v->skipped += periods - 1u;
+}
+// The pct-th percentile's bin upper bound in us (0 when empty; nearest rank).
+static inline uint32_t ngi_pct(const NgrInterval *v, unsigned pct) {
+    if (!v->n) return 0;
+    uint64_t rank = ((uint64_t)v->n * pct + 99u) / 100u; if (!rank) rank = 1;
+    uint64_t seen = 0;
+    for (uint32_t b = 0; b < NGI_BINS; ++b) {seen += v->hist[b]; if (seen >= rank) return (b + 1u) * NGI_BIN_US;}
+    return v->max_us;
+}
+// The [g8i] row for the window, then the window starts over (last_us kept: the next interval spans the row). cpu = ngr_cpu now.
+static inline int ngi_row(char *out, size_t size, unsigned seconds, NgrInterval *v, uint64_t cpu) {
+    const uint32_t p50 = ngi_pct(v, 50), p95 = ngi_pct(v, 95);
+    const uint64_t frames = (uint64_t)v->n + v->skipped;
+    const unsigned permille = frames ? (unsigned)(v->skipped * 1000u / frames) : 0;
+    const uint64_t dropped = cpu >= v->cpu_base ? cpu - v->cpu_base : 0;
+    const int n = snprintf(out, size, "[g8i] t=%u s intervals=%u p50<=%u.%02u p95<=%u.%02u max=%u.%02u ms skipped=%llu (%u.%u%%) idle-gaps=%u dropped=%llu",
+        seconds, v->n, p50 / 1000u, p50 % 1000u / 10u, p95 / 1000u, p95 % 1000u / 10u, v->max_us / 1000u, v->max_us % 1000u / 10u,
+        (unsigned long long)v->skipped, permille / 10u, permille % 10u, v->idle, (unsigned long long)dropped);
+    const uint64_t keep = v->last_us;
+    for (uint32_t b = 0; b < NGI_BINS; ++b) v->hist[b] = 0;
+    v->n = 0; v->idle = 0; v->max_us = 0; v->skipped = 0; v->last_us = keep; v->cpu_base = cpu;
+    return n < 0 || (size_t)n >= size ? -1 : n;
+}
+
 // G8a boot 1 judge (PLAN-gpu-G8.md §13, owner 2026-12-11): judge only, it changes nothing the presenter does. Run at each [g8] row (every 60 s);
 // the first failure is the verdict and is logged once ("g8a fail"); at NGJ_VERDICT_S the verdict line. Codes:
 //  -801 no completed GPU swap by 180 s (presenter never attached); -802 presenter switched off (3 failures);

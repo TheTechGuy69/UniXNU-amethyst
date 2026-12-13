@@ -327,6 +327,21 @@ cancel a copy once committed. "Skip instead of wait" therefore has to happen bef
   -815 interval p50 outside 15.7-17.7 ms over a swipe window (≥ 300 swaps).
 - **Boots:** G8b-1 1, then the CI run, G8b-2 1-2. Risk: KB-1 may have more than one cause (one probe boot each).
 
+**G8b-1 as built (2026-12-13, stage g8b1, image ~/unixnu/boot-m5-g8b1.img):**
+- KB-1: NativeAdreno 60f96ee (local branch amethyst-g8b1; NativeAdrenoStatusLog.h): per connection the first/last non-zero, non-timeout
+  status (selector, status, uptime ms), errors, timeouts (only on a connection that already has a row), calls; own lock (not g.lock). Rows:
+  `g8b status t=N s conn i <process>: first sel S status X at T ms; last ...; errors E timeouts O (last T ms) calls C` (first error at once,
+  then at most every 30 s; timeouts alone once a minute).
+- b0: the watcher reads FAR, FSYNR0 and CBFRSYNRA(0) (0x1400, added to the SMMU read list, read only in the fault branch) before the close:
+  `g8b fault t=N s: fsr .. far .. fsynr0 .. cbfrsynra .. (sid N)`. The driver's stall snapshot looks FAR up in the stalled job's address
+  space: `g8b far t=N s: snapshot n, job's address space <process>: buffer handle H base B K KiB owner context C | no live buffer covers
+  the address (never mapped or freed); vm next handle N` (a handle at or above the job's vm_next was mapped after its submission).
+- Display queue: `[g8q] retirement refused n: check k (<which test>), GPU|CPU path` for the first 8 refusals (native_legacy_take_head_why).
+- Phase rows: `AmethystTouch: phase N: bottom <third> third, t=<down uptime ms>, <duration> ms, ...`.
+- `[g8i] t=N s intervals=n p50<=a p95<=b max=c ms skipped=k (x%) idle-gaps=g dropped=d` per 60 s window: offer to offer in 0.25 ms bins,
+  gaps >= 100 ms are idle (kept out), skipped = 60 Hz periods beyond the first, dropped = CPU copies in the window. Measured only.
+- `sheng-vsync=60` on (the display report's `vsync hz=60 sent=...` in the slots). Pass = G8a's rules held + the probe rows present.
+
 **Order after G8b (owner 2026-12-13):** W5 (timebox ~2 boots: DHCP/DNS, status-bar icon, faster scans) → **H1 hardware buttons + PSCI
 shutdown/reboot** (new, ~1-2 boots; plan written before it starts) → G8c (60 Hz vsync from the original sender) → G8d (screen dimension fixes
 incl. the keyboard cut off on the right + the 30-min acceptance run) → G8e (120 Hz stretch). Dec 25 bar = through G8d.

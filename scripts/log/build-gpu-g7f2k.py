@@ -17,6 +17,12 @@ PIN = KIT / 'gpu-g7f2k-pin.txt'                    # one line: the full NativeAd
 REPO = KIT.parents[1] / 'drivers/Adreno740'
 OLD = PROJECT / '.scratch/gpu-src/NativeAdreno-e999be7'
 EXPECTED_DIFF = {'NativeAdrenoPublish.cpp'}
+# G8b-1 (PLAN-gpu-G8 §13.7, build-gpu-g8b1.py sets AMETHYST_G8B1=1): the same archive from NativeAdreno 8f2d1fa = fe5f340 + the KB-1 status
+# log and the b0 FAR buffer lookup; only these files may differ from fe5f340.
+if os.environ.get('AMETHYST_G8B1') == '1':
+    PIN = KIT / 'gpu-g8b1-pin.txt'
+    OLD = PROJECT / '.scratch/gpu-src/NativeAdreno-fe5f340'
+    EXPECTED_DIFF = {'NativeAdrenoDiag.h', 'NativeAdrenoPublish.cpp', 'NativeAdrenoStatusLog.h', 'NativeAdrenoSubmit.cpp', 'NativeAdrenoVm.cpp', 'NativeAdrenoVm.h'}
 
 r = subprocess.run([sys.executable, '-I', KIT / 'check-owner-trust.py', HOME / 'unixnu/gpu-addon/asteroids-metal.addon',
                     HOME / 'unixnu/gpu-addon/owner-trust.bundle', HOME / 'unixnu/UniXNU/build/original-static-system-trust/original-static-system.bundle'])
@@ -36,8 +42,8 @@ with tempfile.TemporaryDirectory() as tmp:
     d = g7e0.tree_diff(Path(tmp) / 'x', TREE)
     if d: raise SystemExit(f'{TREE} differs from git archive {REV[:7]}: {sorted(d)}')
 d = g7e0.tree_diff(OLD, TREE)
-if d != EXPECTED_DIFF: raise SystemExit(f'e999be7 -> {REV[:7]} tree difference {sorted(d)}, expected {sorted(EXPECTED_DIFF)}')
-print(f'PASS tree: {TREE.name} = git archive {REV[:7]}; vs e999be7 only {sorted(d)}', flush=True)
+if d != EXPECTED_DIFF: raise SystemExit(f'{OLD.name} -> {REV[:7]} tree difference {sorted(d)}, expected {sorted(EXPECTED_DIFF)}')
+print(f'PASS tree: {TREE.name} = git archive {REV[:7]}; vs {OLD.name} only {sorted(d)}', flush=True)
 spec_cg = importlib.util.spec_from_file_location('compile_gpu', KIT / 'compile-gpu.py')
 cg = importlib.util.module_from_spec(spec_cg); spec_cg.loader.exec_module(cg)
 with tempfile.TemporaryDirectory() as tmp:
@@ -72,3 +78,7 @@ if '_amethyst_gpu_g7e_drop' not in nm: raise SystemExit(f'{ARCHIVE.name}: no ame
 print(f'PASS g7f2e: {ARCHIVE.name} defines _amethyst_gpu_g7e_drop (the 70 C level-1 re-vote)', flush=True)
 if '_amethyst_gpu_g7f2k_closes' not in nm: raise SystemExit(f'{ARCHIVE.name}: no amethyst_gpu_g7f2k_closes: the closed-client buffer log is missing')
 print(f'PASS g7f2k: {ARCHIVE.name} defines _amethyst_gpu_g7f2k_closes (closed-client buffer log)', flush=True)
+if os.environ.get('AMETHYST_G8B1') == '1':
+    want = {'_native_adreno_status_log', '_native_adreno_far_buffer', '_native_adreno_vm_owner', '_amethyst_g8b_status'}
+    if not want <= set(nm): raise SystemExit(f'{ARCHIVE.name}: G8b-1 probe symbols missing: {sorted(want - set(nm))}')
+    print(f'PASS g8b1: {ARCHIVE.name} defines the status log, the FAR buffer record, the address-space owner and the g8b printer', flush=True)

@@ -243,6 +243,23 @@ int main(void) {
         PUT(q+8,a);PUT(q+16,b+L);PUT(a+L,0);PUT(a+L+8,q+8);memcpy(before,q,24);
         assert(native_legacy_take_head(q,a,L)==0 && !memcmp(before,q,24));
         assert(native_legacy_take_head(q,0,L)==0 && !memcmp(before,q,24));
+        {   // G8b-1: which check refused (native_legacy_take_head_why), each case once; 0 when taken
+            int why=-1;
+            assert(native_legacy_take_head_why(q,0,L,&why)==0 && why==1);                                      // no request
+            assert(native_legacy_take_head_why(q,a,L,&why)==0 && why==5);                                      // alone, tail elsewhere
+            memset(q,0,24);memset(a,0,sizeof a);memset(b,0,sizeof b);
+            PUT(q+8,a);PUT(a+L,b);PUT(a+L+8,q+8);PUT(b+L,0);PUT(b+L+8,a+L);PUT(q+16,b+L);
+            assert(native_legacy_take_head_why(q,b,L,&why)==0 && why==3);                                      // not the head
+            PUT(b+L+8,q+8);
+            assert(native_legacy_take_head_why(q,a,L,&why)==0 && why==6);                                      // follower's back link
+            PUT(b+L+8,a+L);PUT(q+16,a+L);
+            assert(native_legacy_take_head_why(q,a,L,&why)==0 && why==7);                                      // tail still on the head
+            PUT(q+16,b+L);PUT(a+L+8,b);
+            assert(native_legacy_take_head_why(q,a,L,&why)==0 && why==4);                                      // head's back link
+            PUT(a+L+8,q+8);
+            assert(native_legacy_take_head_why(q,a,L,&why)==2 && why==0);                                      // taken (follower promoted)
+            assert(native_legacy_take_head_why(q,b,L,&why)==0 && why==2);                                      // a current request is set
+        }
         #undef PUT
         #undef GET
     }

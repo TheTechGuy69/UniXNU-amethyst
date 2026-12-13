@@ -235,9 +235,36 @@ int main(void) {
         CHECK(!strcmp(ngj_reason(-801), "no completed GPU swap by 180 s") && !strcmp(ngj_reason(-807), "fewer than 300 offers or more than 2% CPU copies by 600 s") && !*ngj_reason(1));
         #undef FAST
     }
+    {   // G8b-1: the [g8i] interval window
+        static NgrInterval v; memset(&v, 0, sizeof v);
+        char row[200];
+        ngi_offer(&v, 1000000);                                   // the first offer: no interval yet
+        CHECK(v.n == 0 && v.idle == 0);
+        uint64_t t = 1000000;
+        for (int i = 0; i < 90; ++i) {t += 16667; ngi_offer(&v, t);}   // 90 x 16.667 ms
+        for (int i = 0; i < 10; ++i) {t += 33333; ngi_offer(&v, t);}   // 10 x 2 periods: 1 skipped each
+        t += 50000; ngi_offer(&v, t);                                // 3 periods: 2 skipped
+        t += 2000000; ngi_offer(&v, t);                              // a 2 s idle gap: out of the percentiles and skips
+        CHECK(v.n == 101 && v.idle == 1 && v.skipped == 12 && v.max_us == 50000);
+        CHECK(ngi_pct(&v, 50) == 16750 && ngi_pct(&v, 95) == 33500);
+        CHECK(ngi_row(row, sizeof row, 60, &v, 7) > 0);
+        CHECK(!strcmp(row, "[g8i] t=60 s intervals=101 p50<=16.75 p95<=33.50 max=50.00 ms skipped=12 (10.6%) idle-gaps=1 dropped=7"));
+        // the window resets; the next interval spans the row; dropped = CPU copies since the last row
+        CHECK(v.n == 0 && v.idle == 0 && v.skipped == 0 && v.max_us == 0 && v.last_us == t && v.cpu_base == 7);
+        t += 16000; ngi_offer(&v, t);
+        CHECK(v.n == 1 && v.hist[16000 / NGI_BIN_US] == 1);
+        CHECK(ngi_row(row, sizeof row, 120, &v, 9) > 0 && strstr(row, " intervals=1 p50<=16.25 ") && strstr(row, " skipped=0 (0.0%) idle-gaps=0 dropped=2"));
+        // empty window; a clock that does not advance makes no interval; 99.999 ms is the last bin, 100 ms idle
+        CHECK(ngi_row(row, sizeof row, 180, &v, 9) > 0 && strstr(row, " intervals=0 p50<=0.00 p95<=0.00 max=0.00 ms skipped=0 (0.0%) idle-gaps=0 dropped=0"));
+        ngi_offer(&v, t);
+        CHECK(v.n == 0);
+        t += NGI_IDLE_US - 1; ngi_offer(&v, t); CHECK(v.n == 1 && v.hist[NGI_BINS - 1] == 1 && v.skipped == 5);
+        t += NGI_IDLE_US; ngi_offer(&v, t); CHECK(v.n == 1 && v.idle == 1);
+        CHECK(ngi_row(row, 20, 240, &v, 9) == -1);                   // does not fit: -1
+    }
     if (fails) {printf("check-gop-swap: %d failures\n", fails); return 1;}
     printf("PASS check-gop-swap: offer/deliver/complete, double offer, stale+duplicate completion, GPU failure, expiry + late completion, "
            "client death, 3-failure switch-off (once), refusals while off; hand-off gate (backboardd only); G8a judge -801..-808; warm-up (first 4 swaps); "
-           "boot 4: late/late-bad/overdue/dead, [g8x] rows (first 32)\n");
+           "boot 4: late/late-bad/overdue/dead, [g8x] rows (first 32); G8b-1 [g8i] interval window\n");
     return 0;
 }

@@ -2594,6 +2594,7 @@ static void g7f2jWatch(unsigned seconds) {
 extern "C" void amethyst_gpu_g7f2i_memory(unsigned) __attribute__((weak));   // G7f-2i (AmethystGpuLive.cpp)
 extern "C" void amethyst_gpu_g7f2k_closes(unsigned) __attribute__((weak));   // G7f-2k (AmethystGpuLive.cpp)
 extern "C" void amethyst_gpu_g8_row(unsigned, uint32_t, uint32_t) __attribute__((weak));        // G8a: the [g8] row (NativeGOPPresenter.cpp, G8 display archive)
+extern "C" void amethyst_g8b_status(unsigned) __attribute__((weak));                              // G8b-1: the driver's per-connection status rows (AmethystGpuLive.cpp)
 // G8a boot 2: the current stage's on-screen status (NativeGOPPresenter.cpp in the G8 display archive; weak: absent -> "<STAGE> LIVE").
 extern "C" int amethyst_stage_status(int *on, int *verdict, uint64_t *cpu) __attribute__((weak));
 extern "C" int PE_parse_boot_arg_str(const char *, char *, int);   // pexpert (boolean_t = int on arm64); the chain test fakes it
@@ -2697,7 +2698,15 @@ unsigned g7iHold() {
             if (e) g7iClose(e == AG5E_GX_OFF ? AG7I_CLOSED_GX : e == AG5E_IO ? AG7I_CLOSED_IO : AG7I_CLOSED_FAULT);
             else if (g5eRead(AG5F_WIN_SMMU, 0x20058, &s.fsr) || g5eRead(AG5F_WIN_SMMU, 0x00048, &s.gfsr) || g5eRead(AG5F_WIN_GPU, 0x0048, &s.rbbm) ||
                      g4fSeqRead(nullptr, AG4D_WIN_GMU, AG4F_PWR_CLK_STATUS, &s.gx)) g7iClose(AG7I_CLOSED_IO);
-            else if ((s.fsr & AG5F_FSR_FAULTS) || s.gfsr != s.gfsr_before) {++l.faults; g7iClose(AG7I_CLOSED_FAULT);}
+            else if ((s.fsr & AG5F_FSR_FAULTS) || s.gfsr != s.gfsr_before) {
+                // G8b-1 (b0): the fault's own record before the service closes: FAR, FSYNR0 and CBFRSYNRA (bits 15:0 = the faulting stream ID).
+                uint32_t far_lo = 0, far_hi = 0, fsynr0 = 0, frsynra = 0;
+                const int bad = g5eRead(AG5F_WIN_SMMU, 0x20060, &far_lo) | g5eRead(AG5F_WIN_SMMU, 0x20064, &far_hi) | g5eRead(AG5F_WIN_SMMU, 0x20068, &fsynr0) |
+                                g5eRead(AG5F_WIN_SMMU, 0x01400, &frsynra);
+                IOLog("AMETHYST GPU-CX: g8b fault t=%u s: fsr %08x far %08x%08x fsynr0 %08x cbfrsynra %08x (sid %u)%s\n", s.seconds, s.fsr, far_hi, far_lo,
+                      fsynr0, frsynra, frsynra & 0xffffu, bad ? " (a read failed)" : "");
+                ++l.faults; g7iClose(AG7I_CLOSED_FAULT);
+            }
         }
         uint32_t raw[AG7D_SENSORS] = {};
         const unsigned heat = g7dTemps(raw) ? static_cast<unsigned>(AG7D_BAD_TEMP) : ag7d_note_temps(&s, raw);
@@ -2758,6 +2767,7 @@ unsigned g7iHold() {
         if (amethyst_gpu_g7f2k_closes) amethyst_gpu_g7f2k_closes(s.seconds);   // G7f-2k: are a closed client's buffers freed
         if (amethyst_gpu_g8_row && !(s.seconds % 60u))   // G8a: every 60 s, only when the presenter is linked; the judge gets the watcher's fault/stuck flags
             amethyst_gpu_g8_row(s.seconds, l.faults + (l.closed == AG7I_CLOSED_FAULT ? 1u : 0u), l.stuck);
+        if (amethyst_g8b_status) amethyst_g8b_status(s.seconds);   // G8b-1: checks every 5 s itself
         if (s.seconds == 30u || (dbg && s.seconds == 120u) || s.seconds == 300u) g7f2hRefused(s.seconds);   // W3 diet: 120 s only with logdbg   // G7f-2h: refused openers; G7f-2i: openers, memory
         if (dbg && !(s.seconds % AG7D_LOG_EVERY)) {   // W3 diet: logdbg only
             ++s.rows;

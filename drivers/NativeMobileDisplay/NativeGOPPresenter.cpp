@@ -49,6 +49,7 @@ class NativeGOPPresenter : public IOService {
     bool gpuMode=false;
     NgsState st={};
     NgrCounters lat={};   // [g8] swap offer->done latency buckets (under gate)
+    NgrInterval interval={};   // G8b-1: offer-to-offer per 60 s window ([g8i]), under gate
     NgrJudge judge={};    // G8a boot 1 judge (NativeGOPRow.h), touched only from logRow (the GPU watcher's thread)
     thread_call_t expiry=nullptr;
     static void expireThunk(thread_call_param_t self,thread_call_param_t sequence);
@@ -149,6 +150,7 @@ IOReturn NativeGOPPresenter::transfer(task_t task,const NGPPresent &q,NGPTransfe
 // G8a boot 4: the render backlog the display driver measured at the current frame's first fence poll (NativeLegacyDisplay.cpp; -1 unknown).
 extern "C" {extern volatile int32_t native_legacy_backlog;}
 static uint64_t ngsNowMs() {uint64_t ns=0;absolutetime_to_nanoseconds(mach_absolute_time(),&ns);return ns/1000000ull;}
+static uint64_t ngsNowUs() {uint64_t ns=0;absolutetime_to_nanoseconds(mach_absolute_time(),&ns);return ns/1000ull;}
 // Counters for the [g8] rows, copied from the state machine (under gate).
 void NativeGOPPresenter::publish() {
     native_gop_gpu_offers=st.offers;native_gop_gpu_completions=st.completions;native_gop_gpu_abandoned=st.abandoned;
@@ -172,6 +174,7 @@ void NativeGOPPresenter::act(const NgsAction &a) {
 bool NativeGOPPresenter::offer(void *display,IOMemoryDescriptor *memory,uint64_t stride,uint32_t width,uint32_t height) {
     if(!gpuMode || !memory || !display || !gate || !expiry)return false;
     IOLockLock(gate);
+    ngi_offer(&interval,ngsNowUs());   // G8b-1: every offered frame, taken or not
     const bool accepted=ngs_offer(&st,display,memory,stride,width,height,ngsNowMs());
     if(accepted) {
         st.swap.depth=native_legacy_backlog;   // G8a boot 4: the [g8x] row's backlog
@@ -269,11 +272,14 @@ void NativeGOPPresenter::logRow(unsigned seconds,uint32_t gpuFaults,uint32_t gpu
     c.offers=st.offers;c.completions=st.completions;c.failures=st.failed;c.abandoned=st.abandoned;c.expired=st.expired;
     c.refused=st.refused;c.refused_off=st.refused_off;c.stale=st.stale;c.warm=st.warm;c.off=st.disabled?1:0;
     c.late=st.late;c.late_bad=st.late_bad;c.overdue=st.overdue;c.dead=st.dead;c.presenter_failures=st.failures;
+    char irow[200];
+    const int iok=ngi_row(irow,sizeof irow,seconds,&interval,ngr_cpu(&c));   // G8b-1
     IOLockUnlock(gate);
     c.handoff_refused=native_gop_handoff_refused;c.accel_refused=&amethyst_accel_handoff_refused?amethyst_accel_handoff_refused:0;
     c.waits=native_gop_wait_stats[0];c.wait_timeouts=native_gop_wait_stats[1];
     char row[448];
     if(ngr_row(row,sizeof row,seconds,&c)>0)IOLog("AMETHYST G8: %s\n",row);
+    if(iok>0)IOLog("AMETHYST G8: %s\n",irow);
     const int failed=ngj_step(&judge,seconds,&c,&g);
     if(failed)IOLog("AMETHYST G8: g8a fail %d at %u s: %s (window p95 %u ms, pending %llu ms, gpu faults %u stuck %u)\n",failed,seconds,ngj_reason(failed),
                     judge.window_p95,(unsigned long long)g.pending_ms,gpuFaults,gpuStuck);

@@ -37,6 +37,15 @@ JUDGE_MUTANTS = [
     ('slow at 100 ms', 'else if (j->window_p95 > NGJ_SLOW_MS)', 'else if (j->window_p95 >= NGJ_SLOW_MS)'),
     ('window = totals', 'w[b] = c->lat[b] - j->prev[b];', 'w[b] = c->lat[b];'),
     ('window minimum 1', '#define NGJ_WINDOW_MIN 10u', '#define NGJ_WINDOW_MIN 1u'),
+    # G8b-1: the [g8i] interval window (NativeGOPRow.h)
+    ('g8i idle gaps counted as intervals', '    if (d >= NGI_IDLE_US) {++v->idle; return;}\n', '    if (d >= NGI_IDLE_US) {++v->idle; ++v->n; return;}\n'),
+    ('g8i skips from 1 period', '    if (periods > 1u) v->skipped += periods - 1u;', '    if (periods > 0u) v->skipped += periods;'),
+    ('g8i skips truncated', 'const uint64_t periods = (d + NGI_PERIOD_US / 2u) / NGI_PERIOD_US;', 'const uint64_t periods = d / NGI_PERIOD_US;'),
+    ('g8i window never resets', '    for (uint32_t b = 0; b < NGI_BINS; ++b) v->hist[b] = 0;\n    v->n = 0; v->idle = 0; v->max_us = 0; v->skipped = 0; v->last_us = keep; v->cpu_base = cpu;', '    v->last_us = keep;'),
+    ('g8i first offer an interval', '    if (!last || now_us <= last) return;', '    if (now_us <= last) return;'),
+    ('g8i dropped = totals', 'const uint64_t dropped = cpu >= v->cpu_base ? cpu - v->cpu_base : 0;', 'const uint64_t dropped = cpu;'),
+    ('g8i p95 = p50', 'const uint32_t p50 = ngi_pct(v, 50), p95 = ngi_pct(v, 95);', 'const uint32_t p50 = ngi_pct(v, 50), p95 = ngi_pct(v, 50);'),
+    ('g8i bin 0.5 ms', '#define NGI_BIN_US 250u', '#define NGI_BIN_US 500u'),
     ('offers floor ignored', 'else if (seconds >= NGJ_VERDICT_S && (c->offers < NGJ_OFFERS_MIN || !ngj_coverage_ok(c))) code = -807;', ''),
     ('offers judged early', 'else if (seconds >= NGJ_VERDICT_S && (c->offers < NGJ_OFFERS_MIN', 'else if ((c->offers < NGJ_OFFERS_MIN'),
     # G8a boot 3: the -807 coverage rule

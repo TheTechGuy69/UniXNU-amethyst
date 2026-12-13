@@ -98,7 +98,8 @@ static inline int ag7j_diag_read_listed(uint32_t offset) {
 }
 static inline int ag5f_read_listed(unsigned window, uint32_t offset) {
     static const uint32_t gpu[] = {0x2018u, 0x2058u, 0x205cu, 0x0048u, 0x01a8u, 0x22d4u, 0x22ccu, 0x22dcu};
-    static const uint32_t smmu[] = {0x00048u, 0x20058u, 0x20060u, 0x20064u, 0x20068u};
+    // G8b-1 (b0): 0x1400 = CBFRSYNRA(0) (GR1 = 0x1000, where G5 read CBAR back on hardware): the stream ID of bank 0's fault, read only after one.
+    static const uint32_t smmu[] = {0x00048u, 0x20058u, 0x20060u, 0x20064u, 0x20068u, 0x01400u};
     if (window == AG5F_WIN_GMU) return offset == AG5F_FENCE_STATUS || offset == AG5F_CX_BUSY;
     if (window == AG5F_WIN_GPU) {for (unsigned i = 0; i < sizeof gpu / 4; ++i) if (gpu[i] == offset) return 1; return 0;}
     if (window == AG5F_WIN_SMMU) {for (unsigned i = 0; i < sizeof smmu / 4; ++i) if (smmu[i] == offset) return 1; return 0;}

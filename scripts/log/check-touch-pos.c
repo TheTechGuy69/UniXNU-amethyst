@@ -83,17 +83,22 @@ int main(void) {
     out[0] = 0; tap(16, 39); CHECK(strstr(out, "AmethystTouch: phase 3: bottom right third, ") != NULL);
     out[0] = 0; tap(9, 34); CHECK(strstr(out, "AmethystTouch: phase") == NULL);                         // 883 pt: just above the band
     out[0] = 0; tap(9, 35); CHECK(strstr(out, "AmethystTouch: phase 4: bottom middle third, ") != NULL);  // 908 pt: inside it
+    // G8b-1: t= the down time on the touch clock, then the duration; down + duration = the release frame's time
+    {const uint64_t before = ms; out[0] = 0; tap(9, 39); const uint64_t after = ms;
+     const char *m = strstr(out, "AmethystTouch: phase 5: bottom middle third, t="); unsigned long long d0 = 0, dur = 0;
+     CHECK(m && sscanf(m, "AmethystTouch: phase 5: bottom middle third, t=%llu ms, %llu ms, ", &d0, &dur) == 2);
+     CHECK(d0 > before && d0 <= before + 6 * 20 && dur > 0 && d0 + dur <= after && d0 + dur > before + 6 * 20);}
     // a press that slides up inside the band (y only)
     out[0] = 0; fill(); blob(9, 39, -1400); for (int f = 0; f < 6; ++f) frame();
     for (int c = 38; c >= 36; --c) {fill(); blob(9, c, -1400); for (int f = 0; f < 2; ++f) frame();}
     fill(); for (int f = 0; f < 6; ++f) frame();
-    {const char *m = strstr(out, "AmethystTouch: phase 5: "); int mv = -1, mo = -1;
+    {const char *m = strstr(out, "AmethystTouch: phase 6: "); int mv = -1, mo = -1;
      CHECK(m && sscanf(strstr(m, " max-move "), " max-move %d pt, moving %d", &mv, &mo) == 2 && mv >= 50 && mo == 1);}
     // a press that slides along the bottom row: moving, a path of several points, max-move > 0
     out[0] = 0; fill(); blob(3, 39, -1400); for (int f = 0; f < 6; ++f) frame();
     for (int r = 4; r <= 12; ++r) {fill(); blob(r, 39, -1400); for (int f = 0; f < 2; ++f) frame();}
     fill(); for (int f = 0; f < 6; ++f) frame();
-    {const char *m = strstr(out, "AmethystTouch: phase 6: "); int mv = -1, mo = -1;
+    {const char *m = strstr(out, "AmethystTouch: phase 7: "); int mv = -1, mo = -1;
      CHECK(m && sscanf(strstr(m, " max-move "), " max-move %d pt, moving %d", &mv, &mo) == 2 && mv > 100 && mo == 1);
      CHECK(m && strstr(m, " end up; down pt ") != NULL);
      int points = 0, plus = 0; const char *pth = m ? strstr(m, " path") : NULL;    // 10 distinct points, all listed (no "(+n)")
@@ -101,12 +106,12 @@ int main(void) {
      CHECK(points >= 8 && plus == 0);}
     // held past 2 s: one "lost" row, then nothing at its release
     out[0] = 0; fill(); blob(9, 38, -1400); for (int f = 0; f < 110; ++f) frame();
-    CHECK(strstr(out, "AmethystTouch: phase 7: bottom middle third, ") != NULL && strstr(out, " end lost (no release in 2 s); down pt ") != NULL);
+    CHECK(strstr(out, "AmethystTouch: phase 8: bottom middle third, ") != NULL && strstr(out, " end lost (no release in 2 s); down pt ") != NULL);
     out[0] = 0; fill(); for (int f = 0; f < 6; ++f) frame(); CHECK(strstr(out, "AmethystTouch: phase") == NULL);
     // after the 64-press window: band third only, never a position
     for (int i = (int)t.downs; i < TouchPosFull; ++i) tap(3 + i % 12, 3 + i % 30);
     out[0] = 0; tap(1, 39);
-    CHECK(strstr(out, "AmethystTouch: phase 8: bottom left third, ") != NULL && strstr(out, "end up\n") != NULL);
+    CHECK(strstr(out, "AmethystTouch: phase 9: bottom left third, ") != NULL && strstr(out, "end up\n") != NULL);
     CHECK(strstr(out, "down pt") == NULL && strstr(out, " path") == NULL && strstr(out, " ts ") == NULL);
     // the row cap
     for (unsigned i = t.phaseRows; i < TouchPhaseRows + 3; ++i) tap(9, 39);

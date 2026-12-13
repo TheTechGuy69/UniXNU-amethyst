@@ -94,8 +94,10 @@ static inline void touch_phase_row(struct TouchPos *t, const char *end, uint64_t
     if (t->phaseRows >= TouchPhaseRows) return;
     ++t->phaseRows;
     char line[420];
-    int n = snprintf(line, sizeof line, "AmethystTouch: phase %u: bottom %s third, %llu ms, %u reports, max-move %d pt, moving %d, end %s",
-                     t->phaseRows, touch_phase_third[p->third], (unsigned long long)(ms - p->downMs), p->reports, p->maxMove, p->moving, end);
+    // G8b-1: t= the press's down time (the touch clock = uptime ms), to line a press up with the [g8]/GPU rows of the same moment.
+    int n = snprintf(line, sizeof line, "AmethystTouch: phase %u: bottom %s third, t=%llu ms, %llu ms, %u reports, max-move %d pt, moving %d, end %s",
+                     t->phaseRows, touch_phase_third[p->third], (unsigned long long)p->downMs, (unsigned long long)(ms - p->downMs), p->reports,
+                     p->maxMove, p->moving, end);
     if (p->full && n > 0 && (size_t)n < sizeof line) {
         n += snprintf(line + n, sizeof line - (size_t)n, "; down pt %d,%d path", p->x0, p->y0);
         for (unsigned i = 0; i < p->npts && n > 0 && (size_t)n < sizeof line; ++i)

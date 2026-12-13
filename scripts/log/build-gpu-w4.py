@@ -149,6 +149,9 @@ TOUCH_POS_MUTANTS = [
     ('phase row cap ignored', 'if (t->phaseRows >= TouchPhaseRows) return;', ''),
     ('phase path never grows', 'if (p->npts < TouchPhasePoints) {p->pts[p->npts][0] = px; p->pts[p->npts][1] = py; ++p->npts;} else ++p->more;', '++p->more;'),
     ('phase moving never set', 'if (s->moving) p->moving = 1;', ''),
+    # G8b-1: t= the down time
+    ('phase t= is the release time', '(unsigned long long)p->downMs, (unsigned long long)(ms - p->downMs), p->reports,', '(unsigned long long)ms, (unsigned long long)(ms - p->downMs), p->reports,'),
+    ('phase t= missing', 'third, t=%llu ms, %llu ms, %u reports', 'third, %llu ms, %llu ms, %u reports'),
 ]
 def touch_pos_build_run(m):
     with tempfile.TemporaryDirectory(dir=os.environ.get('TMPDIR')) as tmp:

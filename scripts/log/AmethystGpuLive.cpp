@@ -252,6 +252,43 @@ static void g7iWords(const char *what, const volatile uint32_t *w, unsigned n) {
         IOLog("AMETHYST GPU-CX: g7f1b %s[%u]:%s\n", what, i, line);
     }
 }
+// G8b-1 (PLAN-gpu-G8.md §13.7, KB-1 probe): the driver's per-connection status rows (NativeAdrenoStatusLog.h), from the watcher every second
+// (AmethystGpuCxProbe.cpp); not tied to the g7f1b dump, which the W3 diet runs only at 0 and 300 s. A row is printed when its error count
+// changed (checked every 5 s) and, for timeouts only, at most once a minute. Times: the driver's clock in ms (uptime, the same base as the
+// presenter's [g8x] t= and the touch phase rows' t=).
+extern "C" void amethyst_g8b_status(unsigned t) {
+    // b0 first, every second: the driver's stall snapshot looked up the faulting address (NativeAdrenoSubmit.cpp native_adreno_far_buffer).
+    static uint32_t farShown;
+    if (native_adreno_far_buffer[0] != farShown) {
+        farShown = native_adreno_far_buffer[0];
+        const volatile uint32_t *f = native_adreno_far_buffer;
+        const void *vm = reinterpret_cast<const void *>(static_cast<uintptr_t>(static_cast<uint64_t>(f[10]) << 32 | f[9]));
+        IOLog("AMETHYST GPU-CX: g8b far t=%u s: snapshot %u, job's address space %s: %s handle %u base %08x%08x %u KiB owner context %u; vm next handle %u\n",
+              t, f[0], native_adreno_vm_owner(vm), f[1] ? "buffer" : "no live buffer covers the address (never mapped or freed)", f[2], f[5], f[4], f[6], f[7], f[8]);
+    }
+    // KB-1: a row at its first error at once, after that at most every 30 s while its errors grow; timeouts alone at most once a minute.
+    static uint32_t errorsShown[NASL_ROWS], timeoutsShown[NASL_ROWS], shownAt[NASL_ROWS], overflowShown;
+    if (t % 5u) return;
+    const NativeAdrenoStatusLog &l = native_adreno_status_log;
+    const uint32_t used = l.used < NASL_ROWS ? l.used : NASL_ROWS;
+    for (uint32_t i = 0; i < used; ++i) {
+        const NativeAdrenoStatusRow &r = l.rows[i];
+        const bool first = r.errors && !errorsShown[i];
+        const bool errors = r.errors != errorsShown[i] && (first || t - shownAt[i] >= 30u);
+        const bool timeouts = r.timeouts != timeoutsShown[i] && t - shownAt[i] >= 60u;
+        if (!errors && !timeouts) continue;
+        errorsShown[i] = r.errors;
+        timeoutsShown[i] = r.timeouts;
+        shownAt[i] = t;
+        IOLog("AMETHYST GPU-CX: g8b status t=%u s conn %u %.19s: first sel %u status %x at %u ms; last sel %u status %x at %u ms; errors %u "
+              "timeouts %u (last %u ms) calls %u\n", t, i, r.name, r.first_selector, r.first_status, r.first_ms, r.last_selector, r.last_status,
+              r.last_ms, r.errors, r.timeouts, r.last_timeout_ms, r.calls);
+    }
+    if (l.overflow != overflowShown && !(t % 60u)) {
+        overflowShown = l.overflow;
+        IOLog("AMETHYST GPU-CX: g8b status t=%u s: %u error answers beyond the %u rows (not recorded)\n", t, l.overflow, NASL_ROWS);
+    }
+}
 // D0 survey (AmethystDramSurvey.cpp, stage d0 only): this weak empty default keeps every other stage's archive behaving as before.
 extern "C" __attribute__((weak)) void amethyst_dram_survey(unsigned) {}
 void amethyst_gpu_g7i_diag(unsigned t, unsigned why) {

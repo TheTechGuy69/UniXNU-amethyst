@@ -544,8 +544,16 @@ public:
             // vblank or hardware fence. Producer completion must precede
             // submission; this does not implement asynchronous GPU sync.
             // G7f-1i: also when the client queued the next swap during this one's fence wait (native_legacy_take_head).
-            const int taken=native_legacy_take_head(reinterpret_cast<unsigned char *>(this)+5472,request,2960);
-            if(!taken){native_legacy_copy_fence[9]=native_legacy_copy_fence[9]+1;return;}
+            int why=0;
+            const int taken=native_legacy_take_head_why(reinterpret_cast<unsigned char *>(this)+5472,request,2960,&why);
+            if(!taken) {
+                native_legacy_copy_fence[9]=native_legacy_copy_fence[9]+1;
+                // G8b-1: the queue's shape at the first 8 refusals (the check that refused; whether this came from the GPU path), log only.
+                if(native_legacy_copy_fence[9]<=8)IOLog("AMETHYST G8: [g8q] retirement refused %u: check %d (%s), %s path, gpu swap %s\n",native_legacy_copy_fence[9],why,
+                    why==1?"no request":why==2?"a current request still set":why==3?"head is another request or none":why==4?"previous is not the head field":
+                    why==5?"alone but tail elsewhere":why==6?"follower's previous elsewhere":why==7?"follower but tail still here":"?",force?"GPU":"CPU",gpuRequest?"pending":"none");
+                return;
+            }
             if(taken==2)native_legacy_copy_fence[8]=native_legacy_copy_fence[8]+1;
             removeValidated(request);
             IOMobileFramebufferLegacy::completeCurrentSwap();
