@@ -292,3 +292,41 @@ Stop codes -800..-899 are proposed here for the G8 judge in the G7f watcher (W4 
 - Touch (`amethyst-touch-pos=2`, log only): `AmethystTouch: phase N: bottom left|middle|right third, D ms, R reports, max-move M pt, moving 0|1, end up|lost (no release in 2 s)`, plus `; down pt x,y path ...` inside the 64-press window. Presses starting at y >= 904 pt; at most 128 rows.
 - Gate: 54 swap/judge mutants, 13 new touch-phase mutants (24 touch-pos in total), 20 source proofs; chain --full --no-cache PASS; image f102a0af (db5d9a5 + b6f5d89), boot-cmd g8a --stamped. Boot 3 kept as boot-m5-g8a-boot3-2fa91d85.img + logs/m5-g8a-boot3.
 **G8a boot 4 result (2026-12-13): PASS on G8a's scope.** verdict=1 at 600 s, failures 0, late 7 (0.27%), CPU copies after the warm-up 0.58%, presenter on to the end; [g8x]: the delay is always the plugin's GPU copy (offer-deliver 0-1 ms, deliver-done 102-260 ms). Full stage FAILs only on the display queue's `refused 1` (one queued-retirement refusal at ~385 s uptime during a load burst; frames and retirements continued, UI responsive) → milestone on stage `g8a-presenter` by the owner's decision; G8b logs the refused queue shape. Touch: all bottom-row taps clean (123 = iOS side, G8b); keyboard cut off on the right (G8d). Report ~/unixnu/REPORT-boot-m5-g8a.md.
+
+### 13.7 G8b plan (2026-12-13, owner's list; NOT BUILT, awaiting owner) and the order after it
+**What the plugin does today** (UniXNU drivers/AdrenoMetal: GpuScanoutClient.h serveOne, GpuScanoutPresenter.h present): WAIT_SWAP, import the
+frame's pages (newBufferWithBytesNoCopy, every frame), one blit/convert command buffer on its own queue, commit, **waitUntilCompleted**,
+verify() for frames 1-4 (400 uncached rows, before the completion), COMPLETE_SWAP. NBWaitInFlight is off (earlyOn() false). So a late frame
+(boot 4: deliver-done 102-260 ms) is import + the copy waiting in the GPU queue behind the render server's work; nothing in the plugin can
+cancel a copy once committed. "Skip instead of wait" therefore has to happen before the copy is queued, and the render load is cut by pacing.
+**Two steps, ONE CI run:** the probe must come before the CI run, otherwise a metal2vulkan KB-1 fix could need a second one.
+- **G8b-1 probe boot (kernel + NativeAdreno only; current add-on; no CI):**
+  - b1 KB-1 probe (G7f-2u): per GPU connection the first non-zero driver status on submit/wait/map/import (process, selector, status, t),
+    printed in the next dump; repro = App Library search ×10, Messages one key + home, 123 taps.
+  - b0: the SMMU fault row adds CBFRSYNRA (the faulting SID) and the FAR's buffer (owner, size, freed or not); a fault = -814.
+  - Display queue: on a refused retirement, log the queue shape once (current/head/tail, the request's next/previous, the follower's
+    previous) — the boot-4 `refused 1`.
+  - Phase rows get a timestamp (t= ms), so 123 taps line up with b1's driver-status rows and the g7f dumps (is something failing at the tap?).
+  - Baseline for the pass rules: [g8] row gains the swap interval (offer to offer) p50/p95 and skipped/dropped counts per 60 s window.
+  - Pacing switched on: `sheng-vsync=60` (the existing work-loop tick; no bindings, those stay G8c). Measured, not judged in this boot.
+- **G8b-2 (ONE CI run + new add-on + trust pin, then 1-2 boots):**
+  - b4 readback: verify() after COMPLETE_SWAP, frame 1 only (stops costing the first frames the deadline).
+  - b3 plugin timing: per frame import / encode+commit / GPU wait (us) returned in NGPComplete.reserved; the kernel adds them to [g8x].
+  - b3 "skip instead of wait" (kernel, no CI): offer a swap to the GPU only when its render fence has retired (backlog 0 at the offer);
+    otherwise G7f-2c's path (wait up to the bound, skip it if a newer swap is queued). At the 100 ms expiry, drop the frame instead of the
+    CPU copy when a newer swap is already queued. Backlog ≤ 1 and 60 Hz pacing (G8b-1) limit how much render work a copy can sit behind.
+  - KB-1 fix by b1's answer: no driver error before DeviceLost → metal2vulkan host-import residency (in this CI run); a driver error first
+    → NativeAdreno fix (local, no CI). The plugin also logs metal2vulkan's DeviceLost reason (in this CI run either way).
+  - b0 fallback: backboardd's CPU fallback must survive a closed service (the W4b SIGSEGV at far 0x0) — in this CI run if b0's probe
+    places it in the plugin/bridge, else kernel.
+  - 123: the fix depends on b1 + phase timestamps; if no driver error lines up with the taps, the cause is iOS-side outside the GPU path
+    (keyplane switch) and moves to G8d with the layout fix (the keyboard is cut off on the right there too).
+- **Pass (G8b-2 boot):** 0 resprings and 0 DeviceLost over App Library repro ×10 + 10 min typing; frame interval p50 16.7 ± 1 ms over a
+  home-screen swipe; skipped < 5%; G8a's numbers held (failures 0, CPU copies ≤ 2%). Codes: -810 DeviceLost on any connection; -811 a respring;
+  -812 skipped ≥ 5% at 600 s (was ≥ 20% for 60 s); -813 backlog > 1 at an offer for 60 s (was > 3); -814 GPU SMMU fault or a CPU-fallback crash;
+  -815 interval p50 outside 15.7-17.7 ms over a swipe window (≥ 300 swaps).
+- **Boots:** G8b-1 1, then the CI run, G8b-2 1-2. Risk: KB-1 may have more than one cause (one probe boot each).
+
+**Order after G8b (owner 2026-12-13):** W5 (timebox ~2 boots: DHCP/DNS, status-bar icon, faster scans) → **H1 hardware buttons + PSCI
+shutdown/reboot** (new, ~1-2 boots; plan written before it starts) → G8c (60 Hz vsync from the original sender) → G8d (screen dimension fixes
+incl. the keyboard cut off on the right + the 30-min acceptance run) → G8e (120 Hz stretch). Dec 25 bar = through G8d.
