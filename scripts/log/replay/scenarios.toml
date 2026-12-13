@@ -7,7 +7,9 @@
 # The text of these four functions of NativeAdrenoPublish.cpp (the driver tree of stages.toml adreno_src) is what Stand-in in check-gpu-replay.cpp follows line
 # by line. A changed original fails the runner "stand-in out of date"; re-read the stand-in, then update the hash here.
 [standin]
-mount = "c408bc34986b542532c3cb728bfc662ed124fbfe1ce73ca17458345fd7dc70a3"
+# G8b-1 (60f96ee): mount only records the address space's process name (gVmNames, log only); no branch or status changed, the stand-in
+# models no names; re-read 2026-12-13.
+mount = "e02715f0f45f91d761775c8b2e165bcb31ad31cff448c83456ed02f08dd190f6"
 client_close = "b23d77229e2fed1695b11991cb6b6680c1270b4fe793c29f81134401995fd713"
 hangcheck = "cecec5f8fd91fe994d106fb23bf6dde50ec5ee377e623b784dc649344d1aeabe"
 # G7f-2b (be9fc24): only the telemetry marker rows changed (48 -> 64); the stand-in models no markers, re-read 2026-12-05.
