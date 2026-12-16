@@ -263,14 +263,22 @@ extern "C" bool native_adreno_fences(uint32_t *, uint32_t *) __attribute__((weak
 extern "C" uint64_t amethyst_g8_offers(void) __attribute__((weak));
 extern "C" {extern volatile uint32_t amethyst_touch_presses __attribute__((weak));}
 extern "C" {volatile uint32_t amethyst_g8b_frozen;}
+// G8b-3: the second a printed text line first reported a lost device (-810, the judge reads it; 0 none).
+extern "C" {volatile uint32_t amethyst_g8b_devlost;}
+static void g8bLost(unsigned t, const char *who, const char *line) {
+    if (amethyst_g8b_devlost || !g8b_text_lost(line)) return;
+    amethyst_g8b_devlost = t ? t : 1u;
+    IOLog("AMETHYST G8: g8b fail -810 at %u s: %s reports a lost device: %s\n", t, who, line);
+}
 extern "C" void amethyst_g8b_status(unsigned t) {
     // b0, every second: the driver's stall snapshot looked up the faulting address (NativeAdrenoSubmit.cpp native_adreno_far_buffer). G8b-2:
     // only a snapshot that met an SMMU fault (FSR non-zero) is printed; G8b-1 printed fault-free stall snapshots (FAR 0), which say nothing.
+    // G8b-3: only an FSR with a fault bit (AmethystG8bWatch.h g8b_far_fault; G8b-2's latched 0x400 is none).
     static uint32_t farShown, farQuiet;
     if (native_adreno_far_buffer[0] != farShown) {
         farShown = native_adreno_far_buffer[0];
         const volatile uint32_t *f = native_adreno_far_buffer;
-        if (f[11]) {
+        if (g8b_far_fault(f[11])) {
             const void *vm = reinterpret_cast<const void *>(static_cast<uintptr_t>(static_cast<uint64_t>(f[10]) << 32 | f[9]));
             IOLog("AMETHYST GPU-CX: g8b far t=%u s: snapshot %u fsr %08x far %08x%08x, job's address space %s: %s handle %u base %08x%08x %u KiB "
                   "owner context %u; vm next handle %u\n", t, f[0], f[11], f[13], f[12], native_adreno_vm_owner(vm),
@@ -283,14 +291,23 @@ extern "C" void amethyst_g8b_status(unsigned t) {
     {
         static G8bText report2, report, clients[8];
         static unsigned reportAt;
-        if (g8bt_step(&report2, native_adreno_metal_diag.report2)) IOLog("AMETHYST GPU-CX: g8b text t=%u s backboardd: %s\n", t, report2.shown);
+        if (g8bt_step(&report2, native_adreno_metal_diag.report2)) {
+            IOLog("AMETHYST GPU-CX: g8b text t=%u s backboardd: %s\n", t, report2.shown);
+            g8bLost(t, "backboardd", report2.shown);
+        }
         if (t - reportAt >= 10u && g8bt_step(&report, native_adreno_metal_diag.report)) {
             reportAt = t;
             IOLog("AMETHYST GPU-CX: g8b text t=%u s scanout: %s\n", t, report.shown);
+            g8bLost(t, "scanout", report.shown);
         }
         for (unsigned i = 0; i < 8; ++i) {
             const NativeAdrenoClientText &c = native_adreno_client_text[i];
-            if (c.name[0] && g8bt_step(&clients[i], c.text)) IOLog("AMETHYST GPU-CX: g8b text t=%u s %.19s: %s\n", t, c.name, clients[i].shown);
+            if (c.name[0] && g8bt_step(&clients[i], c.text)) {
+                IOLog("AMETHYST GPU-CX: g8b text t=%u s %.19s: %s\n", t, c.name, clients[i].shown);
+                char who[20] = {};
+                for (unsigned k = 0; k + 1 < sizeof who && c.name[k]; ++k) who[k] = c.name[k];
+                g8bLost(t, who, clients[i].shown);
+            }
         }
     }
     const NativeAdrenoStatusLog &l = native_adreno_status_log;
@@ -315,21 +332,44 @@ extern "C" void amethyst_g8b_status(unsigned t) {
             }
         }
     }
+    // G8b-3 (NativeAdrenoBusy.h): a submit that got a real error instead of busy, at once (every second).
+    {
+        static uint64_t realShown;
+        const volatile uint64_t *b = native_adreno_busy;
+        const uint64_t real = b[3] + b[4];
+        if (real != realShown) {
+            realShown = real;
+            IOLog("AMETHYST G8: g8b busy error t=%u s: %s; a real error answered at %llu ms (completed fence %llu, last submitted %llu); hangs %llu starved %llu\n", t, b[10] == 4 ? "a switch waited 5000 ms in total (starved)" : "no GPU progress for 2000 ms (hang)",
+                  static_cast<unsigned long long>(b[7]), static_cast<unsigned long long>(b[8]), static_cast<unsigned long long>(b[9]),
+                  static_cast<unsigned long long>(b[3]), static_cast<unsigned long long>(b[4]));
+        }
+    }
     // KB-1: a row at its first error at once, after that at most every 30 s while its errors grow; timeouts alone once a minute.
-    static uint32_t errorsShown[NASL_ROWS], timeoutsShown[NASL_ROWS], shownAt[NASL_ROWS], overflowShown;
+    // G8b-3: busy answers like timeouts (once a minute).
+    static uint32_t errorsShown[NASL_ROWS], timeoutsShown[NASL_ROWS], busyShown[NASL_ROWS], shownAt[NASL_ROWS], overflowShown;
     if (t % 5u) return;
     for (uint32_t i = 0; i < used; ++i) {
         const NativeAdrenoStatusRow &r = l.rows[i];
         const bool first = r.errors && !errorsShown[i];
         const bool errors = r.errors != errorsShown[i] && (first || t - shownAt[i] >= 30u);
-        const bool timeouts = r.timeouts != timeoutsShown[i] && t - shownAt[i] >= 60u;
+        const bool timeouts = (r.timeouts != timeoutsShown[i] || r.busy != busyShown[i]) && t - shownAt[i] >= 60u;
         if (!errors && !timeouts) continue;
         errorsShown[i] = r.errors;
         timeoutsShown[i] = r.timeouts;
+        busyShown[i] = r.busy;
         shownAt[i] = t;
         IOLog("AMETHYST GPU-CX: g8b status t=%u s conn %u %.19s: first sel %u status %x at %u ms; last sel %u status %x at %u ms; errors %u "
-              "timeouts %u (last sel %u at %u ms) calls %u (last at %u ms)\n", t, i, r.name, r.first_selector, r.first_status, r.first_ms, r.last_selector,
-              r.last_status, r.last_ms, r.errors, r.timeouts, r.last_timeout_selector, r.last_timeout_ms, r.calls, r.last_call_ms);
+              "timeouts %u (last sel %u at %u ms) busy %u (last at %u ms) calls %u (last at %u ms)\n", t, i, r.name, r.first_selector, r.first_status, r.first_ms,
+              r.last_selector, r.last_status, r.last_ms, r.errors, r.timeouts, r.last_timeout_selector, r.last_timeout_ms, r.busy, r.last_busy_ms, r.calls,
+              r.last_call_ms);
+    }
+    // G8b-3: the busy totals once a minute when there were any (NativeAdrenoSubmit.cpp native_adreno_busy).
+    if (!(t % 60u)) {
+        const volatile uint64_t *b = native_adreno_busy;
+        if (b[0] || b[1] || b[2] || b[3] || b[4])
+            IOLog("AMETHYST G8: g8b busy t=%u s: switch %llu ring %llu yield %llu; real errors: hang %llu starved %llu; streaks %llu longest %llu ms; running %llu\n", t, static_cast<unsigned long long>(b[0]), static_cast<unsigned long long>(b[1]), static_cast<unsigned long long>(b[2]),
+                  static_cast<unsigned long long>(b[3]), static_cast<unsigned long long>(b[4]), static_cast<unsigned long long>(b[5]),
+                  static_cast<unsigned long long>(b[6] / 1000u), static_cast<unsigned long long>(b[11]));
     }
     if (!(t % 60u) && (l.overflow != overflowShown || farQuiet)) {
         overflowShown = l.overflow;

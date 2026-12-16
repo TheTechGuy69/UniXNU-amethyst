@@ -1,0 +1,181 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: BSD-2-Clause-Patent
+"""G8b-3 (PLAN-gpu-G8.md §13.11, owner 2026-12-16; kernel only, the G8b-2 add-on): the KB-1 fix (NativeAdreno 1987fd4: a submit whose table
+switch cannot wait answers busy instead of a timeout, bounded by 2 s without GPU progress and 5 s of waiting for one switch, with a switch
+reservation; busy per connection), the display's present policy (skip instead of wait, amethyst-present=mailbox|fifo, 60 Hz pacing, the
+expiry drop; [g8p]), -810 (a lost device), the -812 smoothness line (its own verdict), "g8b far" only with an FSR fault bit. Gate, in order:
+ 1. check-g8b3-busy.c against the pinned tree's NativeAdrenoBusy.h + NativeAdrenoStatusLog.h, and its mutants;
+ 2. check-g8b3-present.c against NativeGOPPresent.h + NativeGOPRow.h, and its mutants;
+ 3. check-g8b3-watch.c against AmethystG8bWatch.h, and its mutants;
+ 4. source proofs (driver, printer, display, presenter, image script);
+ 5. build-gpu-g8b2.py with AMETHYST_G8B3=1 (G8b-2's gate on the 1987fd4 tree, then G8a's, then the GPU archive)."""
+import os, shutil, subprocess, sys, tempfile
+from pathlib import Path
+KIT = Path(__file__).resolve().parent
+DEV = KIT.parents[1]
+PROJECT = KIT.parents[2]
+if __name__ == '__main__':
+    sys.path.insert(0, str(KIT)); import diskguard; diskguard.preflight('build-gpu-g8b3'); diskguard.watch_self('build-gpu-g8b3')
+NMD = DEV / 'drivers/NativeMobileDisplay'
+REV = (KIT / 'gpu-g8b3-pin.txt').read_text().strip()
+TREE = PROJECT / f'.scratch/gpu-src/NativeAdreno-{REV[:7]}'
+SAN = ['-fsanitize=address,undefined', '-fno-sanitize-recover=all', '-g']
+if len(REV) != 40 or not (TREE / 'NativeAdrenoBusy.h').is_file(): raise SystemExit(f'no pinned tree {TREE}')
+
+BUSY_MUTANTS = [
+    ('NativeAdrenoBusy.h', 'hang after 1 s', '#define NATIVE_ADRENO_BUSY_HANG_US 2000000u', '#define NATIVE_ADRENO_BUSY_HANG_US 1000000u'),
+    ('NativeAdrenoBusy.h', 'GPU progress ignored', '    if (completed != b->completed) {b->completed = completed;', '    if (completed != b->completed && 0) {b->completed = completed;'),
+    ('NativeAdrenoBusy.h', 'hang timed from the streak start', '    if (now_us - b->progress_us < NATIVE_ADRENO_BUSY_HANG_US) return NATIVE_ADRENO_BUSY;',
+     '    if (now_us - b->since_us < NATIVE_ADRENO_BUSY_HANG_US) return NATIVE_ADRENO_BUSY;'),
+    ('NativeAdrenoBusy.h', 'streak kept after a hang', '    b->active = 0;\n    return NATIVE_ADRENO_BUSY_HANG;', '    return NATIVE_ADRENO_BUSY_HANG;'),
+    ('NativeAdrenoBusy.h', 'a submit does not end the streak', '    if (!b->active) return 0;\n    b->active = 0;\n    return now_us - b->since_us;',
+     '    if (!b->active) return 0;\n    return now_us - b->since_us;'),
+    ('NativeAdrenoBusy.h', 'no yield to a waiting switch', '< NATIVE_ADRENO_SWITCH_HOLD_US) return NATIVE_ADRENO_ADMIT_YIELD;', '< NATIVE_ADRENO_SWITCH_HOLD_US) return NATIVE_ADRENO_ADMIT_GO;'),
+    ('NativeAdrenoBusy.h', 'the waiter yields to itself', 'if (b->switch_for && b->switch_for != vm && now_us', 'if (b->switch_for && now_us'),
+    ('NativeAdrenoBusy.h', 'the reservation never lapses', ' && now_us - b->switch_seen_us < NATIVE_ADRENO_SWITCH_HOLD_US) return NATIVE_ADRENO_ADMIT_YIELD;',
+     ' && now_us - b->switch_seen_us < 0xffffffffffffull) return NATIVE_ADRENO_ADMIT_YIELD;'),
+    ('NativeAdrenoBusy.h', 'starved after 1 s', '#define NATIVE_ADRENO_STARVE_US 5000000u', '#define NATIVE_ADRENO_STARVE_US 1000000u'),
+    ('NativeAdrenoBusy.h', 'starvation keeps the reservation', '    b->switch_for = 0;\n    return 1;', '    return 1;'),
+    ('NativeAdrenoBusy.h', 'every try restarts the total', 'if (b->switch_for != vm || now_us - b->switch_seen_us >= NATIVE_ADRENO_SWITCH_HOLD_US) {', 'if (1) {'),
+    ('NativeAdrenoBusy.h', 'done ends another process\'s reservation', '{if (b->switch_for == vm) b->switch_for = 0;}', '{(void)vm; b->switch_for = 0;}'),
+    ('NativeAdrenoStatusLog.h', 'busy counted as an error', '    if (status == NASL_BUSY) {++r->busy;', '    if (status == NASL_BUSY + 1u) {++r->busy;'),
+    ('NativeAdrenoStatusLog.h', 'busy time not kept', '{++r->busy; r->last_busy_ms = now_ms; return;}', '{++r->busy; return;}'),
+]
+PRESENT_MUTANTS = [
+    ('NativeGOPPresent.h', 'a running swap waits though a newer one is queued', '        if (newer) {++q->skipped_running; return NGQ_SKIP;}\n        return NGQ_WAIT;', '        return NGQ_WAIT;'),
+    ('NativeGOPPresent.h', 'a missed bound with a newer swap kept late', '        if (newer) {++q->skipped_running; return NGQ_SKIP;}\n        ++q->late;', '        ++q->late;'),
+    ('NativeGOPPresent.h', 'fifo skips ready swaps', '    if (q->mode == NGQ_MAILBOX && newer) {', '    if (newer) {'),
+    ('NativeGOPPresent.h', 'mailbox presents an old swap', '    if (q->mode == NGQ_MAILBOX && newer) {', '    if (q->mode == NGQ_MAILBOX && newer && 0) {'),
+    ('NativeGOPPresent.h', 'no pacing', '    if (q->min_interval_us && q->last_present_us && now_us', '    if (q->min_interval_us && q->last_present_us && 0 && now_us'),
+    ('NativeGOPPresent.h', 'pacing at the full period', '#define NGQ_PACE_PERCENT 88u', '#define NGQ_PACE_PERCENT 100u'),
+    ('NativeGOPPresent.h', 'a held swap polled again', '    if (q->ready) fence = NGQ_READY;\n', '\n'),
+    ('NativeGOPPresent.h', 'held counted per check', '        if (q->held != request) {q->held = request; ++q->held_count;}', '        q->held = request; ++q->held_count;'),
+    ('NativeGOPPresent.h', 'present time not kept', '    q->last_present_us = now_us;\n', '\n'),
+    ('NativeGOPPresent.h', 'expiry drop with nothing newer', '    if (status != NGQ_STATUS_TIMEOUT || !newer) return 0;', '    if (status != NGQ_STATUS_TIMEOUT || newer < 0) return 0;'),
+    ('NativeGOPPresent.h', 'expiry drop for a GPU error', '    if (status != NGQ_STATUS_TIMEOUT || !newer) return 0;', '    if (status == 0 || !newer) return 0;'),
+    ('NativeGOPPresent.h', 'mailbox not parsed', '    if (!m[i] && !value[i]) return NGQ_MAILBOX;', '    if (!m[i] && !value[i]) return NGQ_FIFO;'),
+    ('NativeGOPPresent.h', 'a longer word taken for mailbox', '    if (!m[i] && !value[i]) return NGQ_MAILBOX;', '    if (!m[i]) return NGQ_MAILBOX;'),
+    ('NativeGOPPresent.h', 'an unknown mode marked valid', '    *valid = 0;\n    return NGQ_FIFO;', '    return NGQ_FIFO;'),
+    ('NativeGOPRow.h', '-810 over an earlier failure', '    if (!lost_at || j->verdict) return 0;\n    j->verdict = -810;', '    if (!lost_at) return 0;\n    j->verdict = -810;'),
+    ('NativeGOPRow.h', '-810 reason missing', 'code == -810 ? NGJ_LOST_TEXT : ngj_reason(code)', 'ngj_reason(code)'),
+    ('NativeGOPRow.h', 'interval total not kept', '    ++v->total_n;\n', '\n'),
+    ('NativeGOPRow.h', 'skipped total not kept', '{v->skipped += periods - 1u; v->total_skipped += periods - 1u;}', '{v->skipped += periods - 1u;}'),
+    ('NativeGOPRow.h', 'smoothness limit 4%', '#define NGJ_SKIP_PCT 5u', '#define NGJ_SKIP_PCT 4u'),
+    ('NativeGOPRow.h', 'exactly 5% passes', 'v->total_skipped * 100u >= *periods * NGJ_SKIP_PCT', 'v->total_skipped * 100u > *periods * NGJ_SKIP_PCT'),
+    ('NativeGOPRow.h', 'smoothness judged before 600 s', '    if (*done || seconds < NGJ_VERDICT_S) return 0;', '    if (*done || seconds < 1u) return 0;'),
+    ('NativeGOPRow.h', 'judged on few periods', '    if (*periods < NGJ_SMOOTH_MIN) return 0;\n', '\n'),
+    ('NativeGOPRow.h', 'judged twice', '    *done = 1;\n', '\n'),
+]
+WATCH_MUTANTS = [
+    ('AmethystG8bWatch.h', 'the latched 0x400 counted as a fault', '#define G8B_FSR_FAULT_BITS 0xc00001feu', '#define G8B_FSR_FAULT_BITS 0xc00005feu'),
+    ('AmethystG8bWatch.h', 'MULTI ignored', '#define G8B_FSR_FAULT_BITS 0xc00001feu', '#define G8B_FSR_FAULT_BITS 0x400001feu'),
+    ('AmethystG8bWatch.h', 'TF ignored', '#define G8B_FSR_FAULT_BITS 0xc00001feu', '#define G8B_FSR_FAULT_BITS 0xc00001fcu'),
+    ('AmethystG8bWatch.h', 'Turnip\'s DEVICE_LOST missed', ' || g8b_has(line, "DEVICE_LOST");}', ';}'),
+    ('AmethystG8bWatch.h', 'a prefix taken for a match', '        if (!needle[i]) return 1;', '        if (i > 8u) return 1;'),
+]
+
+
+def run_mutants(label, src_dir, mutants, build_run):
+    """mutants: (header, name, old, new). src_dir's headers are copied for each mutant; build_run(dir) -> pass/fail/compile."""
+    r = build_run(src_dir)
+    if r != 'pass': raise SystemExit(f'{label}: {r} on the real source')
+    caught = 0
+    with tempfile.TemporaryDirectory() as tmp:
+        for header, name, old, new in mutants:
+            text = (src_dir / header).read_text()
+            if text.count(old) != 1: raise SystemExit(f'{label} mutant "{name}": anchor not unique in {header} ({text.count(old)})')
+            m = Path(tmp) / 'm'
+            shutil.rmtree(m, ignore_errors=True); m.mkdir()
+            for f in src_dir.glob('*.h'): shutil.copy(f, m / f.name)
+            (m / header).write_text(text.replace(old, new))
+            got = build_run(m)
+            if got == 'pass': raise SystemExit(f'{label} mutant "{name}" SURVIVED')
+            if got == 'compile': raise SystemExit(f'{label} mutant "{name}" only fails to compile: rewrite it')
+            caught += 1
+    print(f'PASS {label}: real source passes; mutants {caught}/{len(mutants)} caught', flush=True)
+
+
+def c_run(test, marker):
+    def run(hdr):
+        with tempfile.TemporaryDirectory() as t:
+            x = Path(t) / 'x'
+            src = Path(t) / test.name   # a copy: a quoted include must not find the real header beside the test
+            shutil.copy(test, src)
+            if subprocess.run(['cc', '-Wall', '-Wextra', '-Werror', *SAN, '-I', str(hdr), str(src), '-o', str(x)], capture_output=True).returncode: return 'compile'
+            try:
+                r = subprocess.run([str(x)], capture_output=True, text=True, timeout=120)
+            except subprocess.TimeoutExpired:
+                return 'fail'
+            return 'pass' if r.returncode == 0 and marker in r.stdout else 'fail'
+    return run
+
+
+# 1-3
+run_mutants('check-g8b3-busy (busy, bounds, reservation, busy per connection; ASan/UBSan)', TREE, BUSY_MUTANTS,
+            c_run(KIT / 'check-g8b3-busy.c', 'PASS check-g8b3-busy'))
+run_mutants('check-g8b3-present (skip instead of wait, mailbox/fifo, pacing, expiry drop, -810, -812; ASan/UBSan)', NMD, PRESENT_MUTANTS,
+            c_run(KIT / 'check-g8b3-present.c', 'PASS check-g8b3-present'))
+run_mutants('check-g8b3-watch (far fault bits, lost-device lines; ASan/UBSan)', KIT, WATCH_MUTANTS, c_run(KIT / 'check-g8b3-watch.c', 'PASS check-g8b3-watch'))
+
+# 4: source proofs
+sub = (TREE / 'NativeAdrenoSubmit.cpp').read_text()
+ring = (TREE / 'NativeAdrenoRing.cpp').read_text()
+submit_fn = sub.split('IOReturn NativeAdrenoSubmit::submit(NativeAdrenoVm *vm,', 1)[1].split('\n}\n', 1)[0]
+admit_fn = sub.split('IOReturn NativeAdrenoSubmit::admit(NativeAdrenoVm *vm,const NativeAdrenoRingClock *clock)\n{', 1)[1].split('\n}\n', 1)[0]
+busy_fn = sub.split('IOReturn NativeAdrenoSubmit::busy(const NativeAdrenoRingClock *clock,unsigned kind)\n{', 1)[1].split('\n}\n', 1)[0]
+forget_fn = sub.split('IOReturn NativeAdrenoSubmit::forgetVm(', 1)[1].split('\n}\n', 1)[0]
+use_fn = sub.split('IOReturn NativeAdrenoSubmit::useVm(NativeAdrenoVm *vm,const NativeAdrenoRingClock *clock)\n{', 1)[1].split('\n}\n', 1)[0]
+live = (KIT / 'AmethystGpuLive.cpp').read_text()
+g8b = live.split('extern "C" void amethyst_g8b_status(unsigned t) {', 1)[1].split('\n}\n', 1)[0]
+disp = (NMD / 'NativeLegacyDisplay.cpp').read_text()
+kick = disp.split('    void kickOnce() {', 1)[1].split('\n    }\n', 1)[0]
+gpu_done = disp.split('    void finishGpuSwap(int status) {', 1)[1].split('\n    }\n', 1)[0]
+pres = (NMD / 'NativeGOPPresenter.cpp').read_text()
+log_fn = pres.split('void NativeGOPPresenter::logRow(unsigned seconds,uint32_t gpuFaults,uint32_t gpuStuck) {', 1)[1].split('\n}\n', 1)[0]
+script = (Path.home() / 'unixnu/verify-g8b3/build-g8b3.sh').read_text()
+base = [l for l in script.splitlines() if l.startswith('BASE="')]
+if len(base) != 1: raise SystemExit('build-g8b3.sh: not exactly one BASE= line')
+base = ' ' + base[0][6:-1] + ' '
+for what, ok in [
+    ('submit goes through admit (the replay keeps useVm)', 'status=admit(vm,clock);' in submit_fn and 'useVm(' not in submit_fn
+                                                           and 'status=useVm(vm,clock);' in sub.split('IOReturn NativeAdrenoSubmit::recover(', 1)[1].split('\n}\n', 1)[0]),
+    ('admit: kernel submits and the ring mode unchanged', admit_fn.lstrip().startswith('if(table_mode_!=1 || !clock || !clock->now_us)return useVm(vm,clock);')),
+    ('admit: a switch that cannot wait is busy, starvation a real error', 'if(status!=kIOReturnTimeout)return status;' in admit_fn
+                                                                          and admit_fn.index('native_adreno_switch_refused(&busy_,vm,now)') < admit_fn.index('return busy(clock,0);')
+                                                                          and 'return kIOReturnTimeout;   /* starved: a real error */' in admit_fn),
+    ('admit: a done switch ends its reservation', 'if(!status) {native_adreno_switch_done(&busy_,vm);return kIOReturnSuccess;}' in admit_fn),
+    ('useVm itself unchanged (2 s wait, Timeout out)', 'IOReturn status=waitAll(clock,2000000);\n    if(status)return status;' in use_fn),
+    ('a full ring is busy through the bound', 'return status==kIOReturnNoResources?busy(clock,1):status;' in submit_fn),
+    ('busy: bounded by GPU progress, real error logged', 'native_adreno_busy_step(&busy_,ring_->currentFence(),now)==NATIVE_ADRENO_BUSY' in busy_fn
+                                                         and 'return kIOReturnTimeout;   /* no GPU progress for the bound: a real hang, a real error */' in busy_fn
+                                                         and 'b[3]=b[3]+1;' in busy_fn),
+    ('a successful submit ends the streak', 'native_adreno_busy_end(&busy_,clock->now_us(clock->cookie));' in submit_fn
+                                            and submit_fn.index('*fence=value;') < submit_fn.index('native_adreno_busy_end')),
+    ('a forgotten address space drops its reservation', 'native_adreno_switch_done(&busy_,vm);' in forget_fn),
+    ('the fence read for progress', 'uint32_t NativeAdrenoRing::currentFence()' in ring),
+    ('printer: far rows only with a fault bit', 'if (g8b_far_fault(f[11])) {' in g8b and 'if (f[11]) {' not in g8b),
+    ('printer: every text line checked for a lost device', g8b.count('g8bLost(t, ') == 3),
+    ('printer: busy real errors at once, totals each minute', 'g8b busy error t=%u s' in g8b and 'g8b busy t=%u s: switch %llu ring %llu yield %llu' in g8b
+                                                             and g8b.index('g8b busy error') < g8b.index('if (t % 5u) return;')),
+    ('printer: busy per connection in the status rows', 'busy %u (last at %u ms)' in g8b and 'r.busy != busyShown[i]' in g8b),
+    ('-810 once, from the printed line', 'if (amethyst_g8b_devlost || !g8b_text_lost(line)) return;' in live),
+    ('display: the policy only with amethyst-present', 'if(PE_parse_boot_arg_str("amethyst-present",mode,sizeof(mode))) {' in disp and 'bool presentOn=false;' in disp),
+    ('display: the policy decides before the copy, not for a fallback copy', 'int wrote=presentOn && !gpuBypass && presentQueue.ready==request?1:gpuWrote(request);' in kick
+                                                                            and kick.index('ngq_decide(') < kick.index('if(!wrote) {transferred=true;return;}')),
+    ('display: skip retires without presenting', 'if(d==NGQ_SKIP) {dropLate(12);transferred=true;finishTransfer(request);return;}' in kick),
+    ('display: pacing holds on the fence timer', 'if(d==NGQ_HOLD) {fenceTimer->setTimeoutUS(hold?hold:1);transferred=true;return;}' in kick),
+    ('display: expiry drop before the CPU fallback', gpu_done.index('ngq_expired(&presentQueue,status,newer!=nullptr)') < gpu_done.index('native_legacy_gpu_fallback_observed(status);')),
+    ('presenter: -810 judged after -816', log_fn.index('ngj_frozen(') < log_fn.index('ngj_devlost(')),
+    ('presenter: smoothness under the gate, its own line', log_fn.index('ngj_smooth(&smoothDone') < log_fn.index('IOLockUnlock(gate);') and 'g8b3 smooth verdict=%d' in log_fn
+                                                           and 'failed=ngj_smooth' not in log_fn),
+    ('presenter: [g8p] row', 'ngq_row(prow,sizeof prow,seconds,&q)' in log_fn),
+    ('image: mailbox first, one present mode, never immediate', ' amethyst-present=mailbox ' in base and base.count('amethyst-present=') == 1 and 'immediate' not in base),
+    ('image: stage screen g8b3, 60 Hz kept, no touch-pos (cmdline <= 1000)', ' amethyst-stage=g8b3 ' in base and ' sheng-vsync=60 ' in base and 'amethyst-touch-pos' not in base),
+]:
+    if not ok: raise SystemExit(f'source proof failed: {what}')
+print('PASS G8b-3 source proofs (25)', flush=True)
+
+# 5
+rc = subprocess.run([sys.executable, KIT / 'build-gpu-g8b2.py'], env=dict(os.environ, AMETHYST_G8B3='1', AMETHYST_G8B2='1')).returncode
+if rc: raise SystemExit(f'build-gpu-g8b2.py (AMETHYST_G8B3=1) failed: {rc}')
+print('PASS G8b-3 gate', flush=True)

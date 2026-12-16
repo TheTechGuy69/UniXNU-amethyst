@@ -415,3 +415,29 @@ check-owner-trust's PINS_G8B2 and AG7H_METAL/AG7H_VULKAN hold the CI run's hashe
 **After the CI run (owner):** artifact decrypted into `~/unixnu/gpu-addon-g8b2/`; then (me) adopt: PINS_G8B2 + AG7H constants, W4 merge
 (`AMETHYST_ADDON_BASE=~/unixnu/gpu-addon-g8b2 make-w4-addon.py ~/unixnu/w4-supplicant ~/unixnu/gpu-addon-g8b2-w4`), check-g8-wire.py on the
 new unstripped plugin, full no-cache chain gate, build, boot-cmd.
+
+### 13.10 G8b-2 boot result (2026-12-16)
+
+Image 128d5bf7, logs `~/unixnu/logs/m5-g8b2/untagged-3459a5ed`. G8a verdict=1, no -816, no freeze; check FAIL only on the forbidden
+DeviceLost (2 SpringBoard resprings during App Library search typing). Root cause of KB-1: SpringBoard submits, NativeAdrenoSubmit::useVm
+(table_mode 1, CPU table switch) waits for the GPU to go idle, the board's idle hook caps that wait at ~50 ms, the submit answers
+kIOReturnTimeout, and the darwin Turnip patch turns every non-Busy failure into vk_device_set_lost. m2v then hands out nil command buffers,
+so RenderBox+0x29080 calls through NULL (or RBDevice hits a precondition abort). Timeline: Submit timeout conn 5 at 171.1 s, DeviceLost at
+172.5 s, crash ~179 s. Correction to the earlier report: a full ring already answered kIOReturnBusy (not lost). Selector 17 e00002c7
+(SetPriority) is benign. "g8b far" FSR 0x400 / FAR ffaf1b9cc62f stayed latched all boot with no fault bit. [g8i] skipped 36-52% under load
+(GPU copy p50 28-47 ms): GPU-bound.
+
+### 13.11 G8b-3 as built (owner 2026-12-16; kernel only, the G8b-2 add-on)
+
+- NativeAdreno 1987fd4 (amethyst-g8b3, local): a table switch that cannot wait answers kIOReturnBusy; a full ring goes through the same
+  bound. Bounds: 2 s without GPU fence progress in one busy streak = a real hang (kIOReturnTimeout, "g8b busy error" row); 5 s waiting for
+  one switch = starved (real error). While a process waits for its switch, submits on the current table yield (busy) so the GPU drains;
+  the reservation lapses 250 ms after the waiter's last try. native_adreno_busy[12] counters; the status log counts busy per connection.
+- Display (amethyst-present=mailbox|fifo; absent = G8b-2 behaviour): skip instead of wait (a running swap with a newer one queued is
+  skipped), mailbox presents only the newest ready swap, pacing at 88% of the 60 Hz period, a deadline expiry with a newer swap waiting is
+  dropped instead of CPU-copied. [g8p] row. Mailbox boot first, fifo next.
+- Judge: -810 = a process printed DeviceLost/DEVICE_LOST. -812 smoothness (skipped >= 5% of 60 Hz periods at 600 s, >= 300 periods) is
+  its own "g8b3 smooth" line, outside the pass: expected to fail while the GPU copy costs 28-47 ms.
+- "g8b far" only with an FSR fault bit (0xc00001fe). The [g8t] t=60 expectation dropped.
+- Pass: App Library x10 + 10 min typing -> 0 resprings, no DeviceLost, no -810/-816, no busy error, G8a verdict=1. No milestone (owner).
+- Gate: build-gpu-g8b3.py (3 host tests + mutants, 25 source proofs, then the G8b-2/G8a gates on the 1987fd4 tree); full no-cache chain.

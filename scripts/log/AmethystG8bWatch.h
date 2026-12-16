@@ -55,4 +55,19 @@ static inline int g8bt_step(struct G8bText *x, const volatile char *current) {
     memcpy(x->shown, now, sizeof now);
     return 1;
 }
+// G8b-3 (PLAN-gpu-G8.md §13.11): an SMMU context fault status worth a "g8b far" row has a fault bit: TF, AFF, PF, EF, TLBMCF, TLBLKF, ASF,
+// UUT (bits 1-8), SS (30) or MULTI (31). The G8b-2 boot printed 33 rows of FSR 0x400 (bit 10, none of them; the same FAR all boot, no fault
+// counted by the driver): that latched value is no fault and is counted with the fault-free snapshots.
+#define G8B_FSR_FAULT_BITS 0xc00001feu
+static inline int g8b_far_fault(uint32_t fsr) {return (fsr & G8B_FSR_FAULT_BITS) != 0u;}
+// G8b-3 (-810): a printed text line that reports a lost device (the bridge's "DeviceLost", Turnip's "DEVICE_LOST").
+static inline int g8b_has(const char *s, const char *needle) {
+    for (; *s; ++s) {
+        unsigned i = 0;
+        while (needle[i] && s[i] == needle[i]) ++i;
+        if (!needle[i]) return 1;
+    }
+    return 0;
+}
+static inline int g8b_text_lost(const char *line) {return g8b_has(line, "DeviceLost") || g8b_has(line, "DEVICE_LOST");}
 #endif

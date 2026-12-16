@@ -21,7 +21,8 @@ if __name__ == '__main__':
 sys.path.insert(0, str(DEV / 'scripts'))
 import plugin_overlay
 NMD = DEV / 'drivers/NativeMobileDisplay'
-REV = (KIT / 'gpu-g8b2-pin.txt').read_text().strip()
+# G8b-3 (build-gpu-g8b3.py sets AMETHYST_G8B3=1): the same gate on the G8b-3 NativeAdreno tree (its status log adds a busy count only).
+REV = (KIT / ('gpu-g8b3-pin.txt' if os.environ.get('AMETHYST_G8B3') == '1' else 'gpu-g8b2-pin.txt')).read_text().strip()
 TREE = PROJECT / f'.scratch/gpu-src/NativeAdreno-{REV[:7]}'
 UNIXNU = PROJECT / 'UniXNU'
 CI_REF = 'bd4766ae2cc27035a4c0f96360a5dd74a2e5b858'                     # gpu-addon.yml's unixnu_ref default
@@ -68,7 +69,7 @@ TIMING_MUTANTS = [  # (header, name, old, new)
     ('NativeGOPTiming.h', 'row for an empty window', '    if (!t->timed && !t->untimed) return 0;\n', '\n'),
     ('NativeGOPRow.h', '-816 over an earlier failure', '    if (!frozen_at || j->verdict) return 0;\n    j->verdict = -816;', '    if (!frozen_at) return 0;\n    j->verdict = -816;'),
     ('NativeGOPRow.h', '-816 without a freeze', '    if (!frozen_at || j->verdict) return 0;\n    j->verdict = -816;', '    if ((!frozen_at && 0) || j->verdict) return 0;\n    j->verdict = -816;'),
-    ('NativeGOPRow.h', '-816 reason missing', 'return code == -816 ? NGJ_FROZEN_TEXT : ngj_reason(code);', 'return ngj_reason(code);'),
+    ('NativeGOPRow.h', '-816 reason missing', 'return code == -816 ? NGJ_FROZEN_TEXT : ', 'return '),
 ]
 WAITER_MUTANTS = [
     ('entry never published', '        s.state.store(kLive, std::memory_order_release);', '        s.state.store(kWriting, std::memory_order_release);'),
@@ -195,13 +196,16 @@ try:
         ('CI records each plugin patch hash', 'echo "plugin-patch $(shasum -a 256 "$p" | cut -d\' \' -f1) $(basename "$p")"' in workflow),
         ('status noted on both externalMethod paths (unchanged)', 'noteStatus(header[1],tunneled);' in pub and 'noteStatus(selector,result);' in pub),
         ('FAR record carries FSR/FAR', 'f[11]=fault[0];f[12]=fault[1];f[13]=fault[2];' in sub),
-        ('far row only on a real fault', 'if (f[11]) {' in g8b and g8b.index('farShown') < g8b.index('if (t % 5u) return;')),
+        ('far row only on a real fault', ('if (f[11]) {' in g8b or 'if (g8b_far_fault(f[11])) {' in g8b) and g8b.index('farShown') < g8b.index('if (t % 5u) return;')),
         ('text lines and -816 rule every second (before the 5 s gate)', g8b.index('g8bt_step(&report2') < g8b.index('if (t % 5u) return;')
                                                                          and g8b.index('g8bf_step(&freeze') < g8b.index('if (t % 5u) return;')),
         ('-816 rows: the rule line then each connection', 'g8b fail -816 at %u s: UI frozen' in g8b and 'g8b frozen conn %u' in g8b),
         ('timing fed under the gate for accepted completions', 'const int rc=ngs_complete_at(&st,sequence,status,ngsNowMs(),&a);\n    if(rc==NGS_OK)ngt_add(&this->timing,timing);' in complete_fn),
         ('both completion paths pass the timing word', pres.count('completeSwap(q.sequence,(int)q.status,q.reserved)') == 2),
-        ('[g8t] built under the gate, logged after', 'const int tok=ngt_row(trow,sizeof trow,seconds,&timing);   // G8b-2\n    IOLockUnlock(gate);' in pres),
+        ('[g8t] built under the gate, logged after', ('const int tok=ngt_row(trow,sizeof trow,seconds,&timing);   // G8b-2\n    IOLockUnlock(gate);' in pres
+                                                    or 'const int tok=ngt_row(trow,sizeof trow,seconds,&timing);   // G8b-2\n    uint64_t periods=0;\n'
+                                                       '    const int smooth=ngj_smooth(&smoothDone,seconds,&interval,&periods);   // G8b-3 (-812, its own line)\n'
+                                                       '    const uint64_t skippedTotal=interval.total_skipped;\n    IOLockUnlock(gate);' in pres)),
         ('-816 judged after the others', 'if(!failed)failed=ngj_frozen(&judge,seconds,&amethyst_g8b_frozen?amethyst_g8b_frozen:0u);' in pres),
         ('frames seen read under the gate', 'uint64_t NativeGOPPresenter::framesSeen() {\n    if(!gate)return 0;\n    IOLockLock(gate);' in pres),
         ('touch presses published', 'amethyst_touch_presses=diff.presses;' in touch),

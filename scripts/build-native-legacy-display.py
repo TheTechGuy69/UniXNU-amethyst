@@ -517,6 +517,7 @@ run(['xcrun', 'ar', 'rcs', archive, late, OUT / 'original-bindings.o', OUT / 'Am
      keystore_late, OUT / 'AmethystKeyStoreState.o', hid_late, OUT / 'AmethystHomeOnce.o', OUT / 'AmethystTouchHooks.o']
     + ([presenter_late] if G8 else []))
 sources = [ROOT / 'drivers/NativeMobileDisplay/NativeLegacyDisplay.cpp', ROOT / 'drivers/NativeMobileDisplay/NativeLegacyRequest.h',
+           ROOT / 'drivers/NativeMobileDisplay/NativeGOPPresent.h',   # G8b-3: the present policy (the display includes it)
            probe, ownership, keystore, keystore_state, hid_tree / 'NativeHidInput.cpp', home_source, hooks_source, *hid_patches,
            ROOT / 'scripts/build-native-legacy-display.py'] + ([presenter, ROOT / 'drivers/NativeMobileDisplay/NativeGOPSwap.h',
                                                                 ROOT / 'drivers/NativeMobileDisplay/NativeGOPGate.h',

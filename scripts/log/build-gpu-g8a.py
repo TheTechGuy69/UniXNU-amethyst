@@ -39,7 +39,7 @@ JUDGE_MUTANTS = [
     ('window minimum 1', '#define NGJ_WINDOW_MIN 10u', '#define NGJ_WINDOW_MIN 1u'),
     # G8b-1: the [g8i] interval window (NativeGOPRow.h)
     ('g8i idle gaps counted as intervals', '    if (d >= NGI_IDLE_US) {++v->idle; return;}\n', '    if (d >= NGI_IDLE_US) {++v->idle; ++v->n; return;}\n'),
-    ('g8i skips from 1 period', '    if (periods > 1u) v->skipped += periods - 1u;', '    if (periods > 0u) v->skipped += periods;'),
+    ('g8i skips from 1 period', '    if (periods > 1u) {v->skipped += periods - 1u;', '    if (periods > 0u) {v->skipped += periods;'),   # G8b-3 anchor (total_skipped beside it)
     ('g8i skips truncated', 'const uint64_t periods = (d + NGI_PERIOD_US / 2u) / NGI_PERIOD_US;', 'const uint64_t periods = d / NGI_PERIOD_US;'),
     ('g8i window never resets', '    for (uint32_t b = 0; b < NGI_BINS; ++b) v->hist[b] = 0;\n    v->n = 0; v->idle = 0; v->max_us = 0; v->skipped = 0; v->last_us = keep; v->cpu_base = cpu;', '    v->last_us = keep;'),
     ('g8i first offer an interval', '    if (!last || now_us <= last) return;', '    if (now_us <= last) return;'),

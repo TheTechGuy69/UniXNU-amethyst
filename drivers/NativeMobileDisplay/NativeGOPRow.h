@@ -76,6 +76,7 @@ typedef struct {
     uint32_t hist[NGI_BINS];
     uint32_t n, idle, max_us;
     uint64_t skipped, last_us, cpu_base;
+    uint64_t total_n, total_skipped;    // G8b-3: since boot (the window fields reset at each row; these do not)
 } NgrInterval;
 static inline void ngi_offer(NgrInterval *v, uint64_t now_us) {
     const uint64_t last = v->last_us;
@@ -86,7 +87,8 @@ static inline void ngi_offer(NgrInterval *v, uint64_t now_us) {
     ++v->hist[d / NGI_BIN_US]; ++v->n;
     if (d > v->max_us) v->max_us = (uint32_t)d;
     const uint64_t periods = (d + NGI_PERIOD_US / 2u) / NGI_PERIOD_US;
-    if (periods > 1u) v->skipped += periods - 1u;
+    ++v->total_n;
+    if (periods > 1u) {v->skipped += periods - 1u; v->total_skipped += periods - 1u;}
 }
 // The pct-th percentile's bin upper bound in us (0 when empty; nearest rank).
 static inline uint32_t ngi_pct(const NgrInterval *v, unsigned pct) {
@@ -150,7 +152,27 @@ static inline int ngj_frozen(NgrJudge *j, unsigned seconds, unsigned frozen_at) 
     j->verdict = -816; j->at = seconds;
     return -816;
 }
-static inline const char *ngj_reason_all(int code) {return code == -816 ? NGJ_FROZEN_TEXT : ngj_reason(code);}
+// G8b-3 (PLAN-gpu-G8.md §13.11): -810 a lost device reported by any process (the GPU watcher's text lines, AmethystG8bWatch.h
+// g8b_text_lost; lost_at = its second, 0 none). Judged like -816.
+#define NGJ_LOST_TEXT "a process reported a lost GPU device (DeviceLost)"
+static inline int ngj_devlost(NgrJudge *j, unsigned seconds, unsigned lost_at) {
+    if (!lost_at || j->verdict) return 0;
+    j->verdict = -810; j->at = seconds;
+    return -810;
+}
+static inline const char *ngj_reason_all(int code) {return code == -816 ? NGJ_FROZEN_TEXT : code == -810 ? NGJ_LOST_TEXT : ngj_reason(code);}
+// G8b-3: smoothness, its own line and verdict (outside the G8a verdict: the owner's pass for G8b-3 is G8a's rules + -816 + no DeviceLost +
+// 0 resprings). At NGJ_VERDICT_S: -812 when the skipped 60 Hz periods are >= NGJ_SKIP_PCT % of all periods since boot (intervals +
+// skipped; idle gaps excluded), else 1; 0 (not judged) below NGJ_SMOOTH_MIN periods. Once.
+#define NGJ_SKIP_PCT 5u
+#define NGJ_SMOOTH_MIN 300u
+static inline int ngj_smooth(int *done, unsigned seconds, const NgrInterval *v, uint64_t *periods) {
+    *periods = v->total_n + v->total_skipped;
+    if (*done || seconds < NGJ_VERDICT_S) return 0;
+    *done = 1;
+    if (*periods < NGJ_SMOOTH_MIN) return 0;
+    return v->total_skipped * 100u >= *periods * NGJ_SKIP_PCT ? -812 : 1;
+}
 // p95 of this window's swaps (bucket upper bound; the last bucket reports 251 = "above 250 ms"); 0 when fewer than NGJ_WINDOW_MIN.
 static inline uint32_t ngj_window_p95(NgrJudge *j, const NgrCounters *c) {
     uint32_t w[NGR_BUCKETS], n = 0;

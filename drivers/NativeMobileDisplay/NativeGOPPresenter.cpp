@@ -14,6 +14,7 @@
 #include "NativeGOPGate.h"
 #include "NativeGOPRow.h"
 #include "NativeGOPTiming.h"   // G8b-2: the plugin's per-frame timing ([g8t])
+#include "NativeGOPPresent.h"   // G8b-3: the display's present policy ([g8p])
 extern "C" void proc_selfname(char *,int);
 extern "C" {
 volatile uint32_t native_gop_ready,native_gop_failures;
@@ -53,6 +54,7 @@ class NativeGOPPresenter : public IOService {
     NgrInterval interval={};   // G8b-1: offer-to-offer per 60 s window ([g8i]), under gate
     NgtTiming timing={};   // G8b-2: the completions' timing words per 60 s window ([g8t]), under gate
     NgrJudge judge={};    // G8a boot 1 judge (NativeGOPRow.h), touched only from logRow (the GPU watcher's thread)
+    int smoothDone=0;     // G8b-3: the -812 line was given (logRow's thread)
     thread_call_t expiry=nullptr;
     static void expireThunk(thread_call_param_t self,thread_call_param_t sequence);
     void act(const NgsAction &);
@@ -275,6 +277,9 @@ void NativeGOPPresenter::abandonSwap() {
 extern "C" {extern volatile uint32_t amethyst_accel_handoff_refused __attribute__((weak));}
 // G8b-2: the GPU watcher's -816 second (AmethystGpuLive.cpp; weak: 0 without the GPU archive), and the offer count it watches.
 extern "C" {extern volatile uint32_t amethyst_g8b_frozen __attribute__((weak));}
+// G8b-3: the GPU watcher's -810 second (weak: 0 without the GPU archive), and the display's present policy (NativeLegacyDisplay.cpp).
+extern "C" {extern volatile uint32_t amethyst_g8b_devlost __attribute__((weak));}
+extern "C" {extern NgqState native_legacy_present;extern volatile int native_legacy_present_on;}
 void NativeGOPPresenter::logRow(unsigned seconds,uint32_t gpuFaults,uint32_t gpuStuck) {
     NgrCounters c;
     NgjGpu g={gpuFaults,gpuStuck,0};
@@ -288,6 +293,9 @@ void NativeGOPPresenter::logRow(unsigned seconds,uint32_t gpuFaults,uint32_t gpu
     const int iok=ngi_row(irow,sizeof irow,seconds,&interval,ngr_cpu(&c));   // G8b-1
     char trow[200];
     const int tok=ngt_row(trow,sizeof trow,seconds,&timing);   // G8b-2
+    uint64_t periods=0;
+    const int smooth=ngj_smooth(&smoothDone,seconds,&interval,&periods);   // G8b-3 (-812, its own line)
+    const uint64_t skippedTotal=interval.total_skipped;
     IOLockUnlock(gate);
     c.handoff_refused=native_gop_handoff_refused;c.accel_refused=&amethyst_accel_handoff_refused?amethyst_accel_handoff_refused:0;
     c.waits=native_gop_wait_stats[0];c.wait_timeouts=native_gop_wait_stats[1];
@@ -295,8 +303,18 @@ void NativeGOPPresenter::logRow(unsigned seconds,uint32_t gpuFaults,uint32_t gpu
     if(ngr_row(row,sizeof row,seconds,&c)>0)IOLog("AMETHYST G8: %s\n",row);
     if(iok>0)IOLog("AMETHYST G8: %s\n",irow);
     if(tok>0)IOLog("AMETHYST G8: %s\n",trow);
+    if(native_legacy_present_on) {   // G8b-3
+        const NgqState q=native_legacy_present;
+        char prow[220];
+        if(ngq_row(prow,sizeof prow,seconds,&q)>0)IOLog("AMETHYST G8: %s\n",prow);
+    }
+    if(smooth)IOLog("AMETHYST G8: g8b3 smooth verdict=%d at %u s: skipped %llu of %llu 60 Hz periods since boot (%llu.%llu%%, limit %u%%)\n",smooth,seconds,
+                    (unsigned long long)skippedTotal,(unsigned long long)periods,(unsigned long long)(skippedTotal*100u/(periods?periods:1)),
+                    (unsigned long long)(skippedTotal*1000u/(periods?periods:1)%10u),NGJ_SKIP_PCT);
+    else if(seconds>=NGJ_VERDICT_S && smoothDone==1 && periods<NGJ_SMOOTH_MIN) {smoothDone=2;IOLog("AMETHYST G8: g8b3 smooth not judged at %u s: %llu periods (< %u)\n",seconds,(unsigned long long)periods,NGJ_SMOOTH_MIN);}
     int failed=ngj_step(&judge,seconds,&c,&g);
     if(!failed)failed=ngj_frozen(&judge,seconds,&amethyst_g8b_frozen?amethyst_g8b_frozen:0u);   // G8b-2: -816 (the GPU watcher's freeze rule)
+    if(!failed)failed=ngj_devlost(&judge,seconds,&amethyst_g8b_devlost?amethyst_g8b_devlost:0u);   // G8b-3: -810 (a lost device)
     if(failed)IOLog("AMETHYST G8: g8a fail %d at %u s: %s (window p95 %u ms, pending %llu ms, gpu faults %u stuck %u)\n",failed,seconds,ngj_reason_all(failed),
                     judge.window_p95,(unsigned long long)g.pending_ms,gpuFaults,gpuStuck);
     if(seconds>=NGJ_VERDICT_S && !judge.final) {

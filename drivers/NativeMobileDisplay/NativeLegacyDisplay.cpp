@@ -1,4 +1,5 @@
 #include "NativeLegacyRequest.h"
+#include "NativeGOPPresent.h"   // G8b-3: the present policy (skip instead of wait, mailbox/fifo, pacing, expiry drop)
 // SPDX-License-Identifier: BSD-2-Clause-Patent
 // Reuse the unchanged original generic framebuffer implementation. Unknown
 // backend leaves stop; this class is not yet a published system display.
@@ -75,6 +76,9 @@ extern "C" {volatile uint32_t native_legacy_copy_lat[16];}
 // G8a boot 4: the render backlog (submitted - retired) at the current swap's first fence poll, -1 unknown; the G8 presenter keeps it per
 // offered frame for its [g8x] rows (NativeGOPPresenter.cpp). Log only.
 extern "C" {volatile int32_t native_legacy_backlog=-1;}
+// G8b-3 (NativeGOPPresent.h): the present policy's counters for the presenter's [g8p] row (a copy, written on the work loop; read for the log
+// only), and whether amethyst-present is given (absent: the G8b-2 behaviour, every other stage built from this tree).
+extern "C" {NgqState native_legacy_present;volatile int native_legacy_present_on;}
 // 32-bit BGRA, plain ('BGRA') or in Apple's lossless-compressed spelling ('&BGA', one plane): the GPU that renders the surface here writes plain rows
 // either way (no compression is implemented), so the bytes are the same.
 static inline bool nativeBgra(uint32_t format,uint32_t planes) {
@@ -124,7 +128,19 @@ class NativeLegacyDisplay : public IOMobileFramebufferLegacy {
         if(loop->addEventSource(timer)!=kIOReturnSuccess){timer->release();return;}
         fenceBoundUs=uint64_t(ms)*1000;fenceTimer=timer;
         fenceState.hang_us=1000000;   // G7f-2c-2: a standing fence word is a hang after 1 s
+        // G8b-3: amethyst-present=mailbox|fifo turns the present policy on (it needs this timer: the fence polls and the pacing hold).
+        char mode[16]={};
+        if(PE_parse_boot_arg_str("amethyst-present",mode,sizeof(mode))) {
+            int valid=1;const int m=ngq_mode(mode,&valid);
+            unsigned hz=0;PE_parse_boot_argn("sheng-vsync",&hz,sizeof(hz));if(hz>240)hz=0;
+            ngq_init(&presentQueue,m,hz);presentOn=true;publishPresent();native_legacy_present_on=1;
+            IOLog("AMETHYST G8: [g8p] present mode %s%s, pacing %llu us (%u Hz), skip instead of wait on, expiry drop on\n",m==NGQ_MAILBOX?"mailbox":"fifo",
+                  valid?"":" (amethyst-present not mailbox|fifo: fifo)",(unsigned long long)presentQueue.min_interval_us,hz);
+        }
     }
+    NgqState presentQueue={};
+    bool presentOn=false;
+    void publishPresent() {native_legacy_present=presentQueue;}
     void stopFence() {
         if(!fenceTimer)return;
         fenceTimer->cancelTimeout();
@@ -403,7 +419,19 @@ public:
         if(!surface->metaCast("IOSurface"))return;
         // G7f-1h: the copy reads what the GPU writes: wait for the swap's fence before anything else, so a poll costs one fence read (no
         // validation, no scanout claim). The amethyst display-only build has no GPU offer, so every surface frame takes the CPU copy.
-        const int wrote=gpuWrote(request);
+        // G8b-3 (NativeGOPPresent.h): with amethyst-present, the policy decides first (not for the CPU copy after a failed GPU copy).
+        int wrote=presentOn && !gpuBypass && presentQueue.ready==request?1:gpuWrote(request);
+        if(presentOn && !gpuBypass) {
+            const void *newer=nullptr;memcpy(&newer,reinterpret_cast<const unsigned char *>(request)+2960,sizeof(newer));
+            uint64_t ns=0;absolutetime_to_nanoseconds(mach_absolute_time(),&ns);
+            uint64_t hold=0;
+            const int d=ngq_decide(&presentQueue,request,wrote==0?NGQ_RUNNING:wrote==2?NGQ_GAVE_UP:NGQ_READY,newer!=nullptr,ns/1000,&hold);
+            publishPresent();
+            if(d==NGQ_WAIT) {transferred=true;return;}   // gpuWrote armed the 200 us poll
+            if(d==NGQ_HOLD) {fenceTimer->setTimeoutUS(hold?hold:1);transferred=true;return;}
+            if(d==NGQ_SKIP) {dropLate(12);transferred=true;finishTransfer(request);return;}   // retired without presenting
+            wrote=d==NGQ_LATE?2:1;   // LATE: G7f-2c's late frame below; PRESENT: on
+        }
         if(!wrote) {transferred=true;return;}
         if(wrote==2) {
             // G7f-2c: the GPU missed the bound. Copying now put half-drawn frames on screen (the app-opening flicker): the scanout keeps the
@@ -528,6 +556,11 @@ public:
         if(status==0) {
             native_legacy_transfer_observed(kIOReturnSuccess,request,gpuLength);
             finishTransfer(request,true);return;
+        }
+        // G8b-3: a copy that only missed the deadline while a newer swap waits is dropped (no CPU copy of an old frame).
+        if(presentOn) {
+            const void *newer=nullptr;memcpy(&newer,reinterpret_cast<const unsigned char *>(request)+2960,sizeof(newer));
+            if(ngq_expired(&presentQueue,status,newer!=nullptr)) {publishPresent();finishTransfer(request,true);return;}
         }
         native_legacy_gpu_fallback_observed(status);
         transferred=false;gpuBypass=true;kickSwapQueue();

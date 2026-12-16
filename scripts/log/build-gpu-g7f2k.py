@@ -21,7 +21,14 @@ EXPECTED_DIFF = {'NativeAdrenoPublish.cpp'}
 # log and the b0 FAR buffer lookup; only these files may differ from fe5f340.
 # G8b-2 (§13.8, build-gpu-g8b2.py sets AMETHYST_G8B2=1): NativeAdreno 25a3360 = 60f96ee + status rows from the first call (last call time,
 # timeout selector) and the FAR record's FSR/FAR.
-if os.environ.get('AMETHYST_G8B2') == '1':
+# G8b-3 (§13.11, build-gpu-g8b3.py sets AMETHYST_G8B3=1 with AMETHYST_G8B2=1: the same add-on): NativeAdreno 1987fd4 = 25a3360 + busy instead
+# of a timeout for the table switch (bounded, reservation), busy per connection.
+if os.environ.get('AMETHYST_G8B3') == '1':
+    PIN = KIT / 'gpu-g8b3-pin.txt'
+    OLD = PROJECT / '.scratch/gpu-src/NativeAdreno-25a3360'
+    EXPECTED_DIFF = {'NativeAdrenoBusy.h', 'NativeAdrenoDiag.h', 'NativeAdrenoRing.cpp', 'NativeAdrenoRing.h', 'NativeAdrenoStatusLog.h', 'NativeAdrenoSubmit.cpp',
+                     'NativeAdrenoSubmit.h'}
+elif os.environ.get('AMETHYST_G8B2') == '1':
     PIN = KIT / 'gpu-g8b2-pin.txt'
     OLD = PROJECT / '.scratch/gpu-src/NativeAdreno-60f96ee'
     EXPECTED_DIFF = {'NativeAdrenoDiag.h', 'NativeAdrenoStatusLog.h', 'NativeAdrenoSubmit.cpp'}
