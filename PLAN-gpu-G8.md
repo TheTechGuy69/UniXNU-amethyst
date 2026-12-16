@@ -460,3 +460,27 @@ so RenderBox+0x29080 calls through NULL (or RBDevice hits a precondition abort).
   skipped/dropped/repeated %, late/CPU-copy %; tie -> fifo).
 - Default stays fifo until then: stages built after G8b-3b pass amethyst-present=fifo (G8b-3b itself boots mailbox, as built).
 - After G8b-3b passes: the G8b milestone (push asked first), then the W5 plan.
+
+### 13.14 G8b-3b boot result and the G8b-4 plan (2026-12-16; NOT BUILT, awaiting owner)
+Log logs/m5-g8b3b/untagged-49b53ade (stamped, 626 s, RTC re-learned). 0 resprings, no DeviceLost/-810, no busy error.
+- -803 between t=240 and 300 s (failures=1, overdue=1). The G8b-3b overdue row did NOT print: it reused the late-row budget
+  (NGS_X_ROWS 32), all spent on late swaps by t~168 s. My bug; no busy/fence snapshot at the moment.
+- -816 at t=379 s: no display offer and no GPU submission for 50 s while pressed 3 times; last fence 4723 submitted = retired
+  (GPU idle, user side stalled, the G8b-1 shape). Busy streak longest jumped 120 ms -> 654 -> 1044 ms in t=300..420 s.
+- yield 0 all boot; display-exempt 113; switch-busy 41326; ring 0. So the reservation never held anyone back: the time goes into
+  the address-space switch itself (CPU table switch = drain the GPU to idle) and into in-order queueing on the one ring.
+- 25 of 32 late rows show gpu=138.8 ms = the code's ceiling ("or more"); p50 4-5 ms. The display copy's GPU wait is real but
+  its length above 138.8 ms is unknown.
+- Mailbox: presented 1309 vs skipped-running 1316 at 300 s (half the frames skipped while the previous one runs), late 107.
+- backboardd conn 5: 543244 calls, 506858 selector-6 timeouts (short polling waits: CPU spent spinning).
+- Display Zoom skipped. Photos Hidden/Recently Deleted passcode bug -> backlog B-AKS (after G8/W5, with persistence/AKS).
+
+G8b-4 (one kernel image, fifo default per §13.13, no CI):
+a. Overdue row on its own budget (8), plus at that moment: the swap's fence vs retired fence, fences queued ahead and their
+   owners, current table owner, whether backboardd is inside a switch drain and for how long, busy counters. -816 adds the same.
+b. Switch cost row (60 s): switches, drain ms p50/p95/max, submits per switch, per process.
+c. Batching: the table owner keeps the GPU for a quantum (8 ms or until its queue empties); others get busy meanwhile; the
+   display process gets the next switch first (priority, not just exemption). Bounds unchanged (2 s hang, 5 s starved).
+d. Widen the gpu time code past 138.8 ms (plugin, CI) -> deferred; the kernel row gives the fence-side time instead.
+Later stages, by what a-b show: G8b-5 switch on the GPU itself (CP SMMU table update in the ring, no CPU drain) or one shared
+GPU address space; display copy on its own higher-priority ring; then DVFS (G7f-2g) / >763 MHz.
