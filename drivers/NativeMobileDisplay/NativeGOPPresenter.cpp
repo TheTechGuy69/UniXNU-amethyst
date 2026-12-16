@@ -154,6 +154,10 @@ IOReturn NativeGOPPresenter::transfer(task_t task,const NGPPresent &q,NGPTransfe
 }
 // G8a boot 4: the render backlog the display driver measured at the current frame's first fence poll (NativeLegacyDisplay.cpp; -1 unknown).
 extern "C" {extern volatile int32_t native_legacy_backlog;}
+// G8b-3b: the busy counters at an overdue swap (NativeAdrenoSubmit.cpp; weak: no row without the GPU archive) and the GPU's fences.
+extern "C" {extern volatile uint64_t native_adreno_busy[13] __attribute__((weak));}
+extern "C" bool native_adreno_fences(uint32_t *submitted,uint32_t *retired) __attribute__((weak));
+extern "C" void native_legacy_client_gone(void);   // G8b-3b: NativeLegacyDisplay.cpp
 static uint64_t ngsNowMs() {uint64_t ns=0;absolutetime_to_nanoseconds(mach_absolute_time(),&ns);return ns/1000000ull;}
 static uint64_t ngsNowUs() {uint64_t ns=0;absolutetime_to_nanoseconds(mach_absolute_time(),&ns);return ns/1000ull;}
 // Counters for the [g8] rows, copied from the state machine (under gate).
@@ -194,6 +198,7 @@ bool NativeGOPPresenter::offer(void *display,IOMemoryDescriptor *memory,uint64_t
 void NativeGOPPresenter::expireThunk(thread_call_param_t self,thread_call_param_t sequence) {
     NativeGOPPresenter *p=static_cast<NativeGOPPresenter *>(self);
     NgsAction a={};
+    bool overdue=false;
     IOLockLock(p->gate);
     // G8a boot 4: one timer, two checks. The deadline expires the swap and re-arms the timer for offer + NGS_OVERDUE_MS (under gate: no new
     // offer can re-arm it meanwhile, the expired swap blocks offers until it is released); the second firing marks it overdue.
@@ -201,10 +206,18 @@ void NativeGOPPresenter::expireThunk(thread_call_param_t self,thread_call_param_
     if(ngs_expire(&p->st,seq,ngsNowMs(),&a)==NGS_OK) {
         uint64_t later;clock_interval_to_deadline(NGS_OVERDUE_MS-NGS_DEADLINE_MS,kMillisecondScale,&later);
         thread_call_enter1_delayed(p->expiry,sequence,later);
-    } else ngs_overdue(&p->st,seq,ngsNowMs(),&a);
+    } else overdue=ngs_overdue(&p->st,seq,ngsNowMs(),&a)==NGS_OK && a.x_row;
     p->publish();
     IOLockUnlock(p->gate);
     p->act(a);
+    // G8b-3b: what the GPU's busy answers looked like when the swap went overdue (G8b-3 boot 2: swap 816, -803).
+    if(overdue && &native_adreno_busy) {
+        const volatile uint64_t *b=native_adreno_busy;
+        uint32_t submitted=0,retired=0;const bool known=&native_adreno_fences && native_adreno_fences(&submitted,&retired);
+        IOLog("AMETHYST G8: [g8x] swap=%llu overdue busy: switch %llu ring %llu yield %llu display-exempt %llu; streak %llu running; real errors hang %llu "
+              "starved %llu; fences submitted %u retired %u%s\n",(unsigned long long)seq,(unsigned long long)b[0],(unsigned long long)b[1],(unsigned long long)b[2],
+              (unsigned long long)b[12],(unsigned long long)b[11],(unsigned long long)b[3],(unsigned long long)b[4],submitted,retired,known?"":" (unknown)");
+    }
 }
 IOReturn NativeGOPPresenter::waitSwap(task_t task,uint64_t timeoutMs,NGPSwap *out) {
     if(!gpuMode)return kIOReturnUnsupported;
@@ -412,7 +425,8 @@ bool NativeGOPClient::start(IOService *provider) {
     opened=controller->open(this);return opened;
 }
 void NativeGOPClient::stop(IOService *provider) {
-    if(opened){if(controller)controller->abandonSwap();controller->close(this);opened=false;}controller=nullptr;IOUserClient::stop(provider);
+    // G8b-3b: the render server's end also resets the display (present policy, its leftover frame, stale validated entries).
+    if(opened){if(controller)controller->abandonSwap();native_legacy_client_gone();controller->close(this);opened=false;}controller=nullptr;IOUserClient::stop(provider);
 }
 void NativeGOPClient::free() {if(task){task_deallocate(task);task=TASK_NULL;}IOUserClient::free();}
 IOReturn NativeGOPClient::modeAction(OSObject *target,void *,IOExternalMethodArguments *a) {

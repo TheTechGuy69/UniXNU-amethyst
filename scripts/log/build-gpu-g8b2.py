@@ -22,7 +22,8 @@ sys.path.insert(0, str(DEV / 'scripts'))
 import plugin_overlay
 NMD = DEV / 'drivers/NativeMobileDisplay'
 # G8b-3 (build-gpu-g8b3.py sets AMETHYST_G8B3=1): the same gate on the G8b-3 NativeAdreno tree (its status log adds a busy count only).
-REV = (KIT / ('gpu-g8b3-pin.txt' if os.environ.get('AMETHYST_G8B3') == '1' else 'gpu-g8b2-pin.txt')).read_text().strip()
+REV = (KIT / ('gpu-g8b3b-pin.txt' if os.environ.get('AMETHYST_G8B3B') == '1' else 'gpu-g8b3-pin.txt' if os.environ.get('AMETHYST_G8B3') == '1'
+             else 'gpu-g8b2-pin.txt')).read_text().strip()
 TREE = PROJECT / f'.scratch/gpu-src/NativeAdreno-{REV[:7]}'
 UNIXNU = PROJECT / 'UniXNU'
 CI_REF = 'bd4766ae2cc27035a4c0f96360a5dd74a2e5b858'                     # gpu-addon.yml's unixnu_ref default

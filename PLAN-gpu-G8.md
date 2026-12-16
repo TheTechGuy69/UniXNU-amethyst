@@ -441,3 +441,16 @@ so RenderBox+0x29080 calls through NULL (or RBDevice hits a precondition abort).
 - "g8b far" only with an FSR fault bit (0xc00001fe). The [g8t] t=60 expectation dropped.
 - Pass: App Library x10 + 10 min typing -> 0 resprings, no DeviceLost, no -810/-816, no busy error, G8a verdict=1. No milestone (owner).
 - Gate: build-gpu-g8b3.py (3 host tests + mutants, 25 source proofs, then the G8b-2/G8a gates on the 1987fd4 tree); full no-cache chain.
+
+### 13.12 G8b-3 boots and G8b-3b as built (owner 2026-12-16)
+
+- G8b-3 boot 1 (mailbox, idle after ~3 min): 0 resprings, no DeviceLost/-816/-810/busy error (SpringBoard busy 1368, longest 64 ms);
+  -807 only from the idle frame count (CPU 10 of 474 = 2.1%). Mailbox active window: interval p50 29-30 / p95 68-74 ms, skipped 50%,
+  late 5.3%, held 5, dropped-expired 1.
+- G8b-3 boot 2: -803 at 208 s in normal use (swap 816 delivered to backboardd's GPU copy, never completed; GPU ~139 ms per frame); then
+  Display Zoom restarted backboardd (254 s) and validateSwap ("verify_swap failed") refused every new swap: screen frozen.
+- G8b-3b (NativeAdreno cbebefd, pin gpu-g8b3b-pin.txt; stage g8b3b, mailbox): backboardd's submits never yield (busy[12] display-exempt;
+  its own switch stays bounded busy); the display prunes its 8-entry validated table when full (entries the family no longer holds),
+  logs the first 8 refusals with the reason ([g8r] swap refused), and when the render server's presenter client ends it clears the
+  present policy, drops the late frame, prunes, and lets a held frame go ([g8r] render server gone); an overdue swap gets a
+  "[g8x] ... overdue busy" row. Pass as G8b-3; Display Zoom once after the verdict = restart test, judged from the log.

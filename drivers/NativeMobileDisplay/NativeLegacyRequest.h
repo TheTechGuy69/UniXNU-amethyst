@@ -348,6 +348,40 @@ static inline int native_legacy_take_head_why(unsigned char *queue, const void *
     __builtin_memcpy(queue,&request,8);
     return 2;
 }
+// G8b-3b (PLAN-gpu-G8.md §13.12): the validated table (8 entries) is only emptied when a swap retires. G8b-3 boot 2: after the render
+// server restarted, every new swap was refused ("verify_swap failed", 2456 times, screen frozen); suspected: entries of swaps that never
+// retired (the dead server's, refused retirements) filled the table (reason 6). native_legacy_queue_holds: 1 when the family still holds
+// request, as its current request or linked from its head (BSD TAILQ at queue: [0] current, [8] head; next at +link; at most 64 steps).
+// Only the queue's own entries are read; a tracked pointer is compared, never dereferenced.
+static inline int native_legacy_queue_holds(const unsigned char *queue, const void *request, unsigned long link) {
+    const void *current=0,*entry=0;
+    if (!request) return 0;
+    __builtin_memcpy(&current,queue,8);
+    if (current==request) return 1;
+    __builtin_memcpy(&entry,queue+8,8);
+    for (unsigned i=0;entry && i<64u;++i) {
+        if (entry==request) return 1;
+        __builtin_memcpy(&entry,(const unsigned char *)entry+link,8);
+    }
+    return 0;
+}
+// Drops the tracked entries the family no longer holds, except keep (the GPU copy's request) and incoming (the swap being validated now,
+// not queued yet). Returns how many were dropped.
+static inline unsigned native_legacy_prune_requests(const void **entries, unsigned count, const unsigned char *queue, unsigned long link,
+    const void *keep, const void *incoming) {
+    unsigned dropped=0;
+    for (unsigned i=0;i<count;++i) {
+        const void *e=entries[i];
+        if (!e || e==keep || e==incoming || native_legacy_queue_holds(queue,e,link)) continue;
+        entries[i]=0;++dropped;
+    }
+    return dropped;
+}
+static inline unsigned native_legacy_tracked(const void *const *entries, unsigned count) {
+    unsigned used=0;
+    for (unsigned i=0;i<count;++i) if (entries[i]) ++used;
+    return used;
+}
 static inline int native_legacy_take_head(unsigned char *queue, const void *request, unsigned long link) {
     int why=0;
     return native_legacy_take_head_why(queue,request,link,&why);

@@ -49,6 +49,8 @@ extern "C" void native_legacy_retirement_observed(IOService *);
 // GPU hand-off (boot-arg sheng-fb-gpu=1): the frame is offered to the privileged GPU client instead of being copied; the swap retires when the
 // client reports the GPU copy done (native_legacy_gpu_complete). A refused offer or a failed copy uses the CPU copy below and is counted.
 extern "C" bool native_legacy_gpu_offer(void *display,IOMemoryDescriptor *,uint64_t stride,uint32_t width,uint32_t height);
+// G8b-3b: the display the render server's end resets (native_legacy_client_gone, from the presenter's client stop).
+static void *native_legacy_gone_display;
 extern "C" void native_legacy_gpu_fallback_observed(int status);
 // Display refresh tick (boot-arg sheng-vsync=<Hz>, 0 or absent: off). The original family sends the compositor's vsync message (type 5)
 // through native_legacy_vsync_notify, the unchanged original sender, but only a platform subclass calls it from the panel's vblank and
@@ -141,6 +143,42 @@ class NativeLegacyDisplay : public IOMobileFramebufferLegacy {
     NgqState presentQueue={};
     bool presentOn=false;
     void publishPresent() {native_legacy_present=presentQueue;}
+    // G8b-3b (PLAN-gpu-G8.md §13.12): refused swaps are logged (the first 8 of the boot, 4 more after each render-server end) with why;
+    // a full validated table is pruned; the render server's end resets the present policy and lets its leftover frame go.
+    unsigned refusalsLeft=8,refusalsLogged=0,pruneRowsLeft=8,prunedTotal=0,goneCount=0;
+    void logRefusal(const OriginalLegacySwapRequest *request,unsigned reason,OSObject *surface) {
+        if(!refusalsLeft || !request)return;
+        --refusalsLeft;++refusalsLogged;
+        auto bytes=reinterpret_cast<const unsigned char *>(request);
+        auto word=[&](unsigned offset){uint32_t value=0;memcpy(&value,bytes+offset,4);return value;};
+        uint32_t rect[4]={};memcpy(rect,bytes+17,sizeof(rect));
+        uint32_t width=0,height=0;getDisplayDimensions(&width,&height);
+        const bool isSurface=surface && surface->metaCast("IOSurface");
+        IOLog("AMETHYST G8: [g8r] swap refused %u: reason %u (%s); display %ux%u request %ux%u rect %u,%u %ux%u layers %x %x %x; surface %llux%llu "
+              "format %08x planes %u; validated %u/8\n",refusalsLogged,reason,
+              reason==1?"pipeline off":reason==2?"layers/surface slots":reason==3?"rect/size/options":reason==4?"surface format/size":reason==6?"validated table full":"?",
+              width,height,word(816),word(820),rect[0],rect[1],rect[2],rect[3],word(792),word(796),word(800),
+              isSurface?(unsigned long long)native_legacy_surface_width(surface):0ULL,isSurface?(unsigned long long)native_legacy_surface_height(surface):0ULL,
+              isSurface?native_legacy_surface_format(surface):0u,isSurface?native_legacy_surface_planes(surface):0u,native_legacy_tracked(validated,8));
+    }
+public:   // G8b-3b: called from native_legacy_client_gone
+    void clientGone() {
+        ++goneCount;
+        const OriginalLegacySwapRequest *head=pendingSwapRequest();
+        const unsigned used=native_legacy_tracked(validated,8);
+        const unsigned pruned=native_legacy_prune_requests(validated,8,reinterpret_cast<const unsigned char *>(this)+5472,2960,gpuRequest,nullptr);
+        prunedTotal+=pruned;
+        IOLog("AMETHYST G8: [g8r] render server gone %u: transferred %d gpu-request %d present ready %d held %d late %d fence-request %d head %d "
+              "head-validated %d validated %u/8, %u stale dropped\n",goneCount,transferred?1:0,gpuRequest?1:0,presentQueue.ready?1:0,presentQueue.held?1:0,
+              late.surface?1:0,fenceState.request?1:0,head?1:0,head && isValidated(head)?1:0,used,pruned);
+        presentQueue.ready=nullptr;presentQueue.held=nullptr;publishPresent();
+        dropLate(13);
+        refusalsLeft=4;
+        // A frame of the dead server held by the policy (wait/hold) or a fence wait: let the queue run again; a GPU copy still in flight is
+        // ended by the presenter (abandon -> failure -> CPU copy), not here.
+        if(transferred && !gpuRequest){transferred=false;kickSwapQueue();}
+    }
+protected:
     void stopFence() {
         if(!fenceTimer)return;
         fenceTimer->cancelTimeout();
@@ -285,8 +323,9 @@ public:
         };
         if(loop)loop->runAction(action,this,&args);else finishGpuSwap(status);
     }
-    void free() override {stopFence();stopVsync();if(logicalPM){PMstop();logicalPM=false;}primary=false;OSSafeReleaseNULL(bootMapping);IOMobileFramebufferLegacy::free();}
+    void free() override {if(native_legacy_gone_display==this)native_legacy_gone_display=nullptr;stopFence();stopVsync();if(logicalPM){PMstop();logicalPM=false;}primary=false;OSSafeReleaseNULL(bootMapping);IOMobileFramebufferLegacy::free();}
     void stop(IOService *provider) override {
+        if(native_legacy_gone_display==this)native_legacy_gone_display=nullptr;
         stopFence();stopVsync();
         transferred=false;for(auto &entry: validated)entry=nullptr;gpuRequest=nullptr;
         if(logicalPM){PMstop();logicalPM=false;}
@@ -304,7 +343,7 @@ public:
     }
     bool start(IOService *provider) override {
         if(!startDisplay(provider))return false;
-        startVsync();startFence();return true;
+        startVsync();startFence();native_legacy_gone_display=this;return true;
     }
     bool startDisplay(IOService *provider) {
         if(!IOMobileFramebufferLegacy::start(provider))return false;
@@ -661,8 +700,15 @@ public:
                 reason=5;accepted=true;
             }
         }
-        if(accepted && !addValidated(request)){accepted=false;reason=6;}
+        if(accepted && !addValidated(request)) {
+            // G8b-3b: the table is full: drop entries of swaps the family no longer holds (never retired), then try once more.
+            const unsigned pruned=native_legacy_prune_requests(validated,8,reinterpret_cast<const unsigned char *>(this)+5472,2960,gpuRequest,request);
+            prunedTotal+=pruned;
+            if(pruned && pruneRowsLeft){--pruneRowsLeft;IOLog("AMETHYST G8: [g8r] validated table full: %u stale entries dropped (%u this boot)\n",pruned,prunedTotal);}
+            if(!pruned || !addValidated(request)){accepted=false;reason=6;}
+        }
         if(!accepted)removeValidated(request);
+        if(!accepted)logRefusal(request,reason,surface);   // G8b-3b
         native_legacy_swap_validation_observed(accepted,reason,request,surface);return accepted;
     }
     // The original slot-188 caller passes a uint32_t output and consumes an
@@ -732,3 +778,10 @@ public:
 OSDefineMetaClassAndStructors(NativeLegacyDisplay,IOMobileFramebufferLegacy)
 IOService *native_legacy_display_allocate(void) {return new NativeLegacyDisplay;}
 extern "C" void native_legacy_gpu_complete(void *display,int status) {if(display)static_cast<NativeLegacyDisplay *>(display)->gpuComplete(status);}
+// G8b-3b: the render server's presenter client ended (NativeGOPPresenter.cpp, after its abandoned swap was reported): reset on the work loop.
+extern "C" void native_legacy_client_gone(void) {
+    NativeLegacyDisplay *display=static_cast<NativeLegacyDisplay *>(native_legacy_gone_display);
+    if(!display)return;
+    auto action=[](OSObject *owner,void *,void *,void *,void *)->IOReturn {static_cast<NativeLegacyDisplay *>(owner)->clientGone();return kIOReturnSuccess;};
+    if(IOWorkLoop *loop=display->getWorkLoop())loop->runAction(action,display);else display->clientGone();
+}

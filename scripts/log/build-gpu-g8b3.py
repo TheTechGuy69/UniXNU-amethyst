@@ -17,7 +17,10 @@ PROJECT = KIT.parents[2]
 if __name__ == '__main__':
     sys.path.insert(0, str(KIT)); import diskguard; diskguard.preflight('build-gpu-g8b3'); diskguard.watch_self('build-gpu-g8b3')
 NMD = DEV / 'drivers/NativeMobileDisplay'
-REV = (KIT / 'gpu-g8b3-pin.txt').read_text().strip()
+# G8b-3b (PLAN-gpu-G8.md §13.12; build-gpu-g8b3b.py sets AMETHYST_G8B3B=1): the same gate on NativeAdreno cbebefd (backboardd never yields)
+# + the display's validated-table pruning, refusal rows and render-server reset (check-g8b3b-queue.c) + the overdue busy row.
+B = os.environ.get('AMETHYST_G8B3B') == '1'
+REV = (KIT / ('gpu-g8b3b-pin.txt' if B else 'gpu-g8b3-pin.txt')).read_text().strip()
 TREE = PROJECT / f'.scratch/gpu-src/NativeAdreno-{REV[:7]}'
 SAN = ['-fsanitize=address,undefined', '-fno-sanitize-recover=all', '-g']
 if len(REV) != 40 or not (TREE / 'NativeAdrenoBusy.h').is_file(): raise SystemExit(f'no pinned tree {TREE}')
@@ -40,6 +43,25 @@ BUSY_MUTANTS = [
     ('NativeAdrenoBusy.h', 'done ends another process\'s reservation', '{if (b->switch_for == vm) b->switch_for = 0;}', '{(void)vm; b->switch_for = 0;}'),
     ('NativeAdrenoStatusLog.h', 'busy counted as an error', '    if (status == NASL_BUSY) {++r->busy;', '    if (status == NASL_BUSY + 1u) {++r->busy;'),
     ('NativeAdrenoStatusLog.h', 'busy time not kept', '{++r->busy; r->last_busy_ms = now_ms; return;}', '{++r->busy; return;}'),
+]
+if B:   # the admit line now names the render server
+    BUSY_MUTANTS = [m for m in BUSY_MUTANTS if m[1] not in ('no yield to a waiting switch', 'the reservation never lapses')] + [
+        ('NativeAdrenoBusy.h', 'no yield to a waiting switch', 'return display ? NATIVE_ADRENO_ADMIT_GO_EXEMPT : NATIVE_ADRENO_ADMIT_YIELD;',
+         'return display ? NATIVE_ADRENO_ADMIT_GO_EXEMPT : NATIVE_ADRENO_ADMIT_GO;'),
+        ('NativeAdrenoBusy.h', 'the reservation never lapses', ' && now_us - b->switch_seen_us < NATIVE_ADRENO_SWITCH_HOLD_US)\n        return display',
+         ' && now_us - b->switch_seen_us < 0xffffffffffffull)\n        return display'),
+        ('NativeAdrenoBusy.h', 'the render server yields', 'return display ? NATIVE_ADRENO_ADMIT_GO_EXEMPT : NATIVE_ADRENO_ADMIT_YIELD;',
+         'return display ? NATIVE_ADRENO_ADMIT_YIELD : NATIVE_ADRENO_ADMIT_YIELD;'),
+    ]
+QUEUE_MUTANTS = [
+    ('NativeLegacyRequest.h', 'the current request not held', '    if (current==request) return 1;\n    __builtin_memcpy(&entry,queue+8,8);', '    __builtin_memcpy(&entry,queue+8,8);'),
+    ('NativeLegacyRequest.h', 'only the head held', '        __builtin_memcpy(&entry,(const unsigned char *)entry+link,8);', '        __builtin_memcpy(&entry,(const unsigned char *)entry+(link&0u),8);'),
+    ('NativeLegacyRequest.h', 'walk cut at 1 step', 'for (unsigned i=0;entry && i<64u;++i) {', 'for (unsigned i=0;entry && i<1u;++i) {'),
+    ('NativeLegacyRequest.h', 'the GPU copy\'s request dropped', 'if (!e || e==keep || e==incoming || native_legacy_queue_holds', 'if (!e || (e==keep && !keep) || e==incoming || native_legacy_queue_holds'),
+    ('NativeLegacyRequest.h', 'the swap being validated dropped', 'if (!e || e==keep || e==incoming || native_legacy_queue_holds', 'if (!e || e==keep || (e==incoming && !incoming) || native_legacy_queue_holds'),
+    ('NativeLegacyRequest.h', 'queued entries dropped', '|| native_legacy_queue_holds(queue,e,link)) continue;', '|| !native_legacy_queue_holds(queue,e,link)) continue;'),
+    ('NativeLegacyRequest.h', 'drops not counted', 'entries[i]=0;++dropped;', 'entries[i]=0;'),
+    ('NativeLegacyRequest.h', 'empty slots counted', '    for (unsigned i=0;i<count;++i) if (entries[i]) ++used;', '    for (unsigned i=0;i<count;++i) if (entries[i] || !entries[i]) ++used;'),
 ]
 PRESENT_MUTANTS = [
     ('NativeGOPPresent.h', 'a running swap waits though a newer one is queued', '        if (newer) {++q->skipped_running; return NGQ_SKIP;}\n        return NGQ_WAIT;', '        return NGQ_WAIT;'),
@@ -116,6 +138,7 @@ run_mutants('check-g8b3-busy (busy, bounds, reservation, busy per connection; AS
 run_mutants('check-g8b3-present (skip instead of wait, mailbox/fifo, pacing, expiry drop, -810, -812; ASan/UBSan)', NMD, PRESENT_MUTANTS,
             c_run(KIT / 'check-g8b3-present.c', 'PASS check-g8b3-present'))
 run_mutants('check-g8b3-watch (far fault bits, lost-device lines; ASan/UBSan)', KIT, WATCH_MUTANTS, c_run(KIT / 'check-g8b3-watch.c', 'PASS check-g8b3-watch'))
+if B: run_mutants('check-g8b3b-queue (validated-table pruning; ASan/UBSan)', NMD, QUEUE_MUTANTS, c_run(KIT / 'check-g8b3b-queue.c', 'PASS check-g8b3b-queue'))
 
 # 4: source proofs
 sub = (TREE / 'NativeAdrenoSubmit.cpp').read_text()
@@ -132,7 +155,7 @@ kick = disp.split('    void kickOnce() {', 1)[1].split('\n    }\n', 1)[0]
 gpu_done = disp.split('    void finishGpuSwap(int status) {', 1)[1].split('\n    }\n', 1)[0]
 pres = (NMD / 'NativeGOPPresenter.cpp').read_text()
 log_fn = pres.split('void NativeGOPPresenter::logRow(unsigned seconds,uint32_t gpuFaults,uint32_t gpuStuck) {', 1)[1].split('\n}\n', 1)[0]
-script = (Path.home() / 'unixnu/verify-g8b3/build-g8b3.sh').read_text()
+script = (Path.home() / ('unixnu/verify-g8b3b/build-g8b3b.sh' if B else 'unixnu/verify-g8b3/build-g8b3.sh')).read_text()
 base = [l for l in script.splitlines() if l.startswith('BASE="')]
 if len(base) != 1: raise SystemExit('build-g8b3.sh: not exactly one BASE= line')
 base = ' ' + base[0][6:-1] + ' '
@@ -170,12 +193,32 @@ for what, ok in [
                                                            and 'failed=ngj_smooth' not in log_fn),
     ('presenter: [g8p] row', 'ngq_row(prow,sizeof prow,seconds,&q)' in log_fn),
     ('image: mailbox first, one present mode, never immediate', ' amethyst-present=mailbox ' in base and base.count('amethyst-present=') == 1 and 'immediate' not in base),
-    ('image: stage screen g8b3, 60 Hz kept, no touch-pos (cmdline <= 1000)', ' amethyst-stage=g8b3 ' in base and ' sheng-vsync=60 ' in base and 'amethyst-touch-pos' not in base),
+    ('image: stage screen g8b3, 60 Hz kept, no touch-pos (cmdline <= 1000)', (' amethyst-stage=g8b3b ' if B else ' amethyst-stage=g8b3 ') in base and ' sheng-vsync=60 ' in base and 'amethyst-touch-pos' not in base),
 ]:
     if not ok: raise SystemExit(f'source proof failed: {what}')
 print('PASS G8b-3 source proofs (25)', flush=True)
+if B:
+    vs = disp.split('    bool validateSwap(const OriginalLegacySwapRequest *request) override {', 1)[1].split('\n    }\n', 1)[0]
+    gone = disp.split('    void clientGone() {', 1)[1].split('\n    }\n', 1)[0]
+    expire = pres.split('void NativeGOPPresenter::expireThunk(', 1)[1].split('\n}\n', 1)[0]
+    for what, ok in [
+        ('driver: the render server never yields, counted', '!strncmp(who,"backboardd",sizeof who)' in admit_fn and 'if(admitted==NATIVE_ADRENO_ADMIT_GO_EXEMPT) {native_adreno_busy[12]=native_adreno_busy[12]+1;return kIOReturnSuccess;}' in admit_fn),
+        ('driver: the render server\'s switch still bounded', admit_fn.index('NATIVE_ADRENO_ADMIT_GO_EXEMPT') < admit_fn.index('const IOReturn status=useVm(vm,clock);') and 'return busy(clock,0);' in admit_fn),
+        ('display: a full table is pruned once, then reason 6', 'native_legacy_prune_requests(validated,8,reinterpret_cast<const unsigned char *>(this)+5472,2960,gpuRequest,request);' in vs
+                                                              and 'if(!pruned || !addValidated(request)){accepted=false;reason=6;}' in vs),
+        ('display: every refusal goes to the bounded log', 'if(!accepted)logRefusal(request,reason,surface);' in vs and 'if(!refusalsLeft || !request)return;' in disp),
+        ('display: reset clears the policy and lets a held frame go', 'presentQueue.ready=nullptr;presentQueue.held=nullptr;publishPresent();' in gone
+                                                                     and 'if(transferred && !gpuRequest){transferred=false;kickSwapQueue();}' in gone and 'gpuRequest,nullptr);' in gone),
+        ('display: reset on the work loop, instance cleared on stop', 'loop->runAction(action,display)' in disp and disp.count('if(native_legacy_gone_display==this)native_legacy_gone_display=nullptr;') == 2),
+        ('presenter: reset after the abandoned swap is reported', 'controller->abandonSwap();native_legacy_client_gone();' in pres),
+        ('presenter: busy row at an overdue swap only', 'overdue=ngs_overdue(&p->st,seq,ngsNowMs(),&a)==NGS_OK && a.x_row;' in expire and 'if(overdue && &native_adreno_busy) {' in expire
+                                                       and expire.index('p->act(a);') < expire.index('if(overdue && &native_adreno_busy)')),
+        ('printer: display-exempt in the minute row', 'display-exempt %llu' in g8b and '|| b[12])' in g8b),
+    ]:
+        if not ok: raise SystemExit(f'source proof failed: {what}')
+    print('PASS G8b-3b source proofs (9)', flush=True)
 
 # 5
-rc = subprocess.run([sys.executable, KIT / 'build-gpu-g8b2.py'], env=dict(os.environ, AMETHYST_G8B3='1', AMETHYST_G8B2='1')).returncode
+rc = subprocess.run([sys.executable, KIT / 'build-gpu-g8b2.py'], env=dict(os.environ, AMETHYST_G8B3='1', AMETHYST_G8B2='1', **({'AMETHYST_G8B3B': '1'} if B else {}))).returncode
 if rc: raise SystemExit(f'build-gpu-g8b2.py (AMETHYST_G8B3=1) failed: {rc}')
 print('PASS G8b-3 gate', flush=True)

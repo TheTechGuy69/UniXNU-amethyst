@@ -783,6 +783,8 @@ extern "C" int PE_parse_boot_arg_str(const char *name, char *out, int bytes) {
     std::memcpy(out, gStageArg.c_str(), gStageArg.size() + 1); return 1;
 }
 extern "C" int amethyst_stage_status(int *on, int *verdict, uint64_t *cpu) {CHECK(gG7dHolding); ++gStageCalls; *on = 1; *verdict = 1; *cpu = 7; return 1;}
+// G8b-3b: NativeAdrenoSubmit.cpp names the submitting process (backboardd never yields); the chain's submits are no render server.
+extern "C" void proc_selfname(char *buf, int size) {if (size > 0) std::snprintf(buf, (size_t)size, "%s", "chain");}
 static const char *gArg;
 int PE_parse_boot_argn(const char *name, void *out, int bytes) {
     if (!std::strcmp(name, "amethyst-gpu-log")) {if (gLogArg < 0 || bytes != 4) return 0; std::memcpy(out, &gLogArg, 4); return 1;}

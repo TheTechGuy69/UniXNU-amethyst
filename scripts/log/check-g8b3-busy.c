@@ -31,20 +31,25 @@ int main(void) {
         struct NativeAdrenoBusy b; memset(&b, 0, sizeof b);
         int bb = 1, sb = 2;   // two address spaces
         const void *BB = &bb, *SB = &sb;
-        CHECK(native_adreno_admit(&b, BB, BB, 0) == NATIVE_ADRENO_ADMIT_GO);
-        CHECK(native_adreno_admit(&b, SB, BB, 0) == NATIVE_ADRENO_ADMIT_SWITCH);
+        CHECK(native_adreno_admit(&b, BB, BB, 0, 0) == NATIVE_ADRENO_ADMIT_GO);
+        CHECK(native_adreno_admit(&b, SB, BB, 0, 0) == NATIVE_ADRENO_ADMIT_SWITCH);
         CHECK(native_adreno_switch_refused(&b, SB, 1000000) == 0);                           // SB waits from 1 s
-        CHECK(native_adreno_admit(&b, BB, BB, 1000000 + 249999) == NATIVE_ADRENO_ADMIT_YIELD);
-        CHECK(native_adreno_admit(&b, BB, BB, 1000000 + 250000) == NATIVE_ADRENO_ADMIT_GO);   // lapsed: SB stopped trying
-        CHECK(native_adreno_admit(&b, SB, BB, 1000000 + 100) == NATIVE_ADRENO_ADMIT_SWITCH);  // the waiter itself still switches
-        CHECK(native_adreno_admit(&b, SB, SB, 1000000 + 100) == NATIVE_ADRENO_ADMIT_GO);      // and never yields to its own reservation
+        CHECK(native_adreno_admit(&b, BB, BB, 1000000 + 249999, 0) == NATIVE_ADRENO_ADMIT_YIELD);
+        CHECK(native_adreno_admit(&b, BB, BB, 1000000 + 250000, 0) == NATIVE_ADRENO_ADMIT_GO);   // lapsed: SB stopped trying
+        // G8b-3b: the render server never yields: let through while the reservation holds, an ordinary GO once it lapsed, a switch is still a switch
+        CHECK(native_adreno_admit(&b, BB, BB, 1000000 + 249999, 1) == NATIVE_ADRENO_ADMIT_GO_EXEMPT);
+        CHECK(native_adreno_admit(&b, BB, BB, 1000000 + 250000, 1) == NATIVE_ADRENO_ADMIT_GO);
+        CHECK(native_adreno_admit(&b, BB, SB, 1000000 + 100, 1) == NATIVE_ADRENO_ADMIT_SWITCH);
+        CHECK(native_adreno_admit(&b, SB, SB, 1000000 + 100, 1) == NATIVE_ADRENO_ADMIT_GO);
+        CHECK(native_adreno_admit(&b, SB, BB, 1000000 + 100, 0) == NATIVE_ADRENO_ADMIT_SWITCH);  // the waiter itself still switches
+        CHECK(native_adreno_admit(&b, SB, SB, 1000000 + 100, 0) == NATIVE_ADRENO_ADMIT_GO);      // and never yields to its own reservation
         // SB keeps trying every 50 ms: the reservation holds; at 5 s in total it is starved (a real error) and dropped
         uint64_t t = 1000000;
         int starved = 0;
         for (int i = 0; i < 200 && !starved; ++i) {t += 50000; starved = native_adreno_switch_refused(&b, SB, t);}
         CHECK(starved && t - 1000000 == 5000000);
         CHECK(b.switch_for == 0);
-        CHECK(native_adreno_admit(&b, BB, BB, t) == NATIVE_ADRENO_ADMIT_GO);
+        CHECK(native_adreno_admit(&b, BB, BB, t, 0) == NATIVE_ADRENO_ADMIT_GO);
         // a lapsed reservation starts over (its total restarts)
         CHECK(native_adreno_switch_refused(&b, SB, 20000000) == 0);
         CHECK(native_adreno_switch_refused(&b, SB, 20000000 + 300000) == 0);
@@ -55,7 +60,7 @@ int main(void) {
         // done ends only its own
         native_adreno_switch_done(&b, SB); CHECK(b.switch_for == BB);
         native_adreno_switch_done(&b, BB); CHECK(b.switch_for == 0);
-        CHECK(native_adreno_admit(&b, BB, BB, 20300000 + 200) == NATIVE_ADRENO_ADMIT_GO);
+        CHECK(native_adreno_admit(&b, BB, BB, 20300000 + 200, 0) == NATIVE_ADRENO_ADMIT_GO);
     }
     // the status log counts busy apart (not an error, not a timeout)
     {

@@ -366,9 +366,9 @@ extern "C" void amethyst_g8b_status(unsigned t) {
     // G8b-3: the busy totals once a minute when there were any (NativeAdrenoSubmit.cpp native_adreno_busy).
     if (!(t % 60u)) {
         const volatile uint64_t *b = native_adreno_busy;
-        if (b[0] || b[1] || b[2] || b[3] || b[4])
-            IOLog("AMETHYST G8: g8b busy t=%u s: switch %llu ring %llu yield %llu; real errors: hang %llu starved %llu; streaks %llu longest %llu ms; running %llu\n", t, static_cast<unsigned long long>(b[0]), static_cast<unsigned long long>(b[1]), static_cast<unsigned long long>(b[2]),
-                  static_cast<unsigned long long>(b[3]), static_cast<unsigned long long>(b[4]), static_cast<unsigned long long>(b[5]),
+        if (b[0] || b[1] || b[2] || b[3] || b[4] || b[12])   // G8b-3b: + render-server submits let through instead of yielding
+            IOLog("AMETHYST G8: g8b busy t=%u s: switch %llu ring %llu yield %llu display-exempt %llu; real errors: hang %llu starved %llu; streaks %llu longest %llu ms; running %llu\n", t, static_cast<unsigned long long>(b[0]), static_cast<unsigned long long>(b[1]), static_cast<unsigned long long>(b[2]),
+                  static_cast<unsigned long long>(b[12]), static_cast<unsigned long long>(b[3]), static_cast<unsigned long long>(b[4]), static_cast<unsigned long long>(b[5]),
                   static_cast<unsigned long long>(b[6] / 1000u), static_cast<unsigned long long>(b[11]));
     }
     if (!(t % 60u) && (l.overflow != overflowShown || farQuiet)) {
