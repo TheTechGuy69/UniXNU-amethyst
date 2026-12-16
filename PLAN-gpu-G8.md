@@ -454,3 +454,9 @@ so RenderBox+0x29080 calls through NULL (or RBDevice hits a precondition abort).
   logs the first 8 refusals with the reason ([g8r] swap refused), and when the render server's presenter client ends it clears the
   present policy, drops the late frame, prunes, and lets a held frame go ([g8r] render server gone); an overdue swap gets a
   "[g8x] ... overdue busy" row. Pass as G8b-3; Display Zoom once after the verdict = restart test, judged from the log.
+
+### 13.13 Owner decision (2026-12-16): present-mode comparison moved to G8c
+- No fifo boot now. Mailbox vs fifo is compared at G8c (real vsync), by the numbers asked for in §13.11 (frame-interval p50/p95,
+  skipped/dropped/repeated %, late/CPU-copy %; tie -> fifo).
+- Default stays fifo until then: stages built after G8b-3b pass amethyst-present=fifo (G8b-3b itself boots mailbox, as built).
+- After G8b-3b passes: the G8b milestone (push asked first), then the W5 plan.
