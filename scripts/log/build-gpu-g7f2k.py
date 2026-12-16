@@ -30,8 +30,12 @@ elif os.environ.get('AMETHYST_G8B1') == '1':
     OLD = PROJECT / '.scratch/gpu-src/NativeAdreno-fe5f340'
     EXPECTED_DIFF = {'NativeAdrenoDiag.h', 'NativeAdrenoPublish.cpp', 'NativeAdrenoStatusLog.h', 'NativeAdrenoSubmit.cpp', 'NativeAdrenoVm.cpp', 'NativeAdrenoVm.h'}
 
-r = subprocess.run([sys.executable, '-I', KIT / 'check-owner-trust.py', HOME / 'unixnu/gpu-addon/asteroids-metal.addon',
-                    HOME / 'unixnu/gpu-addon/owner-trust.bundle', HOME / 'unixnu/UniXNU/build/original-static-system-trust/original-static-system.bundle'])
+# G8b-2: AmethystGpuG7d.h carries the G8b-2 run's NativeAdrenoMetal CDHash, so the trust check is against that pair (PINS_G8B2).
+ADDON, TRUST_ENV = HOME / 'unixnu/gpu-addon', dict(os.environ)
+if os.environ.get('AMETHYST_G8B2') == '1':
+    ADDON, TRUST_ENV['AMETHYST_TRUST_BASE'] = HOME / 'unixnu/gpu-addon-g8b2', 'g8b2'
+r = subprocess.run([sys.executable, '-I', KIT / 'check-owner-trust.py', ADDON / 'asteroids-metal.addon',
+                    ADDON / 'owner-trust.bundle', HOME / 'unixnu/UniXNU/build/original-static-system-trust/original-static-system.bundle'], env=TRUST_ENV)
 if r.returncode: raise SystemExit('check-owner-trust failed: no archive')
 spec = importlib.util.spec_from_file_location('build_gpu_g7e0', KIT / 'build-gpu-g7e0.py')
 g7e0 = importlib.util.module_from_spec(spec); spec.loader.exec_module(g7e0)

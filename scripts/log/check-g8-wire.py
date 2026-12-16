@@ -34,9 +34,13 @@ def main():
     text = "\n".join(dis)
     # serveOne's reads of the 48-byte swap record at sp+0x30: sequence +0 (into complete), address/bytes +8/+0x10, stride +0x18,
     # width/height/format +0x20/+0x24/+0x28
-    offs = ["ldp\tx8, x9, [sp, #0x38]", "ldr\tx8, [sp, #0x48]", "ldr\tw12, [sp, #0x50]", "ldr\tw13, [sp, #0x54]", "ldr\tw9, [sp, #0x58]",
-            "ldr\tx8, [sp, #0x30]", "mov\tw1, #0x3", "mov\tw3, #0x10"]
-    miss = [o for o in offs if o not in text]
+    # G8b-2 (2026-12-16): any register, but the load width must be the field's (x = 64-bit, w = 32-bit); the CI build of the G8b-2 plugin
+    # (run 49524787721) reads the same offsets into other registers. The wait's output buffer must be that sp+0x30 record.
+    offs = [r"add\tx4, sp, #0x30\b", r"ldp\tx\d+, x\d+, \[sp, #0x38\]", r"ldr\tx\d+, \[sp, #0x48\]", r"ldr\tw\d+, \[sp, #0x50\]",
+            r"ldr\tw\d+, \[sp, #0x54\]", r"ldr\tw\d+, \[sp, #0x58\]", r"ldr\tx\d+, \[sp, #0x30\]", r"mov\tw1, #0x3\b", r"mov\tw3, #0x10\b"]
+    serve = re.search(r"^[0-9a-f]+ <__ZN10gpuscanout6Client8serveOneEy>:\n(.*?)(?=^[0-9a-f]+ <|\Z)", text, re.M | re.S)
+    if not serve: sys.exit("FAIL serveOne not found in the disassembly")
+    miss = [o for o in offs if not re.search(o, serve.group(1))]   # serveOne's body only (open reads its own record at sp+0x50)
     if got != want or miss:
         sys.exit(f"FAIL plugin calls {sorted(got)} (want {sorted(want)}), missing reads {miss}")
     print("PASS G8a wire: mode out 40 = NGPMode, wait in 8/out 48 = NGPWait/NGPSwap, complete in 16 = NGPComplete; "

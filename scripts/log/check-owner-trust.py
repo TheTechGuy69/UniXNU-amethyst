@@ -23,7 +23,9 @@ PINS = {'addon': 'd5c8212934eab21167c71bb2d03127cda8763007a82d415d65e667260fc0f8
         'original': '7416ca4f8377146626bb284e2133c76bee6cb4e3ee0af5d648b186235a7323a7'}
 # G8b-2 (PLAN-gpu-G8.md §13.8): AMETHYST_TRUST_BASE=g8b2 checks against the G8b-2 CI run's pair instead of M1 (filled in when the owner's
 # run is adopted; empty = refused). The original bundle is the same.
-PINS_G8B2 = {'addon': '', 'owner': ''}
+# CI run 49524787721 (2026-12-15, device dd80944, plugin patch eec8cff3), ~/unixnu/gpu-addon-g8b2.
+PINS_G8B2 = {'addon': 'f0aa5c88dfd75b8d9ec35a135dad2b639caaa2237acb85985ea8ffc64e9e6cc4',
+             'owner': '9db4d1911c10f4ff7f30198025d4c3890e200e1bdf8ae8af4ec27caaded491d1'}
 if os.environ.get('AMETHYST_TRUST_BASE') == 'g8b2':
     if not all(PINS_G8B2.values()): raise SystemExit('FAIL check-owner-trust: the G8b-2 add-on is not adopted yet (PINS_G8B2 empty)')
     PINS = dict(PINS, **PINS_G8B2)
