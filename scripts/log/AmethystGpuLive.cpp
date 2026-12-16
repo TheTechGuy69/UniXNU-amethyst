@@ -263,6 +263,8 @@ extern "C" bool native_adreno_fences(uint32_t *, uint32_t *) __attribute__((weak
 extern "C" uint64_t amethyst_g8_offers(void) __attribute__((weak));
 extern "C" {extern volatile uint32_t amethyst_touch_presses __attribute__((weak));}
 extern "C" {volatile uint32_t amethyst_g8b_frozen;}
+extern "C" int native_adreno_turn_snapshot(char *out, unsigned size, unsigned part);   // G8b-4: NativeAdrenoSubmit.cpp
+extern "C" {extern struct NativeAdrenoTurnCost native_adreno_turn_costs[NAT_COSTS];}
 // G8b-3: the second a printed text line first reported a lost device (-810, the judge reads it; 0 none).
 extern "C" {volatile uint32_t amethyst_g8b_devlost;}
 static void g8bLost(unsigned t, const char *who, const char *line) {
@@ -330,6 +332,10 @@ extern "C" void amethyst_g8b_status(unsigned t) {
                 IOLog("AMETHYST G8: g8b frozen conn %u %.19s: last call at %u ms, calls %u; timeouts %u (last sel %u at %u ms); errors %u (last sel %u status %x at %u ms)\n",
                       i, r.name, r.last_call_ms, r.calls, r.timeouts, r.last_timeout_selector, r.last_timeout_ms, r.errors, r.last_selector, r.last_status, r.last_ms);
             }
+            // G8b-4: the GPU's turns at the freeze (NativeAdrenoSubmit.cpp): owner, drain, waiters, the jobs not done yet.
+            char turn[480];
+            for (unsigned part = 0; part < 2; ++part)
+                if (native_adreno_turn_snapshot(turn, sizeof turn, part) > 0) IOLog("AMETHYST G8: g8b frozen %s\n", turn);
         }
     }
     // G8b-3 (NativeAdrenoBusy.h): a submit that got a real error instead of busy, at once (every second).
@@ -366,10 +372,33 @@ extern "C" void amethyst_g8b_status(unsigned t) {
     // G8b-3: the busy totals once a minute when there were any (NativeAdrenoSubmit.cpp native_adreno_busy).
     if (!(t % 60u)) {
         const volatile uint64_t *b = native_adreno_busy;
-        if (b[0] || b[1] || b[2] || b[3] || b[4] || b[12])   // G8b-3b: + render-server submits let through instead of yielding
-            IOLog("AMETHYST G8: g8b busy t=%u s: switch %llu ring %llu yield %llu display-exempt %llu; real errors: hang %llu starved %llu; streaks %llu longest %llu ms; running %llu\n", t, static_cast<unsigned long long>(b[0]), static_cast<unsigned long long>(b[1]), static_cast<unsigned long long>(b[2]),
-                  static_cast<unsigned long long>(b[12]), static_cast<unsigned long long>(b[3]), static_cast<unsigned long long>(b[4]), static_cast<unsigned long long>(b[5]),
+        // G8b-4 (NativeAdrenoTurn.h): + waits for a turn, the display chosen first, the owner's quantum used while others waited, no slot
+        if (b[0] || b[1] || b[2] || b[3] || b[4] || b[12] || b[13] || b[14] || b[15])
+            IOLog("AMETHYST G8: g8b busy t=%u s: switch %llu ring %llu yield %llu turn-wait %llu display-first %llu quantum-kept %llu no-slot %llu; real errors: hang %llu starved %llu; streaks %llu longest %llu ms; running %llu\n", t, static_cast<unsigned long long>(b[0]), static_cast<unsigned long long>(b[1]), static_cast<unsigned long long>(b[2]),
+                  static_cast<unsigned long long>(b[12]), static_cast<unsigned long long>(b[13]), static_cast<unsigned long long>(b[14]), static_cast<unsigned long long>(b[15]),
+                  static_cast<unsigned long long>(b[3]), static_cast<unsigned long long>(b[4]), static_cast<unsigned long long>(b[5]),
                   static_cast<unsigned long long>(b[6] / 1000u), static_cast<unsigned long long>(b[11]));
+        // G8b-4: the switch cost of the last 60 s per process: switches, the GPU-idle wait each switch took in total (all its tries;
+        // log2 buckets: p50/p95 = the bucket's upper bound), the window's longest, submits and submits per switch.
+        static uint64_t switchesShown[NAT_COSTS], submitsShown[NAT_COSTS];
+        static uint32_t histShown[NAT_COSTS][NAT_BUCKETS];
+        for (unsigned i = 0; i < NAT_COSTS; ++i) {
+            NativeAdrenoTurnCost &c = native_adreno_turn_costs[i];
+            if (!c.tag) continue;
+            const uint64_t switches = c.switches - switchesShown[i], submits = c.submits - submitsShown[i];
+            uint32_t hist[NAT_BUCKETS];
+            for (unsigned k = 0; k < NAT_BUCKETS; ++k) {hist[k] = c.hist[k] - histShown[i][k]; histShown[i][k] = c.hist[k];}
+            switchesShown[i] = c.switches; submitsShown[i] = c.submits;
+            const uint64_t max = c.max_us; c.max_us = 0;
+            if (!switches && !submits) continue;
+            char name[9] = {}; memcpy(name, &c.tag, 8);
+            const uint64_t p50 = nat_percentile(hist, 50), p95 = nat_percentile(hist, 95);
+            IOLog("AMETHYST G8: g8b switch cost t=%u s %s: switches %llu, GPU-idle wait p50<=%llu.%llu p95<=%llu.%llu max %llu.%llu ms; submits %llu (%llu per switch)\n",
+                  t, name, static_cast<unsigned long long>(switches), static_cast<unsigned long long>(p50 / 1000u), static_cast<unsigned long long>(p50 % 1000u / 100u),
+                  static_cast<unsigned long long>(p95 / 1000u), static_cast<unsigned long long>(p95 % 1000u / 100u), static_cast<unsigned long long>(max / 1000u),
+                  static_cast<unsigned long long>(max % 1000u / 100u), static_cast<unsigned long long>(submits),
+                  static_cast<unsigned long long>(switches ? submits / switches : submits));
+        }
     }
     if (!(t % 60u) && (l.overflow != overflowShown || farQuiet)) {
         overflowShown = l.overflow;

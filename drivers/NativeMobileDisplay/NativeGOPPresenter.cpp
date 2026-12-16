@@ -155,7 +155,12 @@ IOReturn NativeGOPPresenter::transfer(task_t task,const NGPPresent &q,NGPTransfe
 // G8a boot 4: the render backlog the display driver measured at the current frame's first fence poll (NativeLegacyDisplay.cpp; -1 unknown).
 extern "C" {extern volatile int32_t native_legacy_backlog;}
 // G8b-3b: the busy counters at an overdue swap (NativeAdrenoSubmit.cpp; weak: no row without the GPU archive) and the GPU's fences.
-extern "C" {extern volatile uint64_t native_adreno_busy[13] __attribute__((weak));}
+extern "C" {extern volatile uint64_t native_adreno_busy[16] __attribute__((weak));}
+// G8b-4: the GPU's turns at that moment (NativeAdrenoSubmit.cpp: owner, drain, waiters; the jobs not done yet).
+extern "C" int native_adreno_turn_snapshot(char *out,unsigned size,unsigned part) __attribute__((weak));
+// G8b-4: overdue rows have their own budget (G8b-3b's shared the 32 late-swap rows, all spent by t=168 s: the -803 swap got none).
+#define NGP_OVERDUE_ROWS 8u
+static uint32_t ngpOverdueRows;
 extern "C" bool native_adreno_fences(uint32_t *submitted,uint32_t *retired) __attribute__((weak));
 extern "C" void native_legacy_client_gone(void);   // G8b-3b: NativeLegacyDisplay.cpp
 static uint64_t ngsNowMs() {uint64_t ns=0;absolutetime_to_nanoseconds(mach_absolute_time(),&ns);return ns/1000000ull;}
@@ -206,17 +211,24 @@ void NativeGOPPresenter::expireThunk(thread_call_param_t self,thread_call_param_
     if(ngs_expire(&p->st,seq,ngsNowMs(),&a)==NGS_OK) {
         uint64_t later;clock_interval_to_deadline(NGS_OVERDUE_MS-NGS_DEADLINE_MS,kMillisecondScale,&later);
         thread_call_enter1_delayed(p->expiry,sequence,later);
-    } else overdue=ngs_overdue(&p->st,seq,ngsNowMs(),&a)==NGS_OK && a.x_row;
+    } else overdue=ngs_overdue(&p->st,seq,ngsNowMs(),&a)==NGS_OK && !ngs_warmup(&p->st,seq) && ngpOverdueRows<NGP_OVERDUE_ROWS;
+    if(overdue)++ngpOverdueRows;
     p->publish();
     IOLockUnlock(p->gate);
     p->act(a);
-    // G8b-3b: what the GPU's busy answers looked like when the swap went overdue (G8b-3 boot 2: swap 816, -803).
+    // G8b-3b: what the GPU's busy answers looked like when the swap went overdue (G8b-3 boot 2: swap 816, -803). G8b-4: + the turns and
+    // the jobs ahead (whose work the GPU runs before backboardd's copy).
     if(overdue && &native_adreno_busy) {
         const volatile uint64_t *b=native_adreno_busy;
         uint32_t submitted=0,retired=0;const bool known=&native_adreno_fences && native_adreno_fences(&submitted,&retired);
-        IOLog("AMETHYST G8: [g8x] swap=%llu overdue busy: switch %llu ring %llu yield %llu display-exempt %llu; streak %llu running; real errors hang %llu "
-              "starved %llu; fences submitted %u retired %u%s\n",(unsigned long long)seq,(unsigned long long)b[0],(unsigned long long)b[1],(unsigned long long)b[2],
-              (unsigned long long)b[12],(unsigned long long)b[11],(unsigned long long)b[3],(unsigned long long)b[4],submitted,retired,known?"":" (unknown)");
+        IOLog("AMETHYST G8: [g8x] swap=%llu overdue busy: switch %llu ring %llu yield %llu turn-wait %llu display-first %llu quantum-kept %llu; streak %llu running; "
+              "real errors hang %llu starved %llu; fences submitted %u retired %u%s\n",(unsigned long long)seq,(unsigned long long)b[0],(unsigned long long)b[1],
+              (unsigned long long)b[2],(unsigned long long)b[12],(unsigned long long)b[13],(unsigned long long)b[14],(unsigned long long)b[11],
+              (unsigned long long)b[3],(unsigned long long)b[4],submitted,retired,known?"":" (unknown)");
+    }
+    if(overdue && &native_adreno_turn_snapshot) {
+        char line[480];
+        for(unsigned part=0;part<2;++part)if(native_adreno_turn_snapshot(line,sizeof line,part)>0)IOLog("AMETHYST G8: [g8x] swap=%llu overdue %s\n",(unsigned long long)seq,line);
     }
 }
 IOReturn NativeGOPPresenter::waitSwap(task_t task,uint64_t timeoutMs,NGPSwap *out) {

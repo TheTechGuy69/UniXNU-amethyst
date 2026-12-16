@@ -19,8 +19,11 @@ if __name__ == '__main__':
 NMD = DEV / 'drivers/NativeMobileDisplay'
 # G8b-3b (PLAN-gpu-G8.md §13.12; build-gpu-g8b3b.py sets AMETHYST_G8B3B=1): the same gate on NativeAdreno cbebefd (backboardd never yields)
 # + the display's validated-table pruning, refusal rows and render-server reset (check-g8b3b-queue.c) + the overdue busy row.
-B = os.environ.get('AMETHYST_G8B3B') == '1'
-REV = (KIT / ('gpu-g8b3b-pin.txt' if B else 'gpu-g8b3-pin.txt')).read_text().strip()
+# G8b-4 (PLAN-gpu-G8.md §13.15; build-gpu-g8b4.py sets AMETHYST_G8B4=1, implies G8b-3b): NativeAdreno's turns (NativeAdrenoTurn.h:
+# quantum, the display first, the fair bound) + check-g8b4-turn.c, the overdue row's own budget + turn snapshot, the switch-cost row, fifo.
+B4 = os.environ.get('AMETHYST_G8B4') == '1'
+B = os.environ.get('AMETHYST_G8B3B') == '1' or B4
+REV = (KIT / ('gpu-g8b4-pin.txt' if B4 else 'gpu-g8b3b-pin.txt' if B else 'gpu-g8b3-pin.txt')).read_text().strip()
 TREE = PROJECT / f'.scratch/gpu-src/NativeAdreno-{REV[:7]}'
 SAN = ['-fsanitize=address,undefined', '-fno-sanitize-recover=all', '-g']
 if len(REV) != 40 or not (TREE / 'NativeAdrenoBusy.h').is_file(): raise SystemExit(f'no pinned tree {TREE}')
@@ -62,6 +65,27 @@ QUEUE_MUTANTS = [
     ('NativeLegacyRequest.h', 'queued entries dropped', '|| native_legacy_queue_holds(queue,e,link)) continue;', '|| !native_legacy_queue_holds(queue,e,link)) continue;'),
     ('NativeLegacyRequest.h', 'drops not counted', 'entries[i]=0;++dropped;', 'entries[i]=0;'),
     ('NativeLegacyRequest.h', 'empty slots counted', '    for (unsigned i=0;i<count;++i) if (entries[i]) ++used;', '    for (unsigned i=0;i<count;++i) if (entries[i] || !entries[i]) ++used;'),
+]
+TURN_MUTANTS = [
+    ('NativeAdrenoTurn.h', 'no quantum', '#define NAT_QUANTUM_US 8000u', '#define NAT_QUANTUM_US 1u'),
+    ('NativeAdrenoTurn.h', 'the quantum never ends', '        if (now_us - t->owner_since_us < NAT_QUANTUM_US) return NAT_GO;', '        if (now_us - t->owner_since_us < 0xffffffffffffull) return NAT_GO;'),
+    ('NativeAdrenoTurn.h', 'the owner never yields', '        return nat_next(t, now_us) >= 0 ? NAT_YIELD : NAT_GO;', '        return nat_next(t, now_us) >= 0 ? NAT_GO : NAT_GO;'),
+    ('NativeAdrenoTurn.h', 'the display not first', '    return fair >= 0 ? fair : display >= 0 ? display : oldest;', '    return fair >= 0 ? fair : oldest;'),
+    ('NativeAdrenoTurn.h', 'no fair bound (the display always first)', '    return fair >= 0 ? fair : display >= 0 ? display : oldest;', '    return display >= 0 ? display : fair >= 0 ? fair : oldest;'),
+    ('NativeAdrenoTurn.h', 'fair from the start', '#define NAT_FAIR_US 50000u', '#define NAT_FAIR_US 1u'),
+    ('NativeAdrenoTurn.h', 'every waiter drains', '    if (nat_next(t, now_us) != i) return NAT_WAIT;\n', ''),
+    ('NativeAdrenoTurn.h', 'an idle GPU waits out the quantum', '    if (!idle && now_us - t->owner_since_us < NAT_QUANTUM_US) return NAT_WAIT;', '    if ((idle || !idle) && now_us - t->owner_since_us < NAT_QUANTUM_US) return NAT_WAIT;'),
+    ('NativeAdrenoTurn.h', 'waiters never lapse', '#define NAT_LAPSE_US 250000u', '#define NAT_LAPSE_US 0xffffffffffffull'),
+    ('NativeAdrenoTurn.h', 'never starved', '    if (now_us - t->w[i].since_us < NAT_STARVE_US) return 0;', '    if (now_us - t->w[i].since_us < 0xffffffffffffull) return 0;'),
+    ('NativeAdrenoTurn.h', 'a starved waiter keeps waiting', '    if (now_us - t->w[i].since_us < NAT_STARVE_US) return 0;\n    memset(&t->w[i], 0, sizeof t->w[i]);', '    if (now_us - t->w[i].since_us < NAT_STARVE_US) return 0;'),
+    ('NativeAdrenoTurn.h', 'the switched waiter stays a waiter', '    if (i >= 0) {waited += t->w[i].waited_us; memset(&t->w[i], 0, sizeof t->w[i]);}', '    if (i >= 0) {waited += t->w[i].waited_us;}'),
+    ('NativeAdrenoTurn.h', 'the drain time of earlier tries lost', '    t->w[i].waited_us += spent_us;', '    t->w[i].waited_us = spent_us;'),
+    ('NativeAdrenoTurn.h', 'a gone owner keeps the table', '    if (t->owner == vm) {t->owner = 0;', '    if (t->owner == vm && !vm) {t->owner = 0;'),
+    ('NativeAdrenoTurn.h', 'a switch outside the turns not seen', '    if (t->owner != current) {t->owner = current;', '    if (t->owner != current && !current) {t->owner = current;'),
+    ('NativeAdrenoTurn.h', 'jumped counts younger waiters', 't->w[k].since_us < t->w[i].since_us) return 1;', 't->w[k].since_us > t->w[i].since_us) return 1;'),
+    ('NativeAdrenoTurn.h', 'bucket edge off by one', '    while (b + 1 < NAT_BUCKETS && us >= (100ull << b)) ++b;', '    while (b + 1 < NAT_BUCKETS && us > (100ull << b)) ++b;'),
+    ('NativeAdrenoTurn.h', 'percentile rank rounded down', '    const uint64_t rank = (n * p + 99) / 100;', '    const uint64_t rank = n * p / 100;'),
+    ('NativeAdrenoTurn.h', 'the longest switch not kept', '    if (waited_us > c[i].max_us) c[i].max_us = waited_us;', '    if (waited_us > c[i].max_us + 0xffffffffffffull) c[i].max_us = waited_us;'),
 ]
 PRESENT_MUTANTS = [
     ('NativeGOPPresent.h', 'a running swap waits though a newer one is queued', '        if (newer) {++q->skipped_running; return NGQ_SKIP;}\n        return NGQ_WAIT;', '        return NGQ_WAIT;'),
@@ -138,13 +162,15 @@ run_mutants('check-g8b3-busy (busy, bounds, reservation, busy per connection; AS
 run_mutants('check-g8b3-present (skip instead of wait, mailbox/fifo, pacing, expiry drop, -810, -812; ASan/UBSan)', NMD, PRESENT_MUTANTS,
             c_run(KIT / 'check-g8b3-present.c', 'PASS check-g8b3-present'))
 run_mutants('check-g8b3-watch (far fault bits, lost-device lines; ASan/UBSan)', KIT, WATCH_MUTANTS, c_run(KIT / 'check-g8b3-watch.c', 'PASS check-g8b3-watch'))
+if B4: run_mutants('check-g8b4-turn (quantum, the display first, fair bound, lapse, starvation, switch cost, 3-process simulation; ASan/UBSan)', TREE, TURN_MUTANTS,
+                  c_run(KIT / 'check-g8b4-turn.c', 'PASS check-g8b4-turn'))
 if B: run_mutants('check-g8b3b-queue (validated-table pruning; ASan/UBSan)', NMD, QUEUE_MUTANTS, c_run(KIT / 'check-g8b3b-queue.c', 'PASS check-g8b3b-queue'))
 
 # 4: source proofs
 sub = (TREE / 'NativeAdrenoSubmit.cpp').read_text()
 ring = (TREE / 'NativeAdrenoRing.cpp').read_text()
 submit_fn = sub.split('IOReturn NativeAdrenoSubmit::submit(NativeAdrenoVm *vm,', 1)[1].split('\n}\n', 1)[0]
-admit_fn = sub.split('IOReturn NativeAdrenoSubmit::admit(NativeAdrenoVm *vm,const NativeAdrenoRingClock *clock)\n{', 1)[1].split('\n}\n', 1)[0]
+admit_fn = sub.split('IOReturn NativeAdrenoSubmit::admit(NativeAdrenoVm *vm,const NativeAdrenoRingClock *clock' + (',uint64_t tag,bool display)' if B4 else ')') + '\n{', 1)[1].split('\n}\n', 1)[0]
 busy_fn = sub.split('IOReturn NativeAdrenoSubmit::busy(const NativeAdrenoRingClock *clock,unsigned kind)\n{', 1)[1].split('\n}\n', 1)[0]
 forget_fn = sub.split('IOReturn NativeAdrenoSubmit::forgetVm(', 1)[1].split('\n}\n', 1)[0]
 use_fn = sub.split('IOReturn NativeAdrenoSubmit::useVm(NativeAdrenoVm *vm,const NativeAdrenoRingClock *clock)\n{', 1)[1].split('\n}\n', 1)[0]
@@ -155,16 +181,16 @@ kick = disp.split('    void kickOnce() {', 1)[1].split('\n    }\n', 1)[0]
 gpu_done = disp.split('    void finishGpuSwap(int status) {', 1)[1].split('\n    }\n', 1)[0]
 pres = (NMD / 'NativeGOPPresenter.cpp').read_text()
 log_fn = pres.split('void NativeGOPPresenter::logRow(unsigned seconds,uint32_t gpuFaults,uint32_t gpuStuck) {', 1)[1].split('\n}\n', 1)[0]
-script = (Path.home() / ('unixnu/verify-g8b3b/build-g8b3b.sh' if B else 'unixnu/verify-g8b3/build-g8b3.sh')).read_text()
+script = (Path.home() / ('unixnu/verify-g8b4/build-g8b4.sh' if B4 else 'unixnu/verify-g8b3b/build-g8b3b.sh' if B else 'unixnu/verify-g8b3/build-g8b3.sh')).read_text()
 base = [l for l in script.splitlines() if l.startswith('BASE="')]
 if len(base) != 1: raise SystemExit('build-g8b3.sh: not exactly one BASE= line')
 base = ' ' + base[0][6:-1] + ' '
-for what, ok in [
+PROOFS = [
     ('submit goes through admit (the replay keeps useVm)', 'status=admit(vm,clock);' in submit_fn and 'useVm(' not in submit_fn
                                                            and 'status=useVm(vm,clock);' in sub.split('IOReturn NativeAdrenoSubmit::recover(', 1)[1].split('\n}\n', 1)[0]),
     ('admit: kernel submits and the ring mode unchanged', admit_fn.lstrip().startswith('if(table_mode_!=1 || !clock || !clock->now_us)return useVm(vm,clock);')),
     ('admit: a switch that cannot wait is busy, starvation a real error', 'if(status!=kIOReturnTimeout)return status;' in admit_fn
-                                                                          and admit_fn.index('native_adreno_switch_refused(&busy_,vm,now)') < admit_fn.index('return busy(clock,0);')
+                                                                          and 'native_adreno_switch_refused(&busy_,vm,now)' in admit_fn and admit_fn.index('native_adreno_switch_refused(&busy_,vm,now)') < admit_fn.index('return busy(clock,0);')
                                                                           and 'return kIOReturnTimeout;   /* starved: a real error */' in admit_fn),
     ('admit: a done switch ends its reservation', 'if(!status) {native_adreno_switch_done(&busy_,vm);return kIOReturnSuccess;}' in admit_fn),
     ('useVm itself unchanged (2 s wait, Timeout out)', 'IOReturn status=waitAll(clock,2000000);\n    if(status)return status;' in use_fn),
@@ -193,17 +219,31 @@ for what, ok in [
                                                            and 'failed=ngj_smooth' not in log_fn),
     ('presenter: [g8p] row', 'ngq_row(prow,sizeof prow,seconds,&q)' in log_fn),
     ('image: mailbox first, one present mode, never immediate', ' amethyst-present=mailbox ' in base and base.count('amethyst-present=') == 1 and 'immediate' not in base),
-    ('image: stage screen g8b3, 60 Hz kept, no touch-pos (cmdline <= 1000)', (' amethyst-stage=g8b3b ' if B else ' amethyst-stage=g8b3 ') in base and ' sheng-vsync=60 ' in base and 'amethyst-touch-pos' not in base),
-]:
+    ('image: stage screen g8b3, 60 Hz kept, no touch-pos (cmdline <= 1000)', (' amethyst-stage=g8b4 ' if B4 else ' amethyst-stage=g8b3b ' if B else ' amethyst-stage=g8b3 ') in base and ' sheng-vsync=60 ' in base and 'amethyst-touch-pos' not in base),
+]
+# G8b-4: the reservation became turns (NativeAdrenoTurn.h) and the default present mode fifo (§13.13): these proofs are replaced below.
+B4_REPLACED = {'admit: a switch that cannot wait is busy, starvation a real error', 'admit: a done switch ends its reservation',
+               'image: mailbox first, one present mode, never immediate', 'submit goes through admit (the replay keeps useVm)'}
+if B4:
+    PROOFS = [p for p in PROOFS if p[0] not in B4_REPLACED] + [
+        ('submit goes through admit (the replay keeps useVm)', 'status=admit(vm,clock,tag,' in submit_fn and 'useVm(' not in submit_fn
+                                                               and 'status=useVm(vm,clock);' in sub.split('IOReturn NativeAdrenoSubmit::recover(', 1)[1].split('\n}\n', 1)[0]),
+        ('admit: a switch that cannot wait is busy, starvation a real error', 'if(status!=kIOReturnTimeout)return status;' in admit_fn
+                                                                              and admit_fn.index('if(nat_tried(t,vm,after-now,after)) {') < admit_fn.index('return busy(clock,0);')
+                                                                              and 'return kIOReturnTimeout;   /* starved: a real error */' in admit_fn),
+        ('admit: a done switch ends its turn wait and counts its cost', 'if(!status) {nat_cost_switch(native_adreno_turn_costs,tag,nat_switched(t,vm,tag,after-now,after));return kIOReturnSuccess;}' in admit_fn),
+        ('image: fifo (the default until G8c), one present mode', ' amethyst-present=fifo ' in base and base.count('amethyst-present=') == 1 and 'immediate' not in base),
+    ]
+for what, ok in PROOFS:
     if not ok: raise SystemExit(f'source proof failed: {what}')
-print('PASS G8b-3 source proofs (25)', flush=True)
+print(f'PASS G8b-3 source proofs ({len(PROOFS)})', flush=True)
 if B:
     vs = disp.split('    bool validateSwap(const OriginalLegacySwapRequest *request) override {', 1)[1].split('\n    }\n', 1)[0]
     gone = disp.split('    void clientGone() {', 1)[1].split('\n    }\n', 1)[0]
     expire = pres.split('void NativeGOPPresenter::expireThunk(', 1)[1].split('\n}\n', 1)[0]
-    for what, ok in [
+    PROOFS_B = [
         ('driver: the render server never yields, counted', '!strncmp(who,"backboardd",sizeof who)' in admit_fn and 'if(admitted==NATIVE_ADRENO_ADMIT_GO_EXEMPT) {native_adreno_busy[12]=native_adreno_busy[12]+1;return kIOReturnSuccess;}' in admit_fn),
-        ('driver: the render server\'s switch still bounded', admit_fn.index('NATIVE_ADRENO_ADMIT_GO_EXEMPT') < admit_fn.index('const IOReturn status=useVm(vm,clock);') and 'return busy(clock,0);' in admit_fn),
+        ('driver: the render server\'s switch still bounded', 'NATIVE_ADRENO_ADMIT_GO_EXEMPT' in admit_fn and admit_fn.index('NATIVE_ADRENO_ADMIT_GO_EXEMPT') < admit_fn.index('const IOReturn status=useVm(vm,clock);') and 'return busy(clock,0);' in admit_fn),
         ('display: a full table is pruned once, then reason 6', 'native_legacy_prune_requests(validated,8,reinterpret_cast<const unsigned char *>(this)+5472,2960,gpuRequest,request);' in vs
                                                               and 'if(!pruned || !addValidated(request)){accepted=false;reason=6;}' in vs),
         ('display: every refusal goes to the bounded log', 'if(!accepted)logRefusal(request,reason,surface);' in vs and 'if(!refusalsLeft || !request)return;' in disp),
@@ -214,11 +254,46 @@ if B:
         ('presenter: busy row at an overdue swap only', 'overdue=ngs_overdue(&p->st,seq,ngsNowMs(),&a)==NGS_OK && a.x_row;' in expire and 'if(overdue && &native_adreno_busy) {' in expire
                                                        and expire.index('p->act(a);') < expire.index('if(overdue && &native_adreno_busy)')),
         ('printer: display-exempt in the minute row', 'display-exempt %llu' in g8b and '|| b[12])' in g8b),
+    ]
+    if B4:   # G8b-4: the display gets the next switch first instead of never yielding; the overdue row its own budget + the turns
+        PROOFS_B = [p for p in PROOFS_B if p[0] not in ('driver: the render server never yields, counted', "driver: the render server's switch still bounded",
+                                                         'presenter: busy row at an overdue swap only', 'printer: display-exempt in the minute row')]
+    for what, ok in PROOFS_B:
+        if not ok: raise SystemExit(f'source proof failed: {what}')
+    print(f'PASS G8b-3b source proofs ({len(PROOFS_B)})', flush=True)
+if B4:
+    turn_h = (TREE / 'NativeAdrenoTurn.h').read_text()
+    snap = sub.split('extern "C" int native_adreno_turn_snapshot(char *out,unsigned size,unsigned part)\n{', 1)[1].split('\n}\n', 1)[0]
+    for what, ok in [
+        ('driver: every user submit takes a turn (owner, display first, only the chosen waiter drains)',
+         'const int turn=nat_admit(t,vm,table_vm_,tag,display,!outstanding(),now);' in admit_fn and 'if(turn==NAT_YIELD)return busy(clock,2);' in admit_fn
+         and 'if(turn==NAT_WAIT)return busy(clock,12);' in admit_fn and 'if(turn==NAT_FULL)return busy(clock,15);' in admit_fn
+         and admit_fn.index('if(turn==NAT_FULL)') < admit_fn.index('const IOReturn status=useVm(vm,clock);')),
+        ('driver: the display flag from the process name, the tag passed', 'status=admit(vm,clock,tag,!strncmp(who,"backboardd",sizeof who));' in submit_fn),
+        ('driver: the 2 s hang bound still on every busy answer', 'native_adreno_busy_step(&busy_,ring_->currentFence(),now)==NATIVE_ADRENO_BUSY' in busy_fn
+                                                                  and 'if(kind<3 || (kind>=12 && kind<16))b[kind]=b[kind]+1;' in busy_fn),
+        ('driver: the drain marked while it runs', admit_fn.index('native_adreno_drain[1]=now/1000;native_adreno_drain[0]=tag;') < admit_fn.index('const IOReturn status=useVm(vm,clock);')
+                                                    < admit_fn.index('native_adreno_drain[0]=0;')),
+        ('driver: a gone address space leaves the turns', 'nat_gone(&native_adreno_turn,vm);' in forget_fn),
+        ('driver: each submit recorded for the queue snapshot and its cost', 'native_adreno_recent[slot][0]=value;native_adreno_recent[slot][1]=tag;' in submit_fn
+                                                                             and 'nat_cost_submit(native_adreno_turn_costs,tag,ms);' in submit_fn
+                                                                             and submit_fn.index('*fence=value;') < submit_fn.index('nat_cost_submit(')),
+        ('driver: snapshot has the owner, drain, waiters, display, fences and the jobs not done', all(x in snap for x in ('turn: owner %s', 'draining for %s', ' waits %llu ms (drained %llu ms)',
+                                                                                                                          "backboardd's last submit", 'fences submitted %u retired %u', 'queue: not done of the last'))),
+        ('driver: busy array 16, turn constants 8 ms / 50 ms / 250 ms / 5 s', 'volatile uint64_t native_adreno_busy[16];' in sub and all(x in turn_h for x in (
+            '#define NAT_QUANTUM_US 8000u', '#define NAT_FAIR_US 50000u', '#define NAT_LAPSE_US 250000u', '#define NAT_STARVE_US 5000000u'))),
+        ('presenter: overdue rows their own budget of 8, after the warm-up', 'overdue=ngs_overdue(&p->st,seq,ngsNowMs(),&a)==NGS_OK && !ngs_warmup(&p->st,seq) && ngpOverdueRows<NGP_OVERDUE_ROWS;' in expire
+                                                                           and '#define NGP_OVERDUE_ROWS 8u' in pres and 'a.x_row' not in expire.split('overdue=ngs_overdue', 1)[1].split(';', 1)[0]),
+        ('presenter: the overdue row has the busy counts and both snapshot parts', 'overdue busy: switch %llu ring %llu yield %llu turn-wait %llu display-first %llu quantum-kept %llu' in expire
+                                                                                   and 'native_adreno_turn_snapshot(line,sizeof line,part)' in expire and expire.index('p->act(a);') < expire.index('if(overdue && &native_adreno_busy)')),
+        ('printer: -816 has both snapshot parts', 'native_adreno_turn_snapshot(turn, sizeof turn, part)' in g8b and g8b.index('g8b fail -816') < g8b.index('native_adreno_turn_snapshot(turn')),
+        ('printer: busy row with the turn counts, switch cost per process each minute', 'turn-wait %llu display-first %llu quantum-kept %llu no-slot %llu' in g8b
+                                                                                       and 'g8b switch cost t=%u s %s: switches %llu, GPU-idle wait p50<=' in g8b and 'nat_percentile(hist, 95)' in g8b),
     ]:
         if not ok: raise SystemExit(f'source proof failed: {what}')
-    print('PASS G8b-3b source proofs (9)', flush=True)
+    print('PASS G8b-4 source proofs (12)', flush=True)
 
 # 5
-rc = subprocess.run([sys.executable, KIT / 'build-gpu-g8b2.py'], env=dict(os.environ, AMETHYST_G8B3='1', AMETHYST_G8B2='1', **({'AMETHYST_G8B3B': '1'} if B else {}))).returncode
+rc = subprocess.run([sys.executable, KIT / 'build-gpu-g8b2.py'], env=dict(os.environ, AMETHYST_G8B3='1', AMETHYST_G8B2='1', **({'AMETHYST_G8B3B': '1'} if B else {}), **({'AMETHYST_G8B4': '1'} if B4 else {}))).returncode
 if rc: raise SystemExit(f'build-gpu-g8b2.py (AMETHYST_G8B3=1) failed: {rc}')
 print('PASS G8b-3 gate', flush=True)

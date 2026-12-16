@@ -484,3 +484,27 @@ c. Batching: the table owner keeps the GPU for a quantum (8 ms or until its queu
 d. Widen the gpu time code past 138.8 ms (plugin, CI) -> deferred; the kernel row gives the fence-side time instead.
 Later stages, by what a-b show: G8b-5 switch on the GPU itself (CP SMMU table update in the ring, no CPU drain) or one shared
 GPU address space; display copy on its own higher-priority ring; then DVFS (G7f-2g) / >763 MHz.
+
+### 13.15 G8b-4 as built (owner 2026-12-16: a + b + c of §13.14; one kernel image, fifo, no CI)
+- NativeAdreno b386ddd (branch amethyst-g8b4, local; pin scripts/log/gpu-g8b4-pin.txt): NativeAdrenoTurn.h (pure C) replaces G8b-3's
+  reservation in admit(): the owner keeps the GPU 8 ms (NAT_QUANTUM_US) or until the GPU is idle; the next switch goes to backboardd (display)
+  first, a waiter of 50 ms (NAT_FAIR_US) before it, oldest first; only the chosen waiter drains (useVm), others answer busy (turn-wait);
+  the owner yields after its quantum while a waiter is chosen. Lapse 250 ms, starved 5 s, hang 2 s (unchanged). busy[16]: [12] turn-wait,
+  [13] display-first, [14] quantum-kept, [15] no-slot (G8b-3b's display-exempt is gone).
+- Switch cost per process (native_adreno_turn_costs): switches, submits, log2 histogram of the GPU-idle wait each switch took over all its
+  tries, longest. Row each minute: "g8b switch cost t=... <name>: switches, GPU-idle wait p50<= p95<= max ms; submits (per switch)".
+- Snapshot (native_adreno_turn_snapshot): owner + for how long, drain running (who, ms), waiters (display flag, waited, drained), backboardd's
+  last submit age, fences; the jobs of the last 16 submits not done (fence, process, age). Printed at an overdue swap ([g8x] ... overdue
+  turn/queue, own budget 8, after the warm-up) and at -816 (g8b frozen turn/queue).
+- Gate: check-g8b4-turn.c (quantum, display first, fair bound, only the chosen drains, lapse, starvation, cost, 3-process simulation: no
+  starvation, display worst wait <= 40 ms) 19/19 mutants; 12 G8b-4 source proofs; G8b-3/3b/2/G8a/W4 gates; chain --no-cache.
+- Stage g8b4, image boot-m5-g8b4.img, boot stamped. PASS: 0 resprings, g8a verdict=1, no -803/-810/-816, no busy hang/starved; -812 only
+  reported. Phone: App Library x10 + typing through 600 s, note any freeze with its uptime.
+
+Next, decided from the G8b-4 rows (PLAN ONLY, not built):
+1. Display copy on its own high-priority GPU queue (a second ringbuffer with preemption, or the copy submitted ahead of queued app work) if
+   the overdue/-816 snapshots show backboardd's job queued behind other processes' jobs, or the switch-cost rows show backboardd's waits
+   dominated by other processes' drains.
+2. G8b-5 only if turns + (1) are not enough: GPU-side table switching (CP SMMU table update in the ring, table mode 2, no CPU drain) or one
+   shared GPU address space.
+3. DVFS stays in G8e. The 138.8 ms plugin time ceiling stays (no CI).
