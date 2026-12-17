@@ -89,7 +89,8 @@ void amethyst_hid_publish(void) {
         amethyst_home_wanted());
 }
 // NativeHidInput's imports.
-void native_buttons_set_sink(void (*)(void *, uint32_t), void *) {}   // no hardware button driver in this build
+// Weak (H1, PLAN-h1.md): the touch archive's AmethystButtons.cpp (AMETHYST_H1=1) supplies the real one; without it this no-op stays.
+__attribute__((weak)) void native_buttons_set_sink(void (*)(void *, uint32_t), void *) {}   // no hardware button driver in this build
 // native_touch_set_sink and native_hid_live_checkpoint: AmethystTouchHooks.cpp (touch stage 1a; no-op stubs here through display6).
 void native_hid_input_observed(unsigned event, int result) {
     if (event < 8) { amethyst_hid_events[event] = amethyst_hid_events[event] + 1; amethyst_hid_results[event] = result; }
