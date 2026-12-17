@@ -61,10 +61,10 @@ int main(void) {
     {static unsigned char px[40 * 72 * 4]; memset(px, 0, sizeof px);
      for (unsigned y = 32; y < 40; ++y) for (unsigned x = 0; x < 64; ++x) {
          unsigned char *q = px + (y * 72 + x) * 4; const unsigned char v = x < 16 ? 255 : x >= 32 ? 128 : 0; q[0] = q[1] = q[2] = v; q[3] = 255; }
-     char out[2 * 5];
+     char out[2 * 5]; memset(out, 'x', sizeof out);   // no NUL unless the map writes it
      CHECK(native_legacy_luma_map(px, sizeof px, 72 * 4, 64, 40, 32, 8, 4, 2, out) == 1);
      CHECK(!strcmp(out, "@ ++") && !strcmp(out + 5, "@ ++"));
-     char whole[5 * 9];
+     char whole[5 * 9]; memset(whole, 'x', sizeof whole);
      CHECK(native_legacy_luma_map(px, sizeof px, 72 * 4, 64, 40, 0, 40, 8, 5, whole) == 1 && !strcmp(whole, "        ") && !strcmp(whole + 36, "@@  ++++"));
      CHECK(native_legacy_luma_map(px, sizeof px, 72 * 4, 64, 40, 33, 8, 4, 2, out) == 0);      // rows past the frame
      CHECK(native_legacy_luma_map(px, sizeof px, 72 * 4, 64, 41, 0, 8, 4, 2, out) == 0);       // frame bigger than the bytes
