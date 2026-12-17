@@ -1650,3 +1650,10 @@ If boot 2 does not pass: write the report, then go to G8c/G8d per §43, and resu
 - W5-3: icon fixed only if it is one wrong reply of ours, else backlog. W5-4: scans measured + at most one parameter change; interrupts
   after G8d. W5-5: remote addresses and DNS names hashed; the local private router/DNS shown in clear (logs stay local, never pushed).
 - Order: W5 → H1 (buttons + PSCI, 1 boot, real power-off/restart proof) → G8c → G8d → G8e.
+
+## 47. W5 boot 1 built (2026-12-17)
+- Fork amethyst-w5 b2d9a71 (local): WifiNet NW_LAYER_LOG. 10 s rows: "w5 dns", "w5 tcp connect", "w5 icmp", "w5 tcp payload / arp replies",
+  "w5 requests" x2 (type:count/last result), "w5 link". First 16 DNS and TCP-connect rows each way. One-shot lines: "w5 internet: first DNS
+  answer at .. first HTTPS answer (TCP or QUIC) at ..", "w5 joined 300 s without a break". Each wifid scan: radio/cache, ms, networks.
+- Gates: WifiNet host test + 38/38 mutants, 4 W5 source proofs, builder gate, chain --no-cache PASS. Image boot-m5-w5.img 12b51794, stage w5
+  (Wi-Fi scope, milestone w5-internet), screen W5. GPU line = G8b-5's.
