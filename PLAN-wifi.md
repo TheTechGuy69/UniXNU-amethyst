@@ -1644,3 +1644,9 @@ If boot 2 does not pass: write the report, then go to G8c/G8d per §43, and resu
 - **W5-3:** icon: diagnose in W5, fix only if it is our reply to one request (recommended); otherwise it goes to the backlog.
 - **W5-4:** scans: measure in W5 and change only parameters (dwell, passive-only channels, per-channel results), at most once; interrupts instead of 1 ms polling become a later stage after G8d (recommended, because GIC/MSI routing is a new hardware path). Or attempt interrupts in W5.
 - **W5-5:** remote addresses and DNS names hashed in the log; only the LAN router/DNS address in clear (recommended).
+
+## 46. W5 decisions (owner 2026-12-17): all recommendations
+- W5-1: boot 1 = Safari attempt + layer rows. W5-2: pass = Safari loads the repo + the log rows + 300 s joined.
+- W5-3: icon fixed only if it is one wrong reply of ours, else backlog. W5-4: scans measured + at most one parameter change; interrupts
+  after G8d. W5-5: remote addresses and DNS names hashed; the local private router/DNS shown in clear (logs stay local, never pushed).
+- Order: W5 → H1 (buttons + PSCI, 1 boot, real power-off/restart proof) → G8c → G8d → G8e.
