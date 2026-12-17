@@ -33,3 +33,25 @@ Owner: build H1 next, one image, real power-off/restart proof; Safari GPU Proces
   second press, holding power ~10 s forces a PMIC reset (that run then proves buttons only).
 - A shutdown notification of our own drivers (GPU, Wi-Fi) could stall: PEHaltRestart's 30 s timer would panic ("Halt/Restart Timed
   Out", forbidden row); the flushed log shows the last stage reached.
+
+## Run A result (2026-12-18, logs/m5-h1/untagged-337604fd): check FAIL, no milestone
+- Buttons: the driver started (pon APID 3, GPIO APID 31), first raw read pon=10 gpio=01 at 43 s (nothing pressed: bit 4 set, gen-3
+  power bit 7 and volume-down bit 6 clear; volume-up GPIO high = released). At 105.39 s one read came back status 0x09 (done + dropped)
+  and the driver stopped by design ("No repeated commands"). Wi-Fi W2's S1J read failed at the same instant ("stopped at s1j").
+  Cause: two threads issued SPMI observer commands at once (buttons every 10 ms, Wi-Fi bring-up). No press reached the driver
+  (it was dead before the home screen was used); the HID path is untested, the bit layout still unconfirmed.
+- Shut Down: launchd teardown 3019 ms, `reboot(2)` 0x8 at 252.02 s, the entry flush wrote. Nothing after that reached disk: the
+  next flush point is the H1 row right before the platform call, so the stop is somewhere from vfs_unmountall to PSCI (or PSCI
+  returned). The frozen on-screen timer proves little: the kernel timer is drawn into frames and backboardd was gone.
+
+## H1b (proposed, one image, same runs)
+1. One SPMI lock for every command (AmethystSpmiRead.h read8 and AmethystSpmiWrite.h write8: buttons, W0-W2 reads, N3b/W1 writes),
+   bounded wait (busy -> no command issued, -16).
+2. Buttons keep polling through transient errors (dropped / timeout / busy): log the first 4 errors, stop only after 100 in a row or
+   on a denied status (bit 2). Raw rows stay (32).
+3. Shutdown trail: a row + log flush before each step of reboot_kernel (process-exit notification, proc_shutdown x2, unmount x2,
+   buffers, if_down_all), in PEHaltRestart before handlePlatformHaltRestart (driver power-off notices: GPU, Wi-Fi, display) and
+   before / after the platform haltRestart (so "PSCI SYSTEM_OFF returned N" reaches disk). Also halt_log_enter steps print (no flush).
+4. If SYSTEM_OFF / SYSTEM_RESET returns: log the PSCI result and PSCI_FEATURES(SYSTEM_OFF/RESET/RESET2) + PSCI_VERSION, then spin
+   (no fallback writes in H1b). The Qualcomm PS_HOLD path (PMIC PON reset-type config + drop PS_HOLD) needs register facts this repo
+   does not have (gen-3 PMK8550 PON lives in TZ-owned blocks on Linux, which only calls PSCI): plan it only if H1b shows PSCI returns.
