@@ -21,6 +21,25 @@ int main(void) {
     CHECK(!g8b_text_lost("Device Lost"));
     CHECK(!g8b_text_lost(""));
     CHECK(g8b_has("abcabd", "abd") && !g8b_has("abcab", "abd") && g8b_has("x", ""));
+#ifdef G8BS_SILENT_MS
+    // G8b-5: a silent process (calls stopped 5 s while pressed) gets one dump per silence, 3 per boot
+    {
+        struct G8bSilent z = {0};
+        CHECK(!g8bs_step(&z, 0, 0, 100000, 9));             // never called: nothing
+        CHECK(!g8bs_step(&z, 10, 1000, 1000, 0));           // calls moved
+        CHECK(!g8bs_step(&z, 10, 1000, 5999, 1));           // 4999 ms: not yet
+        CHECK(!g8bs_step(&z, 10, 1000, 6000, 0));           // 5 s but no press since
+        CHECK(g8bs_step(&z, 10, 1000, 6000, 1));            // 5 s and a press: dump
+        CHECK(!g8bs_step(&z, 10, 1000, 9000, 2));           // once per silence
+        CHECK(!g8bs_step(&z, 11, 9500, 9500, 2));           // it called again
+        CHECK(g8bs_step(&z, 11, 9500, 14500, 3));
+        CHECK(!g8bs_step(&z, 12, 15000, 15000, 3));
+        CHECK(g8bs_step(&z, 12, 15000, 20000, 4));          // the third
+        CHECK(!g8bs_step(&z, 13, 21000, 21000, 4));
+        CHECK(!g8bs_step(&z, 13, 21000, 30000, 5));         // budget spent
+        CHECK(z.dumps == 3);
+    }
+#endif
     if (fails) return 1;
     printf("PASS check-g8b3-watch\n");
     return 0;

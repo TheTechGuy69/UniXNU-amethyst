@@ -70,4 +70,21 @@ static inline int g8b_has(const char *s, const char *needle) {
     return 0;
 }
 static inline int g8b_text_lost(const char *line) {return g8b_has(line, "DeviceLost") || g8b_has(line, "DEVICE_LOST");}
+// G8b-5 (PLAN-gpu-G8.md §13.17): a process that called the GPU driver and then went G8BS_SILENT_MS without a call while the screen was
+// pressed gets one thread dump (per silence; G8BS_DUMPS per boot). calls/last_ms: the process's total driver calls and its latest call's
+// time (all its connections); presses: the touch driver's count. G8b-4: backboardd made no submit for 21 s while pressed, the GPU idle.
+#define G8BS_SILENT_MS 5000u
+#define G8BS_DUMPS 3u
+struct G8bSilent {
+    uint32_t calls, last_ms, presses_at;  // as last seen moving
+    uint8_t seen, dumped;                // calls moved at least once; this silence was dumped
+    uint32_t dumps;
+};
+static inline int g8bs_step(struct G8bSilent *s, uint32_t calls, uint32_t last_ms, uint32_t now_ms, uint32_t presses) {
+    if (calls != s->calls) {s->calls = calls; s->last_ms = last_ms; s->presses_at = presses; s->seen = 1; s->dumped = 0; return 0;}
+    if (!s->seen || s->dumped || s->dumps >= G8BS_DUMPS) return 0;
+    if (now_ms - s->last_ms < G8BS_SILENT_MS || presses == s->presses_at) return 0;
+    s->dumped = 1; ++s->dumps;
+    return 1;
+}
 #endif

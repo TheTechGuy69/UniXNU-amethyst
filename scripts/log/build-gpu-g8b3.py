@@ -21,9 +21,12 @@ NMD = DEV / 'drivers/NativeMobileDisplay'
 # + the display's validated-table pruning, refusal rows and render-server reset (check-g8b3b-queue.c) + the overdue busy row.
 # G8b-4 (PLAN-gpu-G8.md §13.15; build-gpu-g8b4.py sets AMETHYST_G8B4=1, implies G8b-3b): NativeAdreno's turns (NativeAdrenoTurn.h:
 # quantum, the display first, the fair bound) + check-g8b4-turn.c, the overdue row's own budget + turn snapshot, the switch-cost row, fifo.
-B4 = os.environ.get('AMETHYST_G8B4') == '1'
+# G8b-5 (§13.17; build-gpu-g8b5.py sets AMETHYST_G8B5=1, implies G8b-4): busy by method + the latest call's method, the XNU thread dump
+# (patches/xnu/amethyst-thread-dump.patch) at -816 / overdue / a silent process, the snapshot's fence read waits out a held driver lock.
+B5 = os.environ.get('AMETHYST_G8B5') == '1'
+B4 = os.environ.get('AMETHYST_G8B4') == '1' or B5
 B = os.environ.get('AMETHYST_G8B3B') == '1' or B4
-REV = (KIT / ('gpu-g8b4-pin.txt' if B4 else 'gpu-g8b3b-pin.txt' if B else 'gpu-g8b3-pin.txt')).read_text().strip()
+REV = (KIT / ('gpu-g8b5-pin.txt' if B5 else 'gpu-g8b4-pin.txt' if B4 else 'gpu-g8b3b-pin.txt' if B else 'gpu-g8b3-pin.txt')).read_text().strip()
 TREE = PROJECT / f'.scratch/gpu-src/NativeAdreno-{REV[:7]}'
 SAN = ['-fsanitize=address,undefined', '-fno-sanitize-recover=all', '-g']
 if len(REV) != 40 or not (TREE / 'NativeAdrenoBusy.h').is_file(): raise SystemExit(f'no pinned tree {TREE}')
@@ -56,6 +59,19 @@ if B:   # the admit line now names the render server
         ('NativeAdrenoBusy.h', 'the render server yields', 'return display ? NATIVE_ADRENO_ADMIT_GO_EXEMPT : NATIVE_ADRENO_ADMIT_YIELD;',
          'return display ? NATIVE_ADRENO_ADMIT_YIELD : NATIVE_ADRENO_ADMIT_YIELD;'),
     ]
+if B5:   # the busy branch now also counts by method
+    BUSY_MUTANTS = [m for m in BUSY_MUTANTS if m[1] not in ('busy counted as an error', 'busy time not kept')] + [
+        ('NativeAdrenoStatusLog.h', 'busy counted as an error', '    if (status == NASL_BUSY) {\n        ++r->busy;', '    if (status == NASL_BUSY + 1u) {\n        ++r->busy;'),
+        ('NativeAdrenoStatusLog.h', 'busy time not kept', '        ++r->busy; r->last_busy_ms = now_ms;', '        ++r->busy;'),
+    ]
+    BUSY_MUTANTS += [
+        ('NativeAdrenoStatusLog.h', 'busy methods: a known method not counted on', 'if (r->busy_count[i] && r->busy_selector[i] == selector) {k = i; break;}',
+         'if (r->busy_count[i] && r->busy_selector[i] == selector + 1u) {k = i; break;}'),
+        ('NativeAdrenoStatusLog.h', 'busy methods: the most replaced', 'if (r->busy_count[i] < r->busy_count[k]) k = i;', 'if (r->busy_count[i] > r->busy_count[k]) k = i;'),
+        ('NativeAdrenoStatusLog.h', 'busy method time not kept', '++r->busy_count[k]; r->busy_ms[k] = now_ms;', '++r->busy_count[k];'),
+        ('NativeAdrenoStatusLog.h', 'the latest call method not kept', '    r->last_call_selector = selector;\n', ''),
+        ('NativeAdrenoStatusLog.h', 'a replaced method keeps the old count', 'r->busy_selector[k] = selector; r->busy_count[k] = 0;}', 'r->busy_selector[k] = selector;}'),
+    ]
 QUEUE_MUTANTS = [
     ('NativeLegacyRequest.h', 'the current request not held', '    if (current==request) return 1;\n    __builtin_memcpy(&entry,queue+8,8);', '    __builtin_memcpy(&entry,queue+8,8);'),
     ('NativeLegacyRequest.h', 'only the head held', '        __builtin_memcpy(&entry,(const unsigned char *)entry+link,8);', '        __builtin_memcpy(&entry,(const unsigned char *)entry+(link&0u),8);'),
@@ -86,6 +102,14 @@ TURN_MUTANTS = [
     ('NativeAdrenoTurn.h', 'bucket edge off by one', '    while (b + 1 < NAT_BUCKETS && us >= (100ull << b)) ++b;', '    while (b + 1 < NAT_BUCKETS && us > (100ull << b)) ++b;'),
     ('NativeAdrenoTurn.h', 'percentile rank rounded down', '    const uint64_t rank = (n * p + 99) / 100;', '    const uint64_t rank = n * p / 100;'),
     ('NativeAdrenoTurn.h', 'the longest switch not kept', '    if (waited_us > c[i].max_us) c[i].max_us = waited_us;', '    if (waited_us > c[i].max_us + 0xffffffffffffull) c[i].max_us = waited_us;'),
+]
+SILENT_MUTANTS = [
+    ('AmethystG8bWatch.h', 'silent after 4 s', '#define G8BS_SILENT_MS 5000u', '#define G8BS_SILENT_MS 4000u'),
+    ('AmethystG8bWatch.h', 'no press needed', 'presses == s->presses_at) return 0;', 'presses == s->presses_at + 1000u) return 0;'),
+    ('AmethystG8bWatch.h', 'a dump every second of a silence', '    s->dumped = 1; ++s->dumps;', '    ++s->dumps;'),
+    ('AmethystG8bWatch.h', 'no dump budget', '#define G8BS_DUMPS 3u', '#define G8BS_DUMPS 100u'),
+    ('AmethystG8bWatch.h', 'a never-called process dumped', 'if (!s->seen || s->dumped', 'if (s->dumped'),
+    ('AmethystG8bWatch.h', 'a call does not re-arm', 's->seen = 1; s->dumped = 0; return 0;', 's->seen = 1; return 0;'),
 ]
 PRESENT_MUTANTS = [
     ('NativeGOPPresent.h', 'a running swap waits though a newer one is queued', '        if (newer) {++q->skipped_running; return NGQ_SKIP;}\n        return NGQ_WAIT;', '        return NGQ_WAIT;'),
@@ -119,6 +143,7 @@ WATCH_MUTANTS = [
     ('AmethystG8bWatch.h', 'Turnip\'s DEVICE_LOST missed', ' || g8b_has(line, "DEVICE_LOST");}', ';}'),
     ('AmethystG8bWatch.h', 'a prefix taken for a match', '        if (!needle[i]) return 1;', '        if (i > 8u) return 1;'),
 ]
+if B5: WATCH_MUTANTS = WATCH_MUTANTS + SILENT_MUTANTS
 
 
 def run_mutants(label, src_dir, mutants, build_run):
@@ -181,7 +206,7 @@ kick = disp.split('    void kickOnce() {', 1)[1].split('\n    }\n', 1)[0]
 gpu_done = disp.split('    void finishGpuSwap(int status) {', 1)[1].split('\n    }\n', 1)[0]
 pres = (NMD / 'NativeGOPPresenter.cpp').read_text()
 log_fn = pres.split('void NativeGOPPresenter::logRow(unsigned seconds,uint32_t gpuFaults,uint32_t gpuStuck) {', 1)[1].split('\n}\n', 1)[0]
-script = (Path.home() / ('unixnu/verify-g8b4/build-g8b4.sh' if B4 else 'unixnu/verify-g8b3b/build-g8b3b.sh' if B else 'unixnu/verify-g8b3/build-g8b3.sh')).read_text()
+script = (Path.home() / ('unixnu/verify-g8b5/build-g8b5.sh' if B5 else 'unixnu/verify-g8b4/build-g8b4.sh' if B4 else 'unixnu/verify-g8b3b/build-g8b3b.sh' if B else 'unixnu/verify-g8b3/build-g8b3.sh')).read_text()
 base = [l for l in script.splitlines() if l.startswith('BASE="')]
 if len(base) != 1: raise SystemExit('build-g8b3.sh: not exactly one BASE= line')
 base = ' ' + base[0][6:-1] + ' '
@@ -206,7 +231,7 @@ PROOFS = [
     ('printer: every text line checked for a lost device', g8b.count('g8bLost(t, ') == 3),
     ('printer: busy real errors at once, totals each minute', 'g8b busy error t=%u s' in g8b and 'g8b busy t=%u s: switch %llu ring %llu yield %llu' in g8b
                                                              and g8b.index('g8b busy error') < g8b.index('if (t % 5u) return;')),
-    ('printer: busy per connection in the status rows', 'busy %u (last at %u ms)' in g8b and 'r.busy != busyShown[i]' in g8b),
+    ('printer: busy per connection in the status rows', ('busy %u (last at %u ms)' in g8b or (B5 and 'busy %u (last at %u ms; by method%s)' in g8b)) and 'r.busy != busyShown[i]' in g8b),
     ('-810 once, from the printed line', 'if (amethyst_g8b_devlost || !g8b_text_lost(line)) return;' in live),
     ('display: the policy only with amethyst-present', 'if(PE_parse_boot_arg_str("amethyst-present",mode,sizeof(mode))) {' in disp and 'bool presentOn=false;' in disp),
     ('display: the policy decides before the copy, not for a fallback copy', 'int wrote=presentOn && !gpuBypass && presentQueue.ready==request?1:gpuWrote(request);' in kick
@@ -219,7 +244,7 @@ PROOFS = [
                                                            and 'failed=ngj_smooth' not in log_fn),
     ('presenter: [g8p] row', 'ngq_row(prow,sizeof prow,seconds,&q)' in log_fn),
     ('image: mailbox first, one present mode, never immediate', ' amethyst-present=mailbox ' in base and base.count('amethyst-present=') == 1 and 'immediate' not in base),
-    ('image: stage screen g8b3, 60 Hz kept, no touch-pos (cmdline <= 1000)', (' amethyst-stage=g8b4 ' if B4 else ' amethyst-stage=g8b3b ' if B else ' amethyst-stage=g8b3 ') in base and ' sheng-vsync=60 ' in base and 'amethyst-touch-pos' not in base),
+    ('image: stage screen g8b3, 60 Hz kept, no touch-pos (cmdline <= 1000)', (' amethyst-stage=g8b5 ' if B5 else ' amethyst-stage=g8b4 ' if B4 else ' amethyst-stage=g8b3b ' if B else ' amethyst-stage=g8b3 ') in base and ' sheng-vsync=60 ' in base and 'amethyst-touch-pos' not in base),
 ]
 # G8b-4: the reservation became turns (NativeAdrenoTurn.h) and the default present mode fifo (§13.13): these proofs are replaced below.
 B4_REPLACED = {'admit: a switch that cannot wait is busy, starvation a real error', 'admit: a done switch ends its reservation',
@@ -292,8 +317,32 @@ if B4:
     ]:
         if not ok: raise SystemExit(f'source proof failed: {what}')
     print('PASS G8b-4 source proofs (12)', flush=True)
+if B5:
+    xp = (DEV / 'patches/xnu/amethyst-thread-dump.patch').read_text()
+    added = '\n'.join(l[1:] for l in xp.splitlines() if l.startswith('+') and not l.startswith('+++'))
+    sl = (TREE / 'NativeAdrenoStatusLog.h').read_text()
+    for what, ok in [
+        ('xnu: the thread dump patch is in the series, last', (DEV / 'patches/xnu/series').read_text().rstrip().endswith('amethyst-thread-dump.patch')),
+        ('xnu: the dump only adds code to task.c, one dump at a time', xp.startswith('--- a/osfmk/kern/task.c\n+++ b/osfmk/kern/task.c\n') and not any(l.startswith('-') and not l.startswith('---') for l in xp.splitlines())
+                                                                         and 'os_atomic_cmpxchg(&busy, 0, 1, acquire)' in added and added.count('os_atomic_store(&busy, 0, release);') == 2),
+        ('xnu: reads only (no suspend, no state write, no signal)', not any(x in added for x in ('thread_suspend', 'task_suspend', 'thread_set_state', 'set_saved_state', 'psignal', 'thread_abort', 'vm_map_write_user'))),
+        ('xnu: threads copied under the task lock, user memory read after it', added.index('task_lock(found);') < added.index('task_unlock(found);') < added.index('vm_map_read_user(')
+                                                                               and 'AMETHYST_TD_THREADS' in added and 'AMETHYST_TD_FRAMES 6' in added),
+        ('xnu: references dropped', 'vm_map_deallocate(map);' in added and 'task_deallocate(found);' in added and 'vm_shared_region_deallocate(sr);' in added),
+        ('driver: busy by method and the latest method recorded on every call', 'r->last_call_selector = selector;' in sl and '#define NASL_BUSY_METHODS 4u' in sl),
+        ('driver: the snapshot waits out a held driver lock (20 x 1 ms)', 'detail[2]==1 && tries<20) {IOSleep(1);++tries;}' in snap or 'detail[2]==1 && tries<20) {IOSleep(1);++tries;}' in sub),
+        ('presenter: counts overdue rows for the dump, no own fence read', 'if(overdue)native_gop_overdue_rows=native_gop_overdue_rows+1;' in pres and 'native_adreno_fences(&submitted,&retired)' not in expire),
+        ('printer: -816 dumps backboardd and SpringBoard after the snapshot', g8b.index('native_adreno_turn_snapshot(turn') < g8b.index('g8bDump("backboardd", "-816");') < g8b.index('g8bDump("SpringBoard", "-816");')),
+        ('printer: a new overdue row dumps backboardd; silence dumps backboardd/SpringBoard', 'if (overdue != overdueSeen) {overdueSeen = overdue; g8bDump("backboardd", "overdue swap");}' in g8b
+                                                                                               and 'g8bs_step(&silent[k], calls, last, now_ms, presses)' in g8b and 'g8bDump(who[k], "silent 5 s");' in g8b),
+        ('printer: 10 dumps per boot, weak dump', '#define G8B_DUMPS_MAX 10u' in live and 'amethyst_threads_dump(const char *name, const char *why) __attribute__((weak));' in live
+                                                   and 'if (!&amethyst_threads_dump || g8bDumps >= G8B_DUMPS_MAX) return;' in live),
+        ('printer: busy by method in the status and frozen rows', live.count('g8bBusyMethods(r, methods, sizeof methods);') == 2),
+    ]:
+        if not ok: raise SystemExit(f'source proof failed: {what}')
+    print('PASS G8b-5 source proofs (12)', flush=True)
 
 # 5
-rc = subprocess.run([sys.executable, KIT / 'build-gpu-g8b2.py'], env=dict(os.environ, AMETHYST_G8B3='1', AMETHYST_G8B2='1', **({'AMETHYST_G8B3B': '1'} if B else {}), **({'AMETHYST_G8B4': '1'} if B4 else {}))).returncode
+rc = subprocess.run([sys.executable, KIT / 'build-gpu-g8b2.py'], env=dict(os.environ, AMETHYST_G8B3='1', AMETHYST_G8B2='1', **({'AMETHYST_G8B3B': '1'} if B else {}), **({'AMETHYST_G8B4': '1'} if B4 else {}), **({'AMETHYST_G8B5': '1'} if B5 else {}))).returncode
 if rc: raise SystemExit(f'build-gpu-g8b2.py (AMETHYST_G8B3=1) failed: {rc}')
 print('PASS G8b-3 gate', flush=True)

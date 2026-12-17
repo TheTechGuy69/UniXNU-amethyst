@@ -22,7 +22,7 @@ sys.path.insert(0, str(DEV / 'scripts'))
 import plugin_overlay
 NMD = DEV / 'drivers/NativeMobileDisplay'
 # G8b-3 (build-gpu-g8b3.py sets AMETHYST_G8B3=1): the same gate on the G8b-3 NativeAdreno tree (its status log adds a busy count only).
-REV = (KIT / ('gpu-g8b4-pin.txt' if os.environ.get('AMETHYST_G8B4') == '1' else 'gpu-g8b3b-pin.txt' if os.environ.get('AMETHYST_G8B3B') == '1' else 'gpu-g8b3-pin.txt' if os.environ.get('AMETHYST_G8B3') == '1'
+REV = (KIT / ('gpu-g8b5-pin.txt' if os.environ.get('AMETHYST_G8B5') == '1' else 'gpu-g8b4-pin.txt' if os.environ.get('AMETHYST_G8B4') == '1' else 'gpu-g8b3b-pin.txt' if os.environ.get('AMETHYST_G8B3B') == '1' else 'gpu-g8b3-pin.txt' if os.environ.get('AMETHYST_G8B3') == '1'
              else 'gpu-g8b2-pin.txt')).read_text().strip()
 TREE = PROJECT / f'.scratch/gpu-src/NativeAdreno-{REV[:7]}'
 UNIXNU = PROJECT / 'UniXNU'
@@ -45,6 +45,11 @@ STATUS_MUTANTS = [
     ('key 0 makes a row', '    if (!key) return 0;\n', '\n'),
     ('name not cut', 'i + 1 < sizeof r->name && name[i]', 'i < sizeof r->name && name[i]'),
 ]
+if os.environ.get('AMETHYST_G8B5') == '1':   # G8b-5: the latest call's method sits between the call time and the status check
+    STATUS_MUTANTS = [m if m[0] != 'no row from a success' else ('no row from a success',
+        '    struct NativeAdrenoStatusRow *r = nasl_row(l, key, name);\n    if (!r) return;\n    ++r->calls;\n    r->last_call_ms = now_ms;\n    r->last_call_selector = selector;\n    if (!status) return;',
+        '    if (!status) return;\n    struct NativeAdrenoStatusRow *r = nasl_row(l, key, name);\n    if (!r) return;\n    ++r->calls;\n    r->last_call_ms = now_ms;\n    r->last_call_selector = selector;')
+        for m in STATUS_MUTANTS]
 WATCH_MUTANTS = [
     ('frozen after 10 s', '#define G8BF_FROZEN_S 20u', '#define G8BF_FROZEN_S 10u'),
     ('one press enough', '#define G8BF_PRESSES 2u', '#define G8BF_PRESSES 1u'),

@@ -264,6 +264,29 @@ extern "C" uint64_t amethyst_g8_offers(void) __attribute__((weak));
 extern "C" {extern volatile uint32_t amethyst_touch_presses __attribute__((weak));}
 extern "C" {volatile uint32_t amethyst_g8b_frozen;}
 extern "C" int native_adreno_turn_snapshot(char *out, unsigned size, unsigned part);   // G8b-4: NativeAdrenoSubmit.cpp
+// G8b-5: the XNU thread dump (patches/xnu/amethyst-thread-dump.patch; weak: host harnesses have none) and the presenter's overdue rows.
+extern "C" void amethyst_threads_dump(const char *name, const char *why) __attribute__((weak));
+extern "C" {extern volatile uint32_t native_gop_overdue_rows __attribute__((weak));}
+extern "C" uint64_t (*native_adreno_vm_now_us)(void);   // NativeAdrenoVm.cpp: the driver clock the status rows use
+#define G8B_DUMPS_MAX 10u   // every thread dump of the boot (each about 30-80 lines)
+static unsigned g8bDumps;
+static void g8bDump(const char *name, const char *why) {
+    if (!&amethyst_threads_dump || g8bDumps >= G8B_DUMPS_MAX) return;
+    ++g8bDumps;
+    amethyst_threads_dump(name, why);
+}
+// G8b-5: the busy answers of a row by method ("sel:count@ms").
+static void g8bBusyMethods(const NativeAdrenoStatusRow &r, char *out, size_t size) {
+    size_t n = 0;
+    out[0] = 0;
+    for (unsigned k = 0; k < NASL_BUSY_METHODS && n < size; ++k) {
+        if (!r.busy_count[k]) continue;
+        const int w = snprintf(out + n, size - n, " %u:%u@%u", r.busy_selector[k], r.busy_count[k], r.busy_ms[k]);
+        if (w <= 0) break;
+        n += static_cast<size_t>(w);
+    }
+    if (!n) snprintf(out, size, " none");
+}
 extern "C" {extern struct NativeAdrenoTurnCost native_adreno_turn_costs[NAT_COSTS];}
 // G8b-3: the second a printed text line first reported a lost device (-810, the judge reads it; 0 none).
 extern "C" {volatile uint32_t amethyst_g8b_devlost;}
@@ -329,13 +352,41 @@ extern "C" void amethyst_g8b_status(unsigned t) {
                   "(offers %llu, last fence submitted %u retired %u)\n", t, idle, pressed, static_cast<unsigned long long>(offers), submitted, retired);
             for (uint32_t i = 0; i < used; ++i) {
                 const NativeAdrenoStatusRow &r = l.rows[i];
-                IOLog("AMETHYST G8: g8b frozen conn %u %.19s: last call at %u ms, calls %u; timeouts %u (last sel %u at %u ms); errors %u (last sel %u status %x at %u ms)\n",
-                      i, r.name, r.last_call_ms, r.calls, r.timeouts, r.last_timeout_selector, r.last_timeout_ms, r.errors, r.last_selector, r.last_status, r.last_ms);
+                char methods[96];
+                g8bBusyMethods(r, methods, sizeof methods);
+                IOLog("AMETHYST G8: g8b frozen conn %u %.19s: last call at %u ms (sel %u), calls %u; timeouts %u (last sel %u at %u ms); errors %u (last sel %u status %x at %u ms); busy %u by method%s\n",
+                      i, r.name, r.last_call_ms, r.last_call_selector, r.calls, r.timeouts, r.last_timeout_selector, r.last_timeout_ms, r.errors, r.last_selector, r.last_status, r.last_ms,
+                      r.busy, methods);
             }
             // G8b-4: the GPU's turns at the freeze (NativeAdrenoSubmit.cpp): owner, drain, waiters, the jobs not done yet.
             char turn[480];
             for (unsigned part = 0; part < 2; ++part)
                 if (native_adreno_turn_snapshot(turn, sizeof turn, part) > 0) IOLog("AMETHYST G8: g8b frozen %s\n", turn);
+            g8bDump("backboardd", "-816");   // G8b-5: where the render server's and SpringBoard's threads are
+            g8bDump("SpringBoard", "-816");
+        }
+    }
+    // G8b-5: the render server's threads at each new overdue swap row (the dump budget bounds them), and a process that went silent.
+    {
+        static uint32_t overdueSeen;
+        const uint32_t overdue = &native_gop_overdue_rows ? native_gop_overdue_rows : 0;
+        if (overdue != overdueSeen) {overdueSeen = overdue; g8bDump("backboardd", "overdue swap");}
+        static G8bSilent silent[2];
+        static const char *const who[2] = {"backboardd", "SpringBoard"};
+        const uint32_t presses = &amethyst_touch_presses ? amethyst_touch_presses : 0;
+        const uint32_t now_ms = native_adreno_vm_now_us ? static_cast<uint32_t>(native_adreno_vm_now_us() / 1000u) : 0u;   // the status log's clock
+        for (unsigned k = 0; k < 2; ++k) {
+            uint32_t calls = 0, last = 0;
+            for (uint32_t i = 0; i < used; ++i) {
+                const NativeAdrenoStatusRow &r = l.rows[i];
+                if (strncmp(r.name, who[k], sizeof r.name)) continue;
+                calls += r.calls;
+                if (r.last_call_ms > last) last = r.last_call_ms;
+            }
+            if (calls && now_ms && g8bs_step(&silent[k], calls, last, now_ms, presses)) {
+                IOLog("AMETHYST G8: g8b silent t=%u s: %s made no GPU driver call for %u ms while the screen was pressed (last call at %u ms)\n", t, who[k], now_ms - last, last);
+                g8bDump(who[k], "silent 5 s");
+            }
         }
     }
     // G8b-3 (NativeAdrenoBusy.h): a submit that got a real error instead of busy, at once (every second).
@@ -364,10 +415,12 @@ extern "C" void amethyst_g8b_status(unsigned t) {
         timeoutsShown[i] = r.timeouts;
         busyShown[i] = r.busy;
         shownAt[i] = t;
+        char methods[96];   // G8b-5: busy by method, the latest call's method
+        g8bBusyMethods(r, methods, sizeof methods);
         IOLog("AMETHYST GPU-CX: g8b status t=%u s conn %u %.19s: first sel %u status %x at %u ms; last sel %u status %x at %u ms; errors %u "
-              "timeouts %u (last sel %u at %u ms) busy %u (last at %u ms) calls %u (last at %u ms)\n", t, i, r.name, r.first_selector, r.first_status, r.first_ms,
-              r.last_selector, r.last_status, r.last_ms, r.errors, r.timeouts, r.last_timeout_selector, r.last_timeout_ms, r.busy, r.last_busy_ms, r.calls,
-              r.last_call_ms);
+              "timeouts %u (last sel %u at %u ms) busy %u (last at %u ms; by method%s) calls %u (last at %u ms, sel %u)\n", t, i, r.name, r.first_selector, r.first_status, r.first_ms,
+              r.last_selector, r.last_status, r.last_ms, r.errors, r.timeouts, r.last_timeout_selector, r.last_timeout_ms, r.busy, r.last_busy_ms, methods, r.calls,
+              r.last_call_ms, r.last_call_selector);
     }
     // G8b-3: the busy totals once a minute when there were any (NativeAdrenoSubmit.cpp native_adreno_busy).
     if (!(t % 60u)) {

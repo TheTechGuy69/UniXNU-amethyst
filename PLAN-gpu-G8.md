@@ -530,3 +530,16 @@ a. Busy per selector: each connection's busy answers counted by method (which ca
 b. Freeze stacks: at -816, at an overdue swap, and when backboardd or SpringBoard makes no driver call for 5 s after being active, each of
    their threads once: run state, wait event / blocked syscall or Mach message, user PC and LR as image+offset. Bounded rows.
 c. Fix: the presenter's fence numbers (strong reference through the display archive's link, or a copy published by the driver).
+
+### 13.17 G8b-5 as built (owner 2026-12-17: a + b + c of §13.16; the LAST G8b boot)
+- NativeAdreno ba74198 (amethyst-g8b5, local; pin gpu-g8b5-pin.txt): each status row keeps its latest call's method and busy answers by
+  method (4 with the most); the turn snapshot's fence read retries a held driver lock 20 x 1 ms, else says "the driver lock held".
+- XNU patches/xnu/amethyst-thread-dump.patch (task.c, adds only): amethyst_threads_dump(name, why) prints "[g8s]" rows: pid, thread count,
+  shared cache slide, then per thread: state, block hint (port-recv, semaphore, ulock, condvar, workloop-sync, ...), priority, wait event,
+  x16 (syscall), user pc (region start + offset, region size), lr, sp, up to 6 frame-pointer return addresses. Reads only, one at a time.
+- Watcher: dumps backboardd + SpringBoard at -816; backboardd at each new overdue row; backboardd/SpringBoard when they called the driver,
+  then made no call for 5 s while the screen was pressed ("g8b silent" row; 3 per process). 10 dumps per boot. Status and -816 rows show
+  "busy ... by method sel:count@ms" and the latest call's method.
+- Presenter: the overdue busy row no longer reads fences itself (the turn row does, waiting out the lock); counts overdue rows.
+- Same pass and phone test as G8b-4. Afterwards, whatever the result (owner): freeze findings in the report, the freeze a G8 known issue,
+  the G8b milestone if 0 resprings + no DeviceLost (KB-1 fixed), then W5, then G8c. No G8b-6 without the owner.

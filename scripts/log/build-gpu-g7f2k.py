@@ -26,7 +26,7 @@ EXPECTED_DIFF = {'NativeAdrenoPublish.cpp'}
 if os.environ.get('AMETHYST_G8B3') == '1':
     # G8b-3b (AMETHYST_G8B3B=1 too): NativeAdreno cbebefd = 1987fd4 + backboardd never yields; the same files differ from 25a3360.
     # G8b-4 (AMETHYST_G8B4=1 too): + NativeAdrenoTurn.h (turns: quantum, the display first, fair bound; switch cost, queue snapshot).
-    PIN = KIT / ('gpu-g8b4-pin.txt' if os.environ.get('AMETHYST_G8B4') == '1' else 'gpu-g8b3b-pin.txt' if os.environ.get('AMETHYST_G8B3B') == '1' else 'gpu-g8b3-pin.txt')
+    PIN = KIT / ('gpu-g8b5-pin.txt' if os.environ.get('AMETHYST_G8B5') == '1' else 'gpu-g8b4-pin.txt' if os.environ.get('AMETHYST_G8B4') == '1' else 'gpu-g8b3b-pin.txt' if os.environ.get('AMETHYST_G8B3B') == '1' else 'gpu-g8b3-pin.txt')
     OLD = PROJECT / '.scratch/gpu-src/NativeAdreno-25a3360'
     EXPECTED_DIFF = {'NativeAdrenoBusy.h', 'NativeAdrenoDiag.h', 'NativeAdrenoRing.cpp', 'NativeAdrenoRing.h', 'NativeAdrenoStatusLog.h', 'NativeAdrenoSubmit.cpp',
                      'NativeAdrenoSubmit.h'} | ({'NativeAdrenoTurn.h'} if os.environ.get('AMETHYST_G8B4') == '1' else set())

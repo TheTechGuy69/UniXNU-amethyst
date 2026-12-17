@@ -161,6 +161,8 @@ extern "C" int native_adreno_turn_snapshot(char *out,unsigned size,unsigned part
 // G8b-4: overdue rows have their own budget (G8b-3b's shared the 32 late-swap rows, all spent by t=168 s: the -803 swap got none).
 #define NGP_OVERDUE_ROWS 8u
 static uint32_t ngpOverdueRows;
+// G8b-5: overdue rows printed so far, for the GPU watcher's thread dump of the render server (AmethystGpuLive.cpp; one per new row).
+extern "C" {volatile uint32_t native_gop_overdue_rows;}
 extern "C" bool native_adreno_fences(uint32_t *submitted,uint32_t *retired) __attribute__((weak));
 extern "C" void native_legacy_client_gone(void);   // G8b-3b: NativeLegacyDisplay.cpp
 static uint64_t ngsNowMs() {uint64_t ns=0;absolutetime_to_nanoseconds(mach_absolute_time(),&ns);return ns/1000000ull;}
@@ -219,17 +221,17 @@ void NativeGOPPresenter::expireThunk(thread_call_param_t self,thread_call_param_
     // G8b-3b: what the GPU's busy answers looked like when the swap went overdue (G8b-3 boot 2: swap 816, -803). G8b-4: + the turns and
     // the jobs ahead (whose work the GPU runs before backboardd's copy).
     if(overdue && &native_adreno_busy) {
-        const volatile uint64_t *b=native_adreno_busy;
-        uint32_t submitted=0,retired=0;const bool known=&native_adreno_fences && native_adreno_fences(&submitted,&retired);
+        const volatile uint64_t *b=native_adreno_busy;   // G8b-5: the fences are in the turn row (its read waits out a held driver lock)
         IOLog("AMETHYST G8: [g8x] swap=%llu overdue busy: switch %llu ring %llu yield %llu turn-wait %llu display-first %llu quantum-kept %llu; streak %llu running; "
-              "real errors hang %llu starved %llu; fences submitted %u retired %u%s\n",(unsigned long long)seq,(unsigned long long)b[0],(unsigned long long)b[1],
+              "real errors hang %llu starved %llu\n",(unsigned long long)seq,(unsigned long long)b[0],(unsigned long long)b[1],
               (unsigned long long)b[2],(unsigned long long)b[12],(unsigned long long)b[13],(unsigned long long)b[14],(unsigned long long)b[11],
-              (unsigned long long)b[3],(unsigned long long)b[4],submitted,retired,known?"":" (unknown)");
+              (unsigned long long)b[3],(unsigned long long)b[4]);
     }
     if(overdue && &native_adreno_turn_snapshot) {
         char line[480];
         for(unsigned part=0;part<2;++part)if(native_adreno_turn_snapshot(line,sizeof line,part)>0)IOLog("AMETHYST G8: [g8x] swap=%llu overdue %s\n",(unsigned long long)seq,line);
     }
+    if(overdue)native_gop_overdue_rows=native_gop_overdue_rows+1;
 }
 IOReturn NativeGOPPresenter::waitSwap(task_t task,uint64_t timeoutMs,NGPSwap *out) {
     if(!gpuMode)return kIOReturnUnsupported;

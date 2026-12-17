@@ -29,6 +29,7 @@ void NativeAdrenoNotePhase(unsigned, size_t) {}
 extern "C" int proc_selfpid(void) {return 0;}
 // G8b-3b: NativeAdrenoSubmit.cpp names the submitting process (backboardd never yields); the replay's submits are no render server.
 extern "C" void proc_selfname(char *buf, int size) {if (size > 0) {buf[0] = 0; for (int i = 0; i + 1 < size && "replay"[i]; ++i) {buf[i] = "replay"[i]; buf[i + 1] = 0;}}}
+void chain_sleep(unsigned) {}   // G8b-5: IOSleep in the turn snapshot (never reached by a replay scenario)
 extern "C" unsigned int native_pmap_user_mappings(ppnum_t, void **, uint64_t *, char *) {return 0;}
 
 extern "C" volatile uint32_t native_adreno_unstick[15];   // NativeAdrenoSubmit.cpp

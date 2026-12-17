@@ -16,3 +16,4 @@ amethyst-rt-normal.patch
 amethyst-icon-watch.patch
 amethyst-msgbuf-4m.patch
 amethyst-wifi-w4.patch
+amethyst-thread-dump.patch

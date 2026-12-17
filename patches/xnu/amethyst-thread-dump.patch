@@ -1,0 +1,129 @@
+--- a/osfmk/kern/task.c
++++ b/osfmk/kern/task.c
+@@ -10285,3 +10285,126 @@
+ 	char *name = proc_best_name(task_get_proc_raw(task));
+ 	strlcpy(buf, name, size);
+ }
++
++/*
++ * Amethyst G8b-5 (UniXNU amethyst PLAN-gpu-G8.md §13.17, freeze probe; diagnostic only, called by the GPU watcher's archive): one look at
++ * every thread of the first process named `name`: its state, what it last blocked on (block hint, wait event), its user pc/lr/sp and
++ * syscall register x16, the region holding its pc (start + offset), and up to 6 frames of its user frame-pointer chain. Plus the process's
++ * shared cache slide. G8b-4's freezes: the GPU idle with nothing queued while backboardd stopped submitting; this says where its threads
++ * were. Reads only: nothing is changed in the task; one dump at a time (a second caller returns at once).
++ */
++#define AMETHYST_TD_THREADS 64
++#define AMETHYST_TD_FRAMES 6
++static struct {
++	uint64_t tid, pc, lr, fp, sp, x16, ev;
++	int      state, hint, pri;
++} amethyst_td[AMETHYST_TD_THREADS];
++static const char *const amethyst_td_hints[] = {"none", "kmutex", "port-recv", "portset-recv", "port-send", "send-transit", "semaphore",
++	                                        "krw-read", "krw-write", "krw-upgrade", "ulock", "pmutex", "prw-read", "prw-write", "condvar",
++	                                        "parked-wq", "workloop-sync", "on-process", "sleep-inherit", "eventlink", "compressor"};
++void amethyst_threads_dump(const char *name, const char *why);
++void
++amethyst_threads_dump(const char *name, const char *why)
++{
++	static uint32_t busy;
++	task_t found = TASK_NULL, t;
++	thread_t th;
++	unsigned n = 0, total = 0;
++	int pid = -1;
++
++	if (!name || !why || !os_atomic_cmpxchg(&busy, 0, 1, acquire)) {
++		return;
++	}
++	lck_mtx_lock(&tasks_threads_lock);
++	queue_iterate(&tasks, t, task_t, tasks) {
++		void *p = get_bsdtask_info(t);
++		if (p && strncmp(proc_name_address(p), name, 32) == 0) {
++			task_reference(t);
++			found = t;
++			pid = proc_pid(p);
++			break;
++		}
++	}
++	lck_mtx_unlock(&tasks_threads_lock);
++	if (found == TASK_NULL) {
++		printf("AMETHYST G8: [g8s] %s: %s not running\n", why, name);
++		os_atomic_store(&busy, 0, release);
++		return;
++	}
++	task_lock(found);
++	queue_iterate(&found->threads, th, thread_t, task_threads) {
++		total++;
++		if (n >= AMETHYST_TD_THREADS) {
++			continue;
++		}
++		bzero(&amethyst_td[n], sizeof(amethyst_td[n]));
++		amethyst_td[n].tid = thread_tid(th);
++		amethyst_td[n].state = th->state;
++		amethyst_td[n].hint = th->block_hint;
++		amethyst_td[n].pri = th->sched_pri;
++		amethyst_td[n].ev = VM_KERNEL_UNSLIDE_OR_PERM(th->wait_event);
++		arm_saved_state_t *s = get_user_regs(th);
++		if (s && is_saved_state64(s)) {
++			amethyst_td[n].pc = get_saved_state_pc(s);
++			amethyst_td[n].lr = get_saved_state_lr(s);
++			amethyst_td[n].fp = get_saved_state_fp(s);
++			amethyst_td[n].sp = get_saved_state_sp(s);
++			amethyst_td[n].x16 = get_saved_state_reg(s, 16);
++		}
++		n++;
++	}
++	vm_map_t map = found->map;
++	if (map != VM_MAP_NULL) {
++		vm_map_reference(map);
++	}
++	task_unlock(found);
++	uint32_t slide = 0;
++	vm_shared_region_t sr = vm_shared_region_get(found);
++	if (sr != NULL) {
++		slide = sr->sr_slide;
++		vm_shared_region_deallocate(sr);
++	}
++	printf("AMETHYST G8: [g8s] %s: %s pid %d threads %u (shown %u), shared cache slide 0x%x\n", why, name, pid, total, n, slide);
++	for (unsigned i = 0; i < n; i++) {
++		char frames[8 * 19 + 1] = "";
++		size_t used = 0;
++		uint64_t fp = amethyst_td[i].fp, rstart = 0, rsize = 0;
++		const uint64_t mask = 0x0000007fffffffffULL;   /* strip pointer-authentication bits from return addresses */
++		for (unsigned f = 0; map != VM_MAP_NULL && fp && (fp & 7) == 0 && f < AMETHYST_TD_FRAMES; f++) {
++			uint64_t pair[2];
++			if (vm_map_read_user(map, (vm_map_offset_t)fp, pair, sizeof(pair)) != KERN_SUCCESS) {
++				break;
++			}
++			int w = snprintf(frames + used, sizeof(frames) - used, " %llx", (unsigned long long)(pair[1] & mask));
++			if (w <= 0 || (size_t)w >= sizeof(frames) - used) {
++				break;
++			}
++			used += (size_t)w;
++			if (pair[0] <= fp) {
++				break;
++			}
++			fp = pair[0];
++		}
++		if (map != VM_MAP_NULL && amethyst_td[i].pc) {
++			vm_map_entry_t entry;
++			vm_map_lock_read(map);
++			if (vm_map_lookup_entry(map, (vm_map_offset_t)amethyst_td[i].pc, &entry)) {
++				rstart = entry->vme_start;
++				rsize = entry->vme_end - entry->vme_start;
++			}
++			vm_map_unlock_read(map);
++		}
++		const int h = amethyst_td[i].hint;
++		printf("AMETHYST G8: [g8s] %s %llu st %x %s pri %d ev %llx x16 %lld pc %llx (region %llx+%llx size %llx) lr %llx sp %llx bt%s\n",
++		    name, (unsigned long long)amethyst_td[i].tid, amethyst_td[i].state,
++		    h >= 0 && h < (int)(sizeof(amethyst_td_hints) / sizeof(amethyst_td_hints[0])) ? amethyst_td_hints[h] : "hint?",
++		    amethyst_td[i].pri, (unsigned long long)amethyst_td[i].ev, (long long)amethyst_td[i].x16, (unsigned long long)amethyst_td[i].pc,
++		    (unsigned long long)rstart, (unsigned long long)(amethyst_td[i].pc - rstart), (unsigned long long)rsize,
++		    (unsigned long long)(amethyst_td[i].lr & mask), (unsigned long long)amethyst_td[i].sp, used ? frames : " -");
++	}
++	if (map != VM_MAP_NULL) {
++		vm_map_deallocate(map);
++	}
++	task_deallocate(found);
++	os_atomic_store(&busy, 0, release);
++}

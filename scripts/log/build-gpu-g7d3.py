@@ -124,6 +124,8 @@ IMPORTS = {
 IMAGE_DEFINED = {'_native_adreno_publish_classes', '_amethyst_gpu_g8_row', '_amethyst_stage_status'}   # G8a boot 2: the stage's screen status (weak)
 # G8b-2: the -816 rule's inputs, weak: the presenter's frames seen (display archive) and the touch press count (touch archive).
 IMAGE_DEFINED |= {'_amethyst_g8_offers', '_amethyst_touch_presses'}
+# G8b-5: weak too: the thread dump (this image's XNU, patches/xnu/amethyst-thread-dump.patch) and the presenter's overdue rows (display archive).
+IMAGE_DEFINED |= {'_amethyst_threads_dump', '_native_gop_overdue_rows'}
 
 
 def run(cmd):

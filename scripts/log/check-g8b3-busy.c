@@ -75,6 +75,29 @@ int main(void) {
         nasl_note(&l, 7, "SpringBoard", 17, 0xe00002c7u, 200);
         CHECK(r->errors == 1 && r->busy == 2 && r->first_selector == 17);
     }
+#ifdef NASL_BUSY_METHODS
+    // G8b-5: busy by method (the 4 with the most; a new one replaces the fewest), the latest call's method
+    {
+        static struct NativeAdrenoStatusLog l;
+        for (unsigned i = 0; i < 5; ++i) nasl_note(&l, 9, "SpringBoard", 30, NASL_BUSY, 10 + i);
+        for (unsigned i = 0; i < 3; ++i) nasl_note(&l, 9, "SpringBoard", 31, NASL_BUSY, 20 + i);
+        nasl_note(&l, 9, "SpringBoard", 32, NASL_BUSY, 30);
+        nasl_note(&l, 9, "SpringBoard", 32, NASL_BUSY, 31);
+        nasl_note(&l, 9, "SpringBoard", 33, NASL_BUSY, 40);
+        const struct NativeAdrenoStatusRow *r = &l.rows[0];
+        CHECK(r->busy == 11 && r->last_call_selector == 33);
+        CHECK(r->busy_selector[0] == 30 && r->busy_count[0] == 5 && r->busy_ms[0] == 14);
+        CHECK(r->busy_selector[1] == 31 && r->busy_count[1] == 3 && r->busy_ms[1] == 22);
+        CHECK(r->busy_selector[2] == 32 && r->busy_count[2] == 2 && r->busy_ms[2] == 31);
+        CHECK(r->busy_selector[3] == 33 && r->busy_count[3] == 1);
+        nasl_note(&l, 9, "SpringBoard", 34, NASL_BUSY, 50);   // full: replaces the fewest (33, 1)
+        CHECK(r->busy_selector[3] == 34 && r->busy_count[3] == 1 && r->busy_ms[3] == 50);
+        nasl_note(&l, 9, "SpringBoard", 32, NASL_BUSY, 60);   // an existing method counts on
+        CHECK(r->busy_selector[2] == 32 && r->busy_count[2] == 3 && r->busy_selector[3] == 34);
+        nasl_note(&l, 9, "SpringBoard", 35, 0, 70);            // a plain call: only the latest method
+        CHECK(r->last_call_selector == 35 && r->busy == 13);
+    }
+#endif
     if (fails) return 1;
     printf("PASS check-g8b3-busy\n");
     return 0;
