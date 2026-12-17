@@ -143,6 +143,9 @@ static void layerTest() {
     CHECK(L.dnsQuery == 20 && countOf("wifi-net: w5 dns out query") == 16);
     CHECK(gLogText.find("w5 dns out query id 1000 to " + dotted(router)) != std::string::npos);
     CHECK(L.firstDnsMs == 0);
+    // an HTTPS answer before any DNS answer: no internet line yet
+    frame(ip4(pub, me, 6, tcp(443, 50999, 0x12)), false);
+    CHECK(L.synAck[0] == 1 && L.firstHttpsMs != 0 && !L.internetSaid);
     frame(ip4(router, me, 17, udp(53, 50000, dnsHeader(0x1000, true, 0, 2))), false);
     frame(ip4(router, me, 17, udp(53, 50001, dnsHeader(0x1001, true, 0, 0))), false);
     frame(ip4(router, me, 17, udp(53, 50002, dnsHeader(0x1002, true, 3, 0))), false);
@@ -150,19 +153,19 @@ static void layerTest() {
     frame(ip4(router, me, 17, udp(53, 50004, dnsHeader(0x1004, true, 0, 1))), false, 14 + 20 + 8 + 11);   // cut inside the header: not read
     CHECK(L.dnsAnswer == 1 && L.dnsEmpty == 1 && L.dnsFail == 1 && L.firstDnsMs != 0);
     CHECK(gLogText.find("w5 dns in answer id 1000 from " + dotted(router) + " rcode 0 answers 2") != std::string::npos);
-    CHECK(!L.internetSaid);
+    CHECK(!L.internetSaid);   // the line comes with the next TCP frame
     // TCP: a connect to a public address on 443 and 80, the answers, a reset; the public address only as a hash
     frame(ip4(me, pub, 6, tcp(51000, 443, 0x02)), true);
+    CHECK(L.internetSaid && countOf("wifi-net: w5 internet: first DNS answer") == 1);
     frame(ip4(me, pub, 6, tcp(51001, 80, 0x02)), true);
     frame(ip4(me, pub, 6, tcp(51002, 8443, 0x02)), true);
     frame(ip4(me, pub, 6, tcp(51000, 443, 0x10)), true);   // a plain acknowledgement: not a connect
     CHECK(L.syn[0] == 1 && L.syn[1] == 1 && L.syn[2] == 1);
     frame(ip4(pub, me, 6, tcp(80, 51001, 0x12)), false);
-    CHECK(L.synAck[1] == 1 && !L.internetSaid);
+    CHECK(L.synAck[1] == 1);
     frame(ip4(pub, me, 6, tcp(443, 51000, 0x12)), false);
-    CHECK(L.synAck[0] == 1 && L.firstHttpsMs != 0 && L.internetSaid && countOf("wifi-net: w5 internet: first DNS answer") == 1);
     frame(ip4(pub, me, 6, tcp(443, 51000, 0x12)), false);
-    CHECK(L.synAck[0] == 2 && countOf("wifi-net: w5 internet:") == 1);
+    CHECK(L.synAck[0] == 3 && countOf("wifi-net: w5 internet:") == 1);
     frame(ip4(pub, me, 6, tcp(443, 51000, 0x14)), false);
     frame(ip4(me, pub, 6, tcp(51002, 8443, 0x04)), true);
     CHECK(L.rstIn == 1 && L.rstOut == 1);
@@ -185,21 +188,22 @@ static void layerTest() {
     // ICMP: an unreachable with frag-needed and its MTU; an echo; one sent
     std::vector<uint8_t> icmp(8 + 28, 0); icmp[0] = 3; icmp[1] = 4; icmp[6] = 0x05; icmp[7] = 0x78;
     frame(ip4(router, me, 1, icmp), false);
+    icmp[1] = 1; frame(ip4(router, me, 1, icmp), false);   // host unreachable: not frag-needed
     std::vector<uint8_t> echo(8, 0); echo[0] = 0; frame(ip4(router, me, 1, echo), false); frame(ip4(me, router, 1, echo), true);
-    CHECK(L.icmpIn == 2 && L.icmpOut == 1 && L.unreachIn == 1 && L.fragNeededIn == 1 && gLogText.find("code 4 from " + dotted(router) + " mtu 1400") != std::string::npos);
+    CHECK(L.icmpIn == 3 && L.icmpOut == 1 && L.unreachIn == 2 && L.fragNeededIn == 1 && gLogText.find("code 4 from " + dotted(router) + " mtu 1400") != std::string::npos);
     // fragments: a first piece is still read, a later piece is not
     frame(ip4(pub, me, 6, tcp(443, 51000, 0x12), 0, 0x2000), false);
-    CHECK(L.fragIn == 1 && L.synAck[0] == 3);
+    CHECK(L.fragIn == 1 && L.synAck[0] == 4);
     frame(ip4(pub, me, 6, tcp(443, 51000, 0x12), 0, 0x00b9), false);
-    CHECK(L.fragIn == 2 && L.synAck[0] == 3);
+    CHECK(L.fragIn == 2 && L.synAck[0] == 4);
     // ARP: a reply in counts, a request does not
     std::vector<uint8_t> arp(42, 0); arp[12] = 8; arp[13] = 6; arp[21] = 2; frame(arp, false); arp[21] = 1; frame(arp, false);
     CHECK(L.arpReplyIn == 1 && L.arpReplyFirstMs != 0);
     // the rows
     log_layers();
     CHECK(gLogText.find("wifi-net: w5 dns queries 20 answers 1 empty 1 failed 1 | quic out 1 in 1") != std::string::npos);
-    CHECK(gLogText.find("wifi-net: w5 tcp connect 443:1 80:1 other:5 accepted 443:3 80:1 other:0 reset in 1 out 1") != std::string::npos);
-    CHECK(gLogText.find("wifi-net: w5 icmp in 2 out 1 unreachable 1 frag-needed 1 | fragments in 2 out 0") != std::string::npos);
+    CHECK(gLogText.find("wifi-net: w5 tcp connect 443:1 80:1 other:5 accepted 443:4 80:1 other:0 reset in 1 out 1") != std::string::npos);
+    CHECK(gLogText.find("wifi-net: w5 icmp in 3 out 1 unreachable 2 frag-needed 1 | fragments in 2 out 0") != std::string::npos);
     CHECK(gLogText.find("wifi-net: w5 tcp payload max in 0 out 1460 | arp replies 1") != std::string::npos);
     CHECK(gLogText.find("wifi-net: w5 requests (type:count/last result) 1:") != std::string::npos && gLogText.find(" 103:") != std::string::npos
           && gLogText.find(" 13:") != std::string::npos);
