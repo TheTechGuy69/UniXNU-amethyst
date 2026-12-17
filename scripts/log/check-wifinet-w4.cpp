@@ -110,6 +110,108 @@ static void join(const char *ssid, const uint8_t *key, uint32_t keyLen, uint32_t
     if (e != expect) {printf("FAIL join %s: %d, expected %d\n", what, e, expect); ++failures;}
 }
 
+#ifdef NW_LAYER_LOG
+// ---- W5 (PLAN-wifi.md 45): the layer counters and rows, from frames built here (each in a buffer of its exact size: ASan sees any
+// read past a frame's end). Addresses are built from bytes at run time; the public one is in the documentation range.
+static std::vector<uint8_t> ip4(const uint8_t src[4], const uint8_t dst[4], unsigned proto, const std::vector<uint8_t> &l4, unsigned total = 0, unsigned frag = 0) {
+    std::vector<uint8_t> f(14 + 20); f[12] = 8; f[13] = 0;
+    uint8_t *ip = f.data() + 14; ip[0] = 0x45; const unsigned len = total ? total : 20 + (unsigned)l4.size();
+    ip[2] = (uint8_t)(len >> 8); ip[3] = (uint8_t)len; ip[6] = (uint8_t)(frag >> 8); ip[7] = (uint8_t)frag; ip[8] = 64; ip[9] = (uint8_t)proto;
+    memcpy(ip + 12, src, 4); memcpy(ip + 16, dst, 4); f.insert(f.end(), l4.begin(), l4.end()); return f;
+}
+static std::vector<uint8_t> udp(unsigned sp, unsigned dp, const std::vector<uint8_t> &body) {
+    std::vector<uint8_t> u = {(uint8_t)(sp >> 8), (uint8_t)sp, (uint8_t)(dp >> 8), (uint8_t)dp, 0, (uint8_t)(8 + body.size()), 0, 0};
+    u.insert(u.end(), body.begin(), body.end()); return u;
+}
+static std::vector<uint8_t> dnsHeader(unsigned id, bool answer, unsigned rcode, unsigned answers) {
+    return {(uint8_t)(id >> 8), (uint8_t)id, (uint8_t)(answer ? 0x81 : 0x01), (uint8_t)(answer ? 0x80 | rcode : 0), 0, 1, (uint8_t)(answers >> 8), (uint8_t)answers, 0, 0, 0, 0};
+}
+static std::vector<uint8_t> tcp(unsigned sp, unsigned dp, unsigned flags) {
+    std::vector<uint8_t> t(20); t[0] = (uint8_t)(sp >> 8); t[1] = (uint8_t)sp; t[2] = (uint8_t)(dp >> 8); t[3] = (uint8_t)dp; t[12] = 0x50; t[13] = (uint8_t)flags; return t;
+}
+static void frame(const std::vector<uint8_t> &f, bool out, size_t cut = 0) {
+    const size_t n = cut ? cut : f.size(); uint8_t *copy = (uint8_t *)malloc(n); memcpy(copy, f.data(), n); note_frame(copy, n, out); free(copy);
+}
+static size_t countOf(const char *needle) {size_t c = 0; for (size_t at = gLogText.find(needle); at != std::string::npos; at = gLogText.find(needle, at + 1)) ++c; return c;}
+static std::string dotted(const uint8_t a[4]) {char t[20]; snprintf(t, sizeof t, "%u.%u.%u.%u", a[0], a[1], a[2], a[3]); return t;}
+static void layerTest() {
+    static const uint8_t me[4] = {10, 20, 30, 40}, router[4] = {10, 20, 30, 1}, pub[4] = {203, 0, 113, 7}, p172[4] = {172, 16, 5, 5},
+                         p172out[4] = {172, 32, 5, 5}, p192[4] = {192, 168, 1, 1}, p11[4] = {11, 20, 30, 1};
+    const Layers &L = gLayers;
+    // DNS: 20 queries (16 rows), answers with records, without, with an error; the server shown, it is private
+    for (unsigned i = 0; i < 20; ++i) frame(ip4(me, router, 17, udp(50000 + i, 53, dnsHeader(0x1000 + i, false, 0, 0))), true);
+    CHECK(L.dnsQuery == 20 && countOf("wifi-net: w5 dns out query") == 16);
+    CHECK(gLogText.find("w5 dns out query id 1000 to " + dotted(router)) != std::string::npos);
+    CHECK(L.firstDnsMs == 0);
+    frame(ip4(router, me, 17, udp(53, 50000, dnsHeader(0x1000, true, 0, 2))), false);
+    frame(ip4(router, me, 17, udp(53, 50001, dnsHeader(0x1001, true, 0, 0))), false);
+    frame(ip4(router, me, 17, udp(53, 50002, dnsHeader(0x1002, true, 3, 0))), false);
+    frame(ip4(router, me, 17, udp(53, 50003, dnsHeader(0x1003, false, 0, 0))), false);   // not an answer (QR clear): not counted
+    frame(ip4(router, me, 17, udp(53, 50004, dnsHeader(0x1004, true, 0, 1))), false, 14 + 20 + 8 + 11);   // cut inside the header: not read
+    CHECK(L.dnsAnswer == 1 && L.dnsEmpty == 1 && L.dnsFail == 1 && L.firstDnsMs != 0);
+    CHECK(gLogText.find("w5 dns in answer id 1000 from " + dotted(router) + " rcode 0 answers 2") != std::string::npos);
+    CHECK(!L.internetSaid);
+    // TCP: a connect to a public address on 443 and 80, the answers, a reset; the public address only as a hash
+    frame(ip4(me, pub, 6, tcp(51000, 443, 0x02)), true);
+    frame(ip4(me, pub, 6, tcp(51001, 80, 0x02)), true);
+    frame(ip4(me, pub, 6, tcp(51002, 8443, 0x02)), true);
+    frame(ip4(me, pub, 6, tcp(51000, 443, 0x10)), true);   // a plain acknowledgement: not a connect
+    CHECK(L.syn[0] == 1 && L.syn[1] == 1 && L.syn[2] == 1);
+    frame(ip4(pub, me, 6, tcp(80, 51001, 0x12)), false);
+    CHECK(L.synAck[1] == 1 && !L.internetSaid);
+    frame(ip4(pub, me, 6, tcp(443, 51000, 0x12)), false);
+    CHECK(L.synAck[0] == 1 && L.firstHttpsMs != 0 && L.internetSaid && countOf("wifi-net: w5 internet: first DNS answer") == 1);
+    frame(ip4(pub, me, 6, tcp(443, 51000, 0x12)), false);
+    CHECK(L.synAck[0] == 2 && countOf("wifi-net: w5 internet:") == 1);
+    frame(ip4(pub, me, 6, tcp(443, 51000, 0x14)), false);
+    frame(ip4(me, pub, 6, tcp(51002, 8443, 0x04)), true);
+    CHECK(L.rstIn == 1 && L.rstOut == 1);
+    char hashed[16]; snprintf(hashed, sizeof hashed, "ip#%08x", name_hash(pub, 4));
+    CHECK(gLogText.find(std::string("w5 tcp out connect ") + hashed + " port 443") != std::string::npos);
+    CHECK(gLogText.find(std::string("w5 tcp in accepted ") + hashed + " port 443") != std::string::npos);
+    CHECK(gLogText.find(dotted(pub)) == std::string::npos);
+    // private ranges: 172.16/12 and 192.168/16 shown, 172.32 and 11/8 hashed
+    frame(ip4(me, p172, 6, tcp(52000, 22, 0x02)), true); frame(ip4(me, p192, 6, tcp(52001, 22, 0x02)), true);
+    frame(ip4(me, p172out, 6, tcp(52002, 22, 0x02)), true); frame(ip4(me, p11, 6, tcp(52003, 22, 0x02)), true);
+    CHECK(gLogText.find(dotted(p172)) != std::string::npos && gLogText.find(dotted(p192)) != std::string::npos);
+    CHECK(gLogText.find(dotted(p172out)) == std::string::npos && gLogText.find(dotted(p11)) == std::string::npos);
+    // the transmit path's 64-byte look at a full-size segment: the payload size comes from the IP header
+    frame(ip4(me, pub, 6, tcp(51000, 443, 0x18), 1500), true);
+    CHECK(L.segMaxOut == 1460);
+    // QUIC
+    frame(ip4(me, pub, 17, udp(53000, 443, std::vector<uint8_t>(30, 0xc3))), true);
+    frame(ip4(pub, me, 17, udp(443, 53000, std::vector<uint8_t>(30, 0xc3))), false);
+    CHECK(L.quicOut == 1 && L.quicIn == 1);
+    // ICMP: an unreachable with frag-needed and its MTU; an echo; one sent
+    std::vector<uint8_t> icmp(8 + 28, 0); icmp[0] = 3; icmp[1] = 4; icmp[6] = 0x05; icmp[7] = 0x78;
+    frame(ip4(router, me, 1, icmp), false);
+    std::vector<uint8_t> echo(8, 0); echo[0] = 0; frame(ip4(router, me, 1, echo), false); frame(ip4(me, router, 1, echo), true);
+    CHECK(L.icmpIn == 2 && L.icmpOut == 1 && L.unreachIn == 1 && L.fragNeededIn == 1 && gLogText.find("code 4 from " + dotted(router) + " mtu 1400") != std::string::npos);
+    // fragments: a first piece is still read, a later piece is not
+    frame(ip4(pub, me, 6, tcp(443, 51000, 0x12), 0, 0x2000), false);
+    CHECK(L.fragIn == 1 && L.synAck[0] == 3);
+    frame(ip4(pub, me, 6, tcp(443, 51000, 0x12), 0, 0x00b9), false);
+    CHECK(L.fragIn == 2 && L.synAck[0] == 3);
+    // ARP: a reply in counts, a request does not
+    std::vector<uint8_t> arp(42, 0); arp[12] = 8; arp[13] = 6; arp[21] = 2; frame(arp, false); arp[21] = 1; frame(arp, false);
+    CHECK(L.arpReplyIn == 1 && L.arpReplyFirstMs != 0);
+    // the rows
+    log_layers();
+    CHECK(gLogText.find("wifi-net: w5 dns queries 20 answers 1 empty 1 failed 1 | quic out 1 in 1") != std::string::npos);
+    CHECK(gLogText.find("wifi-net: w5 tcp connect 443:1 80:1 other:5 accepted 443:3 80:1 other:0 reset in 1 out 1") != std::string::npos);
+    CHECK(gLogText.find("wifi-net: w5 icmp in 2 out 1 unreachable 1 frag-needed 1 | fragments in 2 out 0") != std::string::npos);
+    CHECK(gLogText.find("wifi-net: w5 tcp payload max in 0 out 1460 | arp replies 1") != std::string::npos);
+    CHECK(gLogText.find("wifi-net: w5 requests (type:count/last result) 1:") != std::string::npos && gLogText.find(" 103:") != std::string::npos
+          && gLogText.find(" 13:") != std::string::npos);
+    CHECK(gLogText.find("wifi-net: w5 link on ") != std::string::npos);
+    // each scan the daemon asked for: radio or cache, its time (the host clock is 0) and the networks seen
+    CHECK(L.scans > 0 && gLogText.find("wifi-net: w5 scan 1: radio, done after ") != std::string::npos && gLogText.find(" networks") != std::string::npos);
+    CHECK(gLogText.find(dotted(pub)) == std::string::npos);
+    printf("PASS check-wifinet-w5 layers: DNS (16-row budget, answer/empty/error, cut header), TCP connects by port + accepted + resets, the "
+           "internet line once, QUIC, ICMP frag-needed MTU, fragments, ARP replies, the 64-byte transmit look, private shown / public hashed\n");
+}
+#endif
+
 int main() {
     makeAddressLike();
     static int fakeIf; gIf = reinterpret_cast<ifnet_t>(&fakeIf);   // en0 exists (post_link sets its flags; nothing else dereferences it here)
@@ -275,6 +377,9 @@ int main() {
     CHECK(gLogText.find("wifi-net: scan result 1: ") != std::string::npos && gLogText.find(" h=") != std::string::npos);
     CHECK(gLogText.find("wifi-net: request ") != std::string::npos);
     free(res);
+#ifdef NW_LAYER_LOG
+    layerTest();
+#endif
     if (failures) {printf("FAIL check-wifinet-w4: %d failures (%u log lines)\n", failures, gLogLines); return 1;}
     printf("PASS check-wifinet-w4: WifiNet request table on a fake module through if_ioctl (power, getters, short buffers, a %d-network fuzzed "
            "scan, joins: iPadOS 17 (856, raw field offsets) + 24A446 + legacy layouts, passphrase, PMK, open, 7 + 9 refusals, radio off); %u log lines hold no passphrase canary (raw, hex, "

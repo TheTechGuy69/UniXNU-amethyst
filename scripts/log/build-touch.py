@@ -50,6 +50,7 @@ W4 = os.environ.get('AMETHYST_W4') == '1'
 WIFINET = DEV / 'vendor/asteroids-wifi/package/WifiNet.cpp'
 WIFINET_INIT = '__GLOBAL__sub_I_WifiNet.cpp'
 WIFINET_FLAGS = ['-DNW_LOG_HASHED', '-DNW_NO_AUTOJOIN', '-DNW_REQUEST_LOG_LIMIT=64', '-DNW_NETWORK_CONTROLLER_SHELL']
+if os.environ.get('AMETHYST_W5') == '1': WIFINET_FLAGS = WIFINET_FLAGS + ['-DNW_LAYER_LOG']   # W5: WifiNet's layer log (PLAN-wifi.md 45)
 if W4:
     SOURCES.append(KIT / 'AmethystWifiW4.cpp')
 # W3: the ath11k module's objects (vendor/asteroids-wifi scripts/build-ath11k-wifi.py output, globals renamed _nwk* but the entry points)

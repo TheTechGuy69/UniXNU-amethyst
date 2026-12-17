@@ -24,6 +24,8 @@ NMD = DEV / 'drivers/NativeMobileDisplay'
 # G8b-5 (§13.17; build-gpu-g8b5.py sets AMETHYST_G8B5=1, implies G8b-4): busy by method + the latest call's method, the XNU thread dump
 # (patches/xnu/amethyst-thread-dump.patch) at -816 / overdue / a silent process, the snapshot's fence read waits out a held driver lock.
 B5 = os.environ.get('AMETHYST_G8B5') == '1'
+# W5 (PLAN-wifi.md 45-46; build-gpu-w5.py sets AMETHYST_W5=1 with G8b-5): the same image line with WifiNet's layer log; stage w5, its own script.
+W5 = os.environ.get('AMETHYST_W5') == '1'
 B4 = os.environ.get('AMETHYST_G8B4') == '1' or B5
 B = os.environ.get('AMETHYST_G8B3B') == '1' or B4
 REV = (KIT / ('gpu-g8b5-pin.txt' if B5 else 'gpu-g8b4-pin.txt' if B4 else 'gpu-g8b3b-pin.txt' if B else 'gpu-g8b3-pin.txt')).read_text().strip()
@@ -206,7 +208,7 @@ kick = disp.split('    void kickOnce() {', 1)[1].split('\n    }\n', 1)[0]
 gpu_done = disp.split('    void finishGpuSwap(int status) {', 1)[1].split('\n    }\n', 1)[0]
 pres = (NMD / 'NativeGOPPresenter.cpp').read_text()
 log_fn = pres.split('void NativeGOPPresenter::logRow(unsigned seconds,uint32_t gpuFaults,uint32_t gpuStuck) {', 1)[1].split('\n}\n', 1)[0]
-script = (Path.home() / ('unixnu/verify-g8b5/build-g8b5.sh' if B5 else 'unixnu/verify-g8b4/build-g8b4.sh' if B4 else 'unixnu/verify-g8b3b/build-g8b3b.sh' if B else 'unixnu/verify-g8b3/build-g8b3.sh')).read_text()
+script = (Path.home() / ('unixnu/verify-w5/build-w5.sh' if W5 else 'unixnu/verify-g8b5/build-g8b5.sh' if B5 else 'unixnu/verify-g8b4/build-g8b4.sh' if B4 else 'unixnu/verify-g8b3b/build-g8b3b.sh' if B else 'unixnu/verify-g8b3/build-g8b3.sh')).read_text()
 base = [l for l in script.splitlines() if l.startswith('BASE="')]
 if len(base) != 1: raise SystemExit('build-g8b3.sh: not exactly one BASE= line')
 base = ' ' + base[0][6:-1] + ' '
@@ -244,7 +246,7 @@ PROOFS = [
                                                            and 'failed=ngj_smooth' not in log_fn),
     ('presenter: [g8p] row', 'ngq_row(prow,sizeof prow,seconds,&q)' in log_fn),
     ('image: mailbox first, one present mode, never immediate', ' amethyst-present=mailbox ' in base and base.count('amethyst-present=') == 1 and 'immediate' not in base),
-    ('image: stage screen g8b3, 60 Hz kept, no touch-pos (cmdline <= 1000)', (' amethyst-stage=g8b5 ' if B5 else ' amethyst-stage=g8b4 ' if B4 else ' amethyst-stage=g8b3b ' if B else ' amethyst-stage=g8b3 ') in base and ' sheng-vsync=60 ' in base and 'amethyst-touch-pos' not in base),
+    ('image: stage screen g8b3, 60 Hz kept, no touch-pos (cmdline <= 1000)', (' amethyst-stage=w5 ' if W5 else ' amethyst-stage=g8b5 ' if B5 else ' amethyst-stage=g8b4 ' if B4 else ' amethyst-stage=g8b3b ' if B else ' amethyst-stage=g8b3 ') in base and ' sheng-vsync=60 ' in base and 'amethyst-touch-pos' not in base),
 ]
 # G8b-4: the reservation became turns (NativeAdrenoTurn.h) and the default present mode fifo (§13.13): these proofs are replaced below.
 B4_REPLACED = {'admit: a switch that cannot wait is busy, starvation a real error', 'admit: a done switch ends its reservation',

@@ -22,6 +22,10 @@ FORK = DEV / 'vendor/asteroids-wifi'
 WIFINET = FORK / 'package/WifiNet.cpp'
 NW_INCLUDE = FORK / 'drivers/Ath11kWifi/include'
 WIFINET_DEFS = ['-DNW_LOG_HASHED', '-DNW_NO_AUTOJOIN', '-DNW_REQUEST_LOG_LIMIT=64', '-DNW_NETWORK_CONTROLLER_SHELL']
+# W5 (PLAN-wifi.md 45-46; AMETHYST_W5=1, fork amethyst-w5): WifiNet's layer log (DNS, TCP connects, QUIC, ICMP, fragments, ARP replies, request
+# results, link events, scan times), private addresses shown, public ones hashed, names never read.
+W5 = os.environ.get('AMETHYST_W5') == '1'
+if W5: WIFINET_DEFS = WIFINET_DEFS + ['-DNW_LAYER_LOG']
 KERNEL = DEV.parent / 'UniXNU/out/amethyst/ipados-17.7.11-21H461/amethyst/tree/build/xnu/ios-obj/DEVELOPMENT_ARM64_BCM2837/mach.development.bcm2837.unstripped'
 
 W4_MUTANTS = [
@@ -191,6 +195,26 @@ def wifinet_build_run(m):
                         *relax, *SAN, *WIFINET_DEFS, '-I', t, '-I', KIT, '-I', NW_INCLUDE, KIT / 'check-wifinet-w4.cpp', '-o', t / 'x'],
                        check=True, capture_output=True, text=True)
         return subprocess.run([t / 'x'], capture_output=True, text=True, timeout=120)
+if W5:
+    WIFINET_MUTANTS = WIFINET_MUTANTS + [
+        ('public address in clear', 'if (private4(a)) snprintf(out, size, "%u.%u.%u.%u", a[0], a[1], a[2], a[3]);', 'if (1) snprintf(out, size, "%u.%u.%u.%u", a[0], a[1], a[2], a[3]);'),
+        ('172.32/12 taken as private', '(a[0] == 172 && (a[1] & 0xf0) == 16)', '(a[0] == 172 && a[1] >= 16)'),
+        ('11/8 taken as private', 'return a[0] == 10 ||', 'return (a[0] & 0xfe) == 10 ||'),
+        ('DNS row budget unlimited', 'if (L.dnsShown[d] < kRows) { ++L.dnsShown[d]; log(6, "wifi-net: w5 dns out', 'if (1) { ++L.dnsShown[d]; log(6, "wifi-net: w5 dns out'),
+        ('a DNS answer counted as a query', 'if (out && dp == 53 && !qr) {', 'if (dp == 53 || sp == 53) {'),
+        ('a DNS error counted as an answer', 'if (rcode) L.dnsFail++; else if (answers)', 'if (0) L.dnsFail++; else if (answers || rcode)'),
+        ('a DNS header read past the frame', '    if (have < 8 + 12) return;', ''),
+        ('an acknowledgement counted as a connect', 'else if ((flags & 0x12) == 0x02 && out)', 'else if ((flags & 0x02 || flags & 0x10) && out && !(flags & 0x10 && flags & 0x02))'),
+        ('SYN-ACK port from the wrong side', 'port = out ? dp : sp;', 'port = dp;'),
+        ('the internet line every time', 'if (!L.internetSaid && L.firstDnsMs && L.firstHttpsMs) {', 'if (L.firstDnsMs && L.firstHttpsMs) {'),
+        ('the internet line without DNS', 'if (!L.internetSaid && L.firstDnsMs && L.firstHttpsMs) {', 'if (!L.internetSaid && L.firstHttpsMs) {'),
+        ('later fragments read as TCP', '    if ((ip[6] & 0x1f) || ip[7]) return;   // not the first piece: no transport header\n', ''),
+        ('payload from the frame length', 'payload = total > header ? total - header : 0;', 'payload = n > 14 + header ? static_cast<unsigned>(n - 14 - header) : 0;'),
+        ('frag-needed not told apart', 'L.unreachIn++; if (t[1] == 4) L.fragNeededIn++;', 'L.unreachIn++; L.fragNeededIn++;'),
+        ('an ARP request counted as a reply', 'if (n < 42 || e[21] != 2) return;', 'if (n < 42) return;'),
+        ('scan time not taken', '      gLayers.scans++; gLayers.scanStartMs = ms_now() | 1;', '      gLayers.scans++;'),
+        ('QUIC answers not counted', 'if (!L.quicIn++ && L.tcpShown[d] < kRows)', 'if (!L.quicIn && L.tcpShown[d] < kRows)'),
+    ]
 run_mutants('check-wifinet-w4', True, WIFINET_MUTANTS, wifinet_build_run)
 
 
@@ -273,6 +297,17 @@ for wlan in ('1', None):
     r = subprocess.run([sys.executable, '-c', ADT_RUN], env=env, capture_output=True, text=True)
     if r.returncode or r.stdout.strip() != 'ok': raise SystemExit(f'ADT with UNIXNU_WLAN_NODE={wlan}: {r.stderr[-600:]}')
 print('PASS W4 ADT: with UNIXNU_WLAN_NODE=1 the wlan node and the same derived address in /chosen and /arm-io/wlan; without it neither')
+if W5:
+    raw = WIFINET.read_text()
+    layer = raw.split('#ifdef NW_LAYER_LOG\n#ifndef NW_LOG_HASHED', 1)[1].split('\nvoid log_layers()', 1)[0] if '#ifdef NW_LAYER_LOG\n#ifndef NW_LOG_HASHED' in raw else ''
+    for what, ok in [
+        ('the layer log needs the hashed build', '#error NW_LAYER_LOG needs NW_LOG_HASHED' in raw),
+        ('every layer row writes a peer through addr_text', layer.count('addr_text(where, sizeof where, peer);') == 1 and '%u.%u.%u.%u' not in layer.split('void addr_text', 1)[1].split('\n}', 1)[1]),
+        ('DNS names never read (only the 12-byte header)', not re.search(r'dns\s*\+\s*12|qname|dns\[1[2-9]\]', layer)),
+        ('the 10 s rows and the 300 s line wired', 'log_layers();' in raw and 'wifi-net: w5 joined 300 s without a break' in raw),
+    ]:
+        if not ok: raise SystemExit(f'W5 source proof failed: {what}')
+    print('PASS W5 source proofs (4): hashed build required, peers only through addr_text, DNS names never read, rows wired', flush=True)
 print('PASS W4 source proofs: control bodies never logged, socket privileged + named, every W4/WifiNet line redacted, no hardware access in the '
       'glue, the address only as a hash and checked before the DMA window, W4 only with amethyst-wifi=7; WifiNet: no log call names a key, '
       'no SSID printed in the hashed build, the join test compiled out; module: no log call names the password; patch: full-CDHash exemption only, '
