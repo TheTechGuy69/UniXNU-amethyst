@@ -53,10 +53,16 @@ void worker(void *,wait_result_t) {
     snapshotLog("AmethystButtons: polling pon=%d gpio=%d version=%08x\n",pon,gpio,version);
     if(pon>=0) {
         AmethystButtonsFilter filter={};unsigned errors=0;
+        // H1 (PLAN-h1.md): the first 32 changes of the raw PON / GPIO status bytes, to confirm the bit layout on this board.
+        unsigned rawRows=0;int lastRaw=-1;
         for(;;) {
             uint8_t p=0,g=1,report=0;uint32_t status=0;
             int rc=amethyst_spmi_read8(reinterpret_cast<void *>(observer),rd,wr,delay,pon,16,&p,&status);
             if(!rc && gpio>=0)rc=amethyst_spmi_read8(reinterpret_cast<void *>(observer),rd,wr,delay,gpio,16,&g,&status);
+            if(!rc && ((p<<8)|g)!=lastRaw) {
+                if(lastRaw>=0 && rawRows<32) {++rawRows;snapshotLog("AmethystButtons: raw %u pon=%02x gpio=%02x\n",rawRows,p,g);}
+                lastRaw=(p<<8)|g;
+            }
             if(amethyst_buttons_step(&filter,!rc,amethyst_buttons_mask(p,g),&report)) {
                 IOLockLock(sinkLock);current=report;if(sink)sink(sinkContext,current);IOLockUnlock(sinkLock);
                 snapshotLog("AmethystButtons: report=%02x pon=%02x gpio=%02x rc=%d\n",report,p,g,rc);

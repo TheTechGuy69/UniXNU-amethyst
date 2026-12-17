@@ -6270,3 +6270,37 @@ forbid = [
   "g8 presenter off:",
   " presenter=off ",
 ]
+
+[h1]
+# H1 (PLAN-h1.md, owner 2026-12-17): power / volume buttons and a real power-off / restart. One image, two runs: A = buttons then Settings >
+# Shut Down (the phone must go dark and stay off until the power button), B = AssistiveTouch Restart (the phone must restart on its own).
+# Judged on the button and halt rows only (Wi-Fi and GPU not judged); the halt rows come from the flush right before PSCI, pulled from
+# Android after the power-on. Milestone h1-power-buttons after both runs.
+builder = "scripts/log/build-gpu-h1.py"
+adreno_src = "NativeAdreno-ba74198"
+script = "~/unixnu/verify-h1/build-h1.sh"
+archive_log = "~/unixnu/verify-h1/archive-build.log"
+build_log = "~/unixnu/log-m5-h1-build.log"
+image = "~/unixnu/boot-m5-h1.img"
+logdir = "~/unixnu/logs/m5-h1"
+report = "~/unixnu/REPORT-boot-m5-h1.md"
+milestone_name = "h1-power-buttons"
+boot = "stamped"
+expect = [
+  "AMETHYST GPU-CX: screen: stage H1 ",
+  "AmethystButtons: polling thread rc=0",
+  "AmethystButtons: polling pon=",
+  "AmethystButtons: raw 1 pon=",
+  "AmethystButtons: report=",
+  "unmount(1) / skipped (amethyst: the root without MNT_ROOTFS waits for the final pass)",
+  "amethyst-halt: unmounts and buffers done, howto 0x",
+]
+forbid = [
+  "AmethystButtons: polling pon=-1 ",
+  " gpio=-1 version=",
+  "AmethystButtons: polling read rc=",
+  "AmethystButtons: polling map failed",
+  "amethyst-exc: pid 1 (launchd)",
+  "Halt/Restart Timed Out",
+  "panic(",
+]

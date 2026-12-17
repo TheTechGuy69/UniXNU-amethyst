@@ -53,6 +53,10 @@ WIFINET_FLAGS = ['-DNW_LOG_HASHED', '-DNW_NO_AUTOJOIN', '-DNW_REQUEST_LOG_LIMIT=
 if os.environ.get('AMETHYST_W5') == '1': WIFINET_FLAGS = WIFINET_FLAGS + ['-DNW_LAYER_LOG']   # W5: WifiNet's layer log (PLAN-wifi.md 45)
 if W4:
     SOURCES.append(KIT / 'AmethystWifiW4.cpp')
+# H1 (PLAN-h1.md; AMETHYST_H1=1): the SPMI-polled power / volume buttons (AmethystButtons.cpp, amethyst-buttons=1), the HID sink
+# native_buttons_set_sink that NativeHidInput (display archive) imports weakly.
+if os.environ.get('AMETHYST_H1') == '1':
+    SOURCES.append(KIT / 'AmethystButtons.cpp')
 # W3: the ath11k module's objects (vendor/asteroids-wifi scripts/build-ath11k-wifi.py output, globals renamed _nwk* but the entry points)
 W3_MODULE = os.environ.get('AMETHYST_W3_MODULE')
 # The one symbol the rest of the kernel may call into this archive (BootLog.c); everything else is internal or data.

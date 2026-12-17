@@ -1,0 +1,46 @@
+amethyst H1 (PLAN-h1.md): power-off and restart reach the platform. The first, non-system unmount pass skips this port's "/" (no
+MNT_ROOTFS, Route A root) so launchd keeps its shared cache until the final pass; one row + log flush right before host_reboot.
+
+--- a/bsd/vfs/vfs_subr.c
++++ b/bsd/vfs/vfs_subr.c
+@@ -4253,7 +4253,16 @@
+ 	mntname = zalloc_flags(ZV_NAMEI, Z_WAITOK | Z_NOFAIL);
+ 	strlcpy(mntname, mp->mnt_vfsstat.f_mntonname, MAXPATHLEN);
+ 
+-	if (uip->u_only_non_system
++	/*
++	 * amethyst H1 (PLAN-h1.md): this port's "/" (the Route A root) carries neither MNT_ROOTFS nor MNTK_SYSTEM, so the first,
++	 * non-system pass unmounted it while launchd's other threads still ran user code: launchd faulted on the shared cache (SIGBUS)
++	 * and the halt never reached the platform (G7c power-off, 2026-11-28). The mount on "/" waits for the final pass, as a real
++	 * root does.
++	 */
++	if (uip->u_only_non_system && !(mp->mnt_flag & MNT_ROOTFS) && !(mp->mnt_kern_flag & MNTK_SYSTEM) && strcmp(mntname, "/") == 0) {
++		printf("unmount(%d) / skipped (amethyst: the root without MNT_ROOTFS waits for the final pass)\n", uip->u_only_non_system);
++		mount_iterdrop(mp);     // VFS_ITERATE_CB_DROPREF
++	} else if (uip->u_only_non_system
+ 	    && ((mp->mnt_flag & MNT_ROOTFS) || (mp->mnt_kern_flag & MNTK_SYSTEM))) { //MNTK_BACKS_ROOT
+ 		printf("unmount(%d) %s skipped\n", uip->u_only_non_system, mntname);
+ 		mount_iterdrop(mp);     // VFS_ITERATE_CB_DROPREF
+--- a/bsd/kern/kern_shutdown.c
++++ b/bsd/kern/kern_shutdown.c
+@@ -318,6 +318,20 @@
+ 	halt_log_enter("if_down_all", 0, mach_absolute_time() - startTime);
+ #endif /* NETWORKING */
+ 
++	/*
++	 * amethyst H1 (PLAN-h1.md): the last row and log flush before the platform's halt or restart (PSCI SYSTEM_OFF / SYSTEM_RESET in
++	 * ArmDTPlatform::haltRestart), so a pull after the power-off shows how far the shutdown got. Only with amethyst-log-preflush=1.
++	 */
++	{
++		extern int amethyst_preflush_on(void);
++		extern void amethyst_preflush(const char *why);
++		if (amethyst_preflush_on()) {
++			printf("amethyst-halt: unmounts and buffers done, howto 0x%x: calling the platform for %s\n", howto,
++			    (howto & RB_HALT) ? "power off (PSCI SYSTEM_OFF)" : "restart (PSCI SYSTEM_RESET)");
++			amethyst_preflush((howto & RB_HALT) ? "halt" : "restart");
++		}
++	}
++
+ force_reboot:
+ 
+ 	if (howto & RB_PANIC) {

@@ -27,7 +27,10 @@ B5 = os.environ.get('AMETHYST_G8B5') == '1'
 # W5 (PLAN-wifi.md 45-46; build-gpu-w5.py sets AMETHYST_W5=1 with G8b-5): the same image line with WifiNet's layer log; stage w5, its own script.
 # W5 boot 2 (PLAN-wifi.md 48; build-gpu-w5b.py sets AMETHYST_W5B=1 with W5): + the WebKit launch-constraint pass (amethyst-webkit-lc.patch,
 # amethyst-webkit-lc=1), the module's join trace (NW_JOIN_TRACE), the "123" probe (amethyst-touch-pos=2); stage w5b, its own script.
-W5B = os.environ.get('AMETHYST_W5B') == '1'
+# H1 (PLAN-h1.md; build-gpu-h1.py sets AMETHYST_H1=1 with W5B): + amethyst-halt-root.patch (power-off/restart reach PSCI) and the SPMI-polled
+# buttons (AmethystButtons.cpp, amethyst-buttons=1); the 123 position log off (amethyst-touch-pos dropped); stage h1, its own script.
+H1 = os.environ.get('AMETHYST_H1') == '1'
+W5B = os.environ.get('AMETHYST_W5B') == '1' or H1
 W5 = os.environ.get('AMETHYST_W5') == '1' or W5B
 B4 = os.environ.get('AMETHYST_G8B4') == '1' or B5
 B = os.environ.get('AMETHYST_G8B3B') == '1' or B4
@@ -217,7 +220,7 @@ kick = disp.split('    void kickOnce() {', 1)[1].split('\n    }\n', 1)[0]
 gpu_done = disp.split('    void finishGpuSwap(int status) {', 1)[1].split('\n    }\n', 1)[0]
 pres = (NMD / 'NativeGOPPresenter.cpp').read_text()
 log_fn = pres.split('void NativeGOPPresenter::logRow(unsigned seconds,uint32_t gpuFaults,uint32_t gpuStuck) {', 1)[1].split('\n}\n', 1)[0]
-script = (Path.home() / ('unixnu/verify-w5b/build-w5b.sh' if W5B else 'unixnu/verify-w5/build-w5.sh' if W5 else 'unixnu/verify-g8b5/build-g8b5.sh' if B5 else 'unixnu/verify-g8b4/build-g8b4.sh' if B4 else 'unixnu/verify-g8b3b/build-g8b3b.sh' if B else 'unixnu/verify-g8b3/build-g8b3.sh')).read_text()
+script = (Path.home() / ('unixnu/verify-h1/build-h1.sh' if H1 else 'unixnu/verify-w5b/build-w5b.sh' if W5B else 'unixnu/verify-w5/build-w5.sh' if W5 else 'unixnu/verify-g8b5/build-g8b5.sh' if B5 else 'unixnu/verify-g8b4/build-g8b4.sh' if B4 else 'unixnu/verify-g8b3b/build-g8b3b.sh' if B else 'unixnu/verify-g8b3/build-g8b3.sh')).read_text()
 base = [l for l in script.splitlines() if l.startswith('BASE="')]
 if len(base) != 1: raise SystemExit('build-g8b3.sh: not exactly one BASE= line')
 base = ' ' + base[0][6:-1] + ' '
@@ -255,7 +258,7 @@ PROOFS = [
                                                            and 'failed=ngj_smooth' not in log_fn),
     ('presenter: [g8p] row', 'ngq_row(prow,sizeof prow,seconds,&q)' in log_fn),
     ('image: mailbox first, one present mode, never immediate', ' amethyst-present=mailbox ' in base and base.count('amethyst-present=') == 1 and 'immediate' not in base),
-    ('image: stage screen g8b3, 60 Hz kept, no touch-pos (cmdline <= 1000)', (' amethyst-stage=w5b ' if W5B else ' amethyst-stage=w5 ' if W5 else ' amethyst-stage=g8b5 ' if B5 else ' amethyst-stage=g8b4 ' if B4 else ' amethyst-stage=g8b3b ' if B else ' amethyst-stage=g8b3 ') in base and ' sheng-vsync=60 ' in base and ('amethyst-touch-pos' not in base if not W5B else base.count('amethyst-touch-pos=') == 1 and ' amethyst-touch-pos=2 ' in base
+    ('image: stage screen g8b3, 60 Hz kept, no touch-pos (cmdline <= 1000)', (' amethyst-stage=h1 ' if H1 else ' amethyst-stage=w5b ' if W5B else ' amethyst-stage=w5 ' if W5 else ' amethyst-stage=g8b5 ' if B5 else ' amethyst-stage=g8b4 ' if B4 else ' amethyst-stage=g8b3b ' if B else ' amethyst-stage=g8b3 ') in base and ' sheng-vsync=60 ' in base and ('amethyst-touch-pos' not in base if not W5B else (('amethyst-touch-pos' not in base and ' amethyst-buttons=1 ' in base) if H1 else base.count('amethyst-touch-pos=') == 1 and ' amethyst-touch-pos=2 ' in base)
                                                                                 and ' amethyst-webkit-lc=1 ' in base and 'amethyst-color' not in base)),
 ]
 # G8b-4: the reservation became turns (NativeAdrenoTurn.h) and the default present mode fifo (§13.13): these proofs are replaced below.
@@ -337,7 +340,8 @@ if W5B:
     w3 = (KIT / 'build-gpu-w3.py').read_text()
     ctl = (DEV / 'vendor/asteroids-wifi/drivers/Ath11kWifi/src/nw_control.c').read_text()
     for what, ok in [
-        ('xnu: the WebKit pass is last in the series, adds code only', (DEV / 'patches/xnu/series').read_text().rstrip().endswith('\namethyst-webkit-lc.patch')
+        ('xnu: the WebKit pass is last in the series (H1: then the halt patch), adds code only', ((DEV / 'patches/xnu/series').read_text().rstrip().endswith('\namethyst-webkit-lc.patch')
+                                                                     or (DEV / 'patches/xnu/series').read_text().rstrip().endswith('\namethyst-webkit-lc.patch\namethyst-halt-root.patch'))
                                                                      and not any(l.startswith('-') and not l.startswith('---') for l in body.splitlines())),
         ('xnu: only with amethyst-webkit-lc=1', 'PE_parse_boot_argn("amethyst-webkit-lc", &on, sizeof(on)) || on != 1' in fn and fn.index('"amethyst-webkit-lc"') < fn.index('vn_getpath(')),
         ('xnu: exactly the three system paths, whole-path match', added.count('"/System/Library/ExtensionKit/Extensions/') == 3 and 'WebContentExtension.appex/com.apple.WebKit.WebContent"' in added
@@ -354,13 +358,35 @@ if W5B:
     ]:
         if not ok: raise SystemExit(f'source proof failed: {what}')
     print('PASS W5 boot 2 source proofs (8)', flush=True)
+if H1:
+    hp = (DEV / 'patches/xnu/amethyst-halt-root.patch').read_text()
+    hadd = '\n'.join(l[1:] for l in hp.splitlines() if l.startswith('+') and not l.startswith('+++'))
+    hdel = [l for l in hp.splitlines() if l.startswith('-') and not l.startswith('---')]
+    btn = (KIT / 'AmethystButtons.cpp').read_text()
+    tb = (KIT / 'build-touch.py').read_text()
+    for what, ok in [
+        ('xnu: the halt patch is last in the series', (DEV / 'patches/xnu/series').read_text().rstrip().endswith('\namethyst-halt-root.patch')),
+        ('xnu: only "/" without MNT_ROOTFS/MNTK_SYSTEM, only in the non-system pass', 'if (uip->u_only_non_system && !(mp->mnt_flag & MNT_ROOTFS) && !(mp->mnt_kern_flag & MNTK_SYSTEM) && strcmp(mntname, "/") == 0) {' in hadd
+                                                                                and 'mount_iterdrop(mp);     // VFS_ITERATE_CB_DROPREF' in hadd),
+        ('xnu: the stock skip kept (one changed line: its if becomes else if)', len(hdel) == 1 and hdel[0].strip() == '-\tif (uip->u_only_non_system'
+                                                                                  and '} else if (uip->u_only_non_system' in hadd),
+        ('xnu: halt row + flush only with amethyst-log-preflush, before force_reboot', 'if (amethyst_preflush_on()) {' in hadd and 'amethyst_preflush((howto & RB_HALT) ? "halt" : "restart");' in hadd
+                                                                                      and hp.index('amethyst_preflush((howto') < hp.index('force_reboot:')),
+        ('buttons: only with amethyst-buttons=1, read-only SPMI (no write command)', 'PE_parse_boot_argn("amethyst-buttons",&enabled,sizeof enabled) && enabled==1' in btn
+                                                                                       and 'amethyst_spmi_write' not in btn and 'AmethystSpmiWrite.h' not in btn),
+        ('buttons: stops on the first read error, raw rows capped at 32', 'if(rc)break;' in btn and 'rawRows<32' in btn),
+        ('buttons: in the touch archive only with AMETHYST_H1', "if os.environ.get('AMETHYST_H1') == '1':\n    SOURCES.append(KIT / 'AmethystButtons.cpp')" in tb),
+    ]:
+        if not ok: raise SystemExit(f'source proof failed: {what}')
+    print('PASS H1 source proofs (7)', flush=True)
 if B5:
     xp = (DEV / 'patches/xnu/amethyst-thread-dump.patch').read_text()
     added = '\n'.join(l[1:] for l in xp.splitlines() if l.startswith('+') and not l.startswith('+++'))
     sl = (TREE / 'NativeAdrenoStatusLog.h').read_text()
     for what, ok in [
         ('xnu: the thread dump patch is in the series, last (W5 boot 2: then the WebKit pass)', (DEV / 'patches/xnu/series').read_text().rstrip().endswith('amethyst-thread-dump.patch')
-                                                                                               or (DEV / 'patches/xnu/series').read_text().rstrip().endswith('amethyst-thread-dump.patch\namethyst-webkit-lc.patch')),
+                                                                                               or (DEV / 'patches/xnu/series').read_text().rstrip().endswith('amethyst-thread-dump.patch\namethyst-webkit-lc.patch')
+                                                                                               or (DEV / 'patches/xnu/series').read_text().rstrip().endswith('amethyst-thread-dump.patch\namethyst-webkit-lc.patch\namethyst-halt-root.patch')),
         ('xnu: the dump only adds code to task.c, one dump at a time', xp.startswith('--- a/osfmk/kern/task.c\n+++ b/osfmk/kern/task.c\n') and not any(l.startswith('-') and not l.startswith('---') for l in xp.splitlines())
                                                                          and 'os_atomic_cmpxchg(&busy, 0, 1, acquire)' in added and added.count('os_atomic_store(&busy, 0, release);') == 2),
         ('xnu: reads only (no suspend, no state write, no signal)', not any(x in added for x in ('thread_suspend', 'task_suspend', 'thread_set_state', 'set_saved_state', 'psignal', 'thread_abort', 'vm_map_write_user'))),
