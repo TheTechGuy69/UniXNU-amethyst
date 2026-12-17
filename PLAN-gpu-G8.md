@@ -543,3 +543,11 @@ c. Fix: the presenter's fence numbers (strong reference through the display arch
 - Presenter: the overdue busy row no longer reads fences itself (the turn row does, waiting out the lock); counts overdue rows.
 - Same pass and phone test as G8b-4. Afterwards, whatever the result (owner): freeze findings in the report, the freeze a G8 known issue,
   the G8b milestone if 0 resprings + no DeviceLost (KB-1 fixed), then W5, then G8c. No G8b-6 without the owner.
+
+### 13.18 G8b-5 result (2026-12-17) and G8b closed
+- Full check FAIL on -807 only: offers 2693, CPU copies 90 = refused 54 + expired 36 = 3.3% > 2%. Resprings 0, DeviceLost/-810/-816/busy
+  errors 0, overdue 0, no freeze (owner). Milestone scope [g8b5-kb1] PASS -> milestone g8b-kb1-fixed (KB-1 fixed).
+- Freeze probe: 3 SpringBoard silence dumps (t=187/196/206) = all threads parked (port-recv 28, parked-wq 24, condvar 24), main thread in
+  its run loop's mach_msg receive: idle, not a hang. G8b-4's 21 s backboardd freeze (GPU idle, turn owned, queue empty) not reproduced.
+- Known issue K-FREEZE (G8 backlog): user-side freeze, GPU idle; the G8b-5 -816 dump stays in the image line to catch it. No G8b-6 without
+  the owner. The 123 key -> G8d (geometry); refused/expired CPU copies -> G8c. Next: W5, then G8c. Report REPORT-boot-m5-g8b5-2026-12-17.md.
