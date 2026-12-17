@@ -120,7 +120,6 @@ int main(void) {
     // presses are the same with the phase log on
     {const unsigned withLog = s.presses; reset(0); tap(9, 20); tap(9, 39); tap(1, 39); CHECK(s.presses == 3 && withLog > 3);}
 
-    if (failures) { printf("FAIL check-touch-pos: %d failures\n", failures); return 1; }
     // W5 boot 2: the "123" probe. With the phase log, the first 3 bottom-band presses inside the window ask the display (request = 1, 2, 3)
     // and print a "kb probe" row; a 4th does not; mid-screen presses and =1 never do; nothing after the 64-press window.
     reset(1); t.phase = 1; amethyst_kb_probe_request = 0; tap(9, 20);
@@ -135,6 +134,7 @@ int main(void) {
     tap(9, 39); CHECK(amethyst_kb_probe_request == 3 && strstr(out, "AmethystTouch: kb probe 4") == NULL);
     reset(1); amethyst_kb_probe_request = 0; tap(9, 39); CHECK(strstr(out, "kb probe") == NULL && amethyst_kb_probe_request == 0);   // =1: none
     reset(1); t.phase = 1; t.downs = TouchPosFull; tap(9, 39); CHECK(strstr(out, "kb probe") == NULL && amethyst_kb_probe_request == 0);  // after the window
+    if (failures) { printf("FAIL check-touch-pos: %d failures\n", failures); return 1; }
     printf("PASS check-touch-pos: off silent; down/up rows (node, depth, centroid, ts, pt, region); bottom-left edge tap; lone dip refused once "
            "per episode; two-frame candidate missed; positions for the first %d presses only, then 60 s region counts (no position after "
            "the window); presses unchanged by the log; kb probe (=2: first 3 bottom presses in the window); phase rows (=2): bottom band only, thirds, "
