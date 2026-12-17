@@ -508,3 +508,25 @@ Next, decided from the G8b-4 rows (PLAN ONLY, not built):
 2. G8b-5 only if turns + (1) are not enough: GPU-side table switching (CP SMMU table update in the ring, table mode 2, no CPU drain) or one
    shared GPU address space.
 3. DVFS stays in G8e. The 138.8 ms plugin time ceiling stays (no CI).
+
+### 13.16 G8b-4 boot result (2026-12-17, logs/m5-g8b4/untagged-37ca6265, stamped, 628 s; RTC re-learned) and the next step (NOT BUILT)
+- 0 resprings, no DeviceLost/-810, no busy hang/starved. FAIL -816 at t=197 s (freeze ~25 s while in Spotlight), then -803 at t~252 s.
+- Turns work: backboardd's GPU-idle wait p50/p95 <= 0.1 ms every minute (0 drains), SpringBoard p95 <= 102-205 ms (max 104 ms),
+  Spotlight p95 <= 12.8 ms; longest busy streak 406 ms (G8b-3b 1044); busy totals frozen from t=180 s (switch 3077, yield 208, turn-wait 313).
+- The freeze is NOT the GPU: at -816 the snapshot says owner backboardd for 21.6 s, no drain, no waiter, nothing queued, fences 3556 = 3556,
+  backboardd's last submit 21 s earlier. At the -803 (swap 1475): queue empty, no waiter, backboardd's last submit 687 ms before, the swap
+  delivered and never completed (the copy never submitted). User side, like G8b-1 and G8b-3b's -816.
+- Before it: SpringBoard's busy count jumped 1118 -> 3364 between t~225 and 235 s (wall), its last call at 235.2 s; the driver's busy
+  totals did not move, so those busy answers came from another method (deferred frees / map waits / zombie fences), not submit.
+  Spotlight's last call 224.9 s, backboardd's last submit 239.6 s.
+- After t=240 s almost no frames (offers 1474 -> 1520 in 6 min; [g8i] 0 intervals at 480/540 s).
+- Smooth -812: 40.7% skipped (fifo). Presenter overdue row: fences "(unknown)" (the weak native_adreno_fences does not bind in the
+  display archive; the GpuLive copy does).
+- So §13.15's options 1 (display high-priority queue) and 2 (GPU-side switching) are NOT indicated by this data.
+
+Proposed G8b-5 (freeze probe, kernel only, no CI):
+a. Busy per selector: each connection's busy answers counted by method (which call answered busy, last time), so a burst like
+   SpringBoard's 2246 names its source.
+b. Freeze stacks: at -816, at an overdue swap, and when backboardd or SpringBoard makes no driver call for 5 s after being active, each of
+   their threads once: run state, wait event / blocked syscall or Mach message, user PC and LR as image+offset. Bounded rows.
+c. Fix: the presenter's fence numbers (strong reference through the display archive's link, or a copy published by the driver).
