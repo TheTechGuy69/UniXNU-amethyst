@@ -1717,3 +1717,23 @@ Decisions W5b-1..4 all recommended (owner). Sources ac40c71 + cd6f03a + 4b7f2ef 
 sha 71f69b76, stage w5b, boot stamped. Command line ~990/1000: amethyst-color=1 and amethyst-exc-log=15 dropped, amethyst-webkit-lc=1 and
 amethyst-touch-pos=2 added. Found while building: the display shows iOS's surface top-left 1:1 (no scaling) while touch maps the whole
 1366 x 1024 pt range: the probe measures that (fix in H1 if it is the whole story).
+
+## 50. W5 boot 2 result (2026-12-17) and backlog (W5 closed)
+Report ~/unixnu/REPORT-boot-m5-w5b.md. Check PASS (Wi-Fi scope), 0 resprings, milestone w5-network.
+- Wi-Fi done: connected 300 s, DNS/QUIC/TCP answered, "w5 internet" printed. W5 ends here (W5b-4); next H1, then G8c.
+- **Safari (backlog S-WEB):** the launch-constraint pass works (all 3 WebKit processes pass). The new block is
+  `Sandbox: com.apple.WebKit.GPU deny iokit-open-service AGXAccelerator` (45+ times): the content area goes black, "Can't Open Page".
+  Smallest fixes, cheapest first (plan only):
+  1. No build: in Safari, Settings > Apps > Safari > Advanced > Feature Flags, switch the GPU Process flags off (DOM rendering,
+     canvas, WebGL, media) so WebContent draws in its own process. The owner can try it on any later boot; it tells whether the GPU
+     process is the only block.
+  2. Kernel: a narrow MAC pass for com.apple.WebKit.GPU (same rule as amethyst-webkit-lc: exact path + static trust cache) on the
+     iokit-open-service check for our accelerator, plus WebKit.GPU in the GPU driver's client list (amethyst-gpu-clients). Needs a
+     look at how the GPU driver's 8 clients reach Metal, since backboardd gets the same deny on AGXDeviceUserClient and still works.
+- **Join timing (backlog J-20S):** the join's interface reopen (nw_cfg80211_begin_attempt: dev_close/dev_open) waits for ath11k's scan
+  timeout (max_scan_time 20000 + 200 ms) on a firmware scan that never reports done. Then the first auth times out in 21 ms, followed
+  by a 6.1 s rescan. Fix: cancel and wait out a running scan before the reopen (or no reopen per attempt), and authenticate on the
+  scanned channel first. Target join about 1 s. One Wi-Fi slot, with the join trace kept.
+- **123 (to G8d):** the surface = the panel (1220 x 2712, 1:1), touch is linear, and the keyboard rows line up vertically. iOS lays
+  the keyboard out wider than the screen (left margin about 16-22 %, right end cut), and a tap inside the drawn 123 key (x 0.20)
+  did nothing. Not a scale/offset: no H1 fix. G8d (iPad layout on a 20:9 panel) takes the probe data.
