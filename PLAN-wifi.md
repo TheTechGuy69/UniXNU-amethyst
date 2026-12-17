@@ -1576,3 +1576,71 @@ W4 is done (milestone w4-wpa2-connected). Order: **G8a → G8b → W5 → G8c �
 ### 44. W5 list additions (owner, G8a boot 2, 2026-12-12)
 - **No Wi-Fi icon in the status bar.** In G8a boot 2 the owner did not join (w4 row: joins 0, ups 0), so no icon is expected there. In W4b (joined, WPA2 up) no DHCP ran and en0 got no address. Verify in W5: icon after DHCP (IPv4 address + router on en0, en0 primary in configd's State:/Network/Global/IPv4). If it is still missing with an address, check wifid's link/power state reports (Apple80211 requests 103/51 in the w4 row).
 - **Settings scan very slow.** The self-test scan takes 3.8 s for all channels at 1 ms polling (W3 decision: interrupts not attached). Settings asked about 7 scans in 10 min and showed 2 networks. Study for W5: interrupts instead of polling (the WCN6750 CE IRQs through our GIC path), the channel list and dwell (active vs passive, DFS channels skipped), wifid's scan parameters (request 51/103 fields) and whether results reach wifid per channel or only at scan end.
+
+## 45. W5 plan (2026-12-17, proposed, not built): internet in Safari, budget 2 boots
+Owner: W5 = DHCP/DNS, data path, status-bar icon, faster scans; pass = Safari loads the owner's repo; 2 boots, then G8c (§43).
+
+### 45.1 What W4b already shows (log m5-wifi-w4b/untagged-3bd2577b; corrects §44 "no DHCP ran")
+- DHCP worked in about 1 s: Discover → Offer 10.120.43.91 → Request → ACK. Router and DNS 10.120.43.207, mask /24, lease 3600 s.
+- iOS then ran its ARP probe and announcement as normal. en0 address 10.120.43.91.
+- Traffic: 349 packets in, 340 out; ARP 287/294, IPv4 62/30, IPv6 0/15.
+- No errors: 0 rx refused, 0 tx refused, 0 stalls, longest frame 1514.
+- So link, rx, tx and the lease work. Not seen: whether DNS was answered, whether TCP/TLS connected, and why the icon is missing.
+- The logs do not say whether Safari was tried in W4b.
+
+### 45.2 W5 boot 1: try Safari + see each layer (WifiNet only; no supplicant change, so no CI)
+Base: the G8b-5 image line (fifo, KB-1 fix, thread dump), amethyst-wifi=7. Fork branch amethyst-w5 from 6ae7cac.
+
+- **a. Traffic by layer** (note_frame, both directions, counts in the 10 s traffic row):
+  - DNS queries / answers / answers with no address (udp 53);
+  - TCP SYN out, SYN-ACK in, RST in/out, by port (443, 80, other);
+  - ICMP, including "unreachable" and "frag needed";
+  - IPv4 fragments; largest TCP segment each way.
+  - The first 16 DNS and TCP-connect rows each way print as port + result. Remote addresses and names are hashed (as W4's NW_LOG_HASHED); only the router/DNS server address is shown.
+- **b. Gateway:** the router's ARP reply seen (yes/no, time); the DHCP renewal at T1 (1800 s) is out of a 600 s boot.
+- **c. Icon inputs:**
+  - the Apple80211 requests wifid makes after the lease (types 51, 103 and the link-state/power types), each with our reply status;
+  - the link-on/off events we post.
+  - The icon needs wifid to see power on + associated + link up; configd picks the primary service from that.
+- **d. Scan timing:**
+  - each scan: who asked (self-test / wifid), channels, active/passive, dwell, start → first result → done ms, results count;
+  - whether results reach wifid per channel or only at the end.
+- **Phone:**
+  - Settings → join;
+  - Safari → the repo URL;
+  - one Settings scan (pull to refresh);
+  - leave it 600 s.
+
+### 45.3 W5 boot 2 (only if boot 1 does not pass)
+One fix chosen from boot 1's first failing layer. Most likely candidates:
+- **DNS answered but TCP never gets a SYN-ACK:** checksum or segment-size handling on tx; hardware assist flags; MSS/MTU.
+- **SYN-ACK in but no data:** rx of large or aggregated frames (A-MSDU), reordering (asteroids' sequence-gap check).
+- **No DNS answer:** the DNS server unreachable, or replies dropped on rx.
+- **Icon only:** our reply to the link-state request.
+
+If boot 2 does not pass: write the report, then go to G8c/G8d per §43, and resume W5 after them.
+
+### 45.4 Pass and checks
+- **Pass (owner):** Safari loads the repo page.
+- **Log:**
+  - w4 done verdict=1;
+  - DNS answers > 0;
+  - a TCP 443 connection established;
+  - 300 s joined with no WPSS fatal or SMMU fault.
+- **Reported only:**
+  - status-bar icon;
+  - scan time;
+  - network time;
+  - rejoin after reboot.
+- **Stage w5 / milestone scope w5-wifi:** Wi-Fi rows only, like w4b-wifi. GPU codes are not judged; -807/-812 are known from G8b-5. milestone/w5-internet on PASS.
+- **Gates:**
+  - host test for the classifier (ASan), with mutants: a DNS answer counted as a query, the wrong port, the hash dropped;
+  - the W4 gate;
+  - chain --no-cache before the boot command.
+
+### 45.5 Decisions (owner)
+- **W5-1:** boot 1 = Safari attempt + layer rows (recommended), or rows plus guessed fixes up front.
+- **W5-2:** pass = Safari loads the repo + the log rows above + 300 s (recommended), or the old §5 list (NTP, rejoin after reboot, 600 s).
+- **W5-3:** icon: diagnose in W5, fix only if it is our reply to one request (recommended); otherwise it goes to the backlog.
+- **W5-4:** scans: measure in W5 and change only parameters (dwell, passive-only channels, per-channel results), at most once; interrupts instead of 1 ms polling become a later stage after G8d (recommended, because GIC/MSI routing is a new hardware path). Or attempt interrupts in W5.
+- **W5-5:** remote addresses and DNS names hashed in the log; only the LAN router/DNS address in clear (recommended).
