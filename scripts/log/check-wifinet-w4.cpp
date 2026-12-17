@@ -153,10 +153,10 @@ static void layerTest() {
     frame(ip4(router, me, 17, udp(53, 50004, dnsHeader(0x1004, true, 0, 1))), false, 14 + 20 + 8 + 11);   // cut inside the header: not read
     CHECK(L.dnsAnswer == 1 && L.dnsEmpty == 1 && L.dnsFail == 1 && L.firstDnsMs != 0);
     CHECK(gLogText.find("w5 dns in answer id 1000 from " + dotted(router) + " rcode 0 answers 2") != std::string::npos);
-    CHECK(!L.internetSaid);   // the line comes with the next TCP frame
+    CHECK(L.internetSaid && countOf("wifi-net: w5 internet: first DNS answer") == 1);   // the DNS answer completes it
     // TCP: a connect to a public address on 443 and 80, the answers, a reset; the public address only as a hash
     frame(ip4(me, pub, 6, tcp(51000, 443, 0x02)), true);
-    CHECK(L.internetSaid && countOf("wifi-net: w5 internet: first DNS answer") == 1);
+    CHECK(countOf("wifi-net: w5 internet: first DNS answer") == 1);
     frame(ip4(me, pub, 6, tcp(51001, 80, 0x02)), true);
     frame(ip4(me, pub, 6, tcp(51002, 8443, 0x02)), true);
     frame(ip4(me, pub, 6, tcp(51000, 443, 0x10)), true);   // a plain acknowledgement: not a connect
@@ -211,6 +211,18 @@ static void layerTest() {
     // each scan the daemon asked for: radio or cache, its time (the host clock is 0) and the networks seen
     CHECK(L.scans > 0 && gLogText.find("wifi-net: w5 scan 1: radio, done after ") != std::string::npos && gLogText.find(" networks") != std::string::npos);
     CHECK(gLogText.find(dotted(pub)) == std::string::npos);
+    // QUIC only (W5 boot 1: Safari used QUIC, no TCP): a DNS answer then a QUIC answer gives the line, with no TCP frame at all
+    gLayers = Layers{};
+    frame(ip4(router, me, 17, udp(53, 50010, dnsHeader(0x2000, true, 0, 1))), false);
+    CHECK(!L.internetSaid);
+    frame(ip4(pub, me, 17, udp(443, 53001, std::vector<uint8_t>(30, 0xc3))), false);
+    CHECK(L.internetSaid && countOf("wifi-net: w5 internet: first DNS answer") == 2);
+    // and the other order: QUIC first, then the DNS answer
+    gLayers = Layers{};
+    frame(ip4(pub, me, 17, udp(443, 53002, std::vector<uint8_t>(30, 0xc3))), false);
+    CHECK(!L.internetSaid);
+    frame(ip4(router, me, 17, udp(53, 50011, dnsHeader(0x2001, true, 0, 1))), false);
+    CHECK(L.internetSaid && countOf("wifi-net: w5 internet: first DNS answer") == 3);
     printf("PASS check-wifinet-w5 layers: DNS (16-row budget, answer/empty/error, cut header), TCP connects by port + accepted + resets, the "
            "internet line once, QUIC, ICMP frag-needed MTU, fragments, ARP replies, the 64-byte transmit look, private shown / public hashed\n");
 }

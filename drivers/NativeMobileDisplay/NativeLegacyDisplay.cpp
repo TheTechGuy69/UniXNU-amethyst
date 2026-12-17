@@ -37,6 +37,34 @@ extern "C" IOMemoryDescriptor *native_legacy_surface_descriptor(OSObject *);
 extern "C" uint64_t native_legacy_surface_width(OSObject *),native_legacy_surface_height(OSObject *);
 extern "C" uint64_t native_legacy_surface_stride(OSObject *),native_legacy_surface_allocation(OSObject *);
 extern "C" uint32_t native_legacy_surface_format(OSObject *),native_legacy_surface_planes(OSObject *);
+// W5 boot 2 (PLAN-wifi.md 48): the touch code (AmethystTouchPos.h) stores a probe number here at a bottom-row press (at most 3 a boot,
+// only with amethyst-touch-pos=2); the next frame logs the geometry and two brightness maps of what iOS drew (amethyst_kb_probe).
+extern "C" { volatile uint32_t amethyst_kb_probe_request; }
+static uint32_t amethyst_kb_probe_done;
+static void amethyst_kb_probe(uint32_t n,IOMemoryDescriptor *memory,OSObject *surface,uint32_t width,uint32_t height,uint64_t stride,
+                              uint64_t allocation,const PE_Video &video) {
+    const uint64_t sw=native_legacy_surface_width(surface),sh=native_legacy_surface_height(surface);
+    IOLog("AMETHYST KB: probe %u geometry: panel %ux%u (scanout row bytes %lu, rotate %u), surface %llux%llu stride %llu format %08x; "
+          "shown = the surface's top-left %ux%u, 1:1, no scaling\n",n,width,height,(unsigned long)video.v_rowBytes,(unsigned)video.v_rotate,
+          (unsigned long long)sw,(unsigned long long)sh,(unsigned long long)stride,(unsigned)native_legacy_surface_format(surface),width,height);
+    if(sw>8192 || sh>8192)return;
+    IOMemoryMap *map=memory->map(kIOMapAnywhere|kIOMapReadOnly);
+    if(!map || !map->getVirtualAddress() || map->getLength()<allocation) {OSSafeReleaseNULL(map);IOLog("AMETHYST KB: probe %u: no map\n",n);return;}
+    static char out[16*(48+1)];
+    const void *base=reinterpret_cast<const void *>(map->getVirtualAddress());
+    // the whole surface, 48 x 16 (cells of about 43 x 170 px on a 2048 x 2732 surface: layout only, no text)
+    if(native_legacy_luma_map(base,map->getLength(),stride,(uint32_t)sw,(uint32_t)sh,0,(uint32_t)sh,48,16,out)) {
+        for(unsigned i=0;i<16;++i)IOLog("AMETHYST KB: p%u whole %02u |%s|\n",n,i,out+i*49);
+    }
+    // the surface's bottom 120 of 1024 (the keyboard's bottom row in a portrait or landscape iPad layout), 128 x 12
+    static char band[12*(128+1)];
+    const uint32_t rows=(uint32_t)(sh*120/1024);
+    if(native_legacy_luma_map(base,map->getLength(),stride,(uint32_t)sw,(uint32_t)sh,(uint32_t)sh-rows,rows,128,12,band)) {
+        IOLog("AMETHYST KB: p%u bottom band = surface rows %u..%llu, 128 x 12\n",n,(uint32_t)sh-rows,(unsigned long long)sh-1);
+        for(unsigned i=0;i<12;++i)IOLog("AMETHYST KB: p%u band %02u |%s|\n",n,i,band+i*129);
+    }
+    OSSafeReleaseNULL(map);
+}
 extern "C" void native_legacy_frame_observed(unsigned kind,uint64_t count,uint64_t minx,uint64_t miny,uint64_t maxx,uint64_t maxy);
 extern "C" void native_legacy_frame_colors_observed(const uint32_t *colors,const uint64_t *counts,uint64_t other);
 extern "C" void native_legacy_swap_validation_observed(bool,unsigned,const void *,const void *);
@@ -506,6 +534,7 @@ public:
            !native_legacy_surface_bounds(width,height,video.v_rowBytes,bootMapping->getLength(),bootMapping->getLength())) {
             native_legacy_transfer_observed(kIOReturnNotReady,request,0);return;
         }
+        {const uint32_t want=amethyst_kb_probe_request;if(want!=amethyst_kb_probe_done) {amethyst_kb_probe_done=want;amethyst_kb_probe(want,memory,surface,width,height,sourceStride,allocation,video);}}
         // The diagnostic renderer repaints the page over the scanout until it is told the system owns the display; the GPU path needs that as much
         // as the CPU copy (int-093: accepted swaps were GPU-copied under a page that kept drawing).
         if(!gpuBypass) {

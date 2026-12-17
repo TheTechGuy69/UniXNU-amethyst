@@ -1,0 +1,81 @@
+amethyst W5 boot 2 (PLAN-wifi.md section 48, owner decision W5b-1): with amethyst-webkit-lc=1, a launch-constraint pass for
+exactly WebKit's WebContent, Networking and GPU extensions at their system paths, and only for Apple's binary (platform binary with its
+CDHash in the static trust cache). Applied after amethyst-wifi-w4.patch.
+
+--- a/security/mac_process.c
++++ b/security/mac_process.c
+@@ -79,6 +79,7 @@
+ #include <kern/zalloc.h>
+ #include <pexpert/pexpert.h>
+ #include <sys/codesign.h>
++#include <sys/trust_caches.h>
+ 
+ #include <os/hash.h>
+ 
+@@ -931,6 +932,56 @@
+ 	return 1;
+ }
+ 
++/*
++ * amethyst W5 boot 2 (PLAN-wifi.md section 48, owner decision W5b-1): Safari's page processes (WebKit's WebContent, Networking and GPU
++ * extensions) are refused by their own launch constraint on this board ("Constraint not matched", launch type 1), so no page loads.
++ * With amethyst-webkit-lc=1 exactly those three images pass, and only when the image being executed is at one of the three system paths
++ * AND is a platform binary AND its CDHash is in the static (built-in) trust cache: Apple's own binary at that path. Every other process
++ * is checked as before; without the argument nothing changes. The first 4 passes of each binary are logged.
++ */
++volatile uint32_t amethyst_webkit_lc_passed[3];
++static const char *const amethyst_webkit_paths[3] = {
++	"/System/Library/ExtensionKit/Extensions/WebContentExtension.appex/com.apple.WebKit.WebContent",
++	"/System/Library/ExtensionKit/Extensions/NetworkingExtension.appex/com.apple.WebKit.Networking",
++	"/System/Library/ExtensionKit/Extensions/GPUExtension.appex/com.apple.WebKit.GPU",
++};
++static int
++amethyst_webkit_lc_exempt(struct image_params *imgp)
++{
++	uint32_t on = 0;
++	if (!PE_parse_boot_argn("amethyst-webkit-lc", &on, sizeof(on)) || on != 1 || imgp->ip_vp == NULLVP) {
++		return 0;
++	}
++	char path[MAXPATHLEN];
++	int len = sizeof(path);
++	if (vn_getpath(imgp->ip_vp, path, &len) != 0) {
++		return 0;
++	}
++	int which = -1;
++	for (int i = 0; i < 3; i++) {
++		if (strncmp(path, amethyst_webkit_paths[i], sizeof(path)) == 0) {
++			which = i;
++			break;
++		}
++	}
++	if (which < 0) {
++		return 0;
++	}
++	struct cs_blob *blob = csvnode_get_blob(imgp->ip_vp, imgp->ip_arch_offset);
++	const uint8_t *cd = blob ? csblob_get_cdhash(blob) : NULL;
++	TrustCacheQueryToken_t token;
++	if (cd == NULL || !csblob_get_platform_binary(blob) || query_trust_cache(kTCQueryTypeStatic, cd, &token) != KERN_SUCCESS) {
++		printf("AMETHYST WIFI: w5 webkit launch constraint: %s NOT passed (not Apple's binary from the static trust cache)\n",
++		    amethyst_webkit_paths[which] + 40);
++		return 0;
++	}
++	if (os_atomic_inc(&amethyst_webkit_lc_passed[which], relaxed) <= 4) {
++		printf("AMETHYST WIFI: w5 webkit launch constraint: %s passes (pid %d)\n", amethyst_webkit_paths[which] + 40,
++		    proc_getpid(current_proc()));
++	}
++	return 1;
++}
++
+ int
+ mac_proc_check_launch_constraints(proc_t curp, struct image_params *imgp, os_reason_t *reasonp)
+ {
+@@ -941,6 +992,9 @@
+ 	if (amethyst_wifi_lc_exempt(imgp)) {
+ 		return 0;
+ 	}
++	if (amethyst_webkit_lc_exempt(imgp)) {
++		return 0;
++	}
+ 	char *fatal_failure_desc = NULL;
+ 	size_t fatal_failure_desc_len = 0;
+ 

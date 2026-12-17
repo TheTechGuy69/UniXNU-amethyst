@@ -56,6 +56,21 @@ int main(void) {
         CHECK(native_legacy_prune_requests(none, 3, queue, LINK, 0, 0) == 0 && native_legacy_tracked(none, 3) == 0);
     }
     if (fails) return 1;
+    // W5 boot 2: the "123" probe's brightness map. A 64 x 40 frame (stride 72 px), black except a white 16 x 8 key at x 0..15, y 32..39
+    // and a mid-grey band (luma 128) at x 32..63, y 32..39. Bottom 8 rows as 4 x 2: cell 0 white '@', cell 1 black ' ', cells 2-3 grey '+' (128 * 10 / 256 = 5).
+    {static unsigned char px[40 * 72 * 4]; memset(px, 0, sizeof px);
+     for (unsigned y = 32; y < 40; ++y) for (unsigned x = 0; x < 64; ++x) {
+         unsigned char *q = px + (y * 72 + x) * 4; const unsigned char v = x < 16 ? 255 : x >= 32 ? 128 : 0; q[0] = q[1] = q[2] = v; q[3] = 255; }
+     char out[2 * 5];
+     CHECK(native_legacy_luma_map(px, sizeof px, 72 * 4, 64, 40, 32, 8, 4, 2, out) == 1);
+     CHECK(!strcmp(out, "@ ++") && !strcmp(out + 5, "@ ++"));
+     char whole[5 * 9];
+     CHECK(native_legacy_luma_map(px, sizeof px, 72 * 4, 64, 40, 0, 40, 8, 5, whole) == 1 && !strcmp(whole, "        ") && !strcmp(whole + 36, "@@  ++++"));
+     CHECK(native_legacy_luma_map(px, sizeof px, 72 * 4, 64, 40, 33, 8, 4, 2, out) == 0);      // rows past the frame
+     CHECK(native_legacy_luma_map(px, sizeof px, 72 * 4, 64, 41, 0, 8, 4, 2, out) == 0);       // frame bigger than the bytes
+     CHECK(native_legacy_luma_map(px, sizeof px, 60 * 4, 64, 40, 0, 8, 4, 2, out) == 0);       // stride shorter than a row
+     CHECK(native_legacy_luma_map(px, sizeof px, 72 * 4, 64, 40, 0, 1, 4, 2, out) == 0);}      // fewer rows than lines
+    if (fails) return 1;
     printf("PASS check-g8b3b-queue\n");
     return 0;
 }

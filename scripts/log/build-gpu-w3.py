@@ -140,6 +140,8 @@ staged = sh(['git', '-C', DEV, 'ls-files', '-s', 'vendor/asteroids-wifi']).split
 if head not in (pinned[2] if len(pinned) > 2 else '', staged[1] if len(staged) > 1 else ''): raise SystemExit(f'vendor/asteroids-wifi at {head[:7]}: not the recorded pin')
 if sh(['git', '-C', MODULE_SRC, 'status', '--porcelain', '--untracked-files=no']).strip(): raise SystemExit('vendor/asteroids-wifi has local changes')
 env = dict(os.environ, NW_KERNEL_TRIPLE='arm64-apple-ios17.0', NW_CLANG=str(CLANG24), NW_LLVM_BIN='/usr/bin', NW_JOBS=os.environ.get('NW_JOBS', '8'))
+# W5 boot 2 (PLAN-wifi.md 48; AMETHYST_W5B=1): the module's join trace (supplicant control requests and module events, numbers only)
+if os.environ.get('AMETHYST_W5B') == '1': env['NW_EXTRA_DEFINES'] = '-DNW_JOIN_TRACE'
 r = subprocess.run([sys.executable, MODULE_SRC / 'scripts/build-ath11k-wifi.py', MODULE_SRC / 'drivers/Ath11kWifi', MODULE_OUT], env=env, capture_output=True, text=True)
 if r.returncode: print(r.stdout[-2000:], r.stderr[-4000:]); raise SystemExit('module build failed')
 report = json.loads((MODULE_OUT / 'build-report.json').read_text())

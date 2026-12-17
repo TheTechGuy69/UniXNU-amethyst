@@ -128,6 +128,11 @@ run_mutants('check-wifi-w4', True, W4_MUTANTS, w4_build_run)
 
 # ---- 1b. W4b: the touch-position log (log only) on the press logic; and the press logic's own host check, which no gate ran before
 TOUCH_POS_MUTANTS = [
+    # W5 boot 2: the "123" probe (first 3 bottom presses in the window ask the display; panel pixels from the grid's long side)
+    ('kb probes unlimited', 'if (p->full && t->kbProbes < TouchKbProbes) {', 'if (p->full) {'),
+    ('kb probe after the window', 'if (p->full && t->kbProbes < TouchKbProbes) {', 'if (t->kbProbes < TouchKbProbes) {'),
+    ('kb probe never asks the display', 'if (&amethyst_kb_probe_request) amethyst_kb_probe_request = n;', ''),
+    ('kb panel long from y', '(int)((int64_t)x * TouchPanelLong / GoodixTouchStateW)', '(int)((int64_t)y * TouchPanelLong / GoodixTouchStateH)'),
     ('positions never close', 'if (t->downs < TouchPosFull) {\n            snprintf', 'if (1) {\n            snprintf'),
     ('dip positions after the window', 'if (t->downs >= TouchPosFull || count > TouchPosRefusedFull) return;', 'if (count > TouchPosRefusedFull) return;'),
     ('up positions after the window', 'if (t->ups <= TouchPosFull) {', 'if (1) {'),
@@ -206,8 +211,10 @@ if W5:
         ('a DNS header read past the frame', '    if (have < 8 + 12) return;', ''),
         ('an acknowledgement counted as a connect', 'else if ((flags & 0x12) == 0x02 && out)', 'else if ((flags & 0x02 || flags & 0x10) && out && !(flags & 0x10 && flags & 0x02))'),
         ('SYN-ACK port from the wrong side', 'port = out ? dp : sp;', 'port = dp;'),
-        ('the internet line every time', 'if (!L.internetSaid && L.firstDnsMs && L.firstHttpsMs) {', 'if (L.firstDnsMs && L.firstHttpsMs) {'),
-        ('the internet line without DNS', 'if (!L.internetSaid && L.firstDnsMs && L.firstHttpsMs) {', 'if (!L.internetSaid && L.firstHttpsMs) {'),
+        ('the internet line every time', 'if (L.internetSaid || !L.firstDnsMs || !L.firstHttpsMs) return;', 'if (!L.firstDnsMs || !L.firstHttpsMs) return;'),
+        ('the internet line without DNS', 'if (L.internetSaid || !L.firstDnsMs || !L.firstHttpsMs) return;', 'if (L.internetSaid || !L.firstHttpsMs) return;'),
+        ('QUIC does not complete the line', '      note_internet();\n      return;\n    }', '      return;\n    }'),
+        ('a DNS answer does not complete the line', 'L.firstDnsMs = ms_now() | 1; note_internet(); }', 'L.firstDnsMs = ms_now() | 1; }'),
         ('later fragments read as TCP', '    if ((ip[6] & 0x1f) || ip[7]) return;   // not the first piece: no transport header\n', ''),
         ('payload from the frame length', 'payload = total > header ? total - header : 0;', 'payload = n > 14 + header ? static_cast<unsigned>(n - 14 - header) : 0;'),
         ('frag-needed not told apart', 'L.unreachIn++; if (t[1] == 4) L.fragNeededIn++;', 'L.unreachIn++; L.fragNeededIn++;'),

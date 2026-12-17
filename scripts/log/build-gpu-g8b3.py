@@ -25,7 +25,10 @@ NMD = DEV / 'drivers/NativeMobileDisplay'
 # (patches/xnu/amethyst-thread-dump.patch) at -816 / overdue / a silent process, the snapshot's fence read waits out a held driver lock.
 B5 = os.environ.get('AMETHYST_G8B5') == '1'
 # W5 (PLAN-wifi.md 45-46; build-gpu-w5.py sets AMETHYST_W5=1 with G8b-5): the same image line with WifiNet's layer log; stage w5, its own script.
-W5 = os.environ.get('AMETHYST_W5') == '1'
+# W5 boot 2 (PLAN-wifi.md 48; build-gpu-w5b.py sets AMETHYST_W5B=1 with W5): + the WebKit launch-constraint pass (amethyst-webkit-lc.patch,
+# amethyst-webkit-lc=1), the module's join trace (NW_JOIN_TRACE), the "123" probe (amethyst-touch-pos=2); stage w5b, its own script.
+W5B = os.environ.get('AMETHYST_W5B') == '1'
+W5 = os.environ.get('AMETHYST_W5') == '1' or W5B
 B4 = os.environ.get('AMETHYST_G8B4') == '1' or B5
 B = os.environ.get('AMETHYST_G8B3B') == '1' or B4
 REV = (KIT / ('gpu-g8b5-pin.txt' if B5 else 'gpu-g8b4-pin.txt' if B4 else 'gpu-g8b3b-pin.txt' if B else 'gpu-g8b3-pin.txt')).read_text().strip()
@@ -75,6 +78,12 @@ if B5:   # the busy branch now also counts by method
         ('NativeAdrenoStatusLog.h', 'a replaced method keeps the old count', 'r->busy_selector[k] = selector; r->busy_count[k] = 0;}', 'r->busy_selector[k] = selector;}'),
     ]
 QUEUE_MUTANTS = [
+    # W5 boot 2: the "123" probe's brightness map
+    ('NativeLegacyRequest.h', 'luma ramp scaled to 9', 'ramp[count?(unsigned)(sum/count)*10u/256u:0]', 'ramp[count?(unsigned)(sum/count)*9u/256u:0]'),
+    ('NativeLegacyRequest.h', 'luma rows past the frame', ' || rows>height-top || ', ' || '),
+    ('NativeLegacyRequest.h', 'luma frame size unchecked', 'sourceBytes,sourceBytes) || src>UINTPTR_MAX-sourceBytes) return 0;\n    for (uint32_t line', 'UINT64_MAX,UINT64_MAX) || src>UINTPTR_MAX-sourceBytes) return 0;\n    for (uint32_t line'),
+    ('NativeLegacyRequest.h', 'luma band from the top', 'const uint32_t r0=top+(uint32_t)', 'const uint32_t r0=(uint32_t)'),
+    ('NativeLegacyRequest.h', 'luma lines not terminated', '        out[line*(cols+1)+cols]=0;\n', ''),
     ('NativeLegacyRequest.h', 'the current request not held', '    if (current==request) return 1;\n    __builtin_memcpy(&entry,queue+8,8);', '    __builtin_memcpy(&entry,queue+8,8);'),
     ('NativeLegacyRequest.h', 'only the head held', '        __builtin_memcpy(&entry,(const unsigned char *)entry+link,8);', '        __builtin_memcpy(&entry,(const unsigned char *)entry+(link&0u),8);'),
     ('NativeLegacyRequest.h', 'walk cut at 1 step', 'for (unsigned i=0;entry && i<64u;++i) {', 'for (unsigned i=0;entry && i<1u;++i) {'),
@@ -208,7 +217,7 @@ kick = disp.split('    void kickOnce() {', 1)[1].split('\n    }\n', 1)[0]
 gpu_done = disp.split('    void finishGpuSwap(int status) {', 1)[1].split('\n    }\n', 1)[0]
 pres = (NMD / 'NativeGOPPresenter.cpp').read_text()
 log_fn = pres.split('void NativeGOPPresenter::logRow(unsigned seconds,uint32_t gpuFaults,uint32_t gpuStuck) {', 1)[1].split('\n}\n', 1)[0]
-script = (Path.home() / ('unixnu/verify-w5/build-w5.sh' if W5 else 'unixnu/verify-g8b5/build-g8b5.sh' if B5 else 'unixnu/verify-g8b4/build-g8b4.sh' if B4 else 'unixnu/verify-g8b3b/build-g8b3b.sh' if B else 'unixnu/verify-g8b3/build-g8b3.sh')).read_text()
+script = (Path.home() / ('unixnu/verify-w5b/build-w5b.sh' if W5B else 'unixnu/verify-w5/build-w5.sh' if W5 else 'unixnu/verify-g8b5/build-g8b5.sh' if B5 else 'unixnu/verify-g8b4/build-g8b4.sh' if B4 else 'unixnu/verify-g8b3b/build-g8b3b.sh' if B else 'unixnu/verify-g8b3/build-g8b3.sh')).read_text()
 base = [l for l in script.splitlines() if l.startswith('BASE="')]
 if len(base) != 1: raise SystemExit('build-g8b3.sh: not exactly one BASE= line')
 base = ' ' + base[0][6:-1] + ' '
@@ -246,7 +255,8 @@ PROOFS = [
                                                            and 'failed=ngj_smooth' not in log_fn),
     ('presenter: [g8p] row', 'ngq_row(prow,sizeof prow,seconds,&q)' in log_fn),
     ('image: mailbox first, one present mode, never immediate', ' amethyst-present=mailbox ' in base and base.count('amethyst-present=') == 1 and 'immediate' not in base),
-    ('image: stage screen g8b3, 60 Hz kept, no touch-pos (cmdline <= 1000)', (' amethyst-stage=w5 ' if W5 else ' amethyst-stage=g8b5 ' if B5 else ' amethyst-stage=g8b4 ' if B4 else ' amethyst-stage=g8b3b ' if B else ' amethyst-stage=g8b3 ') in base and ' sheng-vsync=60 ' in base and 'amethyst-touch-pos' not in base),
+    ('image: stage screen g8b3, 60 Hz kept, no touch-pos (cmdline <= 1000)', (' amethyst-stage=w5b ' if W5B else ' amethyst-stage=w5 ' if W5 else ' amethyst-stage=g8b5 ' if B5 else ' amethyst-stage=g8b4 ' if B4 else ' amethyst-stage=g8b3b ' if B else ' amethyst-stage=g8b3 ') in base and ' sheng-vsync=60 ' in base and ('amethyst-touch-pos' not in base if not W5B else base.count('amethyst-touch-pos=') == 1 and ' amethyst-touch-pos=2 ' in base
+                                                                                and ' amethyst-webkit-lc=1 ' in base and 'amethyst-color' not in base)),
 ]
 # G8b-4: the reservation became turns (NativeAdrenoTurn.h) and the default present mode fifo (§13.13): these proofs are replaced below.
 B4_REPLACED = {'admit: a switch that cannot wait is busy, starvation a real error', 'admit: a done switch ends its reservation',
@@ -319,12 +329,38 @@ if B4:
     ]:
         if not ok: raise SystemExit(f'source proof failed: {what}')
     print('PASS G8b-4 source proofs (12)', flush=True)
+if W5B:
+    wp = (DEV / 'patches/xnu/amethyst-webkit-lc.patch').read_text()
+    body = wp.split('\n--- a/security/mac_process.c\n', 1)[1]
+    added = '\n'.join(l[1:] for l in body.splitlines() if l.startswith('+') and not l.startswith('+++'))
+    fn = added.split('amethyst_webkit_lc_exempt(struct image_params *imgp)\n{', 1)[1].split('\n}\n', 1)[0]
+    w3 = (KIT / 'build-gpu-w3.py').read_text()
+    ctl = (DEV / 'vendor/asteroids-wifi/drivers/Ath11kWifi/src/nw_control.c').read_text()
+    for what, ok in [
+        ('xnu: the WebKit pass is last in the series, adds code only', (DEV / 'patches/xnu/series').read_text().rstrip().endswith('\namethyst-webkit-lc.patch')
+                                                                     and not any(l.startswith('-') and not l.startswith('---') for l in body.splitlines())),
+        ('xnu: only with amethyst-webkit-lc=1', 'PE_parse_boot_argn("amethyst-webkit-lc", &on, sizeof(on)) || on != 1' in fn and fn.index('"amethyst-webkit-lc"') < fn.index('vn_getpath(')),
+        ('xnu: exactly the three system paths, whole-path match', added.count('"/System/Library/ExtensionKit/Extensions/') == 3 and 'WebContentExtension.appex/com.apple.WebKit.WebContent"' in added
+                                                                  and 'NetworkingExtension.appex/com.apple.WebKit.Networking"' in added and 'GPUExtension.appex/com.apple.WebKit.GPU"' in added
+                                                                  and 'strncmp(path, amethyst_webkit_paths[i], sizeof(path)) == 0' in fn),
+        ('xnu: Apple\'s binary only: platform + static trust cache, else checked', '!csblob_get_platform_binary(blob) || query_trust_cache(kTCQueryTypeStatic, cd, &token) != KERN_SUCCESS' in fn
+                                                                                 and fn.index('query_trust_cache(') < fn.rindex('return 1;') and fn.count('return 1;') == 1),
+        ('xnu: called after the W4 pass, before the real check', '\tif (amethyst_wifi_lc_exempt(imgp)) {\n\t\treturn 0;\n\t}\n\tif (amethyst_webkit_lc_exempt(imgp)) {\n\t\treturn 0;\n\t}\n' in added
+                                                                 or ('+\tif (amethyst_webkit_lc_exempt(imgp)) {' in body and ' \tif (amethyst_wifi_lc_exempt(imgp)) {' in body)),
+        ('xnu: the first 4 passes of each logged', 'os_atomic_inc(&amethyst_webkit_lc_passed[which], relaxed) <= 4' in fn and 'w5 webkit launch constraint: %s passes' in fn),
+        ('module: join trace only with AMETHYST_W5B', "if os.environ.get('AMETHYST_W5B') == '1': env['NW_EXTRA_DEFINES'] = '-DNW_JOIN_TRACE'" in w3),
+        ('module: trace = numbers only, 60 s, 96 rows', 'lx_log(6, "wifi: w5 join trace +%llu ms %s op %u status %d"' in ctl and 'now - start > 60000' in ctl and '>= 96) return;' in ctl
+                                                       and ctl.count('join_trace(') == 3),
+    ]:
+        if not ok: raise SystemExit(f'source proof failed: {what}')
+    print('PASS W5 boot 2 source proofs (8)', flush=True)
 if B5:
     xp = (DEV / 'patches/xnu/amethyst-thread-dump.patch').read_text()
     added = '\n'.join(l[1:] for l in xp.splitlines() if l.startswith('+') and not l.startswith('+++'))
     sl = (TREE / 'NativeAdrenoStatusLog.h').read_text()
     for what, ok in [
-        ('xnu: the thread dump patch is in the series, last', (DEV / 'patches/xnu/series').read_text().rstrip().endswith('amethyst-thread-dump.patch')),
+        ('xnu: the thread dump patch is in the series, last (W5 boot 2: then the WebKit pass)', (DEV / 'patches/xnu/series').read_text().rstrip().endswith('amethyst-thread-dump.patch')
+                                                                                               or (DEV / 'patches/xnu/series').read_text().rstrip().endswith('amethyst-thread-dump.patch\namethyst-webkit-lc.patch')),
         ('xnu: the dump only adds code to task.c, one dump at a time', xp.startswith('--- a/osfmk/kern/task.c\n+++ b/osfmk/kern/task.c\n') and not any(l.startswith('-') and not l.startswith('---') for l in xp.splitlines())
                                                                          and 'os_atomic_cmpxchg(&busy, 0, 1, acquire)' in added and added.count('os_atomic_store(&busy, 0, release);') == 2),
         ('xnu: reads only (no suspend, no state write, no signal)', not any(x in added for x in ('thread_suspend', 'task_suspend', 'thread_set_state', 'set_saved_state', 'psignal', 'thread_abort', 'vm_map_write_user'))),

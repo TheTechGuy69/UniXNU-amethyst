@@ -29,6 +29,18 @@
 #endif
 #include "GoodixBerlinDiff.h"
 
+// W5 boot 2 (PLAN-wifi.md 48, owner decision W5b-3): the "123" geometry probe, with the phase log (amethyst-touch-pos=2). At the first
+// TouchKbProbes presses that start in the bottom band, inside the 64-press window: one "kb probe" row with the down point as touch state,
+// points and panel pixels (the grid's rows run along the panel's long side), and a request to the display (amethyst_kb_probe_request =
+// the probe number) to log, at its next frame, the geometry and a coarse brightness map of the frame iOS drew (NativeLegacyDisplay).
+#ifdef __cplusplus
+extern "C" {
+#endif
+extern volatile uint32_t amethyst_kb_probe_request __attribute__((weak));
+#ifdef __cplusplus
+}
+#endif
+
 enum {
     TouchPosFull = 64,          // presses with positions; after this, region counts only
     TouchPosRefusedFull = 32,   // refused episodes with positions (within the first TouchPosFull presses only)
@@ -39,6 +51,9 @@ enum {
     TouchPhasePoints = 16,
     TouchPhaseLostMs = 2000,
     TouchPhaseRows = 128,
+    TouchKbProbes = 3,
+    TouchPanelLong = 2712,      // the panel, 1220 x 2712 portrait (G8 plan 13.5)
+    TouchPanelShort = 1220,
 };
 struct TouchPhase {
     int active, full;           // tracking a bottom-band press; full = inside the position window
@@ -54,6 +69,7 @@ struct TouchPos {
     int wasPressed, prevLone;
     uint64_t downMs, lastRowMs;
     unsigned phase, phaseRows;  // G8a boot 4: amethyst-touch-pos=2
+    unsigned kbProbes;          // W5 boot 2: "123" probes asked for
     struct TouchPhase ph;
 };
 typedef void (*touch_pos_emit)(const char *line);
@@ -119,6 +135,16 @@ static inline void touch_phase_frame(struct TouchPos *t, const struct GoodixDiff
         p->active = 1; p->full = t->downs < TouchPosFull; p->third = (unsigned)c; p->downMs = ms;
         p->x0 = p->lastX = px; p->y0 = p->lastY = py;
         p->pts[0][0] = px; p->pts[0][1] = py; p->npts = 1;
+        if (p->full && t->kbProbes < TouchKbProbes) {
+            const unsigned n = ++t->kbProbes;
+            char line[240];
+            snprintf(line, sizeof line, "AmethystTouch: kb probe %u: down ts %d,%d pt %d,%d panel long %d short %d (grid %ux%u: rows -> x, cols -> y; "
+                     "ts %dx%d -> pt %dx%d)\n", n, x, y, px, py, (int)((int64_t)x * TouchPanelLong / GoodixTouchStateW),
+                     (int)((int64_t)y * TouchPanelShort / GoodixTouchStateH), s->rows, s->cols, (int)GoodixTouchStateW, (int)GoodixTouchStateH,
+                     (int)TouchPosPointsW, (int)TouchPosPointsH);
+            emit(line);
+            if (&amethyst_kb_probe_request) amethyst_kb_probe_request = n;
+        }
     } else if (started) p->active = 0;
     if (!p->active) return;
     if (s->pressed) {

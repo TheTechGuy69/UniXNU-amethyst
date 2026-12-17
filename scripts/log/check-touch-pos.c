@@ -6,6 +6,7 @@
 #include <stdio.h>
 #include <string.h>
 #include "AmethystTouchPos.h"
+volatile uint32_t amethyst_kb_probe_request;   /* the display's variable (NativeLegacyDisplay.cpp) */
 
 static int failures;
 #define CHECK(c) do { if (!(c)) { printf("FAIL %s:%d %s\n", __FILE__, __LINE__, #c); ++failures; } } while (0)
@@ -120,9 +121,23 @@ int main(void) {
     {const unsigned withLog = s.presses; reset(0); tap(9, 20); tap(9, 39); tap(1, 39); CHECK(s.presses == 3 && withLog > 3);}
 
     if (failures) { printf("FAIL check-touch-pos: %d failures\n", failures); return 1; }
+    // W5 boot 2: the "123" probe. With the phase log, the first 3 bottom-band presses inside the window ask the display (request = 1, 2, 3)
+    // and print a "kb probe" row; a 4th does not; mid-screen presses and =1 never do; nothing after the 64-press window.
+    reset(1); t.phase = 1; amethyst_kb_probe_request = 0; tap(9, 20);
+    CHECK(strstr(out, "kb probe") == NULL && amethyst_kb_probe_request == 0);
+    out[0] = 0; tap(1, 39);
+    {const char *m = strstr(out, "AmethystTouch: kb probe 1: down ts "); int tx = -1, ty = -1, px = -1, py = -1, pl = -1, ps = -1;
+     CHECK(m && sscanf(m, "AmethystTouch: kb probe 1: down ts %d,%d pt %d,%d panel long %d short %d", &tx, &ty, &px, &py, &pl, &ps) == 6);
+     CHECK(amethyst_kb_probe_request == 1 && px == tx * TouchPosPointsW / GoodixTouchStateW && py == ty * TouchPosPointsH / GoodixTouchStateH);
+     CHECK(pl == tx * TouchPanelLong / GoodixTouchStateW && ps == ty * TouchPanelShort / GoodixTouchStateH && py >= TouchPosPointsH - TouchPhaseBandPt);
+     CHECK(strstr(m, "(grid 18x40: rows -> x, cols -> y; ts 30480x20320 -> pt 1366x1024)\n") != NULL);}
+    tap(9, 39); tap(16, 39); CHECK(amethyst_kb_probe_request == 3 && strstr(out, "AmethystTouch: kb probe 3: ") != NULL);
+    tap(9, 39); CHECK(amethyst_kb_probe_request == 3 && strstr(out, "AmethystTouch: kb probe 4") == NULL);
+    reset(1); amethyst_kb_probe_request = 0; tap(9, 39); CHECK(strstr(out, "kb probe") == NULL && amethyst_kb_probe_request == 0);   // =1: none
+    reset(1); t.phase = 1; t.downs = TouchPosFull; tap(9, 39); CHECK(strstr(out, "kb probe") == NULL && amethyst_kb_probe_request == 0);  // after the window
     printf("PASS check-touch-pos: off silent; down/up rows (node, depth, centroid, ts, pt, region); bottom-left edge tap; lone dip refused once "
            "per episode; two-frame candidate missed; positions for the first %d presses only, then 60 s region counts (no position after "
-           "the window); presses unchanged by the log; phase rows (=2): bottom band only, thirds, "
+           "the window); presses unchanged by the log; kb probe (=2: first 3 bottom presses in the window); phase rows (=2): bottom band only, thirds, "
            "still/moving/lost, positions only in the window, row cap\n", TouchPosFull);
     return 0;
 }

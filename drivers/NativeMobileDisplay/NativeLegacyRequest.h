@@ -150,6 +150,33 @@ static inline int native_legacy_frame_grid(const void *source, uint64_t sourceBy
     }
     return 1;
 }
+// W5 boot 2 (PLAN-wifi.md 48, the "123" probe), observation only: a coarse brightness map of rows [top, top + rows) of a BGRA8888 frame,
+// full width, as `lines` text lines of `cols` characters (out holds lines * (cols + 1) bytes, each line NUL-terminated). A cell's
+// character is its mean luma ((2R + 5G + B) / 8, every 4th pixel of every 4th row) on the ramp " .:-=+*#%@" (dark to bright).
+static inline int native_legacy_luma_map(const void *source, uint64_t sourceBytes, uint64_t sourceStride, uint32_t width, uint32_t height,
+    uint32_t top, uint32_t rows, uint32_t cols, uint32_t lines, char *out) {
+    static const char ramp[]=" .:-=+*#%@";
+    uintptr_t src=(uintptr_t)source;
+    if (!src || !out || !cols || !lines || cols>256 || lines>64 || width<cols || !rows || top>height || rows>height-top || rows<lines ||
+        !native_legacy_surface_bounds(width,height,sourceStride,sourceBytes,sourceBytes) || src>UINTPTR_MAX-sourceBytes) return 0;
+    for (uint32_t line=0;line<lines;++line) {
+        const uint32_t r0=top+(uint32_t)((uint64_t)rows*line/lines), r1=top+(uint32_t)((uint64_t)rows*(line+1)/lines);
+        for (uint32_t col=0;col<cols;++col) {
+            const uint32_t c0=(uint32_t)((uint64_t)width*col/cols), c1=(uint32_t)((uint64_t)width*(col+1)/cols);
+            uint64_t sum=0,count=0;
+            for (uint32_t row=r0;row<r1;row+=4) {
+                const unsigned char *in=(const unsigned char *)(src+row*sourceStride);
+                for (uint32_t column=c0;column<c1;column+=4) {
+                    const unsigned char *pixel=in+(uint64_t)column*4;
+                    sum+=(2u*pixel[2]+5u*pixel[1]+pixel[0])/8u;++count;
+                }
+            }
+            out[line*(cols+1)+col]=ramp[count?(unsigned)(sum/count)*10u/256u:0];
+        }
+        out[line*(cols+1)+cols]=0;
+    }
+    return 1;
+}
 static inline int native_legacy_copy_pixels(volatile void *destination,
     uint64_t destinationBytes, uint64_t destinationStride, const void *source,
     uint64_t sourceBytes, uint64_t sourceStride, uint32_t width, uint32_t height) {
