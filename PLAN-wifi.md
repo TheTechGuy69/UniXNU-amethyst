@@ -1657,3 +1657,56 @@ If boot 2 does not pass: write the report, then go to G8c/G8d per §43, and resu
   answer at .. first HTTPS answer (TCP or QUIC) at ..", "w5 joined 300 s without a break". Each wifid scan: radio/cache, ms, networks.
 - Gates: WifiNet host test + 38/38 mutants, 4 W5 source proofs, builder gate, chain --no-cache PASS. Image boot-m5-w5.img 12b51794, stage w5
   (Wi-Fi scope, milestone w5-internet), screen W5. GPU line = G8b-5's.
+
+## 48. W5 boot 1 result (2026-12-17) and W5 boot 2 plan (proposed, not built; the last W5 boot)
+Log logs/m5-wifi-w5/untagged-4f0a53c1 (680 s). Check FAIL: no internet line, no 300 s (owner disconnected at 463 s on purpose).
+
+### 48.1 Where it stops: not the network, Safari's own processes
+- **The network works.** DHCP lease in 1.1 s. At 377 s: 4 DNS queries to the router, 3 answered (1 NXDOMAIN), then QUIC (UDP 443) with
+  a public server: 14 out, 30 in, frames up to 1514 bytes. rx refused 0, no buffer 0, tx refused 0, no ICMP errors.
+  The "w5 internet" line did not print because of a bug in our row: only TCP frames checked for it, and Safari used QUIC.
+- **Safari's page processes never ran.** 12 x com.apple.WebKit.WebContent and 2 x com.apple.WebKit.Networking were killed at launch:
+  "AMFI: Launch Constraint Violation (enforcing) ... (Constraint not matched)", with the failure on the process itself (its self
+  constraint), launch type 1. 10 crash reports: EXC_CRASH SIGKILL - CODESIGNING at _dyld_start. Without them no page can load
+  (the loading bar stays). The 3 binaries (WebContent, Networking, GPU) are in the system image (/System/Library/ExtensionKit/Extensions),
+  LZBITMAP-compressed there, so their constraint blobs were not decoded offline.
+- **Router 0.00 MB:** the phone sent about 170 packets in the whole joined time, mostly 42-60-byte ARP plus 4 DNS and 14 QUIC
+  packets: a few tens of KB, which rounds to 0.00 MB.
+- **Also seen, not blocking:** the phone ARPs the router about once a second in bursts. Every request is answered within 10 ms.
+  Unicast to our MAC is correct (the DHCP replies' destination hash = our address's hash). Noted for later.
+
+### 48.2 Join timing ("Unable to join", then connected)
+- Join request 238.51 s → the supplicant starts authenticating at 258.96 s (20.4 s) → associated + keys 259.04 s (81 ms of radio
+  work) → DHCP 1.1 s. W4b had the same 20.4 s gap (229.0 → 249.4), so it is a fixed wait, not radio or scanning luck.
+- The 20 s is spent in the supplicant before its first authentication frame. The kernel log does not show what it waits for.
+  wifid gives up before that and Settings says "Unable to join"; the link comes up 20 s later and wifid accepts it.
+- No safe one-line fix is known yet. Boot 2 logs the supplicant's control commands (command numbers and times, no bodies) during a
+  join, so the wait is named. The fix follows in a later Wi-Fi slot.
+
+### 48.3 W5 boot 2 = one fix + logs
+- **a. WebKit launch constraint (the fix):** extend W4's narrow launch-constraint pass, under a switch (amethyst-webkit-lc=1), to exactly
+  3 images: /System/Library/ExtensionKit/Extensions/{WebContentExtension.appex/com.apple.WebKit.WebContent,
+  NetworkingExtension.appex/com.apple.WebKit.Networking, GPUExtension.appex/com.apple.WebKit.GPU}. Each must be a platform binary
+  validated by the static trust cache (Apple's own image at that path; anything else stays checked). Log the first 4 passes per binary.
+- **b. Join trace (log only):** from the join request until connected or 60 s: each supplicant control command and module event, with
+  its number and ms since the request.
+- **c. Our row fix:** the "w5 internet" line is also checked on QUIC frames, with a host test case.
+- **d. 123 geometry probe (kernel only, no CI):**
+  - one row with the screen image size and stride, the panel size, how the display places the image (crop/scale/offset), and the touch
+    range → HID range → points mapping;
+  - at the first 3 presses that start in the keyboard's bottom row: a 128 x 12 luminance map of the screen's bottom 120 pt as drawn at
+    that moment (key shapes only: no text field, no suggestion bar), plus that press's down point in panel pixels and in points;
+  - amethyst-touch-pos=2 for the owner's calibration taps (first 64 presses only).
+  - This shows where "123" is drawn against where its taps land in points. The hit-tested key is not readable from the kernel; it is
+    inferred from the drawn layout. A simple scale/offset mismatch gets its fix in H1 (the next boot), because the data only exists
+    after this boot. Otherwise it goes to G8d with the data.
+- **Pass (unchanged, §46):** Safari loads the repo + w4 done verdict=1 + "w5 internet" + "w5 joined 300 s". Keep Wi-Fi on for 300 s
+  after the join.
+
+### 48.4 Decisions (owner)
+- **W5b-1:** the WebKit pass keyed on exact path + platform binary from the static trust cache (recommended, no offline decoding), or
+  pinned CDHashes (needs an LZBITMAP decoder first; at least one more step).
+- **W5b-2:** join timing logged only in this boot, fixed later (recommended), or attempt a blind change (not recommended).
+- **W5b-3:** 123 probe kernel-side (screen pixels + geometry, no CI; recommended), or an iOS-side probe (keyboard frame/key rects and
+  hit-test from inside iOS: a CI-built add-on injected into the keyboard process, a new trust/launch path, likely more than one boot).
+- **W5b-4:** if Safari then loads but a new WebKit failure appears (sandbox, GPU process), stop W5 there: report and move to H1.
