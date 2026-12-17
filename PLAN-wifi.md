@@ -1710,3 +1710,10 @@ Log logs/m5-wifi-w5/untagged-4f0a53c1 (680 s). Check FAIL: no internet line, no 
 - **W5b-3:** 123 probe kernel-side (screen pixels + geometry, no CI; recommended), or an iOS-side probe (keyboard frame/key rects and
   hit-test from inside iOS: a CI-built add-on injected into the keyboard process, a new trust/launch path, likely more than one boot).
 - **W5b-4:** if Safari then loads but a new WebKit failure appears (sandbox, GPU process), stop W5 there: report and move to H1.
+
+## 49. W5 boot 2 built (2026-12-17)
+Decisions W5b-1..4 all recommended (owner). Sources ac40c71 + cd6f03a + 4b7f2ef (fork amethyst-w5b 69a9e88, local). Gate PASS (build-gpu-w5b.py,
+8 W5-boot-2 source proofs, probe mutants caught), chain --no-cache PASS (270 mutants, replay 0 failed), image ~/unixnu/boot-m5-w5b.img
+sha 71f69b76, stage w5b, boot stamped. Command line ~990/1000: amethyst-color=1 and amethyst-exc-log=15 dropped, amethyst-webkit-lc=1 and
+amethyst-touch-pos=2 added. Found while building: the display shows iOS's surface top-left 1:1 (no scaling) while touch maps the whole
+1366 x 1024 pt range: the probe measures that (fix in H1 if it is the whole story).
