@@ -627,3 +627,7 @@ Order: G8d-0 read-only survey first (with G8d's geometry survey): which panel/mo
 registers (do they move, at what rate), the source-address register (does it equal our scanout buffer), the flush register, the
 display SMMU route for a second buffer. Then A (G8d-1); B only if A cannot keep the copy ahead of the scan (G8d-2, own approval).
 Pass: no split visible in the swipe window (owner) + [g8s]-style row of copies started outside vblank = 0 (A) or flips latched = frames (B).
+- Owner decisions (2026-12-19): tearing goes into G8d: G8d-0 read-only survey (shared with the screen-size survey), G8d-1 option A
+  (scanline-timed copy), G8d-2 option B (double buffer + flip) only if A cannot stay ahead, with separate approval + guard + read-back.
+  G8c boot 2 stays mailbox on the same image. G8d inside the Dec 25 budget: survey + A in one build if possible (A runs only when the
+  survey's counters prove usable in the same boot, else it stays off and logs why).
