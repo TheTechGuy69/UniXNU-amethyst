@@ -631,3 +631,5 @@ Pass: no split visible in the swipe window (owner) + [g8s]-style row of copies s
   (scanline-timed copy), G8d-2 option B (double buffer + flip) only if A cannot stay ahead, with separate approval + guard + read-back.
   G8c boot 2 stays mailbox on the same image. G8d inside the Dec 25 budget: survey + A in one build if possible (A runs only when the
   survey's counters prove usable in the same boot, else it stays off and logs why).
+- Owner (2026-12-19, later): keep Reduce Transparency ON in the seed for performance until the perf stage / G8e, then re-evaluate. The seed
+  change above is reverted (skip-setup-seed.py back to True, comment records the cause); M0/M1 stay closed.
