@@ -885,7 +885,7 @@ static id deviceForPort(unsigned port) {
                     // every 60 s). Read from the bridge's own rows ("V cache hit.. miss..", "SCb ... drv load .. save .. hit .. miss ..").
                     const uint64_t stopAt = prime::gStopMs.load(std::memory_order_relaxed);
                     char k[96];
-                    snprintf(k, sizeof k, "[g8k] hit=%llu miss=%llu drv l=%llu s=%llu h=%llu m=%llu prime %u/%u made=%u%s"   // <= 90 characters: the row limit,
+                    snprintf(k, sizeof k, "[g8k] hit=%llu miss=%llu drv l=%llu s=%llu h=%llu m=%llu prime %u/%u made=%u%s",   // <= 90 characters: the row limit
                              hit, miss, load, save, dhit, dmiss, (unsigned)native_prime_libraries_done, (unsigned)native_prime_libraries_total,
                              (unsigned)native_prime_made, stopAt && clock_gettime_nsec_np(CLOCK_UPTIME_RAW) / 1000000 >= stopAt ? " stop" : "");
                     g->mark(0xC000u | 63);
