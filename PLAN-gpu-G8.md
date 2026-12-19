@@ -647,3 +647,21 @@ Pass: no split visible in the swipe window (owner) + [g8s]-style row of copies s
   next build.
 - Boot 2 (mailbox, same image) would repeat -823: decision 4 says boot 2 is the fix when boot 1 fails on the binding, so it waits for
   the registration research.
+
+### 13.24 Why nobody registers for vsync (research 2026-12-19; agent notes ~/unixnu/research-g8c-vsync-2026-12-19.md, key steps re-checked by Opus)
+- QuartzCore (backboardd's render server) picks its vsync source once per process: global byte 0x1f4919ed0 =
+  `getenv("CA_FORCE_TIMER")` parsed with strtol base 10 (non-zero = on) OR MobileGestalt ChipID == 0x7000 / 0x8010
+  (QC 0x189582620, verified). The display's vsync object copies it into bit 1 of [obj+0x39d] (ctor 0x1895c55fc, verified).
+  Start 0x189510f9c (verified): bit 1 clear -> its own mach-timer display timer (stored at +0x300), never asks the framebuffer;
+  bit 1 set -> framebuffer notification port kind 5 -> selector 72 kind 5 (= our +5592 list) -> our [g8v] sender.
+  On the original A10 iPad (ChipID 0x8010) QC uses the framebuffer's vsync; on amethyst the ChipID differs, so it uses its timer.
+  The env name is misleading (it forces the IOMFB vsync path); the polarity is the same in all uses.
+- Kernel: slot 208 accepts kinds 0..5 without a property gate; IOMFBDisplayRefresh (published at 60 Hz since G8c) only sets the
+  timer's period. Nothing kernel-side blocks registration.
+- Ways to set the flag: (a) CA_FORCE_TIMER=1 in backboardd's environment; (b) ChipID 0x8010 (MobileGestalt-wide: many daemons
+  change behaviour; no); (c) setenv in the Metal plugin's constructor (CI build, and load order vs QC's dispatch_once unknown).
+  launchd's job plists come from its built-in cache (sealed root), so (a) needs a kernel hook: when /usr/libexec/backboardd is
+  exec'd, append "CA_FORCE_TIMER=1" to its environment strings (exec_extract_strings, after the user's envp), boot-arg gated
+  (amethyst-ca-env=1), one log row with the pid and the result.
+- Risk: in framebuffer-vsync mode QC has no timer fallback: if our sender stops, the compositor stops. G8c's sender ticks
+  every period while a client is registered (software timer), so it cannot stop while the system runs; -822/-821 catch gaps.
