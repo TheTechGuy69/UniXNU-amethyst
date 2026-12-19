@@ -1,0 +1,38 @@
+amethyst G8c boot 2 (PLAN-gpu-G8.md 13.24): with amethyst-ca-env=1, /usr/libexec/backboardd (exact path) gets CA_FORCE_TIMER=1
+after its own environment, so QuartzCore registers for the framebuffer vsync (selector 72 kind 5) instead of its own timer. One row per exec.
+--- a/bsd/kern/kern_exec.c
++++ b/bsd/kern/kern_exec.c
+@@ -6029,6 +6029,33 @@
+ 		imgp->ip_envc++;
+ 	}
+ 
++	/*
++	 * amethyst G8c boot 2 (PLAN-gpu-G8.md 13.24): QuartzCore asks the framebuffer for vsync (selector 72, kind 5) only when
++	 * CA_FORCE_TIMER is set or the ChipID is 0x7000/0x8010; otherwise it paces itself with its own timer. With amethyst-ca-env=1,
++	 * exactly /usr/libexec/backboardd gets CA_FORCE_TIMER=1 after its own environment (launchd's job plists are in its sealed cache).
++	 */
++	{
++		uint32_t amethyst_ca_env = 0;
++		static const char amethyst_ca_path[] = "/usr/libexec/backboardd";
++		static const char amethyst_ca_var[] = "CA_FORCE_TIMER=1";
++		if (PE_parse_boot_argn("amethyst-ca-env", &amethyst_ca_env, sizeof(amethyst_ca_env)) && amethyst_ca_env == 1 &&
++		    strncmp(imgp->ip_strings + strlen(EXECUTABLE_KEY), amethyst_ca_path, sizeof(amethyst_ca_path)) == 0) {
++			int amethyst_ca_rc = exec_add_user_string(imgp, CAST_USER_ADDR_T(amethyst_ca_var), UIO_SYSSPACE, TRUE);
++			if (amethyst_ca_rc == 0 && imgp->ip_argspace < new_ptr_size) {
++				amethyst_ca_rc = E2BIG;
++			}
++			if (amethyst_ca_rc == 0) {
++				imgp->ip_argspace -= new_ptr_size; /* to hold its envv[] entry */
++				imgp->ip_envc++;
++			}
++			printf("amethyst-ca-env: %s gets %s rc %d (env %d)\n", amethyst_ca_path, amethyst_ca_var, amethyst_ca_rc, imgp->ip_envc);
++			if (amethyst_ca_rc) {
++				error = amethyst_ca_rc;
++				goto bad;
++			}
++		}
++	}
++
+ 	/* Save space for envv[] NULL terminator */
+ 	if (imgp->ip_argspace < new_ptr_size) {
+ 		error = E2BIG;

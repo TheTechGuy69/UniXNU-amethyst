@@ -22,3 +22,4 @@ amethyst-halt-root.patch
 amethyst-halt-trail.patch
 amethyst-halt-final.patch
 amethyst-halt-rootskip.patch
+amethyst-ca-env.patch

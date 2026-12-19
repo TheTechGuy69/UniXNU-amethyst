@@ -94,8 +94,8 @@ int main(int argc, char **argv) {
     gTwo = gFault.rfind("two-first", 0) == 0 || gFault == "two-apids" || gFault == "two-both-denied" || gFault == "three-apids";
     if (gTwo) mCore[0x800 + kApid2] = ART_PPID << 8;
     if (gFault == "three-apids") mCore[0x800 + 60] = ART_PPID << 8;
-    gArgPresent = gFault != "absent";
-    gArg = gFault == "zero" ? 0 : gFault == "two" ? 2 : 1;
+    gArgPresent = gFault != "absent" && gFault != "off-implied";   // off-implied: no amethyst-rtc, the offset turns the reader on
+    gArg = gFault == "zero" || gFault == "off-zero" ? 0 : gFault == "two" ? 2 : 1;
     const bool stamped = gFault.rfind("set", 0) == 0 || gFault == "epoch-old" || gFault == "epoch-far" || gFault == "epoch-zero";
     gEpochPresent = stamped;
     gEpoch = gFault == "epoch-old" ? 1700000000ull : gFault == "epoch-far" ? 2100000000ull : gFault == "epoch-zero" ? 0 : 1795785567ull;
@@ -113,14 +113,14 @@ int main(int argc, char **argv) {
                 gFault == "off-relearned-restart" ? 7000 : gFault == "off-wrap" ? 1800000000u : 129338;
         char text[32];
         std::snprintf(text, sizeof text, "%010llu-%010u", static_cast<unsigned long long>(gOffset), gFloor);
-        gOffsetText = gFault == "off-placeholder" ? "0000000000-0000000000" : gFault == "off-malformed" ? "1795704989+0000080578" : gFault == "off-short" ? "1795704989" : gFault == "off-long" ? std::string(text) + "0" : text;
+        gOffsetText = gFault == "off-placeholder" || gFault == "off-implied" || gFault == "off-zero" ? "0000000000-0000000000" : gFault == "off-malformed" ? "1795704989+0000080578" : gFault == "off-short" ? "1795704989" : gFault == "off-long" ? std::string(text) + "0" : text;
         gEpochPresent = 1;
         gEpoch = gFault == "off-stamped" ? 1795785567ull : 0;
     }
     amethyst_rtc_start();
     amethyst_rtc_start();                                                        // a second call does nothing
     const art_result &r = amethyst_rtc_result;
-    if (gFault == "absent" || gFault == "zero" || gFault == "two") {
+    if (gFault == "absent" || gFault == "zero" || gFault == "two" || gFault == "off-zero") {   // off-zero: amethyst-rtc=0 wins over the offset
         CHECK(!gThreads && !gMaps && gStores.empty() && !amethyst_rtc_verdict);
         std::printf("rtc %s: no thread, no map, no store\n", argv[1]);
         return 0;
@@ -153,7 +153,7 @@ int main(int argc, char **argv) {
         CHECK((gLog.find(line) != std::string::npos) == by && (gLog.find("clock=2 ") != std::string::npos) == by);
         if (gFault == "off-low" || gFault == "off-restarted" || gFault == "off-relearned-restart")
             CHECK(gLog.find("clock=-158") != std::string::npos && gLog.find("below the learned floor") != std::string::npos);
-        if (gFault == "off-placeholder") CHECK(gLog.find("no offset learned yet") != std::string::npos && gLog.find("clock=0 ") != std::string::npos);
+        if (gFault == "off-placeholder" || gFault == "off-implied") CHECK(gLog.find("no offset learned yet") != std::string::npos && gLog.find("clock=0 ") != std::string::npos);
         if (gFault == "off-malformed" || gFault == "off-long" || gFault == "off-short") CHECK(gLog.find("clock=-160") != std::string::npos);
         CHECK((gLog.find("AMETHYST RTC: learn ") != std::string::npos) == (gFault == "off-stamped"));
         if (gFault == "off-stamped") CHECK(gLog.find("learn amethyst-rtc-offset=1795656229-0000129338\n") != std::string::npos);

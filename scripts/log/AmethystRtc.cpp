@@ -143,7 +143,11 @@ void amethyst_rtc_start(void) {
     if (started) return;
     started = true;
     unsigned value = 0;
-    if (!PE_parse_boot_argn("amethyst-rtc", &value, sizeof value) || !value) return;
+    // G8c boot 2 (command line at its limit): without amethyst-rtc, an image that carries amethyst-rtc-offset= (every stamped one) runs the
+    // reader as amethyst-rtc=1 would; an explicit amethyst-rtc=0 still turns it off.
+    char implied[48];
+    if (!PE_parse_boot_argn("amethyst-rtc", &value, sizeof value) && PE_parse_boot_arg_str("amethyst-rtc-offset", implied, sizeof implied)) value = 1;
+    if (!value) return;
     if (value != 1) {IOLog("AMETHYST RTC: amethyst-rtc=%u refused (this build: 1)\n", value); return;}
     thread_t thread = nullptr;
     if (kernel_thread_start(artThread, nullptr, &thread) == KERN_SUCCESS) thread_deallocate(thread);

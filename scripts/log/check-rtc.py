@@ -7,7 +7,7 @@ KIT = Path(__file__).resolve().parent
 CASES = ['ok', 'busy', 'absent', 'zero', 'two', 'map', 'old-arbiter', 'no-apid', 'two-apids', 'two-first-denied', 'two-both-denied', 'two-first-timeout', 'three-apids', 'denied', 'failed-time', 'timeout', 'disabled', 'carry-once', 'carry-always',
          'set', 'set-limit', 'epoch-zero', 'epoch-old', 'epoch-far', 'set-read-failed',
          'off', 'off-floor', 'off-low', 'off-far', 'off-wrap', 'off-stamped', 'off-read-failed', 'off-restarted', 'off-relearned',
-         'off-relearned-restart', 'off-placeholder', 'off-malformed', 'off-long', 'off-short']
+         'off-relearned-restart', 'off-placeholder', 'off-implied', 'off-zero', 'off-malformed', 'off-long', 'off-short']
 HOST = '''#pragma once
 #include <cstdint>
 #include <cstddef>
@@ -37,6 +37,8 @@ void art_host_write(uintptr_t, uint32_t);
 #define ART_MMIO_WRITE32(address, value) art_host_write((uintptr_t)(address), (value))
 '''
 MUTANTS = [
+    ('G8c boot 2: the offset does not imply the reader', 'AmethystRtc.cpp', ' && PE_parse_boot_arg_str("amethyst-rtc-offset", implied, sizeof implied)) value = 1;', ') value = 0;'),
+    ('G8c boot 2: an explicit amethyst-rtc=0 overridden', 'AmethystRtc.cpp', 'if (!PE_parse_boot_argn("amethyst-rtc", &value, sizeof value) && PE_parse', 'if ((PE_parse_boot_argn("amethyst-rtc", &value, sizeof value), 1) && PE_parse'),
     ('G8c: the SPMI lock not taken', 'AmethystRtc.h', '    if (amethyst_spmi_lock(io->cookie, io->delay)) return ART_BUSY;\n', ''),
     ('G8c: the lock kept after a good read', 'AmethystRtc.h', '            amethyst_spmi_unlock();\n            *value', '            *value'),
     ('G8c: the lock kept after an SPMI error', 'AmethystRtc.h', 'if (r->status & ART_STATUS_ERRORS) {amethyst_spmi_unlock(); return ART_STATUS;}', 'if (r->status & ART_STATUS_ERRORS) return ART_STATUS;'),
