@@ -118,3 +118,12 @@ power does nothing; after Shut Down the screen froze, power held at ~60 s.
   page/usage or authenticated flag the lock predicate needs is not readable from strings: no fix in H1d (owner: only if clear). The
   separate Consumer Control device also produced no events at all in H1c (event driver side), so it is not usable for that test yet.
   Power-lock stays a known issue (K-POWER); H1 is judged on shutdown + restart.
+
+## H1d run A (2026-12-19, logs/m5-h1d/untagged-4d21114d): check PASS, phone powered off by itself (owner)
+- Final pass: this port's / (apfs) error 0, /dev error 0, real root skipped with mnt_flag 0x1480d001 rdonly 1 (no sync needed), buffers,
+  network-down, PSCI version 0x10001 (1.1; features rows read 0x0 for off/reset/reset2), platform-call type 0 at 205.34 s = last row;
+  no platform-returned: PSCI SYSTEM_OFF works. No PS_HOLD path needed.
+- Buttons: volume works again (owner). All 20 keyboard rows come from the one combined-device driver: vol+ 0xe9, vol- 0xea, Home 0x40,
+  and Power page 0xc usage 0x30 down 1 / down 0 at 177.0 s. Power leaves the kernel like volume and Home; iOS drops it after that
+  (backboardd/SpringBoard sender predicate) = K-POWER, user-space, known issue.
+- Run B (one volume press + Restart) still to do.
