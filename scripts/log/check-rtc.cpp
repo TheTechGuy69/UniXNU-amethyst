@@ -100,6 +100,7 @@ int main(int argc, char **argv) {
     gEpochPresent = stamped;
     gEpoch = gFault == "epoch-old" ? 1700000000ull : gFault == "epoch-far" ? 2100000000ull : gFault == "epoch-zero" ? 0 : 1795785567ull;
     if (gFault == "set") gTime = 80732;                 // the counter plays no part in the time
+    if (gFault == "busy") amethyst_spmi_busy = 1;      // G8c: another SPMI user holds the lock for the whole bounded wait
     // G7a: the offset cases: an unstamped image (epoch 0) unless the name says stamped
     const bool offsets = gFault.rfind("off", 0) == 0;
     uint64_t gOffset = 0;
@@ -135,6 +136,7 @@ int main(int argc, char **argv) {
     else if (gFault == "failed-time") {want = -153; stores = 2;}
     else if (gFault == "timeout") {want = -154; stores = 1;}
     else if (gFault == "disabled") {want = -155; stores = 1;}
+    else if (gFault == "busy") {want = -160; stores = 0;}
     else if (gFault == "carry-once") stores = 5;
     else if (gFault == "carry-always") {want = -156; stores = 5;}
     else if (gFault == "set-read-failed" || gFault == "off-read-failed") {want = -153; stores = 1;}
@@ -168,6 +170,7 @@ int main(int argc, char **argv) {
     if (gFault == "two-first-denied") CHECK(r.apid == kApid2 && r.channel_index == 1 && r.first_status == 5 && r.raw == gTime);
     CHECK(gLog.find(sets ? "(clock set)" : "(clock not set)") != std::string::npos);
     CHECK(gThreads == 1 && amethyst_rtc_verdict == want && gStores.size() == stores && r.stores == stores && !r.refused);
+    CHECK(amethyst_spmi_busy == (gFault == "busy" ? 1u : 0u));   // G8c: released on every exit; another holder's lock left alone
     static const uint32_t order[5] = {ART_CMD_CONTROL, ART_CMD_TIME, ART_CMD_LSB, ART_CMD_TIME, ART_CMD_LSB};
     for (size_t i = 0; i < gStores.size(); ++i) {
         const size_t probes = gFault == "two-first-denied" || gFault == "two-both-denied" ? 1 : 0;   // one extra control read

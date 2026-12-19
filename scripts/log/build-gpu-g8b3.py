@@ -35,7 +35,11 @@ B5 = os.environ.get('AMETHYST_G8B5') == '1'
 # BootLog cap 48, ShengHidInput 0003 (built-in Consumer Control button device, amethyst-buttons=2, keyboard event rows). Stage h1c.
 # H1d (PLAN-h1.md; build-gpu-h1d.py sets AMETHYST_H1D=1): H1c + amethyst-halt-rootskip.patch (the final pass leaves the MNT_ROOTFS
 # mount mounted: flags row, sync if read-write), buttons back on report 2 (amethyst-buttons=1; 0003 kept, split off). Stage h1d.
-H1D = os.environ.get('AMETHYST_H1D') == '1'
+# G8c (PLAN-gpu-G8.md §13.19; build-gpu-g8c.py sets AMETHYST_G8C=1): H1d + the original vsync sender and setDisplayRefreshProperties
+# bound (build-native-legacy-display.py re-proves them: -820), the vsync judge [g8v] (-821/-822/-823), the volume-up swipe window [g8s]
+# (-824/-825), refresh published at 60 Hz, amethyst-present=fifo (mbox alias for boot 2), the RTC under the SPMI lock (-160). Stage g8c.
+G8C = os.environ.get('AMETHYST_G8C') == '1'
+H1D = os.environ.get('AMETHYST_H1D') == '1' or G8C
 H1C = os.environ.get('AMETHYST_H1C') == '1' or H1D
 H1B = os.environ.get('AMETHYST_H1B') == '1' or H1C
 H1 = os.environ.get('AMETHYST_H1') == '1' or H1B
@@ -229,7 +233,7 @@ kick = disp.split('    void kickOnce() {', 1)[1].split('\n    }\n', 1)[0]
 gpu_done = disp.split('    void finishGpuSwap(int status) {', 1)[1].split('\n    }\n', 1)[0]
 pres = (NMD / 'NativeGOPPresenter.cpp').read_text()
 log_fn = pres.split('void NativeGOPPresenter::logRow(unsigned seconds,uint32_t gpuFaults,uint32_t gpuStuck) {', 1)[1].split('\n}\n', 1)[0]
-script = (Path.home() / ('unixnu/verify-h1d/build-h1d.sh' if H1D else 'unixnu/verify-h1c/build-h1c.sh' if H1C else 'unixnu/verify-h1b/build-h1b.sh' if H1B else 'unixnu/verify-h1/build-h1.sh' if H1 else 'unixnu/verify-w5b/build-w5b.sh' if W5B else 'unixnu/verify-w5/build-w5.sh' if W5 else 'unixnu/verify-g8b5/build-g8b5.sh' if B5 else 'unixnu/verify-g8b4/build-g8b4.sh' if B4 else 'unixnu/verify-g8b3b/build-g8b3b.sh' if B else 'unixnu/verify-g8b3/build-g8b3.sh')).read_text()
+script = (Path.home() / ('unixnu/verify-g8c/build-g8c.sh' if G8C else 'unixnu/verify-h1d/build-h1d.sh' if H1D else 'unixnu/verify-h1c/build-h1c.sh' if H1C else 'unixnu/verify-h1b/build-h1b.sh' if H1B else 'unixnu/verify-h1/build-h1.sh' if H1 else 'unixnu/verify-w5b/build-w5b.sh' if W5B else 'unixnu/verify-w5/build-w5.sh' if W5 else 'unixnu/verify-g8b5/build-g8b5.sh' if B5 else 'unixnu/verify-g8b4/build-g8b4.sh' if B4 else 'unixnu/verify-g8b3b/build-g8b3b.sh' if B else 'unixnu/verify-g8b3/build-g8b3.sh')).read_text()
 base = [l for l in script.splitlines() if l.startswith('BASE="')]
 if len(base) != 1: raise SystemExit('build-g8b3.sh: not exactly one BASE= line')
 base = ' ' + base[0][6:-1] + ' '
@@ -267,7 +271,7 @@ PROOFS = [
                                                            and 'failed=ngj_smooth' not in log_fn),
     ('presenter: [g8p] row', 'ngq_row(prow,sizeof prow,seconds,&q)' in log_fn),
     ('image: mailbox first, one present mode, never immediate', ' amethyst-present=mailbox ' in base and base.count('amethyst-present=') == 1 and 'immediate' not in base),
-    ('image: stage screen g8b3, 60 Hz kept, no touch-pos (cmdline <= 1000)', (' amethyst-stage=h1d ' if H1D else ' amethyst-stage=h1c ' if H1C else ' amethyst-stage=h1b ' if H1B else ' amethyst-stage=h1 ' if H1 else ' amethyst-stage=w5b ' if W5B else ' amethyst-stage=w5 ' if W5 else ' amethyst-stage=g8b5 ' if B5 else ' amethyst-stage=g8b4 ' if B4 else ' amethyst-stage=g8b3b ' if B else ' amethyst-stage=g8b3 ') in base and ' sheng-vsync=60 ' in base and ('amethyst-touch-pos' not in base if not W5B else (('amethyst-touch-pos' not in base and (' amethyst-buttons=2 ' if H1C and not H1D else ' amethyst-buttons=1 ') in base) if H1 else base.count('amethyst-touch-pos=') == 1 and ' amethyst-touch-pos=2 ' in base)
+    ('image: stage screen g8b3, 60 Hz kept, no touch-pos (cmdline <= 1000)', (' amethyst-stage=g8c ' if G8C else ' amethyst-stage=h1d ' if H1D else ' amethyst-stage=h1c ' if H1C else ' amethyst-stage=h1b ' if H1B else ' amethyst-stage=h1 ' if H1 else ' amethyst-stage=w5b ' if W5B else ' amethyst-stage=w5 ' if W5 else ' amethyst-stage=g8b5 ' if B5 else ' amethyst-stage=g8b4 ' if B4 else ' amethyst-stage=g8b3b ' if B else ' amethyst-stage=g8b3 ') in base and ' sheng-vsync=60 ' in base and ('amethyst-touch-pos' not in base if not W5B else (('amethyst-touch-pos' not in base and (' amethyst-buttons=2 ' if H1C and not H1D else ' amethyst-buttons=1 ') in base) if H1 else base.count('amethyst-touch-pos=') == 1 and ' amethyst-touch-pos=2 ' in base)
                                                                                 and ' amethyst-webkit-lc=1 ' in base and 'amethyst-color' not in base)),
 ]
 # G8b-4: the reservation became turns (NativeAdrenoTurn.h) and the default present mode fifo (§13.13): these proofs are replaced below.
@@ -498,6 +502,71 @@ if H1D:
     ]:
         if not ok: raise SystemExit(f'source proof failed: {what}')
     print('PASS H1d source proofs (4)', flush=True)
+if G8C:
+    import subprocess as _sp, tempfile as _tf, shutil as _sh
+    vh = (NMD / 'NativeGOPVsync.h').read_text()
+    nld = (NMD / 'NativeLegacyDisplay.cpp').read_text()
+    pres = (NMD / 'NativeGOPPresenter.cpp').read_text()
+    probe = (DEV / 'package/AmethystDisplayOnlyProbe.cpp').read_text()
+    btn = (KIT / 'AmethystButtons.cpp').read_text()
+    rtc = (KIT / 'AmethystRtc.h').read_text()
+    bnd = (DEV / 'scripts/build-native-legacy-display.py').read_text()
+    for what, ok in [
+        ('g8c: the sender gets (count, absolute time, interval) like its original caller', 'native_legacy_vsync_notify(this,vsyncCount,now,vsyncInterval);' in nld
+            and '++vsyncCount;' in nld),
+        ('g8c: the old argument order stays only outside G8c', nld.count('native_legacy_vsync_notify(this,now,mach_continuous_time(),vsyncInterval);') == 1
+            and nld.index('#else\n        native_legacy_vsync_notify(this,now,mach_continuous_time(),vsyncInterval);') > 0),
+        ('g8c: a send only with a client; the head re-read right before the call', 'if(!vsyncWanted()){' in nld and 'const int head=vsyncWanted()?1:0;' in nld),
+        ('g8c: refresh published at 60 Hz only in G8c', 'if(primary && hz>=60 && hz<=240){const bool ok=native_legacy_set_refresh_properties(this);' in nld
+            and 'if(primary && hz>60 && hz<=240)native_legacy_set_refresh_properties(this);' in nld),
+        ('g8c: the stubs compiled out only in G8c', '#if !AMETHYST_G8C   // G8c: bound to the originals instead' in probe),
+        ('g8c: the builder binds only after the proofs, -820 otherwise', "raise SystemExit(f'G8c verdict=-820: vsync binding refused: {what} (no archive, no image)')" in bnd
+            and bnd.index("g8c_need(hashlib.sha256(read(G8C_SENDER, 404)).hexdigest()") < bnd.index("bindings['_native_legacy_vsync_notify'] = G8C_SENDER")),
+        ('g8c: the window is fed from every offer under the gate', 'ngw_offer(&g8cWindow,ngsNowUs(),&amethyst_g8c_mark?amethyst_g8c_mark:0u);' in pres
+            and pres.index('IOLockLock(gate);\n    ngi_offer(&interval,ngsNowUs());') < pres.index('ngw_offer(&g8cWindow')),
+        ('g8c: one verdict line at the verdict time', 'if(seconds>=NGJ_VERDICT_S && !g8cFinal){' in pres and 'g8c verdict=%d at %u s' in pres),
+        ('g8c: the mark is the first volume-up report', 'if((report&4u) && !amethyst_g8c_mark){amethyst_g8c_mark=1;' in btn),
+        ('g8c: rtc under the shared lock, busy = -160', 'if (amethyst_spmi_lock(io->cookie, io->delay)) return ART_BUSY;' in rtc and 'case ART_BUSY: return -160;' in rtc),
+        ('g8c: judge constants as decided', '#define NGV_RATE_MIN 59u' in vh and '#define NGV_RATE_MAX 61u' in vh and '#define NGV_REGISTER_S 300u' in vh
+            and '#define NGW_P50_LO_US 15750u' in vh and '#define NGW_P50_HI_US 17750u' in vh and '#define NGW_SKIP_PERMILLE 50u' in vh),
+    ]:
+        if not ok: raise SystemExit(f'source proof failed: {what}')
+    print('PASS G8c source proofs (11)', flush=True)
+    G8C_MUTANTS = [
+        ('rate floor 55', '#define NGV_RATE_MIN 59u', '#define NGV_RATE_MIN 55u'),
+        ('rate ceiling 65', '#define NGV_RATE_MAX 61u', '#define NGV_RATE_MAX 65u'),
+        ('no-client send not judged', 'if (!head_before_call) {++v->no_client; if (!v->verdict) v->verdict = -822;}', 'if (!head_before_call) {++v->no_client;}'),
+        ('never registered not judged', 'if (seconds >= NGV_REGISTER_S && !v->ever && !v->verdict) v->verdict = -823;', ''),
+        ('combined verdict passes an unused binding', '    if (!v->ever) return -823;\n', ''),
+        ('long gaps count as client time', '&& now_ns - v->w_last_send_ns <= 2u * interval_ns)', ')'),
+        ('window p50 upper bound 20 ms', '#define NGW_P50_HI_US 17750u', '#define NGW_P50_HI_US 20000u'),
+        ('skipped limit 10%', '#define NGW_SKIP_PERMILLE 50u', '#define NGW_SKIP_PERMILLE 100u'),
+        ('window never closes on time', 'if (w->state != 1 || now_us - w->start_us < NGW_SPAN_US) return 0;', 'if (w->state != 1) return 0;'),
+        ('frames after 60 s counted', 'if (w->state == 1 && now_us - w->start_us <= NGW_SPAN_US) ngi_offer(&w->iv, now_us);', 'if (w->state == 1) ngi_offer(&w->iv, now_us);'),
+        ('no press passes', '    if (w->state != 2) return -825;\n', ''),
+        ('too few frames judged', 'if (v->n < NGW_MIN_INTERVALS) w->verdict = -825;\n    else ', ''),
+    ]
+    def g8c_test(text):
+        with _tf.TemporaryDirectory() as t:
+            for n in ('NativeGOPRow.h', 'NativeGOPSwap.h', 'NativeGOPPresent.h'):
+                _sh.copy(NMD / n, Path(t) / n)
+            (Path(t) / 'NativeGOPVsync.h').write_text(text)
+            exe = Path(t) / 'v'
+            r = _sp.run(['cc', '-Wall', '-Wextra', '-Werror', '-fsanitize=address,undefined', '-I', t, str(NMD / 'Test/check-gop-vsync.c'), '-o', str(exe)], capture_output=True, text=True)
+            if r.returncode: return 'build-fail: ' + r.stderr[-300:]
+            r = _sp.run([str(exe)], capture_output=True, text=True)
+            return 'pass' if r.returncode == 0 and 'PASS check-gop-vsync' in r.stdout else 'fail'
+    base = g8c_test(vh)
+    if base != 'pass': raise SystemExit(f'check-gop-vsync: {base}')
+    caught = 0
+    for name, a, b in G8C_MUTANTS:
+        if vh.count(a) != 1: raise SystemExit(f'G8c mutant {name}: expected one "{a}"')
+        if g8c_test(vh.replace(a, b)) == 'pass': raise SystemExit(f'G8c mutant SURVIVED: {name}')
+        caught += 1
+    print(f'PASS check-gop-vsync + G8c mutants {caught}/{len(G8C_MUTANTS)} caught', flush=True)
+    r = _sp.run([sys.executable, str(KIT / 'check-rtc.py')], capture_output=True, text=True)
+    if r.returncode or 'PASS check-rtc' not in r.stdout: raise SystemExit('check-rtc failed:\n' + r.stdout[-800:] + r.stderr[-800:])
+    print(r.stdout.strip().splitlines()[-1], flush=True)
 if B5:
     xp = (DEV / 'patches/xnu/amethyst-thread-dump.patch').read_text()
     added = '\n'.join(l[1:] for l in xp.splitlines() if l.startswith('+') and not l.startswith('+++'))

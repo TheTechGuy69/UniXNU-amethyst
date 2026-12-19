@@ -35,7 +35,7 @@ typedef struct {
     const void *held;                  // the swap counted in `held` (once per swap)
     uint64_t presented, skipped_running, skipped_mailbox, held_count, dropped_expired, late;
 } NgqState;
-// amethyst-present's value: "mailbox" -> NGQ_MAILBOX, "fifo" or absent -> NGQ_FIFO; *valid = 0 for anything else (fifo then).
+// amethyst-present's value: "mailbox" or "mbox" (G8c) -> NGQ_MAILBOX, "fifo" or absent -> NGQ_FIFO; *valid = 0 for anything else (fifo then).
 static inline int ngq_mode(const char *value, int *valid) {
     *valid = 1;
     if (!value || !value[0]) return NGQ_FIFO;
@@ -46,6 +46,8 @@ static inline int ngq_mode(const char *value, int *valid) {
     i = 0;
     while (f[i] && value[i] == f[i]) ++i;
     if (!f[i] && !value[i]) return NGQ_FIFO;
+    // G8c: "mbox" = mailbox, the length of "fifo", so boot-stamped.py --present mbox swaps it in the image without moving a byte.
+    if (value[0] == 'm' && value[1] == 'b' && value[2] == 'o' && value[3] == 'x' && !value[4]) return NGQ_MAILBOX;
     *valid = 0;
     return NGQ_FIFO;
 }

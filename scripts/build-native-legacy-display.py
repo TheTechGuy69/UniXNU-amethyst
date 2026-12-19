@@ -72,6 +72,12 @@ record = json.loads((ROOT / 'build/xnu/ios-obj/DEVELOPMENT_ARM64_BCM2837/iokit/D
 # archive as before: the probe's code is the same except __LINE__ constants (the G8 blocks shift line numbers); the presenter is
 # neither compiled nor referenced.
 G8 = os.environ.get('XNU_G8_PRESENTER', '0') == '1'
+# G8c (PLAN-gpu-G8.md §13.19; AMETHYST_G8C=1, G8 archive only): the vsync sender and setDisplayRefreshProperties are bound to their original
+# addresses after the proofs below (-820 and no archive on any mismatch); the probe's panicking stubs are compiled out; the display, the
+# presenter and the probe get AMETHYST_G8C=1 (the vsync judge, [g8v]/[g8s], refresh at 60 Hz).
+G8C = os.environ.get('AMETHYST_G8C', '0') == '1'
+if G8C and not G8:
+    raise SystemExit('G8c needs the G8 display archive (XNU_G8_PRESENTER=1)')
 
 
 def compile_cpp(source, output, language=None, include=None, defines=()):
@@ -181,7 +187,7 @@ header += '};\nstatic_assert(sizeof(IOMobileFramebufferLegacy)==0x18a0,"Actual o
 (OUT / 'OriginalLegacyFramebufferABI.h').write_text(header)
 
 obj = OUT / 'NativeLegacyDisplay.o'
-compile_cpp(fork / 'NativeLegacyDisplay.cpp', obj, include=OUT)
+compile_cpp(fork / 'NativeLegacyDisplay.cpp', obj, include=OUT, defines=('AMETHYST_G8C=1',) if G8C else ())
 raw = obj.read_bytes()
 image = macho(raw)
 
@@ -297,8 +303,39 @@ require(read(0xfffffff00578aa7c, 24) == bytes.fromhex('080040f9084545f9030080d2e
         'original completion calls optional report slot 337 with null outputs and zero limit')
 require(read(0xfffffff005777e9c, 16) == bytes.fromhex('080040f908e142f900013fd6c0000036'),
         'original isMainDisplay dispatch uses only self and tests boolean bit zero')
-# The refresh and vsync hooks are panicking stubs in the probe, never original addresses.
+# The refresh and vsync hooks are panicking stubs in the probe, never original addresses (G8c: bound after these proofs).
 require(not ({'_native_legacy_vsync_notify', '_native_legacy_set_refresh_properties'} & set(bindings)), 'refresh/vsync hooks are not bound')
+G8C_SENDER, G8C_REFRESH = 0xfffffff005796720, 0xfffffff00579ebb8
+if G8C:
+    def g8c_need(ok, what):
+        if not ok:
+            raise SystemExit(f'G8c verdict=-820: vsync binding refused: {what} (no archive, no image)')
+    def word(va):
+        return struct.unpack('<I', read(va, 4))[0]
+    def bl_target(pc):
+        x = word(pc)
+        g8c_need(x & 0xfc000000 == 0x94000000, f'a BL at {pc:#x}')
+        v = x & 0x3ffffff
+        return pc + 4 * (v - (1 << 26) if v & (1 << 25) else v)
+    g8c_need(hashlib.sha256(read(G8C_SENDER, 404)).hexdigest() == '59f1a7b1dfc47530395b0827e306ffdf5fb2fc27587084f9a4d133dd9b09565f',
+             'the vsync sender is the original 404 bytes (sha256 59f1a7b1)')
+    g8c_need(hashlib.sha256(read(G8C_REFRESH, 484)).hexdigest() == '00a13a4c8f2e6922046e179e60e95e669702c35618e1da9efdc0134d5407a2a2',
+             'setDisplayRefreshProperties is the original 484 bytes (sha256 00a13a4c)')
+    g8c_need(word(G8C_SENDER - 4) == 0xd65f03c0 and word(G8C_REFRESH - 4) == 0xd65f03c0 and word(G8C_SENDER) == 0xd10203ff and word(G8C_REFRESH) == 0xd10203ff,
+             'both start right after a ret with their own prologue')
+    g8c_need([word(0xfffffff00578a8b8 + 4 * i) for i in range(3)] == [0xf9408001, 0xf9408402, 0xf9408803],
+             'the original caller passes this+256 (count), this+264 (time), this+272 (interval)')
+    g8c_need(bl_target(0xfffffff00578a8c4) == 0xfffffff00578b06c and bl_target(0xfffffff00578b098) == G8C_SENDER,
+             'slot 346 calls the forwarder, the forwarder calls the sender')
+    g8c_need(struct.unpack('<Q', read(0xfffffff005f39040, 8))[0] == 0xfffffff00578a428, 'vtable slot 346 is the swap-retire pump 0x578a428')
+    for base, n in [(G8C_SENDER, 404), (G8C_REFRESH, 484), (0xfffffff00578b06c, 0x40)]:
+        for i in range(0, n, 4):
+            x = word(base + i)
+            g8c_need(not (x in (0xd503233f, 0xd50323bf, 0xd503237f, 0xd50323ff) or (x & 0xffffff3f) == 0xd503241f or (x & 0xfffff000) == 0xdac10000),
+                     f'no PAC or BTI instruction ({base + i:#x})')
+    bindings['_native_legacy_vsync_notify'] = G8C_SENDER
+    bindings['_native_legacy_set_refresh_properties'] = G8C_REFRESH
+    print('PASS G8c binding proofs: sender 59f1a7b1 + refresh 00a13a4c, caller loads, forwarder, slot 346, no PAC/BTI: bound', flush=True)
 
 def code(data):
     info = macho(data)
@@ -485,11 +522,11 @@ ownership = ROOT / 'kits/amethyst/BootScanoutOwnership.c'
 # source rather than taken from build/apple-key-store-state: that component step runs after this script in board.toml.
 keystore = ROOT / 'drivers/AppleKeyStoreState/NativeKeyStoreEvents.cpp'
 keystore_state = ROOT / 'kits/amethyst/AmethystKeyStoreState.cpp'
-compile_cpp(probe, OUT / 'AmethystDisplayOnlyProbe.o', defines=('AMETHYST_G8_PRESENTER=1',) if G8 else ())
+compile_cpp(probe, OUT / 'AmethystDisplayOnlyProbe.o', defines=(('AMETHYST_G8_PRESENTER=1',) if G8 else ()) + (('AMETHYST_G8C=1',) if G8C else ()))
 presenter = ROOT / 'drivers/NativeMobileDisplay/NativeGOPPresenter.cpp'
 presenter_late = OUT / 'NativeGOPPresenter.late.o'
 if G8:
-    compile_cpp(presenter, OUT / 'NativeGOPPresenter.o')
+    compile_cpp(presenter, OUT / 'NativeGOPPresenter.o', defines=('AMETHYST_G8C=1',) if G8C else ())
     run(['llvm-objcopy', '--remove-section=__DATA,__mod_init_func', '--globalize-symbol=__GLOBAL__sub_I_NativeGOPPresenter.cpp',
          OUT / 'NativeGOPPresenter.o', presenter_late])
     require(code((OUT / 'NativeGOPPresenter.o').read_bytes()) == code(presenter_late.read_bytes()), 'presenter instructions unchanged by late staging')
@@ -529,13 +566,13 @@ sources = [ROOT / 'drivers/NativeMobileDisplay/NativeLegacyDisplay.cpp', ROOT / 
                                                                 ROOT / 'drivers/NativeMobileDisplay/NativeGOPGate.h',
                                                                 ROOT / 'drivers/NativeMobileDisplay/NativeGOPRow.h',     # [g8] row + G8a judge
                                                                 ROOT / 'drivers/NativeMobileDisplay/NativeGOPTiming.h',  # G8b-2 [g8t]
-                                                                ROOT / 'drivers/NativeMobileDisplay/NativeGOPWire.h'] if G8 else [])
+                                                                ROOT / 'drivers/NativeMobileDisplay/NativeGOPWire.h'] if G8 else []) + ([ROOT / 'drivers/NativeMobileDisplay/NativeGOPVsync.h'] if G8C else [])
 (OUT / 'build-report.json').write_text(json.dumps(dict(
     source_sha256={(str(p.relative_to(ROOT)) if p.is_relative_to(ROOT) else str(p)): sha(p) for p in sources}, generated_abi_sha256=sha(OUT / 'OriginalLegacyFramebufferABI.h'),
     original_candidate_sha256=sha(candidate), original_audit_sha256=sha(audit_path),
     compiled_object_sha256=sha(obj), late_object_sha256=sha(late), archive_sha256=sha(archive),
     bindings={n: hex(v) for n, v in sorted(bindings.items())}, base_vtable_calls={n: s for n, s in sorted(base_calls.items())},
     virtual_entries=358, owned_entries=owned, inherited_native_entries=native,
-    guarded_backend_leaves=[i for i in pure if i not in (213, 337)], refresh_vsync_hooks='panic stubs (AmethystDisplayOnlyProbe.cpp)',
+    guarded_backend_leaves=[i for i in pure if i not in (213, 337)], refresh_vsync_hooks=('bound to the originals 0xfffffff005796720 / 0xfffffff00579ebb8 (G8c proofs)' if G8C else 'panic stubs (AmethystDisplayOnlyProbe.cpp)'),
     peripheral_probes=False, gop_presenter=G8, keystore_stand_in='sheng-aks-nopasscode=1 only', home_presses='amethyst-home-once=N only', hid_owned_entries=howned, hid_patched_source_sha256=HID_PATCHED_SHA256, hid_patches=[p.name for p in hid_patches], touch_hooks='AmethystTouchHooks.cpp (software only)', hid_reference_candidate_sha256=hplan['candidate_sha256'], original_instructions_modified=False, display_presented=False), indent=2) + '\n')
 print(f'PASS build-native-legacy-display: {archive.relative_to(ROOT)} {sha(archive)[:16]}, owned {owned}, {len(bindings)} bindings')

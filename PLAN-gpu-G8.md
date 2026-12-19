@@ -584,3 +584,20 @@ queued; -822 a vsync sent while no client is registered, or sends continuing 10 
 no vsync client registered by 300 s (binding unused: honest negative, not a pass).
 Pass: 60 ± 1 vsync/s while frames are queued, none when idle; frame interval p50 16.7 ± 1 ms; skipped < 5%; G8b rules (0 resprings, no
 DeviceLost/-803/-816); RTC read=1.
+
+### 13.20 G8c as built (owner 2026-12-19: decisions 1-4 as recommended; Notes if Messages asks for iMessage)
+- Binding: build-native-legacy-display.py (AMETHYST_G8C=1, G8 archive) re-proves the sender (404 B, sha256 59f1a7b1…565f) and
+  setDisplayRefreshProperties (484 B, 00a13a4c…a2a2), both after a ret with their prologue, the caller's loads (x1 +256 count, x2 +264
+  time, x3 +272 interval), slot 346 -> forwarder -> sender, vtable slot 346 = 0x578a428, no PAC/BTI; else "G8c verdict=-820", no archive.
+  The probe's stubs compiled out only in G8c.
+- NativeGOPVsync.h (host test Test/check-gop-vsync.c + 12 mutants): [g8v] per 60 s (client, registrations/removals, sends, window rate
+  over client time, judged with >= 50 s of client time, no-client sends, late, first registration uptime); -821 rate outside 59-61,
+  -822 send with the head null, -823 never registered by 300 s. [g8v] send 1..3 args rows. Refresh published at 60 Hz ([g8v] refresh
+  properties published at 60 Hz: ok|FAILED).
+- Swipe window: the owner's first volume-up press (AmethystButtons: "volume up = G8c swipe-window mark") starts it at the next offered
+  frame; 60 s of every offer; [g8s] row; -824 p50 bin outside 15.75-17.75 ms or skipped >= 5 %; -825 no press or < 30 intervals.
+  One line `g8c verdict=N at 600 s`.
+- amethyst-present=fifo in the image; `mbox` = mailbox (NativeGOPPresent.h); boot-stamped.py --present mbox swaps the one boot argument.
+- RTC: art_command under amethyst_spmi_lock (lock before the guard; unlock on every exit); busy -> read=-160 (the clock field's
+  clock=-160 is a different field). check-rtc: case busy + 4 mutants (27 caught).
+- Stages g8c (boot 1, fifo) and g8c-mbox (boot 2): [g8b5-kb1]'s rules + the G8c rows/verdict + RTC read=1; milestone g8c-vsync-60.

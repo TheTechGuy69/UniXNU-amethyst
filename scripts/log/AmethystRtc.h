@@ -12,6 +12,7 @@
 #ifndef AMETHYST_RTC_H
 #define AMETHYST_RTC_H
 #include <stdint.h>
+#include "AmethystSpmiRead.h"   // G8c: the one SPMI lock (buttons, Wi-Fi writes, these reads)
 
 #define ART_CORE_PHYS 0x0c400000ull
 #define ART_CORE_BYTES 0x3000u
@@ -77,7 +78,7 @@ struct art_result {
     uint32_t apids[ART_MAX_APIDS], first_status;
     unsigned channel_index, step;           // which match is in use, and the next command in its fixed order
 };
-enum {ART_OK, ART_MAP, ART_STATUS, ART_TIMEOUT, ART_DISABLED, ART_UNSTABLE, ART_REFUSED};
+enum {ART_OK, ART_MAP, ART_STATUS, ART_TIMEOUT, ART_DISABLED, ART_UNSTABLE, ART_REFUSED, ART_BUSY};
 
 // 1: the store may be made: the next command of the fixed order, on the channel of the match in use.
 static inline int ag_rtc_allow(struct art_result *r, unsigned offset, uint32_t value) {
@@ -91,19 +92,25 @@ static inline int ag_rtc_allow(struct art_result *r, unsigned offset, uint32_t v
 // One read command of `length` (1 or 4) bytes; 0, or the ART_ failure.
 static inline unsigned art_command(const struct art_io *io, struct art_result *r, uint32_t command, uint32_t *value) {
     const unsigned channel = r->apid * 0x20u;
-    if (!ag_rtc_allow(r, channel, command)) return ART_REFUSED;
+    // G8c (PLAN-gpu-G8.md §13.19): every H1 boot read control=01 (-155): the RTC command ran while the button thread polled the PMIC. The
+    // command now runs under the shared SPMI lock, from the store to the last status poll; a lock still busy after the bounded wait is
+    // ART_BUSY (-160): no command issued, no value guessed.
+    if (amethyst_spmi_lock(io->cookie, io->delay)) return ART_BUSY;
+    if (!ag_rtc_allow(r, channel, command)) {amethyst_spmi_unlock(); return ART_REFUSED;}
     io->obs_write(io->cookie, channel, command);
     for (unsigned i = 0; i < ART_POLLS; ++i) {
         r->status = io->obs_read(io->cookie, channel + 8u);
         r->polls = i + 1u;
         if (r->status & ART_STATUS_DONE) {
-            if (r->status & ART_STATUS_ERRORS) return ART_STATUS;
+            if (r->status & ART_STATUS_ERRORS) {amethyst_spmi_unlock(); return ART_STATUS;}
             const uint32_t data = io->obs_read(io->cookie, channel + 0x18u);
+            amethyst_spmi_unlock();
             *value = (command & 7u) == 3u ? data : data & 0xffu;
             return ART_OK;
         }
         io->delay(io->cookie);
     }
+    amethyst_spmi_unlock();
     return ART_TIMEOUT;
 }
 static inline unsigned art_sequence(const struct art_io *io, struct art_result *r) {
@@ -142,7 +149,8 @@ static inline void art_run(const struct art_io *io, struct art_result *r) {
     r->ran = 1;
     r->failed = art_sequence(io, r);
 }
-// 1 PASS; -150 not run; -151 guard refused; -152 map, version or APID; -153 SPMI status; -154 timeout; -155 RTC disabled; -156 unstable.
+// 1 PASS; -150 not run; -151 guard refused; -152 map, version or APID; -153 SPMI status; -154 timeout; -155 RTC disabled; -156 unstable;
+// -160 the SPMI lock stayed busy (G8c; read=-160, not the clock field's clock=-160).
 static inline int art_verdict(const struct art_result *r) {
     if (!r->ran) return -150;
     if (r->refused) return -151;
@@ -153,6 +161,7 @@ static inline int art_verdict(const struct art_result *r) {
     case ART_TIMEOUT: return -154;
     case ART_DISABLED: return -155;
     case ART_UNSTABLE: return -156;
+    case ART_BUSY: return -160;
     default: return -151;
     }
 }

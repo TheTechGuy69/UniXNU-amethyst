@@ -739,9 +739,11 @@ void native_legacy_display_late_probe(void) {
 // Display-only build: the original vsync sender and setDisplayRefreshProperties are not bound. NativeLegacyDisplay calls them only
 // with sheng-vsync=<Hz> (61..240), which this build does not support; reaching either is a stop with a reason, never a call into an
 // unqualified original address.
+#if !AMETHYST_G8C   // G8c: bound to the originals instead (build-native-legacy-display.py's proofs)
 extern "C" __attribute__((noreturn,noinline)) void native_legacy_vsync_notify(void *display,uint64_t,uint64_t,uint64_t) {
     panic("NativeLegacyDisplay: original vsync sender not bound in the display-only build (display=%p; sheng-vsync unsupported)",display);
 }
 extern "C" __attribute__((noreturn,noinline)) bool native_legacy_set_refresh_properties(void *display) {
     panic("NativeLegacyDisplay: original setDisplayRefreshProperties not bound in the display-only build (display=%p; sheng-vsync unsupported)",display);
 }
+#endif

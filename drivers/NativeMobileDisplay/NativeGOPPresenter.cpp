@@ -191,6 +191,9 @@ bool NativeGOPPresenter::offer(void *display,IOMemoryDescriptor *memory,uint64_t
     if(!gpuMode || !memory || !display || !gate || !expiry)return false;
     IOLockLock(gate);
     ngi_offer(&interval,ngsNowUs());   // G8b-1: every offered frame, taken or not
+#if AMETHYST_G8C
+    ngw_offer(&g8cWindow,ngsNowUs(),&amethyst_g8c_mark?amethyst_g8c_mark:0u);   // G8c: the 60 s after the owner's volume-up press
+#endif
     const bool accepted=ngs_offer(&st,display,memory,stride,width,height,ngsNowMs());
     if(accepted) {
         st.swap.depth=native_legacy_backlog;   // G8a boot 4: the [g8x] row's backlog
@@ -307,6 +310,14 @@ extern "C" {extern volatile uint32_t amethyst_g8b_frozen __attribute__((weak));}
 // G8b-3: the GPU watcher's -810 second (weak: 0 without the GPU archive), and the display's present policy (NativeLegacyDisplay.cpp).
 extern "C" {extern volatile uint32_t amethyst_g8b_devlost __attribute__((weak));}
 extern "C" {extern NgqState native_legacy_present;extern volatile int native_legacy_present_on;}
+#if AMETHYST_G8C
+// G8c (PLAN-gpu-G8.md §13.19): the display's vsync judge (NativeLegacyDisplay.cpp) and the owner's volume-up mark (AmethystButtons.cpp;
+// weak: 0 without it). The slow-swipe window is fed here, under the gate, from every offered frame.
+#include "NativeGOPVsync.h"
+extern "C" {extern NgvState native_legacy_vsync_judge;extern volatile uint32_t amethyst_g8c_mark __attribute__((weak));}
+static NgwWindow g8cWindow;
+static int g8cFinal;
+#endif
 void NativeGOPPresenter::logRow(unsigned seconds,uint32_t gpuFaults,uint32_t gpuStuck) {
     NgrCounters c;
     NgjGpu g={gpuFaults,gpuStuck,0};
@@ -323,6 +334,11 @@ void NativeGOPPresenter::logRow(unsigned seconds,uint32_t gpuFaults,uint32_t gpu
     uint64_t periods=0;
     const int smooth=ngj_smooth(&smoothDone,seconds,&interval,&periods);   // G8b-3 (-812, its own line)
     const uint64_t skippedTotal=interval.total_skipped;
+#if AMETHYST_G8C
+    char srow[220];int sok=0;
+    if(ngw_close(&g8cWindow,ngsNowUs()))sok=ngw_row(srow,sizeof srow,&g8cWindow);
+    const NgwWindow window=g8cWindow;
+#endif
     IOLockUnlock(gate);
     c.handoff_refused=native_gop_handoff_refused;c.accel_refused=&amethyst_accel_handoff_refused?amethyst_accel_handoff_refused:0;
     c.waits=native_gop_wait_stats[0];c.wait_timeouts=native_gop_wait_stats[1];
@@ -330,6 +346,30 @@ void NativeGOPPresenter::logRow(unsigned seconds,uint32_t gpuFaults,uint32_t gpu
     if(ngr_row(row,sizeof row,seconds,&c)>0)IOLog("AMETHYST G8: %s\n",row);
     if(iok>0)IOLog("AMETHYST G8: %s\n",irow);
     if(tok>0)IOLog("AMETHYST G8: %s\n",trow);
+#if AMETHYST_G8C
+    {
+        NgvState *v=&native_legacy_vsync_judge;
+        ngv_close(v,seconds);
+        static uint32_t argsLogged;
+        while(argsLogged<v->first_n && argsLogged<3u){
+            IOLog("AMETHYST G8: [g8v] send %u args count=%llu time=%llu interval=%llu\n",argsLogged+1u,(unsigned long long)v->first_args[argsLogged][0],
+                  (unsigned long long)v->first_args[argsLogged][1],(unsigned long long)v->first_args[argsLogged][2]);
+            ++argsLogged;
+        }
+        char vrow[320];
+        unsigned hz=0;PE_parse_boot_argn("sheng-vsync",&hz,sizeof hz);
+        if(ngv_row(vrow,sizeof vrow,seconds,v,hz)>0)IOLog("AMETHYST G8: %s\n",vrow);
+        if(sok>0)IOLog("AMETHYST G8: %s\n",srow);
+        if(seconds>=NGJ_VERDICT_S && !g8cFinal){
+            g8cFinal=1;
+            const int vd=ngc_verdict(v,&window);
+            IOLog("AMETHYST G8: g8c verdict=%d at %u s%s (vsync sends %llu registered %llu, window %s)\n",vd,seconds,
+                  vd==1?"":vd==-821?": vsync rate outside 59-61 /s":vd==-822?": vsync sent with no client":vd==-823?": no vsync client registered (binding unused)":
+                  vd==-824?": swipe window frames (p50 or skipped)":": no swipe window (no volume-up press, or too few frames)",
+                  (unsigned long long)v->sends,(unsigned long long)v->registrations,window.state==2?"closed":window.state==1?"running":"not started");
+        }
+    }
+#endif
     if(native_legacy_present_on) {   // G8b-3
         const NgqState q=native_legacy_present;
         char prow[220];

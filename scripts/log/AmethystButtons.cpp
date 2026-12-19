@@ -6,6 +6,8 @@
 #include "AmethystButtons.h"
 #include "AmethystSpmiRead.h"
 extern "C" void snapshotLog(const char *,...);
+// G8c (PLAN-gpu-G8.md §13.19): the owner presses volume up once to start the judged 60 s slow-swipe window; the presenter reads it (weak).
+extern "C" {volatile uint32_t amethyst_g8c_mark;}
 namespace {
 uintptr_t observer;
 void (*sink)(void *,uint32_t);
@@ -76,6 +78,7 @@ void worker(void *,wait_result_t) {
             if(amethyst_buttons_step(&filter,!rc,amethyst_buttons_mask(p,g),&report)) {
                 IOLockLock(sinkLock);current=report;if(sink)sink(sinkContext,current);IOLockUnlock(sinkLock);
                 snapshotLog("AmethystButtons: report=%02x pon=%02x gpio=%02x rc=%d\n",report,p,g,rc);
+                if((report&4u) && !amethyst_g8c_mark){amethyst_g8c_mark=1;snapshotLog("AmethystButtons: volume up = G8c swipe-window mark\n");}
             }
             IOSleep(10);
         }

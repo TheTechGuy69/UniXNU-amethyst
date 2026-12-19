@@ -1,5 +1,8 @@
 #include "NativeLegacyRequest.h"
 #include "NativeGOPPresent.h"   // G8b-3: the present policy (skip instead of wait, mailbox/fifo, pacing, expiry drop)
+#if AMETHYST_G8C
+#include "NativeGOPVsync.h"   // G8c: the vsync judge ([g8v], -821/-822/-823)
+#endif
 // SPDX-License-Identifier: BSD-2-Clause-Patent
 // Reuse the unchanged original generic framebuffer implementation. Unknown
 // backend leaves stop; this class is not yet a published system display.
@@ -85,7 +88,16 @@ extern "C" void native_legacy_gpu_fallback_observed(int status);
 // that subclass is not part of this port: without it the render server never saw a vsync. The GOP scanout has no vblank interrupt, so a
 // work-loop timer stands in for it while at least one client has vsync notifications enabled. Events: 0 armed, 1 sent, 2 idle (no client),
 // 3 late (deadline passed, cadence restarted), 4 started, 5 refresh properties reported at that rate.
+#if AMETHYST_G8C
+// G8c (PLAN-gpu-G8.md §13.19): bound to the original sender 0xfffffff005796720 (the builder re-proves its bytes). Its one original caller
+// (slot 346, 0x578a8b8..c4) passes this+256 (the vblank COUNT), this+264 (the vblank time, mach absolute) and this+272 (the interval in
+// mach ticks); the tick passes the same three.
+extern "C" void native_legacy_vsync_notify(void *display,uint64_t count,uint64_t timestamp,uint64_t interval);
+// The judge's state, fed on the work loop by the tick; the presenter's 60 s row closes the window and logs it (NativeGOPPresenter.cpp).
+extern "C" {NgvState native_legacy_vsync_judge;}
+#else
 extern "C" void native_legacy_vsync_notify(void *display,uint64_t timestamp,uint64_t continuousTime,uint64_t interval);
+#endif
 // The unchanged original setDisplayRefreshProperties: publishes IOMFBDisplayRefresh from slot 301 (getRefreshAttributes below).
 extern "C" bool native_legacy_set_refresh_properties(void *display);
 extern "C" void native_legacy_vsync_observed(unsigned event,unsigned hz);
@@ -142,6 +154,9 @@ class NativeLegacyDisplay : public IOMobileFramebufferLegacy {
     // client queue at +5592 never changes while the sender walks it.
     IOTimerEventSource *vsyncTimer=nullptr;
     uint64_t vsyncInterval=0,vsyncNext=0;
+#if AMETHYST_G8C
+    uint64_t vsyncCount=0;   // G8c: the vblank count the original sender's first argument carries
+#endif
     unsigned vsyncHz=0;
     bool vsyncArmed=false;
     // G7f-1h: the copy's wait for the GPU (work loop only)
@@ -312,12 +327,30 @@ protected:
     void vsyncTick() {
         vsyncArmed=false;
         if(!vsyncTimer)return;
-        if(!vsyncWanted()){native_legacy_vsync_observed(2,vsyncHz);return;}
+        if(!vsyncWanted()){
+#if AMETHYST_G8C
+            ngv_idle(&native_legacy_vsync_judge);
+#endif
+            native_legacy_vsync_observed(2,vsyncHz);return;
+        }
         const uint64_t now=mach_absolute_time();
+#if AMETHYST_G8C
+        ++vsyncCount;
+        uint64_t nowNs=0,intervalNs=0;absolutetime_to_nanoseconds(now,&nowNs);absolutetime_to_nanoseconds(vsyncInterval,&intervalNs);
+        const int head=vsyncWanted()?1:0;   // re-read right before the call (-822 when it went null under us)
+        native_legacy_vsync_notify(this,vsyncCount,now,vsyncInterval);
+        ngv_send(&native_legacy_vsync_judge,nowNs,intervalNs,vsyncCount,now,vsyncInterval,head,(unsigned)(nowNs/1000000000ull));
+#else
         native_legacy_vsync_notify(this,now,mach_continuous_time(),vsyncInterval);
+#endif
         native_legacy_vsync_observed(1,vsyncHz);
         vsyncNext+=vsyncInterval;
-        if(vsyncNext<=now){vsyncNext=now+vsyncInterval;native_legacy_vsync_observed(3,vsyncHz);}
+        if(vsyncNext<=now){
+            vsyncNext=now+vsyncInterval;native_legacy_vsync_observed(3,vsyncHz);
+#if AMETHYST_G8C
+            ngv_late(&native_legacy_vsync_judge);
+#endif
+        }
         vsyncArmed=true;vsyncTimer->wakeAtTime(vsyncNext);
     }
     void startVsync() {
@@ -411,7 +444,13 @@ public:
         // Nothing in the family publishes IOMFBDisplayRefresh (its platform subclass does), and without it the render server keeps its own
         // 1/60 s heartbeat (int-210: refresh=0). Publish it before any client can find the display, only when sheng-vsync asks for more.
         unsigned hz=0;PE_parse_boot_argn("sheng-vsync",&hz,sizeof(hz));
+#if AMETHYST_G8C
+        // G8c: published at 60 Hz too (the original publishes IOMFBDisplayRefresh whatever the rate), so the render server can see one.
+        if(primary && hz>=60 && hz<=240){const bool ok=native_legacy_set_refresh_properties(this);native_legacy_vsync_observed(5,hz);
+            IOLog("AMETHYST G8: [g8v] refresh properties published at %u Hz: %s\n",hz,ok?"ok":"FAILED");}
+#else
         if(primary && hz>60 && hz<=240)native_legacy_set_refresh_properties(this);
+#endif
         IOService::registerService(options);native_legacy_registration_observed(this);
     }
     bool isMainDisplay() override {return primary;}

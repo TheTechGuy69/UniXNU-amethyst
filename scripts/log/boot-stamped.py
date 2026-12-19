@@ -39,11 +39,11 @@ RESTART_SLACK = 300   # seconds of RTC drift / host clock error tolerated before
 SAVED_OFFSET = Path(__import__('os').environ.get('RTC_OFFSET_FILE', Path.home() / 'unixnu/rtc-offset.txt'))   # the variable is for tests
 
 
-def stamp(image, epoch):
+def stamp(image, epoch, extra=()):
     """The image's bytes with amethyst-epoch=<epoch>; fails unless the layout and the one placeholder are exactly as expected."""
     if not 10**9 <= epoch < 10**10:
         raise SystemExit(f'boot-stamped: {epoch} is not a ten-digit Unix time')
-    return fill(image, PLACEHOLDER, KEY + b'%010d' % epoch)
+    return fill(image, PLACEHOLDER, KEY + b'%010d' % epoch, extra)
 
 
 def learned_offset():
@@ -68,7 +68,7 @@ def raise_floor(value, now):
     return OFFSET_KEY + b'%010d-%010d' % (offset, new), floor, new
 
 
-def fill(image, placeholder, value):
+def fill(image, placeholder, value, extra=()):
     """The image's bytes with the one `placeholder` replaced by `value` (same length): the FAT volume inside is otherwise unchanged."""
     assert len(placeholder) == len(value)
     d = Path(image).read_bytes()
@@ -92,6 +92,13 @@ def fill(image, placeholder, value):
     if at < 0 or raw.count(placeholder) != 1 or not ends or (placeholder == PLACEHOLDER and raw.count(key) != 1):
         raise SystemExit(f'boot-stamped: expected exactly one {placeholder.decode()} in this image')
     raw[at:at + len(placeholder)] = value
+    # G8c: other same-length boot-argument swaps (--present mbox): each exactly once, ending where the argument ends
+    for old, new in extra:
+        assert len(old) == len(new)
+        at = raw.find(old)
+        if at < 0 or raw.count(old) != 1 or raw[at + len(old):at + len(old) + 1] not in (b' ', b'\0', b'\n', b'"') or raw[at - 1:at] not in (b' ', b'"'):
+            raise SystemExit(f'boot-stamped: expected exactly one boot argument {old.decode()} in this image')
+        raw[at:at + len(old)] = new
     packed = gzip.compress(bytes(raw), compresslevel=6, mtime=0)
     new = packed + appended
     header = bytearray(d[:PAGE])
@@ -112,6 +119,8 @@ def main():
     ap.add_argument('--stamp-only', type=int, metavar='EPOCH')
     ap.add_argument('--out', type=Path)
     ap.add_argument('--offset', action='store_true', help='unstamped boot with the learned RTC offset (rtc-learn.py)')
+    ap.add_argument('--present', choices=('fifo', 'mbox'), default='fifo',
+                    help='G8c: mbox swaps the image\'s amethyst-present=fifo for amethyst-present=mbox (mailbox, same length) for this boot only')
     opt = ap.parse_args()
     if opt.offset:
         value, saved_floor, floor = raise_floor(learned_offset(), time.time())
@@ -138,14 +147,14 @@ def main():
     start = int(time.time()) + opt.lead                          # when fastboot boot is started
     epoch = start + opt.boot_delay
     began = time.monotonic()
-    data = stamp(opt.image, epoch)
+    data = stamp(opt.image, epoch, ((b'amethyst-present=fifo', b'amethyst-present=mbox'),) if opt.present == 'mbox' else ())
     OUTDIR.mkdir(exist_ok=True)
     out = OUTDIR / (opt.image.stem + '.stamped.img')
     out.write_bytes(data)
     wait = start - time.time()
     if wait < 0:
         raise SystemExit(f'boot-stamped: repacking took {time.monotonic() - began:.0f} s, longer than --lead {opt.lead}; run again with a larger one')
-    print(f'stamped amethyst-epoch={epoch} (start {start} + boot delay {opt.boot_delay}) into {out} in {time.monotonic() - began:.1f} s; booting in {wait:.1f} s', flush=True)
+    print(f'stamped amethyst-epoch={epoch} (start {start} + boot delay {opt.boot_delay}){" + amethyst-present=mbox" if opt.present == "mbox" else ""} into {out} in {time.monotonic() - began:.1f} s; booting in {wait:.1f} s', flush=True)
     time.sleep(wait)
     sys.exit(subprocess.run(['fastboot', 'boot', str(out)]).returncode)
 

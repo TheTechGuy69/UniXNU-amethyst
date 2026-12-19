@@ -4,7 +4,7 @@ import shutil, subprocess, tempfile
 from pathlib import Path
 
 KIT = Path(__file__).resolve().parent
-CASES = ['ok', 'absent', 'zero', 'two', 'map', 'old-arbiter', 'no-apid', 'two-apids', 'two-first-denied', 'two-both-denied', 'two-first-timeout', 'three-apids', 'denied', 'failed-time', 'timeout', 'disabled', 'carry-once', 'carry-always',
+CASES = ['ok', 'busy', 'absent', 'zero', 'two', 'map', 'old-arbiter', 'no-apid', 'two-apids', 'two-first-denied', 'two-both-denied', 'two-first-timeout', 'three-apids', 'denied', 'failed-time', 'timeout', 'disabled', 'carry-once', 'carry-always',
          'set', 'set-limit', 'epoch-zero', 'epoch-old', 'epoch-far', 'set-read-failed',
          'off', 'off-floor', 'off-low', 'off-far', 'off-wrap', 'off-stamped', 'off-read-failed', 'off-restarted', 'off-relearned',
          'off-relearned-restart', 'off-placeholder', 'off-malformed', 'off-long', 'off-short']
@@ -37,13 +37,17 @@ void art_host_write(uintptr_t, uint32_t);
 #define ART_MMIO_WRITE32(address, value) art_host_write((uintptr_t)(address), (value))
 '''
 MUTANTS = [
+    ('G8c: the SPMI lock not taken', 'AmethystRtc.h', '    if (amethyst_spmi_lock(io->cookie, io->delay)) return ART_BUSY;\n', ''),
+    ('G8c: the lock kept after a good read', 'AmethystRtc.h', '            amethyst_spmi_unlock();\n            *value', '            *value'),
+    ('G8c: the lock kept after an SPMI error', 'AmethystRtc.h', 'if (r->status & ART_STATUS_ERRORS) {amethyst_spmi_unlock(); return ART_STATUS;}', 'if (r->status & ART_STATUS_ERRORS) return ART_STATUS;'),
+    ('G8c: busy reported as success', 'AmethystRtc.h', '    case ART_BUSY: return -160;\n', ''),
     ('a write opcode sent', 'AmethystRtc.h', '#define ART_CMD_CONTROL 0x08000460u', '#define ART_CMD_CONTROL 0x00000460u'),
-    ('the guard not asked', 'AmethystRtc.h', 'if (!ag_rtc_allow(r, channel, command)) return ART_REFUSED;', ''),
+    ('the guard not asked', 'AmethystRtc.h', 'if (!ag_rtc_allow(r, channel, command)) {amethyst_spmi_unlock(); return ART_REFUSED;}', ''),   # G8c: re-anchored (now unlocks)
     ('another channel', 'AmethystRtc.h', 'io->obs_write(io->cookie, channel, command);', 'io->obs_write(io->cookie, channel + 0x20u, command);'),
     ('a third match accepted', 'AmethystRtc.h', 'if (!r->apid_matches || r->apid_matches > ART_MAX_APIDS) return ART_MAP;', 'if (!r->apid_matches) return ART_MAP;'),
     ('the second match never tried', 'AmethystRtc.h', 'if (e != ART_STATUS || k + 1u >= r->apid_matches) break;', 'break;'),
     ('the second match tried after a timeout', 'AmethystRtc.h', 'if (e != ART_STATUS || k + 1u >= r->apid_matches) break;', 'if (!e || k + 1u >= r->apid_matches) break;'),
-    ('SPMI errors ignored', 'AmethystRtc.h', 'if (r->status & ART_STATUS_ERRORS) return ART_STATUS;', ''),
+    ('SPMI errors ignored', 'AmethystRtc.h', 'if (r->status & ART_STATUS_ERRORS) {amethyst_spmi_unlock(); return ART_STATUS;}', ''),   # G8c: re-anchored
     ('enable bit not checked', 'AmethystRtc.h', 'if (!(r->control & ART_ENABLE_BIT)) return ART_DISABLED;', ''),
     ('carry not checked', 'AmethystRtc.h', 'if (r->lsb >= (r->raw & 0xffu)) return ART_OK;', 'return ART_OK;'),
     ('other boot-arg values accepted', 'AmethystRtc.cpp', 'if (value != 1) {', 'if (value > 9) {'),
@@ -76,7 +80,7 @@ def main():
         def build(tag, mutant=None):
             d = Path(t) / tag
             d.mkdir()
-            for name in ('AmethystRtc.h', 'AmethystRtc.cpp', 'AmethystGpuG5dScreen.h', 'check-rtc.cpp'):
+            for name in ('AmethystRtc.h', 'AmethystRtc.cpp', 'AmethystGpuG5dScreen.h', 'AmethystSpmiRead.h', 'check-rtc.cpp'):   # G8c: + the SPMI lock
                 text = (KIT / name).read_text()
                 if name == 'AmethystRtc.cpp':
                     text = text.replace('__asm__ volatile("dsb sy" ::: "memory")', '__atomic_thread_fence(__ATOMIC_SEQ_CST)')
