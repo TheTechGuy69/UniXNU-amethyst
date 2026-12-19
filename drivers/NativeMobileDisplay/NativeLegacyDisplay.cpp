@@ -80,6 +80,20 @@ extern "C" void native_legacy_retirement_observed(IOService *);
 // GPU hand-off (boot-arg sheng-fb-gpu=1): the frame is offered to the privileged GPU client instead of being copied; the swap retires when the
 // client reports the GPU copy done (native_legacy_gpu_complete). A refused offer or a failed copy uses the CPU copy below and is counted.
 extern "C" bool native_legacy_gpu_offer(void *display,IOMemoryDescriptor *,uint64_t stride,uint32_t width,uint32_t height);
+#if AMETHYST_G8D
+// G8d (PLAN-gpu-G8.md §13.27, NativeGOPPresenter.cpp): the changed area. A frame retired unshown leaves its change for the next one, a frame
+// this driver copied itself is whole, and the request about to be offered names the offer's hint.
+extern "C" void native_gop_damage_skipped(const void *request);
+extern "C" void native_gop_damage_whole(void);
+extern "C" void native_gop_damage_next(const void *request);
+#define G8D_SKIPPED(r) native_gop_damage_skipped(r)
+#define G8D_WHOLE() native_gop_damage_whole()
+#define G8D_NEXT(r) native_gop_damage_next(r)
+#else
+#define G8D_SKIPPED(r) ((void)0)
+#define G8D_WHOLE() ((void)0)
+#define G8D_NEXT(r) ((void)0)
+#endif
 // G8b-3b: the display the render server's end resets (native_legacy_client_gone, from the presenter's client stop).
 static void *native_legacy_gone_display;
 extern "C" void native_legacy_gpu_fallback_observed(int status);
@@ -307,7 +321,7 @@ protected:
         const int step=native_legacy_late_step(&late,known,submitted,retired,copiesDone,pending!=nullptr,pendingSurface,ns/1000,250000);
         if(step==NATIVE_LEGACY_LATE_WAIT){fenceTimer->setTimeoutUS(1000);return;}
         if(step==NATIVE_LEGACY_LATE_PRESENT) {
-            if(lateCopy(const_cast<OSObject *>(static_cast<const OSObject *>(late.surface)))){++copiesDone;dropLate(11);}
+            if(lateCopy(const_cast<OSObject *>(static_cast<const OSObject *>(late.surface)))){++copiesDone;G8D_WHOLE();dropLate(11);}
             else dropLate(13);
             return;
         }
@@ -518,7 +532,7 @@ public:
             native_legacy_frame_observed(1,0,0,0,0,0);
             {const uint32_t colors[4]={0xff000000U,0,0,0};const uint64_t counts[4]={(uint64_t)bw*bh,0,0,0};native_legacy_frame_colors_observed(colors,counts,0);}
             native_legacy_transfer_observed(kIOReturnSuccess,request,blankLength);
-            ++copiesDone;
+            ++copiesDone;G8D_WHOLE();
             finishTransfer(request);
             return;
         }
@@ -535,6 +549,7 @@ public:
             publishPresent();
             if(d==NGQ_WAIT) {transferred=true;return;}   // gpuWrote armed the 200 us poll
             if(d==NGQ_HOLD) {fenceTimer->setTimeoutUS(hold?hold:1);transferred=true;return;}
+            if(d==NGQ_SKIP)G8D_SKIPPED(request);   // G8d: its change carries into the next offer
             if(d==NGQ_SKIP) {dropLate(12);transferred=true;finishTransfer(request);return;}   // retired without presenting
             wrote=d==NGQ_LATE?2:1;   // LATE: G7f-2c's late frame below; PRESENT: on
         }
@@ -545,6 +560,7 @@ public:
             // already queued behind it (that one is presented instead).
             const void *next=nullptr;memcpy(&next,reinterpret_cast<const unsigned char *>(request)+2960,sizeof(next));
             native_legacy_copy_fence[10]=native_legacy_copy_fence[10]+1;
+            G8D_SKIPPED(request);
             dropLate(12);
             if(next)native_legacy_copy_fence[12]=native_legacy_copy_fence[12]+1;
             else {
@@ -579,6 +595,7 @@ public:
         if(!gpuBypass) {
             if(!native_legacy_prepare_scanout()) {native_legacy_transfer_observed(kIOReturnNotReady,request,0);return;}
         }
+        if(!gpuBypass)G8D_NEXT(request);
         if(!gpuBypass && native_legacy_gpu_offer(this,memory,sourceStride,width,height)) {
             // The GPU writes the scanout memory behind the CPU's back: the differential copy's picture of it is stale from now on.
             native_legacy_swap_stage(1);
@@ -652,7 +669,7 @@ public:
         {uint64_t copyEnd;__asm__ volatile("isb\n\tmrs %0, cntpct_el0":"=r"(copyEnd));native_legacy_copy_timing_observed(copyEnd-copyStart,stored);}
         OSSafeReleaseNULL(source);transferred=true;
         native_legacy_transfer_observed(kIOReturnSuccess,request,length);
-        ++copiesDone;
+        ++copiesDone;G8D_WHOLE();
         finishTransfer(request);
     }
     // The GPU client reported its copy (status 0) or lost it. Success retires the swap like a finished copy; anything else uses the CPU copy.

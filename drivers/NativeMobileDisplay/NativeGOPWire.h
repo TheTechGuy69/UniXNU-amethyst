@@ -20,6 +20,20 @@ static_assert(sizeof(NGPMode)==40 && sizeof(NGPPresent)==32 && sizeof(NGPTransfe
 // GPU's copy (waitUntilCompleted). Code c: 1..128 = (c-1)*100 us, 129..254 = 12.8 ms + (c-129) ms, 255 = 138.8 ms or more.
 // A completion answered NGP_STALE (kIOReturnNotFound) is a frame the presenter no longer holds (dropped or replaced): the client keeps serving.
 #define NGP_STALE 0xe00002f0u
+
+// G8d (UniXNU-amethyst PLAN-gpu-G8.md §13.27): the changed area. The hand-off methods stay 0..3 (the GPU driver forwards only 0x7000..0x7003);
+// a client that passes the larger records below to WAIT_SWAP / COMPLETE_SWAP gets / reports the frame's changed area. A kernel without G8d
+// answers the larger sizes kIOReturnBadArgument: the client then keeps the G8b records for the rest of its life. NGP_VERSION stays 1.
+// NGPSwap2.damage: NGPD_FULL copy the whole frame; NGPD_BAND copy rows y0..y1-1 only (the kernel's union of every change since the scanout
+// last received a whole picture); NGPD_NONE nothing changed (complete without copying). NGPD_AUDIT (a bit): before copying, compare sampled
+// pixels OUTSIDE rows y0..y1-1 of the scanout with the frame (they must already match) and report the misses. The kernel decides the mode;
+// the client never widens a band into a skip.
+enum { NGPD_FULL = 0, NGPD_BAND = 1, NGPD_NONE = 2, NGPD_MODE_MASK = 3, NGPD_AUDIT = 4 };
+struct NGPSwap2 {struct NGPSwap swap;uint32_t damage,y0,y1,audit_phase;};
+// NGPComplete2: the G8b record + what the client did. bytes_kib: KiB the copy wrote; audited: pixels compared; misses: compared pixels
+// outside the band that differed (RGB only: the copy stores alpha 0xff); done: the NGPD_* mode actually used (FULL when the client widened it).
+struct NGPComplete2 {struct NGPComplete done;uint32_t bytes_kib,audited,misses,mode;};
+static_assert(sizeof(struct NGPSwap2)==64 && sizeof(struct NGPComplete2)==32,"G8d hand-off records");
 static inline uint32_t ngp_time_code(uint64_t us) {
     if (us < 12800u) return 1u + (uint32_t)(us / 100u);
     if (us < 138800u) return 129u + (uint32_t)((us - 12800u) / 1000u);

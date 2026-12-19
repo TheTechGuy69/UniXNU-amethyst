@@ -97,10 +97,23 @@ int main(void) {
     CHECK(!ag5_allow(&g, AG4D_WIN_GMU, AG4E_DOORBELL, 1) && g.bad_revote == 3); d.refused = 0;
     g.revote_armed = 1; g.revote_level = AG4F_LEVELS; packet(240, 0x00b0041eu, 1, 6, 5);     // no such level
     CHECK(!ag5_allow(&g, AG4D_WIN_GMU, AG4E_DOORBELL, 1) && g.bad_revote == 4); d.refused = 0;
-    g.revote_armed = 1; g.revote_level = 0; packet(244, 0x00c0041eu, 1, 1, 1);               // G7f-2e's vote still passes
-    CHECK(ag5_allow(&g, AG4D_WIN_GMU, AG4E_DOORBELL, 1) && g.revote_rung == 3);
-    CHECK(!ag5_allow(&g, AG4D_WIN_GMU, AG4E_DOORBELL, 1) && g.revote_rung == 3);             // one ring per arming
+    // G8d: the raised entry (763 MHz, bw 7) passes only its own packet; row 5's packet and 510's are refused under it, and its index is no table level
+    g.revote_armed = 1; g.revote_level = AG4F_RAISED; packet(244, 0x00c0041eu, 1, 6, 7);
+    CHECK(ag5_allow(&g, AG4D_WIN_GMU, AG4E_DOORBELL, 1) && g.revote_rung == 3 && !d.refused);
+    g.revote_armed = 1; g.revote_level = AG4F_RAISED; packet(248, 0x00d0041eu, 1, 6, 5);     // raised armed, row 5 sent
+    CHECK(!ag5_allow(&g, AG4D_WIN_GMU, AG4E_DOORBELL, 1) && g.bad_revote == 3 && d.refused == 1); d.refused = 0;
+    g.revote_armed = 1; g.revote_level = AGT_TOP_LEVEL; packet(252, 0x00e0041eu, 1, 6, 7);   // row 5 armed, row 7 sent
+    CHECK(!ag5_allow(&g, AG4D_WIN_GMU, AG4E_DOORBELL, 1) && g.bad_revote == 3); d.refused = 0;
+    g.revote_armed = 1; g.revote_level = AG4F_RAISED; packet(256, 0x00f0041eu, 1, 7, 7);     // perf 7 under the raised entry
+    CHECK(!ag5_allow(&g, AG4D_WIN_GMU, AG4E_DOORBELL, 1) && g.bad_revote == 3); d.refused = 0;
+    g.revote_armed = 1; g.revote_level = AG4F_RAISED + 1; packet(260, 0x0000041eu, 1, 6, 7); // past it: no such level
+    CHECK(!ag5_allow(&g, AG4D_WIN_GMU, AG4E_DOORBELL, 1) && g.bad_revote == 4); d.refused = 0;
+    CHECK(ag4f_vote_level(AG4F_RAISED) == &ag4f_raised && !ag4f_vote_level(AG4F_LEVELS) && !ag4f_vote_level(AG4F_RAISED + 1) &&
+          ag4f_vote_level(AGT_TOP_LEVEL) == &ag4f_levels[AGT_TOP_LEVEL] && ag4f_raised.khz == AGT_TOP_KHZ);
+    g.revote_armed = 1; g.revote_level = 0; packet(264, 0x0010041eu, 1, 1, 1);               // G7f-2e's vote still passes
+    CHECK(ag5_allow(&g, AG4D_WIN_GMU, AG4E_DOORBELL, 1) && g.revote_rung == 4);
+    CHECK(!ag5_allow(&g, AG4D_WIN_GMU, AG4E_DOORBELL, 1) && g.revote_rung == 4);             // one ring per arming
     printf("PASS check-gpu-thermal: 763 MHz boot 69/70/66/64 C -> none/510/hold/763, edges 69.9/65.0/64.9/74.9/75.0, failed drop closes, failed "
-           "return stays at 510, 75 C hands over to G7f-2e, 510/264 boots untouched, sensor validity, guard ring = the armed level only (7 cases)\n");
+           "return stays at 510, 75 C hands over to G7f-2e, 510/264 boots untouched, sensor validity, guard ring = the armed level only, G8d raised bw 7 entry (8 cases)\n");
     return 0;
 }

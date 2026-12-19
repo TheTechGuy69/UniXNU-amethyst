@@ -15,6 +15,22 @@
 #include "NativeGOPRow.h"
 #include "NativeGOPTiming.h"   // G8b-2: the plugin's per-frame timing ([g8t])
 #include "NativeGOPPresent.h"   // G8b-3: the display's present policy ([g8p])
+#if AMETHYST_G8D
+#define G8D_WIRE 1
+// G8d (PLAN-gpu-G8.md §13.27): each frame's changed area (NativeGOPDamage.h, host-tested by Test/check-gop-damage.c), under the gate.
+// amethyst-damage=0 turns it off (every frame whole, no audits); on by default in the G8d archive.
+#include "NativeGOPDamage.h"
+static NgdState g8dDamage;
+static const void *g8dRequest;        // the request the display is about to offer (its work loop; read by offer() right after)
+static unsigned g8dRawRows;           // the first 16 hinted offers' raw request words (offset proof)
+#define G8D_RAW_ROWS 16u
+// [g8k]: the plugin's pipeline-cache row (AsteroidsMetalPlugin.mm, telemetry row 63 of NativeAdreno's table), printed with [g8y]. Weak: absent
+// without NativeAdreno's 64-row table.
+extern "C" char native_adreno_metal_rows[][96] __attribute__((weak));
+extern "C" const unsigned native_adreno_metal_row_count __attribute__((weak));
+#else
+#define G8D_WIRE 0
+#endif
 #if AMETHYST_G8C
 // G8c (PLAN-gpu-G8.md §13.19): the display's vsync judge (NativeLegacyDisplay.cpp) and the owner's volume-up mark (AmethystButtons.cpp;
 // weak: 0 without it). The slow-swipe window is fed here, under the gate, from every offered frame.
@@ -67,8 +83,12 @@ class NativeGOPPresenter : public IOService {
     static void expireThunk(thread_call_param_t self,thread_call_param_t sequence);
     void act(const NgsAction &);
     void publish();
-    IOReturn waitSwap(task_t,uint64_t timeoutMs,NGPSwap *);
+    IOReturn waitSwap(task_t,uint64_t timeoutMs,NGPSwap *,NGPSwap2 *wide=nullptr);
+#if AMETHYST_G8D
+    IOReturn completeSwap(uint64_t sequence,int status,uint32_t timing,const NGPComplete2 *report=nullptr);
+#else
     IOReturn completeSwap(uint64_t sequence,int status,uint32_t timing);
+#endif
     void abandonSwap();
 public:
     void setMemorySource(IOService *source) {memorySource=source;}
@@ -77,6 +97,7 @@ public:
     uint64_t framesSeen();   // G8b-2: frames the display brought (offered or refused), for the -816 rule
     static IOReturn handoffCall(uint32_t op,task_t task,const void *in,size_t inSize,void *out,size_t outSize);
     static IOMemoryDescriptor *handoffMemory();
+    static IOLock *damageGate() {return gHandoff?gHandoff->gate:nullptr;}   // G8d: the display's changed-area calls
     bool offer(void *display,IOMemoryDescriptor *,uint64_t stride,uint32_t width,uint32_t height);
 private:
     IOReturn transfer(task_t,const NGPPresent &,NGPTransfer *);
@@ -110,6 +131,26 @@ public:
 OSDefineMetaClassAndStructors(NativeGOPPresenter,IOService)
 OSDefineMetaClassAndStructors(NativeGOPClient,IOUserClient)
 IOService *native_gop_presenter_create(void) {return new NativeGOPPresenter;}
+#if AMETHYST_G8D
+// G8d: the display driver's side of the changed area (its work loop). A frame retired without reaching the scanout leaves its change for the
+// next; a frame the display copied itself (CPU copy, blank) is whole; the request about to be offered names the offer's hint.
+extern "C" void native_gop_damage_skipped(const void *request) {
+    IOLock *gate=NativeGOPPresenter::damageGate();if(!gate)return;
+    IOLockLock(gate);
+    NgdBand band={0,0};
+    const int hint=ngd_hint(static_cast<const unsigned char *>(request),request?NGD_HINT_END:0,g8dDamage.width,g8dDamage.height,&band);
+    ngd_skipped(&g8dDamage,hint,band);
+    IOLockUnlock(gate);
+}
+extern "C" void native_gop_damage_whole(void) {
+    IOLock *gate=NativeGOPPresenter::damageGate();if(!gate)return;
+    IOLockLock(gate);ngd_whole(&g8dDamage);IOLockUnlock(gate);
+}
+extern "C" void native_gop_damage_next(const void *request) {
+    IOLock *gate=NativeGOPPresenter::damageGate();if(!gate)return;
+    IOLockLock(gate);g8dRequest=request;IOLockUnlock(gate);
+}
+#endif
 bool NativeGOPPresenter::start(IOService *provider) {
     if(!IOService::start(provider))return false;
     PE_Video video={};
@@ -126,7 +167,11 @@ bool NativeGOPPresenter::start(IOService *provider) {
     if(gpuMode) {expiry=thread_call_allocate(expireThunk,this);if(!expiry)return false;}
     mode={NGP_VERSION,NGP_BGRX8888,video.v_width,video.v_height,video.v_rowBytes,mapping->getLength()};
     native_gop_physical=mapping->getPhysicalAddress();native_gop_virtual=mapping->getVirtualAddress();
-    IOLockLock(gate);st.gpu_mode=gpuMode;st.online=1;st.warmup_swaps=NGS_WARMUP_SWAPS;IOLockUnlock(gate);
+    IOLockLock(gate);st.gpu_mode=gpuMode;st.online=1;st.warmup_swaps=NGS_WARMUP_SWAPS;
+#if AMETHYST_G8D
+    {unsigned on=1;PE_parse_boot_argn("amethyst-damage",&on,sizeof on);ngd_init(&g8dDamage,on==1,video.v_width,video.v_height);}
+#endif
+    IOLockUnlock(gate);
     online=true;native_gop_ready=1;if(gpuMode)gHandoff=this;registerService();return true;
 }
 void NativeGOPPresenter::stop(IOService *provider) {
@@ -203,6 +248,17 @@ bool NativeGOPPresenter::offer(void *display,IOMemoryDescriptor *memory,uint64_t
     ngw_offer(&g8cWindow,ngsNowUs(),&amethyst_g8c_mark?amethyst_g8c_mark:0u);   // G8c: the 60 s after the owner's volume-up press
 #endif
     const bool accepted=ngs_offer(&st,display,memory,stride,width,height,ngsNowMs());
+#if AMETHYST_G8D
+    uint32_t raw[20]={};bool rawRow=false;unsigned rawIndex=0;
+    if(accepted) {
+        const unsigned char *request=static_cast<const unsigned char *>(g8dRequest);
+        NgdBand band={0,0};
+        const int hint=ngd_hint(request,request?NGD_HINT_END:0,g8dDamage.width,g8dDamage.height,&band);
+        ngd_offer(&g8dDamage,hint,band);
+        if(request && g8dRawRows<G8D_RAW_ROWS) {rawIndex=++g8dRawRows;rawRow=true;memcpy(raw,request+256,sizeof raw);}
+    }
+    g8dRequest=nullptr;
+#endif
     if(accepted) {
         st.swap.depth=native_legacy_backlog;   // G8a boot 4: the [g8x] row's backlog
         memory->retain();
@@ -211,7 +267,13 @@ bool NativeGOPPresenter::offer(void *display,IOMemoryDescriptor *memory,uint64_t
         IOLockWakeup(gate,&st,false);
     }
     publish();
-    IOLockUnlock(gate);return accepted;
+    IOLockUnlock(gate);
+#if AMETHYST_G8D
+    if(rawRow)IOLog("AMETHYST G8: [g8y] hint %u +256: %08x %08x %08x %08x | %08x %08x %08x %08x | %08x %08x %08x %08x | %08x %08x %08x %08x | %08x %08x %08x %08x\n",
+                    rawIndex,raw[0],raw[1],raw[2],raw[3],raw[4],raw[5],raw[6],raw[7],raw[8],raw[9],raw[10],raw[11],raw[12],raw[13],raw[14],raw[15],
+                    raw[16],raw[17],raw[18],raw[19]);
+#endif
+    return accepted;
 }
 void NativeGOPPresenter::expireThunk(thread_call_param_t self,thread_call_param_t sequence) {
     NativeGOPPresenter *p=static_cast<NativeGOPPresenter *>(self);
@@ -244,7 +306,7 @@ void NativeGOPPresenter::expireThunk(thread_call_param_t self,thread_call_param_
     }
     if(overdue)native_gop_overdue_rows=native_gop_overdue_rows+1;
 }
-IOReturn NativeGOPPresenter::waitSwap(task_t task,uint64_t timeoutMs,NGPSwap *out) {
+IOReturn NativeGOPPresenter::waitSwap(task_t task,uint64_t timeoutMs,NGPSwap *out,NGPSwap2 *wide) {
     if(!gpuMode)return kIOReturnUnsupported;
     if(timeoutMs>1000)timeoutMs=1000;
     uint64_t deadline;clock_interval_to_deadline((uint32_t)timeoutMs,kMillisecondScale,&deadline);
@@ -277,14 +339,32 @@ IOReturn NativeGOPPresenter::waitSwap(task_t task,uint64_t timeoutMs,NGPSwap *ou
     }
     out->sequence=sequence;out->address=map->getVirtualAddress();out->bytes=map->getLength();out->stride=stride;
     out->width=width;out->height=height;out->format=NGP_BGRX8888;out->reserved=0;
+    if(wide) {
+        memset(wide,0,sizeof *wide);wide->swap=*out;wide->damage=NGPD_FULL;wide->y1=height;
+#if AMETHYST_G8D
+        if(g8dDamage.pending){wide->damage=g8dDamage.last.mode;wide->y0=g8dDamage.last.y0;wide->y1=g8dDamage.last.y1;wide->audit_phase=g8dDamage.last.phase;}
+#endif
+    }
     IOLockUnlock(gate);return kIOReturnSuccess;
 }
 // G8b-2: timing = NGPComplete.reserved, the plugin's phases of this frame (NativeGOPWire.h ngp_timing; 0 from a plugin before G8b-2).
+#if AMETHYST_G8D
+IOReturn NativeGOPPresenter::completeSwap(uint64_t sequence,int status,uint32_t timing,const NGPComplete2 *report) {
+#else
 IOReturn NativeGOPPresenter::completeSwap(uint64_t sequence,int status,uint32_t timing) {
+    const NGPComplete2 *report=nullptr;
+#endif
     NgsAction a={};
     IOLockLock(gate);
     const int rc=ngs_complete_at(&st,sequence,status,ngsNowMs(),&a);
     if(rc==NGS_OK)ngt_add(&this->timing,timing);
+#if AMETHYST_G8D
+    // a.notify: completed in time (the display has not taken the CPU copy); without it the swap had expired (a late copy).
+    if(rc==NGS_OK)ngd_done(&g8dDamage,!status,!a.notify,report!=nullptr,report?report->mode:0,report?report->bytes_kib:0,
+                           report?report->audited:0,report?report->misses:0);
+#else
+    (void)report;
+#endif
     const uint32_t xTiming=a.x_row?timing:0;   // a late frame's [g8x] row gets the plugin's phases beside it
     if(rc==NGS_OK && a.notify && !a.status)ngr_lat_add(&lat,ngsNowMs()-st.done_offered_ms);
     NgsWarmFrame warm={};
@@ -306,6 +386,9 @@ void NativeGOPPresenter::abandonSwap() {
     NgsAction a={};
     IOLockLock(gate);
     ngs_abandon_at(&st,ngsNowMs(),&a);
+#if AMETHYST_G8D
+    ngd_done(&g8dDamage,0,1,0,0,0,0,0);   // the frame may or may not have been copied: the next one is whole
+#endif
     publish();
     IOLockUnlock(gate);
     act(a);
@@ -334,6 +417,9 @@ void NativeGOPPresenter::logRow(unsigned seconds,uint32_t gpuFaults,uint32_t gpu
     uint64_t periods=0;
     const int smooth=ngj_smooth(&smoothDone,seconds,&interval,&periods);   // G8b-3 (-812, its own line)
     const uint64_t skippedTotal=interval.total_skipped;
+#if AMETHYST_G8D
+    char yrow[400];const int yok=ngd_row(yrow,sizeof yrow,seconds,&g8dDamage);
+#endif
 #if AMETHYST_G8C
     char srow[220];int sok=0;
     if(ngw_close(&g8cWindow,ngsNowUs()))sok=ngw_row(srow,sizeof srow,&g8cWindow);
@@ -346,6 +432,13 @@ void NativeGOPPresenter::logRow(unsigned seconds,uint32_t gpuFaults,uint32_t gpu
     if(ngr_row(row,sizeof row,seconds,&c)>0)IOLog("AMETHYST G8: %s\n",row);
     if(iok>0)IOLog("AMETHYST G8: %s\n",irow);
     if(tok>0)IOLog("AMETHYST G8: %s\n",trow);
+#if AMETHYST_G8D
+    if(yok>0)IOLog("AMETHYST G8: %s\n",yrow);
+    if(&native_adreno_metal_rows && &native_adreno_metal_row_count && native_adreno_metal_row_count==64) {
+        char krow[96];memcpy(krow,native_adreno_metal_rows[63],sizeof krow);krow[95]=0;   // racy copy of a text row: bounded, NUL-ended
+        if(!strncmp(krow,"[g8k] ",6))IOLog("AMETHYST G8: %s t=%u s\n",krow,seconds);
+    }
+#endif
 #if AMETHYST_G8C
     {
         NgvState *v=&native_legacy_vsync_judge;
@@ -392,7 +485,15 @@ void NativeGOPPresenter::logRow(unsigned seconds,uint32_t gpuFaults,uint32_t gpu
               (unsigned long long)c.presenter_failures,(unsigned long long)ngr_cpu(&c),ngr_pct(&c,50),ngr_pct(&c,95),c.lat_max);
     }
 }
-extern "C" void amethyst_gpu_g8_row(unsigned seconds,uint32_t gpuFaults,uint32_t gpuStuck) {if(NativeGOPPresenter *p=gHandoff)p->logRow(seconds,gpuFaults,gpuStuck);}
+#if AMETHYST_G8D
+extern "C" void amethyst_g8d_survey(unsigned t);   // G8d-0 (package/AmethystG8dSurvey.cpp): read only, after the row, outside the gate
+#endif
+extern "C" void amethyst_gpu_g8_row(unsigned seconds,uint32_t gpuFaults,uint32_t gpuStuck) {
+    if(NativeGOPPresenter *p=gHandoff)p->logRow(seconds,gpuFaults,gpuStuck);
+#if AMETHYST_G8D
+    amethyst_g8d_survey(seconds);
+#endif
+}
 uint64_t NativeGOPPresenter::framesSeen() {
     if(!gate)return 0;
     IOLockLock(gate);
@@ -434,13 +535,23 @@ IOReturn NativeGOPPresenter::handoffCall(uint32_t op,task_t task,const void *in,
         if(inSize || !out || outSize!=sizeof(NGPMode))return kIOReturnBadArgument;
         memcpy(out,&p->mode,sizeof(NGPMode));return kIOReturnSuccess;
     case NGP_METHOD_WAIT_SWAP: {
-        if(!in || inSize!=sizeof(NGPWait) || !out || outSize!=sizeof(NGPSwap))return kIOReturnBadArgument;
-        NGPWait q={};NGPSwap swap={};memcpy(&q,in,sizeof(q));
-        IOReturn status=p->waitSwap(task,q.timeout_ms,&swap);
-        if(status==kIOReturnSuccess)memcpy(out,&swap,sizeof(swap));return status;
+        // G8d: the larger record carries the frame's changed area (NativeGOPWire.h NGPSwap2); only the G8d archive takes it (the plugin
+        // falls back to NGPSwap on kIOReturnBadArgument).
+        if(!in || inSize!=sizeof(NGPWait) || !out || (outSize!=sizeof(NGPSwap) && !(G8D_WIRE && outSize==sizeof(NGPSwap2))))return kIOReturnBadArgument;
+        NGPWait q={};NGPSwap swap={};NGPSwap2 wide={};memcpy(&q,in,sizeof(q));
+        const bool w=outSize==sizeof(NGPSwap2);
+        IOReturn status=p->waitSwap(task,q.timeout_ms,&swap,w?&wide:nullptr);
+        if(status==kIOReturnSuccess){if(w)memcpy(out,&wide,sizeof(wide));else memcpy(out,&swap,sizeof(swap));}
+        return status;
     }
     case NGP_METHOD_COMPLETE_SWAP: {
-        if(!in || inSize!=sizeof(NGPComplete) || outSize)return kIOReturnBadArgument;
+        if(!in || (inSize!=sizeof(NGPComplete) && !(G8D_WIRE && inSize==sizeof(NGPComplete2))) || outSize)return kIOReturnBadArgument;
+#if AMETHYST_G8D
+        if(inSize==sizeof(NGPComplete2)) {
+            NGPComplete2 q={};memcpy(&q,in,sizeof(q));
+            return p->completeSwap(q.done.sequence,(int)q.done.status,q.done.reserved,&q);
+        }
+#endif
         NGPComplete q={};memcpy(&q,in,sizeof(q));
         return p->completeSwap(q.sequence,(int)q.status,q.reserved);
     }

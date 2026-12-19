@@ -1,0 +1,368 @@
+diff --git a/drivers/AdrenoMetal/GpuScanoutClient.h b/drivers/AdrenoMetal/GpuScanoutClient.h
+index f50270b..8bbd77f 100644
+--- a/drivers/AdrenoMetal/GpuScanoutClient.h
++++ b/drivers/AdrenoMetal/GpuScanoutClient.h
+@@ -10,6 +10,7 @@
+ #include <stdint.h>
+ #include <unistd.h>
+ #include "GpuScanoutPresenter.h"
++#include "GpuScanoutDamage.h"   // G8d (UniXNU-amethyst §13.27): the changed area
+ 
+ extern "C" void NBWaitInFlight(uint64_t beforeUs) __attribute__((weak_import));
+ extern "C" void NBTraceSwap(uint64_t offered,uint64_t copied,uint64_t completed,uint32_t sequence,uint32_t result) __attribute__((weak_import));
+@@ -36,6 +37,7 @@ struct Stats {
+     uint32_t lastMs;    // the GPU copy's time for the last frame
+     uint64_t totalMs;   // and for all frames (the mean is totalMs / (frames + failures))
+     uint64_t stale;     // G8b-2: completions the presenter answered NGP_STALE (a frame it dropped or replaced; serving goes on)
++    uint64_t bytesCopied, auditMisses;   // G8d: bytes the copies wrote, audit misses (after the G8b fields)
+ };
+ 
+ class Client {
+@@ -72,8 +74,13 @@ public:
+     bool serveOne(uint64_t timeoutMs) {
+         NGPWait wait = {timeoutMs};
+         NGPSwap swap = {};
++        NGPSwap2 wide = {};
+         if (!stats_->timeouts && !stats_->frames) note(0x6720);   // first wait
+-        const int status = transport_.call(transport_.context, NGP_METHOD_WAIT_SWAP, &wait, sizeof wait, &swap, sizeof swap);
++        // G8d: the larger record first; a kernel without G8d answers kIOReturnBadArgument and the G8b record is used from then on.
++        int status = wide_ ? transport_.call(transport_.context, NGP_METHOD_WAIT_SWAP, &wait, sizeof wait, &wide, sizeof wide) : 0;
++        if (wide_ && (unsigned)status == 0xe00002c2u /* kIOReturnBadArgument */) {wide_ = false; note(0x6740);}
++        if (wide_) swap = wide.swap;
++        else status = transport_.call(transport_.context, NGP_METHOD_WAIT_SWAP, &wait, sizeof wait, &swap, sizeof swap);
+         if (status) {
+             if ((unsigned)status == 0xe00002d6u /* kIOReturnTimeout */) {++stats_->timeouts; return true;}
+             ++stats_->failures;
+@@ -92,8 +99,24 @@ public:
+         if (NBWaitInFlight) NBWaitInFlight(offeredUs);
+         const uint64_t inflightUs = clock_gettime_nsec_np(CLOCK_UPTIME_RAW) / 1000 - offeredUs;
+         const uint64_t began = mach_absolute_time();
+-        const gpupresent::Result r = presenter_->present({(const void *)(uintptr_t)swap.address, (size_t)((swap.bytes + page - 1) & ~(page - 1)),
+-                                                          (size_t)swap.stride, swap.width, swap.height, swap.reserved, swap.format});
++        // G8d: what the kernel asked for. The audit reads the scanout and the frame before the copy (outside the changed rows they must
++        // already match); NONE copies nothing; BAND copies the aligned rows, or the whole frame when no aligned start exists.
++        const uint32_t asked = wide_ ? wide.damage : NGPD_FULL;
++        uint32_t used = NGPD_FULL;
++        gpudamage::Audit audit = {0, 0};
++        const bool bgrx = swap.format == NGP_BGRX8888;
++        if (wide_ && (asked & NGPD_AUDIT) && bgrx)
++            audit = gpudamage::audit((const volatile uint32_t *)scanout_.base, scanout_.stride, (const volatile uint32_t *)(uintptr_t)swap.address,
++                                     (size_t)swap.stride, swap.width, swap.height, wide.y0, wide.y1, wide.audit_phase);
++        const gpupresent::Frame frame = {(const void *)(uintptr_t)swap.address, (size_t)((swap.bytes + page - 1) & ~(page - 1)),
++                                         (size_t)swap.stride, swap.width, swap.height, swap.reserved, swap.format};
++        uint32_t bandY0 = 0, bandY1 = swap.height;
++        gpupresent::Result r;
++        if (bgrx && (asked & NGPD_MODE_MASK) == NGPD_NONE) {used = NGPD_NONE; presenter_->rowsWritten = 0; r = gpupresent::kOk;}
++        else if (bgrx && (asked & NGPD_MODE_MASK) == NGPD_BAND &&
++                 gpudamage::alignBand(wide.y0, wide.y1, swap.height, (size_t)swap.stride, scanout_.stride, &bandY0, &bandY1)) {
++            used = NGPD_BAND; r = presenter_->present(frame, bandY0, bandY1);
++        } else r = presenter_->present(frame);
+         {
+             static mach_timebase_info_data_t base;
+             if (!base.denom) mach_timebase_info(&base);
+@@ -110,7 +133,13 @@ public:
+         if (check) hashSurface(swap);
+         NGPComplete done = {swap.sequence, r == gpupresent::kOk ? 0u : 0xe00002bcu /* kIOReturnError */,
+                             ngp_timing(inflightUs, presenter_->importUs, presenter_->encodeUs, presenter_->gpuUs)};
+-        const int completed = transport_.call(transport_.context, NGP_METHOD_COMPLETE_SWAP, &done, sizeof done, nullptr, 0);
++        int completed;
++        if (wide_) {
++            const uint64_t bytes = (uint64_t)presenter_->rowsWritten * swap.width * 4u;
++            NGPComplete2 report = {done, (uint32_t)((bytes + 1023u) / 1024u), audit.audited, audit.misses, used};
++            completed = transport_.call(transport_.context, NGP_METHOD_COMPLETE_SWAP, &report, sizeof report, nullptr, 0);
++            stats_->bytesCopied += bytes; stats_->auditMisses += audit.misses;
++        } else completed = transport_.call(transport_.context, NGP_METHOD_COMPLETE_SWAP, &done, sizeof done, nullptr, 0);
+         if (NBTraceSwap) NBTraceSwap(offeredUs, copiedUs, clock_gettime_nsec_np(CLOCK_UPTIME_RAW) / 1000, (uint32_t)swap.sequence, (uint32_t)r);
+         if ((unsigned)completed == NGP_STALE) {++stats_->stale; return true;}
+         if (completed) {++stats_->failures; stats_->error = completed; return false;}
+@@ -145,6 +174,7 @@ private:
+     void note(uint32_t value) {if (transport_.mark) transport_.mark(transport_.context, value);}
+     bool fail(int step, int error) {stats_->step = step; stats_->error = error; return false;}
+     Transport transport_ = {};
++    bool wide_ = true;   // G8d: the kernel takes NGPSwap2 / NGPComplete2 (false after its first kIOReturnBadArgument)
+     gpupresent::Presenter *presenter_ = nullptr;
+     gpupresent::Scanout scanout_ = {};
+     Stats *stats_ = nullptr;
+diff --git a/drivers/AdrenoMetal/GpuScanoutDamage.h b/drivers/AdrenoMetal/GpuScanoutDamage.h
+new file mode 100644
+index 0000000..d3c3f2b
+--- /dev/null
++++ b/drivers/AdrenoMetal/GpuScanoutDamage.h
+@@ -0,0 +1,50 @@
++// SPDX-License-Identifier: MIT
++// G8d (UniXNU-amethyst PLAN-gpu-G8.md §13.27): the client's side of the changed area, no Metal here (host-tested by the device's
++// scripts/log/check-g8d-plugin.cpp). The kernel names a row band per frame (NGPSwap2); the copy covers only those rows, starting on a row
++// whose byte offset in both the frame and the scanout is a multiple of kOffsetAlign (a GPU buffer binding's offset alignment), so the band
++// may grow upward by a few rows. The audit reads sampled pixels outside the band from the scanout and the frame BEFORE the copy: they must
++// already match (RGB only: the copy stores alpha 0xff). 32-bit loads only (the scanout is device memory; wider loads can fault).
++#pragma once
++#include <stddef.h>
++#include <stdint.h>
++
++namespace gpudamage {
++
++constexpr size_t kOffsetAlign = 256;     // >= every Vulkan minStorageBufferOffsetAlignment Turnip reports (64 on Adreno)
++constexpr uint32_t kSampleStep = 16;     // every 16th row and column (1/256 of the pixels), the phase moving each audit
++
++// Rows [*y0, *y1) to copy for the band [y0, y1) of a frame `height` rows high: y0 moved up to an aligned row, y1 clamped. false when the
++// band is empty or no aligned start exists at or above y0 (the caller then copies the whole frame).
++inline bool alignBand(uint32_t y0, uint32_t y1, uint32_t height, size_t frameStride, size_t scanoutStride, uint32_t *outY0, uint32_t *outY1) {
++    if (y1 > height) y1 = height;
++    if (y0 >= y1 || !frameStride || !scanoutStride) return false;
++    uint32_t y = y0;
++    for (;;) {
++        if (((uint64_t)y * frameStride) % kOffsetAlign == 0 && ((uint64_t)y * scanoutStride) % kOffsetAlign == 0) break;
++        if (!y) return false;
++        --y;
++    }
++    *outY0 = y; *outY1 = y1;
++    return true;
++}
++
++struct Audit {uint32_t audited, misses;};
++// Compares sampled pixels outside rows [y0, y1) of the scanout and the frame. phase picks the sample grid's offset (rotated per audit).
++inline Audit audit(const volatile uint32_t *scanout, size_t scanoutStride, const volatile uint32_t *frame, size_t frameStride,
++                   uint32_t width, uint32_t height, uint32_t y0, uint32_t y1, uint32_t phase) {
++    Audit a = {0, 0};
++    if (!scanout || !frame || !width || !height || scanoutStride < (size_t)width * 4 || frameStride < (size_t)width * 4) return a;
++    // 256 phases visit every (row, column) position of a 16 x 16 cell once: the row moves each audit, the column each 16 audits and by 7 a row.
++    const uint32_t row0 = phase % kSampleStep, col0 = (phase / kSampleStep + phase * 7u + 3u) % kSampleStep;
++    for (uint32_t y = row0; y < height; y += kSampleStep) {
++        if (y >= y0 && y < y1) continue;
++        const volatile uint32_t *s = scanout + (size_t)y * (scanoutStride / 4), *f = frame + (size_t)y * (frameStride / 4);
++        for (uint32_t x = col0; x < width; x += kSampleStep) {
++            ++a.audited;
++            if ((s[x] ^ f[x]) & 0x00ffffffu) ++a.misses;
++        }
++    }
++    return a;
++}
++
++}  // namespace gpudamage
+diff --git a/drivers/AdrenoMetal/GpuScanoutPresenter.h b/drivers/AdrenoMetal/GpuScanoutPresenter.h
+index d12c837..37a57c2 100644
+--- a/drivers/AdrenoMetal/GpuScanoutPresenter.h
++++ b/drivers/AdrenoMetal/GpuScanoutPresenter.h
+@@ -55,9 +55,12 @@ public:
+     // G8b-2 (UniXNU-amethyst §13.8): the last frame's phases in microseconds (0: not reached), for the completion's timing word.
+     uint64_t importUs = 0, encodeUs = 0, gpuUs = 0;
+     static uint64_t nowUs() { return clock_gettime_nsec_np(CLOCK_UPTIME_RAW) / 1000; }
+-    // One frame: encodes the GPU copy, commits, waits for the GPU. Rows are copied as whole rows of width*4 bytes.
+-    Result present(const Frame &frame) {
+-        importUs = encodeUs = gpuUs = 0;
++    // G8d (UniXNU-amethyst §13.27): the rows the last present() wrote (0 when it wrote nothing), for the completion's report.
++    uint32_t rowsWritten = 0;
++    // One frame: encodes the GPU copy, commits, waits for the GPU. Rows are copied as whole rows of width*4 bytes. G8d: firstRow/endRow (an
++    // aligned band from gpudamage::alignBand) limit the copy to rows [firstRow, endRow); the default is the whole frame.
++    Result present(const Frame &frame, uint32_t firstRow = 0, uint32_t endRow = UINT32_MAX) {
++        importUs = encodeUs = gpuUs = 0; rowsWritten = 0;
+         if (!ready()) return kBadScanout;
+         if (frame.format == NGP_RGBA16F_LINEAR || frame.format == NGP_RGBA16F_ENCODED) return convert(frame);
+         if (frame.format != NGP_BGRX8888) return kBadFrame;
+@@ -65,7 +68,11 @@ public:
+         if (!frame.base || ((uintptr_t)frame.base & (page - 1)) || !frame.bytes || (frame.bytes & (page - 1)) ||
+             frame.width != scanout_.width || frame.height != scanout_.height || frame.stride < row ||
+             (size_t)frame.height > frame.bytes / frame.stride || frame.stride * (frame.height - 1) + row > frame.bytes) return kBadFrame;
+-        const uint32_t rows = gHalfRows.load(std::memory_order_relaxed) ? frame.height / 2 : frame.height;
++        if (endRow > frame.height) endRow = frame.height;
++        if (gHalfRows.load(std::memory_order_relaxed) && endRow > frame.height / 2) endRow = frame.height / 2;
++        if (firstRow >= endRow) return kBadFrame;
++        const uint32_t rows = endRow - firstRow;
++        const size_t sourceAt = (size_t)firstRow * frame.stride, targetAt = (size_t)firstRow * scanout_.stride;
+         uint64_t at = nowUs();
+         id<MTLBuffer> source = sourceFor(frame);
+         importUs = nowUs() - at; at = nowUs();
+@@ -76,8 +83,8 @@ public:
+             if (!encoder) return kNoResource;
+             const uint32_t params[4] = {frame.width, rows, (uint32_t)(frame.stride / 4), (uint32_t)(scanout_.stride / 4)};
+             [encoder setComputePipelineState:opaque_];
+-            [encoder setBuffer:source offset:0 atIndex:0];
+-            [encoder setBuffer:target_ offset:0 atIndex:1];
++            [encoder setBuffer:source offset:sourceAt atIndex:0];
++            [encoder setBuffer:target_ offset:targetAt atIndex:1];
+             [encoder setBytes:params length:sizeof params atIndex:3];
+             [encoder dispatchThreadgroups:MTLSizeMake((frame.width + 15) / 16, (rows + 7) / 8, 1) threadsPerThreadgroup:MTLSizeMake(16, 8, 1)];
+             [encoder endEncoding];
+@@ -85,14 +92,16 @@ public:
+             encodeUs = nowUs() - at; at = nowUs();
+             [commands waitUntilCompleted];
+             gpuUs = nowUs() - at;
+-            return commands.status == MTLCommandBufferStatusCompleted ? kOk : kGpuFailed;
++            if (commands.status != MTLCommandBufferStatusCompleted) return kGpuFailed;
++            rowsWritten = rows;
++            return kOk;
+         }
+         id<MTLCommandBuffer> commands = [queue_ commandBuffer];
+         id<MTLBlitCommandEncoder> blit = commands ? [commands blitCommandEncoder] : nil;
+         if (!blit) return kNoResource;
+         if (frame.stride == scanout_.stride) {
+             // Equal pitch: the rows are one contiguous run.
+-            [blit copyFromBuffer:source sourceOffset:0 toBuffer:target_ destinationOffset:0 size:frame.stride * (rows - 1) + row];
++            [blit copyFromBuffer:source sourceOffset:sourceAt toBuffer:target_ destinationOffset:targetAt size:frame.stride * (rows - 1) + row];
+         } else {
+             // A linear texture over the surface pages reads them with the surface's pitch and writes the scanout's pitch.
+             MTLTextureDescriptor *d = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:MTLPixelFormatBGRA8Unorm width:frame.width
+@@ -100,14 +109,14 @@ public:
+             d.storageMode = MTLStorageModeShared;
+             d.usage = MTLTextureUsageShaderRead;
+             if (frame.stride % [device_ minimumLinearTextureAlignmentForPixelFormat:MTLPixelFormatBGRA8Unorm]) {
+-                for (uint32_t y = 0; y < rows; ++y)
++                for (uint32_t y = firstRow; y < endRow; ++y)
+                     [blit copyFromBuffer:source sourceOffset:y * frame.stride toBuffer:target_ destinationOffset:y * scanout_.stride size:row];
+             } else {
+                 id<MTLTexture> texture = [source newTextureWithDescriptor:d offset:0 bytesPerRow:frame.stride];
+                 if (!texture) {[blit endEncoding]; return kNoResource;}
+-                [blit copyFromTexture:texture sourceSlice:0 sourceLevel:0 sourceOrigin:MTLOriginMake(0, 0, 0)
+-                           sourceSize:MTLSizeMake(frame.width, rows, 1) toBuffer:target_ destinationOffset:0
+-                    destinationBytesPerRow:scanout_.stride destinationBytesPerImage:scanout_.stride * frame.height];
++                [blit copyFromTexture:texture sourceSlice:0 sourceLevel:0 sourceOrigin:MTLOriginMake(0, firstRow, 0)
++                           sourceSize:MTLSizeMake(frame.width, rows, 1) toBuffer:target_ destinationOffset:targetAt
++                    destinationBytesPerRow:scanout_.stride destinationBytesPerImage:scanout_.stride * rows];
+             }
+         }
+         [blit endEncoding];
+@@ -115,7 +124,9 @@ public:
+         encodeUs = nowUs() - at; at = nowUs();
+         [commands waitUntilCompleted];
+         gpuUs = nowUs() - at;
+-        return commands.status == MTLCommandBufferStatusCompleted ? kOk : kGpuFailed;
++        if (commands.status != MTLCommandBufferStatusCompleted) return kGpuFailed;
++        rowsWritten = rows;
++        return kOk;
+     }
+     // A half-float frame: one thread per pixel, 16 x 8 threads a group (the kernel skips threads past the edges).
+     Result convert(const Frame &frame) {
+@@ -146,7 +157,9 @@ public:
+         encodeUs = nowUs() - at; at = nowUs();
+         [commands waitUntilCompleted];
+         gpuUs = nowUs() - at;
+-        return commands.status == MTLCommandBufferStatusCompleted ? kOk : kGpuFailed;
++        if (commands.status != MTLCommandBufferStatusCompleted) return kGpuFailed;
++        rowsWritten = frame.height;
++        return kOk;
+     }
+     // A kernel of the scanout library, made once; a failure is not retried (every later half-float frame then goes back to the display
+     // driver's own path, every BGRA frame to the blit).
+diff --git a/drivers/AdrenoMetal/PrimeShaders.h b/drivers/AdrenoMetal/PrimeShaders.h
+index 7b35a3d..10c32e3 100644
+--- a/drivers/AdrenoMetal/PrimeShaders.h
++++ b/drivers/AdrenoMetal/PrimeShaders.h
+@@ -25,6 +25,8 @@
+ #include <sys/stat.h>
+ #include <unistd.h>
+ #include <set>
++#include <atomic>
++#include <algorithm>
+ #include <string>
+ #include <vector>
+ 
+@@ -42,6 +44,27 @@ extern "C" {volatile uint32_t native_prime_compiling, native_prime_libraries_don
+ 
+ extern "C" void native_bridge_metal_quiet_problems(bool);
+ namespace prime {
++// G8d (UniXNU-amethyst §13.27): the primer stops for good once the uptime reaches gStopMs (0: never), so the cache directory holds still for
++// the export after it; and the list keeps its order with the UI libraries first (it was a sorted set: QuartzCore came after MetalFX/MPS).
++inline std::atomic<uint64_t> gStopMs{0};
++static bool stopped() {const uint64_t at = gStopMs.load(std::memory_order_relaxed); return at && clock_gettime_nsec_np(CLOCK_UPTIME_RAW) / 1000000 >= at;}
++static bool uiLibrary(const std::string &path) {
++    static const char *const kFirst[] = {"QuartzCore", "CoreUI", "RenderBox", "SpringBoard", "UIKitCore", "BackBoard", "CoreImage", "Widget"};
++    for (const char *name : kFirst) if (path.find(name) != std::string::npos) return true;
++    return false;
++}
++static void orderedInsert(std::vector<std::string> &lines, std::set<std::string> &seen, const std::string &line) {
++    if (!line.empty() && seen.insert(line).second) lines.push_back(line);
++}
++static std::vector<std::string> readOrdered(const std::string &path) {
++    std::vector<std::string> lines; std::set<std::string> seen;
++    if (FILE *f = fopen(path.c_str(), "r")) {
++        char line[1024];
++        while (fgets(line, sizeof line, f)) {line[strcspn(line, "\n")] = 0; orderedInsert(lines, seen, line);}
++        fclose(f);
++    }
++    return lines;
++}
+ static const char *const kRoots[] = {"/System/Library", "/Applications", "/System/Cryptexes/OS/System/Library"};
+ 
+ static std::set<std::string> readLines(const std::string &path) {
+@@ -58,8 +81,8 @@ static std::set<std::string> readLines(const std::string &path) {
+ }
+ // The same list carried in this executable's __DATA,__primelist section (build-adreno-metal-plugin.py), for a render server whose sandbox
+ // refuses to read the file beside the bundle.
+-static std::set<std::string> embeddedLines() {
+-    std::set<std::string> lines;
++static std::vector<std::string> embeddedLines() {
++    std::vector<std::string> lines; std::set<std::string> seen;
+     Dl_info info = {};
+     if (!dladdr(reinterpret_cast<const void *>(&embeddedLines), &info) || !info.dli_fbase) return lines;
+     unsigned long size = 0;
+@@ -69,7 +92,7 @@ static std::set<std::string> embeddedLines() {
+     for (size_t at = 0; at < text.size();) {
+         size_t end = text.find('\n', at);
+         if (end == std::string::npos) end = text.size();
+-        if (end > at) lines.insert(text.substr(at, end - at));
++        if (end > at) orderedInsert(lines, seen, text.substr(at, end - at));
+         at = end + 1;
+     }
+     return lines;
+@@ -92,9 +115,10 @@ static std::vector<std::string> libraries(const std::string &listPath, std::stri
+     std::set<std::pair<dev_t, ino_t>> seen;
+     unsigned lines = 0, failed = 0;
+     int lastErrno = 0;
+-    std::set<std::string> list = listPath.empty() ? std::set<std::string>() : readLines(listPath);
++    std::vector<std::string> list = listPath.empty() ? std::vector<std::string>() : readOrdered(listPath);
+     const char *source = listPath.empty() ? "(none)" : listPath.c_str();
+     if (list.empty()) {list = embeddedLines(); source = "embedded";}
++    std::stable_partition(list.begin(), list.end(), uiLibrary);   // G8d: the UI's libraries first, the list's order otherwise
+     for (const std::string &path : list) {
+         ++lines;
+         struct stat st = {};
+@@ -234,6 +258,7 @@ static std::string library(id<MTLDevice> device, const std::string &path, const
+                 if (!function) {++refused; continue;}
+                 const MTLFunctionType type = function.functionType;
+                 if (type != MTLFunctionTypeKernel && type != MTLFunctionTypeVertex) continue;
++                if (stopped()) {native_prime_compiling = 0; break;}   // G8d
+                 waited += waitForQuiet();
+                 writeCurrent(current, key);
+                 native_prime_compiling = 1;
+@@ -327,6 +352,7 @@ static void run(id<MTLDevice> device, std::string root, unsigned delaySeconds, c
+     appendLine(logPath, note + " build=" + build);
+     native_prime_libraries_total = (uint32_t)paths.size();
+     for (const std::string &path : paths) {
++        if (stopped()) {appendLine(logPath, "stopped for the cache export (G8d)"); break;}
+         ++libs;
+         native_prime_libraries_done = finished;
+         struct stat st = {};
+@@ -335,6 +361,8 @@ static void run(id<MTLDevice> device, std::string root, unsigned delaySeconds, c
+         const std::string id = path + "\t" + std::to_string((long long)st.st_size) + "\t" + std::to_string((long long)st.st_mtimespec.tv_sec) + "\t" + build;
+         if (done.count(id)) {++finished; continue;}
+         appendLine(logPath, library(device, path, current, bad, functionsPath, functionsDone, build));
++        // G8d: a library the stop cut short is not done (its finished functions are in prime-fn; a later boot resumes it)
++        if (stopped()) {appendLine(logPath, "stopped for the cache export (G8d): " + path + " left unfinished"); break;}
+         appendLine(donePath, id);
+         done.insert(id);
+         ++finished;
+diff --git a/drivers/GopFramebuffer/NativeGOPWire.h b/drivers/GopFramebuffer/NativeGOPWire.h
+index 075f0bc..8bbc30f 100644
+--- a/drivers/GopFramebuffer/NativeGOPWire.h
++++ b/drivers/GopFramebuffer/NativeGOPWire.h
+@@ -22,6 +22,20 @@ static_assert(sizeof(NGPMode)==40 && sizeof(NGPPresent)==32 && sizeof(NGPTransfe
+ // GPU's copy (waitUntilCompleted). Code c: 1..128 = (c-1)*100 us, 129..254 = 12.8 ms + (c-129) ms, 255 = 138.8 ms or more.
+ // A completion answered NGP_STALE (kIOReturnNotFound) is a frame the presenter no longer holds (dropped or replaced): the client keeps serving.
+ #define NGP_STALE 0xe00002f0u
++
++// G8d (UniXNU-amethyst PLAN-gpu-G8.md §13.27): the changed area. The hand-off methods stay 0..3 (the GPU driver forwards only 0x7000..0x7003);
++// a client that passes the larger records below to WAIT_SWAP / COMPLETE_SWAP gets / reports the frame's changed area. A kernel without G8d
++// answers the larger sizes kIOReturnBadArgument: the client then keeps the G8b records for the rest of its life. NGP_VERSION stays 1.
++// NGPSwap2.damage: NGPD_FULL copy the whole frame; NGPD_BAND copy rows y0..y1-1 only (the kernel's union of every change since the scanout
++// last received a whole picture); NGPD_NONE nothing changed (complete without copying). NGPD_AUDIT (a bit): before copying, compare sampled
++// pixels OUTSIDE rows y0..y1-1 of the scanout with the frame (they must already match) and report the misses. The kernel decides the mode;
++// the client never widens a band into a skip.
++enum { NGPD_FULL = 0, NGPD_BAND = 1, NGPD_NONE = 2, NGPD_MODE_MASK = 3, NGPD_AUDIT = 4 };
++struct NGPSwap2 {struct NGPSwap swap;uint32_t damage,y0,y1,audit_phase;};
++// NGPComplete2: the G8b record + what the client did. bytes_kib: KiB the copy wrote; audited: pixels compared; misses: compared pixels
++// outside the band that differed (RGB only: the copy stores alpha 0xff); done: the NGPD_* mode actually used (FULL when the client widened it).
++struct NGPComplete2 {struct NGPComplete done;uint32_t bytes_kib,audited,misses,mode;};
++static_assert(sizeof(struct NGPSwap2)==64 && sizeof(struct NGPComplete2)==32,"G8d hand-off records");
+ static inline uint32_t ngp_time_code(uint64_t us) {
+     if (us < 12800u) return 1u + (uint32_t)(us / 100u);
+     if (us < 138800u) return 129u + (uint32_t)((us - 12800u) / 1000u);

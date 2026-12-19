@@ -131,6 +131,10 @@ def main():
 
 # ---- W4 (PLAN-wifi.md 40-42, owner decision W4-2): the M1 pair above plus the Wi-Fi supplicant.
 W4_FILES = {'wifi-bin/wifiFirmwareLoader': 0o755, 'etc/wifi/wpa_supplicant.conf': 0o644}
+# G8d boot 1 (PLAN-gpu-G8.md §13.27, owner decision 2): AMETHYST_CACHE_EXPORT=1 adds the marker that starts the plugin's cache export at
+# 540 s (one line, 0644; the kernel expects one more file on amethyst-stage=g8d, AG7H_FILES_G8D).
+CACHE_EXPORT = ('addons/NativeAdrenoMetal.cacheexport', 0o644, b'export at 540 s (G8d boot 1)\n')
+if os.environ.get('AMETHYST_CACHE_EXPORT') == '1': W4_FILES[CACHE_EXPORT[0]] = CACHE_EXPORT[1]
 W4_CONF_BAD = (b'network=', b'psk', b'passphrase', b'password', b'sae_password', b'wep_key', b'ctrl_interface')
 
 

@@ -32,6 +32,15 @@ on:
         description: Xcode version of the macos-26 image (/Applications/Xcode_<version>.app)
         required: true
         default: "26.6"
+      timeout:
+        description: Job timeout in minutes (a cold Turnip/bridge build on macos-26-intel can pass 180)
+        type: choice
+        options:
+          - "180"
+          - "240"
+          - "300"
+          - "360"
+        default: "180"
 
 permissions:
   contents: read
@@ -45,7 +54,7 @@ jobs:
     runs-on: ${{ inputs.runner || 'macos-26' }}
     # amethyst keeps ARTIFACT_PASSPHRASE as a secret of the environment of the same name (not a repository secret)
     environment: ARTIFACT_PASSPHRASE
-    timeout-minutes: 180
+    timeout-minutes: ${{ fromJSON(inputs.timeout || '180') }}
     env:
       DEVELOPER_DIR: /Applications/Xcode_${{ inputs.xcode || '26.6' }}.app/Contents/Developer
     steps:

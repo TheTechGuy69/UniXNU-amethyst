@@ -9,7 +9,7 @@ expiry drop; [g8p]), -810 (a lost device), the -812 smoothness line (its own ver
  3. check-g8b3-watch.c against AmethystG8bWatch.h, and its mutants;
  4. source proofs (driver, printer, display, presenter, image script);
  5. build-gpu-g8b2.py with AMETHYST_G8B3=1 (G8b-2's gate on the 1987fd4 tree, then G8a's, then the GPU archive)."""
-import os, shutil, subprocess, sys, tempfile
+import os, re, shutil, subprocess, sys, tempfile
 from pathlib import Path
 KIT = Path(__file__).resolve().parent
 DEV = KIT.parents[1]
@@ -42,6 +42,11 @@ G8C = os.environ.get('AMETHYST_G8C') == '1'
 # G8c boot 2 (PLAN-gpu-G8.md §13.24, owner 2026-12-19): + amethyst-ca-env.patch (backboardd gets CA_FORCE_TIMER=1 with amethyst-ca-env=1).
 G8C2 = os.environ.get('AMETHYST_G8C2') == '1'
 if G8C2 and not G8C: raise SystemExit('AMETHYST_G8C2 needs AMETHYST_G8C')
+# G8d (PLAN-gpu-G8.md §13.27, owner 2026-12-19; build-gpu-g8d.py sets AMETHYST_G8D=1 on top of G8c boot 2): the changed area (damage hint,
+# shadow audits, band copies), the bandwidth vote raise to row 7 at 300 s, the read-only G8d-0 survey [g8z], [g8k] pipeline-cache row,
+# primer at 30 s UI first, cache export at 540 s (boot 1). Stage g8d (boot 1), image ~/unixnu/verify-g8d/build-g8d.sh.
+G8D = os.environ.get('AMETHYST_G8D') == '1'
+if G8D and not G8C2: raise SystemExit('AMETHYST_G8D needs AMETHYST_G8C2')
 
 
 def series_text():
@@ -247,7 +252,7 @@ kick = disp.split('    void kickOnce() {', 1)[1].split('\n    }\n', 1)[0]
 gpu_done = disp.split('    void finishGpuSwap(int status) {', 1)[1].split('\n    }\n', 1)[0]
 pres = (NMD / 'NativeGOPPresenter.cpp').read_text()
 log_fn = pres.split('void NativeGOPPresenter::logRow(unsigned seconds,uint32_t gpuFaults,uint32_t gpuStuck) {', 1)[1].split('\n}\n', 1)[0]
-script = (Path.home() / ('unixnu/verify-g8c2/build-g8c2.sh' if G8C2 else 'unixnu/verify-g8c/build-g8c.sh' if G8C else 'unixnu/verify-h1d/build-h1d.sh' if H1D else 'unixnu/verify-h1c/build-h1c.sh' if H1C else 'unixnu/verify-h1b/build-h1b.sh' if H1B else 'unixnu/verify-h1/build-h1.sh' if H1 else 'unixnu/verify-w5b/build-w5b.sh' if W5B else 'unixnu/verify-w5/build-w5.sh' if W5 else 'unixnu/verify-g8b5/build-g8b5.sh' if B5 else 'unixnu/verify-g8b4/build-g8b4.sh' if B4 else 'unixnu/verify-g8b3b/build-g8b3b.sh' if B else 'unixnu/verify-g8b3/build-g8b3.sh')).read_text()
+script = (Path.home() / ('unixnu/verify-g8d/build-g8d.sh' if G8D else 'unixnu/verify-g8c2/build-g8c2.sh' if G8C2 else 'unixnu/verify-g8c/build-g8c.sh' if G8C else 'unixnu/verify-h1d/build-h1d.sh' if H1D else 'unixnu/verify-h1c/build-h1c.sh' if H1C else 'unixnu/verify-h1b/build-h1b.sh' if H1B else 'unixnu/verify-h1/build-h1.sh' if H1 else 'unixnu/verify-w5b/build-w5b.sh' if W5B else 'unixnu/verify-w5/build-w5.sh' if W5 else 'unixnu/verify-g8b5/build-g8b5.sh' if B5 else 'unixnu/verify-g8b4/build-g8b4.sh' if B4 else 'unixnu/verify-g8b3b/build-g8b3b.sh' if B else 'unixnu/verify-g8b3/build-g8b3.sh')).read_text()
 base = [l for l in script.splitlines() if l.startswith('BASE="')]
 if len(base) != 1: raise SystemExit('build-g8b3.sh: not exactly one BASE= line')
 base = ' ' + base[0][6:-1] + ' '
@@ -285,7 +290,7 @@ PROOFS = [
                                                            and 'failed=ngj_smooth' not in log_fn),
     ('presenter: [g8p] row', 'ngq_row(prow,sizeof prow,seconds,&q)' in log_fn),
     ('image: mailbox first, one present mode, never immediate', ' amethyst-present=mailbox ' in base and base.count('amethyst-present=') == 1 and 'immediate' not in base),
-    ('image: stage screen g8b3, 60 Hz kept, no touch-pos (cmdline <= 1000)', (' amethyst-stage=g8c ' if G8C else ' amethyst-stage=h1d ' if H1D else ' amethyst-stage=h1c ' if H1C else ' amethyst-stage=h1b ' if H1B else ' amethyst-stage=h1 ' if H1 else ' amethyst-stage=w5b ' if W5B else ' amethyst-stage=w5 ' if W5 else ' amethyst-stage=g8b5 ' if B5 else ' amethyst-stage=g8b4 ' if B4 else ' amethyst-stage=g8b3b ' if B else ' amethyst-stage=g8b3 ') in base and ' sheng-vsync=60 ' in base and ('amethyst-touch-pos' not in base if not W5B else (('amethyst-touch-pos' not in base and (' amethyst-buttons=2 ' if H1C and not H1D else ' amethyst-buttons=1 ') in base) if H1 else base.count('amethyst-touch-pos=') == 1 and ' amethyst-touch-pos=2 ' in base)
+    ('image: stage screen g8b3, 60 Hz kept, no touch-pos (cmdline <= 1000)', (' amethyst-stage=g8d ' if G8D else ' amethyst-stage=g8c ' if G8C else ' amethyst-stage=h1d ' if H1D else ' amethyst-stage=h1c ' if H1C else ' amethyst-stage=h1b ' if H1B else ' amethyst-stage=h1 ' if H1 else ' amethyst-stage=w5b ' if W5B else ' amethyst-stage=w5 ' if W5 else ' amethyst-stage=g8b5 ' if B5 else ' amethyst-stage=g8b4 ' if B4 else ' amethyst-stage=g8b3b ' if B else ' amethyst-stage=g8b3 ') in base and ' sheng-vsync=60 ' in base and ('amethyst-touch-pos' not in base if not W5B else (('amethyst-touch-pos' not in base and (' amethyst-buttons=2 ' if H1C and not H1D else ' amethyst-buttons=1 ') in base) if H1 else base.count('amethyst-touch-pos=') == 1 and ' amethyst-touch-pos=2 ' in base)
                                                                                 and ' amethyst-webkit-lc=1 ' in base and 'amethyst-color' not in base)),
 ]
 # G8b-4: the reservation became turns (NativeAdrenoTurn.h) and the default present mode fifo (§13.13): these proofs are replaced below.
@@ -634,6 +639,142 @@ if B5:
     ]:
         if not ok: raise SystemExit(f'source proof failed: {what}')
     print('PASS G8b-5 source proofs (12)', flush=True)
+
+if G8D:
+    import subprocess as _sp, tempfile as _tf, shutil as _sh
+    nld = (NMD / 'NativeLegacyDisplay.cpp').read_text()
+    pres = (NMD / 'NativeGOPPresenter.cpp').read_text()
+    wire = (NMD / 'NativeGOPWire.h').read_text()
+    dmg = (NMD / 'NativeGOPDamage.h').read_text()
+    cx = (KIT / 'AmethystGpuCxProbe.cpp').read_text()
+    g4f = (KIT / 'AmethystGpuG4f.h').read_text()
+    g5h = (KIT / 'AmethystGpuG5.h').read_text()
+    g7d = (KIT / 'AmethystGpuG7d.h').read_text()
+    pkg = (DEV / 'package/AsteroidsMetalPlugin.mm').read_text()
+    survey = (DEV / 'package/AmethystG8dSurvey.cpp').read_text()
+    bnd = (DEV / 'scripts/build-native-legacy-display.py').read_text()
+    hold = cx.split('unsigned g7iHold() {', 1)[1].split('\n}\n', 1)[0]
+    raise_fn = cx.split('static void g8dRaise(unsigned t, bool eligible, const char *a, const char *b) {', 1)[1].split('\n}\n', 1)[0]
+    complete_fn = pres.split('IOReturn NativeGOPPresenter::completeSwap(uint64_t sequence,int status,uint32_t timing,const NGPComplete2 *report) {', 1)[1].split('\n}\n', 1)[0]
+    kick = nld.split('    void kickOnce() {', 1)[1].split('\n    }\n', 1)[0]
+    # The bandwidth row the raise votes is row 7 of the phone's acknowledged table (words 87..89).
+    tbl = [int(x, 16) for x in re.findall(r'0x([0-9a-f]{8})u', (KIT / 'AmethystGpuG4fBwTable.h').read_text())]
+    row7 = '{0x%08xu, 0x%08xu, 0x%08xu}' % tuple(tbl[87:90])
+    for what, ok in [
+        ('wire: the larger records only in the G8d archive', '#define G8D_WIRE 1' in pres and '#define G8D_WIRE 0' in pres
+            and '!(G8D_WIRE && outSize==sizeof(NGPSwap2))' in pres and '!(G8D_WIRE && inSize==sizeof(NGPComplete2))' in pres
+            and 'static_assert(sizeof(struct NGPSwap2)==64 && sizeof(struct NGPComplete2)==32' in wire),
+        ('display: both unshown retirements carry their change', kick.count('G8D_SKIPPED(request);') == 2
+            and 'if(d==NGQ_SKIP)G8D_SKIPPED(request);' in kick and kick.index('if(d==NGQ_SKIP)G8D_SKIPPED(request);') < kick.index('if(d==NGQ_SKIP) {dropLate(12);')),
+        ('display: the request is named right before the offer', 'if(!gpuBypass)G8D_NEXT(request);\n        if(!gpuBypass && native_legacy_gpu_offer(this,' in nld),
+        ('display: every CPU-written frame is whole (late copy, blank fill, CPU copy)', nld.count('++copiesDone;G8D_WHOLE();') == 3 and nld.count('++copiesDone;') == 3),
+        ('display: the hooks are no-ops outside G8d', '#define G8D_SKIPPED(r) ((void)0)' in nld and '#define G8D_WHOLE() ((void)0)' in nld and '#define G8D_NEXT(r) ((void)0)' in nld),
+        ('presenter: the report decides only a pending, on-time swap', 'if(rc==NGS_OK)ngd_done(&g8dDamage,!status,!a.notify,report!=nullptr,' in complete_fn),
+        ('presenter: on by default, amethyst-damage=0 turns it off', 'amethyst-damage' in pres and 'ngd_init(&g8dDamage,on==1,' in pres),
+        ('presenter: [g8k] printed from row 63 only when it is a [g8k] row', 'if(!strncmp(krow,"[g8k] ",6))IOLog(' in pres and 'native_adreno_metal_rows[63]' in pres),
+        ('presenter: the survey after the row, outside the gate', 'p->logRow(seconds,gpuFaults,gpuStuck);\n#if AMETHYST_G8D\n    amethyst_g8d_survey(seconds);' in pres),
+        ('damage: constants as decided (shadow every 4, trust after 100, audit every 60)', '#define NGD_SHADOW_EVERY 4u' in dmg and '#define NGD_PROVE 100u' in dmg
+            and '#define NGD_AUDIT_EVERY 60u' in dmg),
+        ('bw: the raised entry = perf 6 with row 7 of the phone table', f'static const struct ag4f_level ag4f_raised = {{6u, 7u, 763000u, 0x1000706u, 0xfffc7ffu, {row7}}};' in g4f
+            and '#define AG4F_RAISED 7u' in g4f and '#define AG4F_LEVELS 3u' in g4f),
+        ('bw: the guard passes the raised packet only under the raised arming', 'if (g->revote_level == AG4F_RAISED)' in g5h
+            and g5h.index('if (g->revote_level == AG4F_RAISED)') < g5h.index('if (g->revote_level >= AG4F_LEVELS) return 4;')),
+        ('bw: once, at 300 s, g8d stages only, eligible = 763 MHz row 5, open, temps good, not throttled', '#define AG8D_RAISE_AT 300u' in cx
+            and 'if (g8dStage() && s.seconds == AG8D_RAISE_AT)' in hold
+            and '!l.closed && heat == AG7D_RUNNING && !s.bad_run && thermal.on && !thermal.throttled && !thermal.limited && gAgLevel == &ag4f_levels[AGT_TOP_LEVEL]' in hold),
+        ('bw: a refused raise re-votes row 5 and says so', 'const bool back = g7eVote(AGT_TOP_LEVEL);' in raise_fn and 'REFUSED' in raise_fn
+            and raise_fn.index('if (g7eVote(AG4F_RAISED)) {') < raise_fn.index('const bool back = g7eVote(AGT_TOP_LEVEL);')),
+        ('bw: the thermal guard stays; its return goes back to the raised entry', 'g7eVote(level == AGT_TOP_LEVEL && gG8dRaised ? AG4F_RAISED : level)' in hold
+            and 'gAgLevel = gG8dRaised ? &ag4f_raised : &ag4f_levels[AGT_TOP_LEVEL];' in hold and 'gAgLevel = &ag4f_levels[AGT_LOW_LEVEL];' in hold),
+        ('bw: [g8y] bw row every 60 s with temperatures', 'if (g8dStage() && !(s.seconds % 60u)) {' in hold and '[g8y] bw t=%u s level %u kHz bw %u raise %u temps' in hold),
+        ('add-on: one more file only on amethyst-stage=g8d (the export marker)', 'if (!strcmp(gAgStage, "g8d")) t.expected += AG7H_FILES_G8D;' in cx and '#define AG7H_FILES_G8D 1' in g7d),
+        ('plugin: primer at 30 s, stops at 530 s, export from 540 s only with the marker', 'prime::run((id<MTLDevice>)device, gCacheDirectory, 30,' in pkg
+            and 'prime::gStopMs.store(530000, std::memory_order_relaxed);' in pkg and '< 540000;) sleep(' in pkg
+            and pkg.index('if (requestedPath("NativeAdrenoMetal.cacheexport", exportPath, sizeof exportPath)) {') < pkg.index('prime::gStopMs.store(530000')),
+        ('plugin: [g8k] in row 63, blur rows stop at 62', 'g->mark(0xC000u | 63);' in pkg and 'for (unsigned i = 0; i < n && 48 + i < 63; ++i) {' in pkg),
+        ('survey: reads only (every device pointer const volatile), G8d archive only', survey.count('volatile uint32_t') == survey.count('const volatile uint32_t')
+            and "if G8D:\n    compile_cpp(survey, OUT / 'AmethystG8dSurvey.o')" in bnd and "require(simports <= sallowed," in bnd),
+    ]:
+        if not ok: raise SystemExit(f'source proof failed: {what}')
+    print('PASS G8d source proofs (20)', flush=True)
+
+    def host(label, src, hdr_name, hdr_text, extra_inc, compiler, std, want):
+        with _tf.TemporaryDirectory() as t:
+            (Path(t) / hdr_name).write_text(hdr_text)
+            _sh.copy(src, Path(t) / src.name)   # a quoted include searches the test's own directory first: the test sits beside the (mutated) header
+            exe = Path(t) / 'x'
+            r = _sp.run([compiler, '-Wall', '-Wextra', '-Werror', '-Wno-unused-parameter', *std, *SAN,   # a mutant may leave a parameter unused
+                         '-I', t, *[a for i in extra_inc for a in ('-I', str(i))], str(Path(t) / src.name), '-o', str(exe)],
+                        capture_output=True, text=True)
+            if r.returncode: return 'build-fail: ' + r.stderr[-400:]
+            r = _sp.run([str(exe)], capture_output=True, text=True, timeout=120)
+            return 'pass' if r.returncode == 0 and want in r.stdout else 'fail'
+
+    def mutate(label, src, hdr_name, hdr_text, extra_inc, compiler, std, want, mutants):
+        base = host(label, src, hdr_name, hdr_text, extra_inc, compiler, std, want)
+        if base != 'pass': raise SystemExit(f'{label}: {base}')
+        for name, a, b in mutants:
+            if hdr_text.count(a) != 1: raise SystemExit(f'{label} mutant {name}: expected one "{a}"')
+            r = host(label, src, hdr_name, hdr_text.replace(a, b), extra_inc, compiler, std, want)
+            if r == 'pass': raise SystemExit(f'{label} mutant SURVIVED: {name}')
+            if r.startswith('build-fail'): raise SystemExit(f'{label} mutant {name} does not compile (proves nothing): {r}')
+        print(f'PASS {label} + mutants {len(mutants)}/{len(mutants)} caught', flush=True)
+
+    mutate('check-gop-damage', NMD / 'Test/check-gop-damage.c', 'NativeGOPDamage.h', dmg, [NMD], 'c++', ['-x', 'c++'], 'PASS check-gop-damage', [
+        ('flag 1 not required', '    if (flag != 1) return NGD_HINT_BAD;\n', ''),
+        ('rect past the right edge accepted', 'w > width - x || ', ''),
+        ('rect past the bottom accepted', ' || h > height - y) return NGD_HINT_BAD;', ') return NGD_HINT_BAD;'),
+        ('a skipped frame without a hint not whole', 'if (hint != NGD_HINT_OK) d->carry_full = 1; else ngd_union(&d->carry, band);', 'if (hint == NGD_HINT_OK) ngd_union(&d->carry, band);'),
+        ('carry dropped from the offer', '    NgdBand u = d->carry;\n', '    NgdBand u = {0, 0};\n'),
+        ('a forced frame not whole', 'int whole = d->carry_full || d->force_full || hint != NGD_HINT_OK;', 'int whole = d->carry_full || hint != NGD_HINT_OK;'),
+        ('shadow copies bands', '        if (!whole && d->audit_due >= NGD_SHADOW_EVERY) {', '        if (!whole) {o.mode = NGPD_BAND; o.y0 = u.y0; o.y1 = u.y1;}\n        if (!whole && d->audit_due >= NGD_SHADOW_EVERY) {'),
+        ('trusted never audits', '        if (d->audit_due >= NGD_AUDIT_EVERY) {', '        if (0) {'),
+        ('a late copy not forced whole', '    if (!ok || late) {d->force_full = 1; d->carry_full = 1; ++d->late_full; return;}', '    if (!ok || late < 0) {d->force_full = 1; d->carry_full = 1; ++d->late_full; return;}'),
+        ('a miss does not distrust', '        if (d->state == NGD_SHADOW || d->state == NGD_TRUSTED) {d->state = NGD_DISTRUSTED; d->distrusted_at = d->offers;}', ''),
+        ('an empty audit proves', '    if (!audited) return;   // nothing compared (the band covered every sampled row): proves nothing\n', ''),
+        ('trusted after 10', '#define NGD_PROVE 100u', '#define NGD_PROVE 10u'),
+        ('a client without G8d counted as its claim', '    if (!have) {mode = NGPD_FULL; kib = (uint32_t)ngd_frame_kib(d); audited = misses = 0;}\n', ''),
+    ])
+    import importlib.util as _iu
+    _spec = _iu.spec_from_file_location('plugin_overlay', DEV / 'scripts/plugin_overlay.py'); _po = _iu.module_from_spec(_spec); _spec.loader.exec_module(_po)
+    with _tf.TemporaryDirectory() as ovt:
+        ov = Path(ovt) / 'overlay'   # plugin_overlay.overlay makes the directory itself
+        _po.overlay(PROJECT / 'UniXNU', ov)
+        am = ov / 'drivers/AdrenoMetal'
+        gsd = (am / 'GpuScanoutDamage.h').read_text()
+        cli = (am / 'GpuScanoutClient.h').read_text(); gsp = (am / 'GpuScanoutPresenter.h').read_text(); prm = (am / 'PrimeShaders.h').read_text()
+        pw = (ov / 'drivers/GopFramebuffer/NativeGOPWire.h').read_text()
+        kw = wire[wire.index('// G8d (UniXNU-amethyst PLAN-gpu-G8.md §13.27)'):wire.index('"G8d hand-off records");')]
+        for what, ok in [
+            ('plugin wire = kernel wire (G8d block)', kw in pw),
+            ('plugin: the larger records first, the G8b ones after a BadArgument', 'if (wide_ && (unsigned)status == 0xe00002c2u /* kIOReturnBadArgument */) {wide_ = false;' in cli),
+            ('plugin: NONE copies nothing, BAND only when the aligned band exists, else whole', 'gpudamage::alignBand(wide.y0, wide.y1, swap.height, (size_t)swap.stride, scanout_.stride, &bandY0, &bandY1)' in cli
+                and '} else r = presenter_->present(frame);' in cli),
+            ('plugin: the audit reads before the copy', cli.index('audit = gpudamage::audit(') < cli.index('r = presenter_->present(frame, bandY0, bandY1);')),
+            ('plugin: band copies use row offsets in both buffers', '[encoder setBuffer:source offset:sourceAt atIndex:0];' in gsp and '[encoder setBuffer:target_ offset:targetAt atIndex:1];' in gsp),
+            ('plugin: rows written only after a completed command buffer', gsp.count('rowsWritten = rows;') == 2 and gsp.count('if (commands.status != MTLCommandBufferStatusCompleted) return kGpuFailed;') == 3),
+            ('primer: UI libraries first, the list order kept, stops for the export', 'std::stable_partition(list.begin(), list.end(), uiLibrary);' in prm and 'if (stopped()) {native_prime_compiling = 0; break;}' in prm),
+        ]:
+            if not ok: raise SystemExit(f'source proof failed: {what}')
+        print('PASS G8d plugin overlay proofs (7)', flush=True)
+        mutate('check-g8d-plugin', KIT / 'check-g8d-plugin.cpp', 'GpuScanoutDamage.h', gsd, [], 'c++', ['-std=c++17'], 'PASS check-g8d-plugin', [
+            ('alignment 64', 'constexpr size_t kOffsetAlign = 256;', 'constexpr size_t kOffsetAlign = 64;'),
+            ('only the frame offset aligned', ' && ((uint64_t)y * scanoutStride) % kOffsetAlign == 0) break;', ') break;'),
+            ('band end not clamped', '    if (y1 > height) y1 = height;\n', ''),
+            ('empty band accepted', 'if (y0 >= y1 || !frameStride || !scanoutStride) return false;', 'if (!frameStride || !scanoutStride) return false;'),
+            ('audit inside the band', '        if (y >= y0 && y < y1) continue;\n', ''),
+            ('alpha compared', 'if ((s[x] ^ f[x]) & 0x00ffffffu) ++a.misses;', 'if (s[x] ^ f[x]) ++a.misses;'),
+            ('phase moves rows only', 'col0 = (phase / kSampleStep + phase * 7u + 3u) % kSampleStep;', 'col0 = (phase * 7u + 3u) % kSampleStep;'),
+            ('narrow stride read', ' || scanoutStride < (size_t)width * 4', ''),
+        ])
+    GPU_INC = [PROJECT / '.scratch/sm7635-reference/kits/Sm7635Platform', PROJECT / '.scratch/gmu-gen/build/sheng-gmu', DEV / 'kits/AdrenoFirmware', KIT]
+    mutate('check-gpu-thermal (G8d raised entry)', KIT / 'check-gpu-thermal.c', 'AmethystGpuG5.h', g5h, GPU_INC, 'cc', ['-DSHENG_GMU_HOST_TEST=1', '-Wno-unused-function', '-Wno-unused-parameter',
+        '-Wno-unused-variable', '-Wno-sign-compare'], 'PASS check-gpu-thermal', [
+        ('raised arming passes any packet', '        return (w0 & 0xfffffu) != (AG4F_VOTE_HEADER & 0xfffffu) || w1 != AG4F_VOTE_ACK_TYPE || w2 != ag4f_raised.perf || w3 != ag4f_raised.bw ? 3 : 0;',
+         '        return 0;'),
+        ('raised arming checks bandwidth only', ' || w2 != ag4f_raised.perf || w3 != ag4f_raised.bw ? 3 : 0;', ' || w3 != ag4f_raised.bw ? 3 : 0;'),
+        ('raised arming not recognised', '    if (g->revote_level == AG4F_RAISED)   // G8d: the raised bandwidth\'s packet, exactly\n', '    if (0)\n'),
+    ])
 
 # 5
 rc = subprocess.run([sys.executable, KIT / 'build-gpu-g8b2.py'], env=dict(os.environ, AMETHYST_G8B3='1', AMETHYST_G8B2='1', **({'AMETHYST_G8B3B': '1'} if B else {}), **({'AMETHYST_G8B4': '1'} if B4 else {}), **({'AMETHYST_G8B5': '1'} if B5 else {}))).returncode

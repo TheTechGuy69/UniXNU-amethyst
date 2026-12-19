@@ -68,7 +68,7 @@ def main():
     m1_files = trust.addon_files(M1_ADDON.read_bytes())
     files = [(p, mode, data) for p, (mode, data) in m1_files.items()]
     files += [('wifi-bin/wifiFirmwareLoader', 0o755, sup), ('etc/wifi/wpa_supplicant.conf', 0o644, conf)]
-    m1_mods = trust.modules(M1_OWNER.read_bytes())
+    if os.environ.get('AMETHYST_CACHE_EXPORT') == '1': files.append(trust.CACHE_EXPORT)   # G8d boot 1: the export marker    m1_mods = trust.modules(M1_OWNER.read_bytes())
     form = m1_mods[0][1][0][20:]   # M1's entry form: hash type 2, flags, constraint category
     uuid = hashlib.sha256(b'amethyst w4 supplicant trust module ' + cd).digest()[:16]
     wifi_module = struct.pack('<I', 2) + uuid + struct.pack('<I', 1) + cd + form

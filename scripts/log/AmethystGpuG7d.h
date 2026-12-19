@@ -360,6 +360,7 @@ static inline int ag7g_verdict(const struct ag7g_result *r, const struct ag7g_re
 #define AG7H_ABSENT {0x4c, 0x69, 0xaa, 0x19, 0x5a, 0x0c, 0x93, 0x23, 0xfd, 0x91, 0xe3, 0x72, 0x64, 0x61, 0x19, 0xfa, 0x8e, 0x72, 0x6d, 0x91}   // sha256("amethyst G7f-0 absent control")[:20]
 #define AG7H_FILES 6
 #define AG7H_FILES_W4 8   // W4 (amethyst-wifi=7): M1's 6 + wifi-bin/wifiFirmwareLoader + etc/wifi/wpa_supplicant.conf (make-w4-addon.py)
+#define AG7H_FILES_G8D 1  // G8d boot 1 (amethyst-stage=g8d): + addons/NativeAdrenoMetal.cacheexport (make-w4-addon.py AMETHYST_CACHE_EXPORT=1)
 struct ag7h_trust {
     unsigned ran;
     uint32_t apple, vulkan, metal, absent;                      // lookup results

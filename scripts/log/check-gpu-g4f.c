@@ -200,6 +200,10 @@ int main(void) {
         for (unsigned k = 0; k < 3; ++k) CHECK(ag4f_bandwidth_table[39 + 8 * (l->bw - 1) + k] == l->row[k]);
     }
     CHECK(AG4F_LEVELS == 3 && ag4f_level_for(6)->khz == 763000u);
+    // G8d: the raised entry = 763 MHz's performance words with bandwidth row 7 of the phone's table (words 87-89), above row 5
+    CHECK(ag4f_raised.perf == 6 && ag4f_raised.bw == 7 && ag4f_raised.khz == 763000u && ag4f_raised.vote == ag4f_levels[2].vote && ag4f_raised.dep == ag4f_levels[2].dep);
+    for (unsigned k = 0; k < 3; ++k) CHECK(ag4f_bandwidth_table[39 + 8 * (ag4f_raised.bw - 1) + k] == ag4f_raised.row[k] && 39 + 8 * 6 + k == 87 + k);
+    CHECK(!ag4f_level_for(7) && ag4f_level_for(ag4f_raised.perf) == &ag4f_levels[2] && ag4f_vote_level(AG4F_RAISED) == &ag4f_raised);
     for (unsigned perf = 0; perf < 32; ++perf) CHECK(!!ag4f_level_for(perf) == (perf == 1 || perf == 3 || perf == 6));
     CHECK(ag4f_bandwidth_table[39] == 0x60fe43f9u && ag4f_bandwidth_table[40] == 0x629b8a6eu && ag4f_bandwidth_table[41] == 0x60000004u);
     CHECK(AG4F_STORES == 173u && AG4F_VOTE_HEADER == ((5u << 20) | (4u << 8) | 30u));

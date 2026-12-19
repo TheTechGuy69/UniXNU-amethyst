@@ -81,6 +81,8 @@ static inline unsigned ag5_check_revote(const struct ag5_guard *g) {
     const volatile uint32_t *q = m + AG4E_QUEUE_WORDS;
     const uint32_t at = (write - 4u) & (AG4E_QUEUE_WORDS - 1u);
     const uint32_t w0 = q[at], w1 = q[(at + 1u) & (AG4E_QUEUE_WORDS - 1u)], w2 = q[(at + 2u) & (AG4E_QUEUE_WORDS - 1u)], w3 = q[(at + 3u) & (AG4E_QUEUE_WORDS - 1u)];
+    if (g->revote_level == AG4F_RAISED)   // G8d: the raised bandwidth's packet, exactly
+        return (w0 & 0xfffffu) != (AG4F_VOTE_HEADER & 0xfffffu) || w1 != AG4F_VOTE_ACK_TYPE || w2 != ag4f_raised.perf || w3 != ag4f_raised.bw ? 3 : 0;
     if (g->revote_level >= AG4F_LEVELS) return 4;
     const struct ag4f_level *lv = &ag4f_levels[g->revote_level];
     if ((w0 & 0xfffffu) != (AG4F_VOTE_HEADER & 0xfffffu) || w1 != AG4F_VOTE_ACK_TYPE || w2 != lv->perf || w3 != lv->bw) return 3;

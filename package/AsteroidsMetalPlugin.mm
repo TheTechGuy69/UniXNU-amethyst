@@ -846,6 +846,15 @@ static id deviceForPort(unsigned port) {
             for (;;) {
                 static char table[6144];
                 native_bridge_metal_telemetry(table, sizeof table);
+                // G8d: [g8k]'s counters, read before the rows are cut apart below.
+                unsigned long long hit = 0, miss = 0, load = 0, save = 0, dhit = 0, dmiss = 0;
+                for (char *line = table; line && *line;) {
+                    if (!strncmp(line, "V cache hit", 11)) sscanf(line, "V cache hit%llu miss%llu", &hit, &miss);
+                    if (const char *drv = strncmp(line, "SCb ", 4) ? nullptr : strstr(line, "drv load "))
+                        sscanf(drv, "drv load %llu save %llu hit %llu miss %llu", &load, &save, &dhit, &dmiss);
+                    line = strchr(line, '\n');
+                    if (line) ++line;
+                }
                 unsigned row = 0;
                 for (char *line = table; *line && row < 48;) {
                     char *end = strchr(line, '\n');
@@ -863,13 +872,27 @@ static id deviceForPort(unsigned port) {
                 if (blurtrace::gOn) {   // M1: the blur chain's rows after the bridge's, 48..63 (NativeAdreno keeps 64 from G7f-2b)
                     char blur[16][96];
                     const unsigned n = blurtrace::rows(blur);
-                    for (unsigned i = 0; i < n; ++i) {
+                    for (unsigned i = 0; i < n && 48 + i < 63; ++i) {   // G8d: row 63 is [g8k]'s
                         g->mark(0xC000u | (48 + i));
                         const size_t length = strlen(blur[i]) < 90 ? strlen(blur[i]) : 90;
                         for (size_t k = 0; k < length; k += 2) {
                             const unsigned a = (unsigned char)blur[i][k] & 0x7f, b = k + 1 < length ? (unsigned char)blur[i][k + 1] & 0x7f : 0;
                             g->mark(0x8000u | (a << 7) | b);
                         }
+                    }
+                }
+                {   // G8d (UniXNU-amethyst §13.27): [g8k], the pipeline cache's hits and the primer's progress, in row 63 (the kernel prints it
+                    // every 60 s). Read from the bridge's own rows ("V cache hit.. miss..", "SCb ... drv load .. save .. hit .. miss ..").
+                    const uint64_t stopAt = prime::gStopMs.load(std::memory_order_relaxed);
+                    char k[96];
+                    snprintf(k, sizeof k, "[g8k] hit=%llu miss=%llu drv l=%llu s=%llu h=%llu m=%llu prime %u/%u made=%u%s"   // <= 90 characters: the row limit,
+                             hit, miss, load, save, dhit, dmiss, (unsigned)native_prime_libraries_done, (unsigned)native_prime_libraries_total,
+                             (unsigned)native_prime_made, stopAt && clock_gettime_nsec_np(CLOCK_UPTIME_RAW) / 1000000 >= stopAt ? " stop" : "");
+                    g->mark(0xC000u | 63);
+                    const size_t length = strlen(k) < 90 ? strlen(k) : 90;
+                    for (size_t i = 0; i < length; i += 2) {
+                        const unsigned a = (unsigned char)k[i] & 0x7f, b = i + 1 < length ? (unsigned char)k[i + 1] & 0x7f : 0;
+                        g->mark(0x8000u | (a << 7) | b);
                     }
                 }
                 sleep(6);
@@ -892,22 +915,28 @@ static id deviceForPort(unsigned port) {
         // The cache directory's export to the UFS log only when NativeAdrenoMetal.cacheexport sits beside the bundle: Data persists across
         // boots now, so the caches no longer need the trip through the host, and once priming has filled the directory, every rescan and
         // export competed with the render server (int-245: the scanning thread at 45% CPU, the sending one at 48%, frames twice as slow).
+        // G8d (§13.27, owner decision 2): the export runs at the end of boot 1: the primer stops for good at 530 s of uptime and the export
+        // starts at 540 s, so the directory it sends holds still (no primer write races its scan).
         char exportPath[1024];
         if (requestedPath("NativeAdrenoMetal.cacheexport", exportPath, sizeof exportPath)) {
+            prime::gStopMs.store(530000, std::memory_order_relaxed);
             pthread_t exporter;
             pthread_create(&exporter, &attributes, [](void *arg) -> void * {
+                for (uint64_t now; (now = clock_gettime_nsec_np(CLOCK_UPTIME_RAW) / 1000000) < 540000;) sleep(now < 530000 ? 10 : 1);
+                for (int i = 0; i < 30 && native_prime_compiling == 1; ++i) sleep(1);   // the last pipeline the primer had begun (at most 30 s)
                 cacheexport::run(*static_cast<Gpu *>(arg), gCacheDirectory);
                 return nullptr;
             }, gpu);
         }
-        // Every Metal library of the OS through the runtime, 90 s after the render server opened the device (PrimeShaders.h); the boots that froze
+        // G8d (§13.27): 30 s (was 90), the UI's libraries first (PrimeShaders.h order). Every Metal library of the OS through the runtime, after
+        // the render server opened the device (PrimeShaders.h); the boots that froze
         // or crashed before three minutes never primed anything. Progress is kept in the Data cache directory, so later boots resume.
         // The translator recurses deeply on large functions: give it the stack of a main thread.
         pthread_attr_setstacksize(&attributes, 8u << 20);
         pthread_t primer;
         pthread_create(&primer, &attributes, [](void *) -> void * {
             char list[1024];
-            prime::run((id<MTLDevice>)device, gCacheDirectory, 90,
+            prime::run((id<MTLDevice>)device, gCacheDirectory, 30,
                        requestedPath("NativeAdrenoMetal.primelist", list, sizeof list) ? std::string(list) : std::string());
             return nullptr;
         }, nullptr);

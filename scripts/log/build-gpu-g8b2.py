@@ -216,6 +216,12 @@ try:
                                                        '    const int smooth=ngj_smooth(&smoothDone,seconds,&interval,&periods);   // G8b-3 (-812, its own line)\n'
                                                        '    const uint64_t skippedTotal=interval.total_skipped;\n#if AMETHYST_G8C\n    char srow[220];int sok=0;\n'
                                                        '    if(ngw_close(&g8cWindow,ngsNowUs()))sok=ngw_row(srow,sizeof srow,&g8cWindow);\n    const NgwWindow window=g8cWindow;\n#endif\n'
+                                                       '    IOLockUnlock(gate);' in pres
+                                                    or 'const int tok=ngt_row(trow,sizeof trow,seconds,&timing);   // G8b-2\n    uint64_t periods=0;\n'   # G8d: + the [g8y] row, still under the gate
+                                                       '    const int smooth=ngj_smooth(&smoothDone,seconds,&interval,&periods);   // G8b-3 (-812, its own line)\n'
+                                                       '    const uint64_t skippedTotal=interval.total_skipped;\n#if AMETHYST_G8D\n'
+                                                       '    char yrow[400];const int yok=ngd_row(yrow,sizeof yrow,seconds,&g8dDamage);\n#endif\n#if AMETHYST_G8C\n    char srow[220];int sok=0;\n'
+                                                       '    if(ngw_close(&g8cWindow,ngsNowUs()))sok=ngw_row(srow,sizeof srow,&g8cWindow);\n    const NgwWindow window=g8cWindow;\n#endif\n'
                                                        '    IOLockUnlock(gate);' in pres)),
         ('-816 judged after the others', 'if(!failed)failed=ngj_frozen(&judge,seconds,&amethyst_g8b_frozen?amethyst_g8b_frozen:0u);' in pres),
         ('frames seen read under the gate', 'uint64_t NativeGOPPresenter::framesSeen() {\n    if(!gate)return 0;\n    IOLockLock(gate);' in pres),

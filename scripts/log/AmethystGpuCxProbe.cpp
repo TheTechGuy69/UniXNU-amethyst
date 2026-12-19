@@ -100,7 +100,7 @@ extern "C" {
 unsigned gAgLog = 1;
 // G8a boot 2 (owner 2026-12-11): quiet bring-up. In a live-hold boot at level 1 without amethyst-gpu-logdbg=1, G3c..G5f run at level 0
 // (verdicts, failures, the line before each TrustZone call: AGV) and level 1 comes back before G6a. Kept at every level: the G5b SMMU readback
-// (bank 0's stream match, the evidence that names a GPU fault's stream, PLAN-gpu-G8 §13 G8b b0). gAgLogLevel is the level the boot asked for.
+// (bank 0's stream match, the evidence that names a GPU fault's stream, PLAN-gpu-G8 section 13 G8b b0). gAgLogLevel is the level the boot asked for.
 unsigned gAgLogLevel = 1;
 bool gAgQuietBringup;
 // W3 log diet (owner 2026-12-10): amethyst-gpu-logdbg=1 brings back the periodic G4-G7 timer rows (the 10 s driver dump, the 10 s level row, the
@@ -2360,6 +2360,7 @@ void g7gBase() {
           static_cast<unsigned long long>(native_adreno_wait_outer[0]), static_cast<unsigned long long>(native_adreno_wait_outer[2]),
           static_cast<unsigned long long>(native_adreno_wait_outer[1]), static_cast<unsigned long long>(native_adreno_wait_outer[3]));
 }
+extern char gAgStage[];   // amethyst-stage=<name> (defined below)
 // G7f-0: the add-on and its trust, logged once before the accelerator (the kernel installed and mounted the add-on before launchd's first exec).
 void g7hTrust() {
     ag7h_trust &t = amethyst_gpu_g7h;
@@ -2368,6 +2369,7 @@ void g7hTrust() {
     uint32_t wifiMode = 0;
     if (!PE_parse_boot_argn("amethyst-wifi", &wifiMode, sizeof wifiMode)) wifiMode = 0;
     t.expected = wifiMode == 7 ? AG7H_FILES_W4 : AG7H_FILES;   // W4's add-on also carries the supplicant and its config
+    if (!strcmp(gAgStage, "g8d")) t.expected += AG7H_FILES_G8D;   // G8d boot 1: + addons/NativeAdrenoMetal.cacheexport (the export at 540 s)
     gG7hVerdict = ag7h_verdict(&t);
     IOLog("AMETHYST GPU-CX: g7f0 trust: apple %x vulkan %x metal %x absent %x; addon files %d (expected %d) written %d same %d failed %d error %d; "
           "mounts extensions %d/%d daemons %d/%d wallpaper %d/%d\n", t.apple, t.vulkan, t.metal, t.absent, t.files, t.expected, t.written, t.same, t.failed,
@@ -2636,8 +2638,9 @@ static void g7f2hRefused(unsigned seconds) {
 static bool g7eVote(unsigned level) {
     volatile uint32_t *r = amethyst_gpu_g7e_drop;
     ag5_guard &g5 = amethyst_gpu_g5_guard;
-    if (level >= AG4F_LEVELS) {r[2] = 0xfffeu; return false;}
-    const uint32_t vote[3] = {AG4F_VOTE_ACK_TYPE, ag4f_levels[level].perf, ag4f_levels[level].bw};
+    const ag4f_level *lv = ag4f_vote_level(level);   // G8d: AG4F_RAISED too
+    if (!lv) {r[2] = 0xfffeu; return false;}
+    const uint32_t vote[3] = {AG4F_VOTE_ACK_TYPE, lv->perf, lv->bw};
     uint32_t header = 0;
     r[0] = r[0] + 1;
     g5.revote_level = level;
@@ -2664,6 +2667,29 @@ static bool g7eVote(unsigned level) {
 }
 static bool g7eDrop() {return g7eVote(0);}   // G7f-2e: level 1 (264 MHz)
 static void g7eDeci(char *out, size_t size, int d) {snprintf(out, size, "%s%d.%d", d < 0 ? "-" : "", (d < 0 ? -d : d) / 10, (d < 0 ? -d : d) % 10);}
+
+// G8d (PLAN-gpu-G8.md section 13.27, owner decision 1): at 300 s of an amethyst-stage=g8d boot, still at 763 MHz, not throttled, the service open and
+// the temperatures good, one vote for bandwidth row 7 (AG4F_RAISED). The guard passes exactly that packet; the reply must come in 100 ms. Without
+// it the hold re-votes row 5 (the G7c level) and stays there. Once raised, the W3 guard's return from 510 MHz goes back to the raised entry.
+#define AG8D_RAISE_AT 300u
+static bool gG8dRaised;
+static unsigned gG8dRaise;   // 0 not tried, 1 raised, 2 refused and back at row 5, 3 refused and the re-vote failed too, 4 not tried (state)
+static bool g8dStage() {return !strncmp(gAgStage, "g8d", 3);}   // g8d (boot 1) and g8d2 (boot 2)
+static void g8dRaise(unsigned t, bool eligible, const char *a, const char *b) {
+    if (!eligible) {gG8dRaise = 4; IOLog("AMETHYST G8: [g8y] bw t=%u s not raised: %u kHz bw %u (needs 763000 kHz bw 5, not throttled, open, temps good)\n", t,
+                                         gAgLevel->khz, gAgLevel->bw); return;}
+    if (g7eVote(AG4F_RAISED)) {
+        gG8dRaised = true; gG8dRaise = 1; gAgLevel = &ag4f_raised;
+        IOLog("AMETHYST G8: [g8y] bw t=%u s raised: bw 5 -> 7 at 763000 kHz, guard %u (packet = row 7), acked in %u us (%u polls), temps %s C %s C\n", t,
+              amethyst_gpu_g7e_drop[6], amethyst_gpu_g7e_drop[4], amethyst_gpu_g7e_drop[3], a, b);
+        return;
+    }
+    const uint32_t why = amethyst_gpu_g7e_drop[2], guard = amethyst_gpu_g7e_drop[6], fw = amethyst_gpu_g7e_drop[5];
+    const bool back = g7eVote(AGT_TOP_LEVEL);
+    gG8dRaise = back ? 2 : 3;
+    IOLog("AMETHYST G8: [g8y] bw t=%u s REFUSED: row 7 vote status %x guard %u fw %x; re-vote row 5 %s (status %x)\n", t, why, guard, fw,
+          back ? "acked" : "FAILED", amethyst_gpu_g7e_drop[2]);
+}
 
 // The live hold (decision 6 of section 5): no end on the phone. Reads only from the probe; the driver keeps serving backboardd meanwhile.
 unsigned g7iHold() {
@@ -2715,7 +2741,9 @@ unsigned g7iHold() {
         if (!l.closed && heat != AG7D_BAD_TEMP && thermal.on && !thermal.limited) {   // W3 thermal guard
             const unsigned from = gAgLevel->khz;
             int hottest = 0;
-            const int act = agt_tick(&thermal, raw, AG7D_SENSORS, ag7d_decode, [](void *, unsigned level) {return g7eVote(level) ? 1 : 0;}, nullptr, &hottest);
+            // G8d: once raised, the return from 510 MHz votes the raised entry (763 MHz, bw 7)
+            const int act = agt_tick(&thermal, raw, AG7D_SENSORS, ag7d_decode,
+                                     [](void *, unsigned level) {return g7eVote(level == AGT_TOP_LEVEL && gG8dRaised ? AG4F_RAISED : level) ? 1 : 0;}, nullptr, &hottest);
             uint64_t up = 0;
             absolutetime_to_nanoseconds(mach_absolute_time(), &up);
             if (act == AGT_DROP) {
@@ -2724,7 +2752,7 @@ unsigned g7iHold() {
                       "(%u polls); back to %u kHz below %d.%d C\n", s.seconds, up / 1000000ull, a, b, hottest / 10, hottest % 10, AGT_HOT_DECI / 10,
                       AGT_HOT_DECI % 10, from, AGT_LOW_KHZ, amethyst_gpu_g7e_drop[4], amethyst_gpu_g7e_drop[3], AGT_TOP_KHZ, AGT_COOL_DECI / 10, AGT_COOL_DECI % 10);
             } else if (act == AGT_RETURN) {
-                gAgLevel = &ag4f_levels[AGT_TOP_LEVEL];
+                gAgLevel = gG8dRaised ? &ag4f_raised : &ag4f_levels[AGT_TOP_LEVEL];
                 IOLog("AMETHYST GPU-CX: thermal cooled t=%u s uptime %llu ms: %s C %s C (hottest %d.%d C < %d.%d C): voted %u kHz again, reply in %u us; drops %u "
                       "returns %u\n", s.seconds, up / 1000000ull, a, b, hottest / 10, hottest % 10, AGT_COOL_DECI / 10, AGT_COOL_DECI % 10, AGT_TOP_KHZ,
                       amethyst_gpu_g7e_drop[4], thermal.drops, thermal.returns);
@@ -2741,6 +2769,14 @@ unsigned g7iHold() {
                 IOLog("AMETHYST GPU-CX: thermal t=%u s uptime %llu ms: the %u kHz vote FAILED (status %x, guard %u, fw %x): stays at %u kHz for the boot\n",
                       s.seconds, up / 1000000ull, AGT_TOP_KHZ, amethyst_gpu_g7e_drop[2], amethyst_gpu_g7e_drop[6], amethyst_gpu_g7e_drop[5], gAgLevel->khz);
             }
+        }
+        if (g8dStage() && s.seconds == AG8D_RAISE_AT)   // G8d
+            g8dRaise(s.seconds, !l.closed && heat == AG7D_RUNNING && !s.bad_run && thermal.on && !thermal.throttled && !thermal.limited && gAgLevel == &ag4f_levels[AGT_TOP_LEVEL], a, b);
+        if (g8dStage() && !(s.seconds % 60u)) {
+            char m0[12], m1[12];
+            g7eDeci(m0, sizeof m0, s.max[0]); g7eDeci(m1, sizeof m1, s.max[1]);
+            IOLog("AMETHYST G8: [g8y] bw t=%u s level %u kHz bw %u raise %u temps %s C %s C max %s C %s C drops %u returns %u\n", s.seconds, gAgLevel->khz,
+                  gAgLevel->bw, gG8dRaise, a, b, m0, m1, thermal.drops, thermal.returns);
         }
         if (!agt_old_rule(&thermal) && heat == AG7D_HOT) {
             // the guard owns 70 C (below its 75 C hand-over): no G7f-2e drop, no close

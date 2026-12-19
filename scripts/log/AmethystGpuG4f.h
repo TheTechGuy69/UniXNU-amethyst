@@ -54,6 +54,12 @@ static const struct ag4f_level ag4f_levels[AG4F_LEVELS] = {
     {3u, 2u, 510000u, 0x00800403u, 0x0fffc4ffu, {0x61d8c763u, 0x64d95365u, 0x60000004u}},
     {6u, 5u, 763000u, 0x01000706u, 0x0fffc7ffu, {0x631a4c69u, 0x6824e093u, 0x60000004u}},   // G7c: the highest this build knows
 };
+// G8d (PLAN-gpu-G8.md section 13.27, owner decision 1): 763 MHz with bandwidth row 7 (18.6 GB/s; its BCM words are AmethystGpuG4fBwTable.h words 87-89),
+// voted once by the live hold at 300 s of an amethyst-stage=g8d boot. Its own index, outside ag4f_levels: upstream's rule pairs perf 6 with
+// bw 5 (check-gpu-g4f.c), so ag4f_level_for and the boot-arg levels stay as they were.
+#define AG4F_RAISED 7u
+static const struct ag4f_level ag4f_raised = {6u, 7u, 763000u, 0x1000706u, 0xfffc7ffu, {0x68a62298u, 0x6fffffffu, 0x60000004u}};   // vote, dep = level 6's
+static inline const struct ag4f_level *ag4f_vote_level(unsigned i) {return i < AG4F_LEVELS ? &ag4f_levels[i] : i == AG4F_RAISED ? &ag4f_raised : 0;}
 static inline const struct ag4f_level *ag4f_level_for(unsigned perf) {
     for (unsigned i = 0; i < AG4F_LEVELS; ++i) if (ag4f_levels[i].perf == perf) return &ag4f_levels[i];
     return 0;
