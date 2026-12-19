@@ -66,3 +66,17 @@ Owner: build H1 next, one image, real power-off/restart proof; Safari GPU Proces
   command, -16 / AN3B_TIMEOUT). AmethystButtons.h `amethyst_buttons_error`: keep polling on dropped/failed/timeout/busy, stop on
   denied or 100 in a row; first 4 errors logged; a stop releases held keys.
 - check-buttons-spmi.c now runs in the gate with 8 mutants. Stage h1b; run B adds one volume press so both runs share the rows.
+
+## H1b run A result (2026-12-19, logs/m5-h1b/untagged-384f475f): check FAIL, no milestone
+- Buttons PASS at the driver: 0 read errors in 410 s (the lock held), every press seen and reported: volume up = GPIO6 00 -> report 04,
+  volume down = PON 0x50 (bit 6) -> 08, power = PON 0x90 (bit 7) -> 02; idle PON 0x10 (bit 4 always set). Bit layout confirmed.
+- Shutdown: reboot(2) 0x8 at 409.61 s, steps through process-exit-notice .. unmount-1 (/private/var etc. unmounted, both "/" skipped),
+  dext-notice, proc-shutdown-2 ("Killing all processes"), `step unmount-2` flushed at 409.86 s, then nothing. The next row (`buffers`)
+  never reached disk: the stop is inside vfs_unmountall(FALSE) (dounmount MNT_FORCE of this port's "/", "/dev", the real root).
+  Its busy loop retries after 1+2+4+8+16+32 s = 63 s; its own rows ("Unmount of / failed (16)") are printed, never flushed.
+
+## H1c (proposed): one rebuild, same runs
+1. Final pass rows + flush: before and after each dounmount (mount name, fs type, MNT_ROOTFS, error) and before each busy retry.
+2. Bound the final pass on this port: one busy retry (1 s) instead of six (63 s), then continue to buffers / network / PSCI.
+   /private/var (the only persistent data) is already unmounted in the first pass. With amethyst-log-preflush=1 only.
+3. BootLog flush cap 24 -> 48 (per-mount rows).
