@@ -15,17 +15,16 @@ iPadOS 17.7.11 running on the Xiaomi Redmi Note 14 Pro+ 5G (`amethyst`, SM7635),
 | Branch | `log-routea` (development) |
 | Maintainer | [TheTechGuy69](https://github.com/TheTechGuy69) |
 
-## Status (2026-12-09)
+## Status (2026-12-19)
 
 | Area | Status | Notes |
 |---|---|---|
 | Boot to SpringBoard | ✅ | home screen in about 2 min |
 | Display | ✅ | backboardd composites on the GPU and the **GPU copies every frame to the panel** (G8a); the CPU copy is only the fallback |
 | Touch | ✅ | Goodix, single finger; keyboard, Control Center, Spotlight work; one-argument **touch preset** (G7f-2t) ✅ |
-| Known issue KB-1 | 🟡 | typing on the keyboard (e.g. Messages) or App Library search can respring SpringBoard (GPU DeviceLost); fix planned in G8b |
-| Known issue | 🟡 | late frames under heavy load: a few GPU copies miss the 100 ms deadline and the CPU copies those frames (0.3% in G8a); fix in G8b |
-| Known issue | 🟡 | the keyboard's 123 key does not switch layout (taps reach iOS cleanly; cause iOS-side, investigated in G8b) |
-| Known issue | 🟡 | the keyboard is cut off on the right (right 123 and hide-keyboard keys not visible): iPad layout vs the panel's 20:9 size, fixed in G8d |
+| KB-1 (keyboard / App Library respring) | ✅ fixed | G8b: GPU address-space switches answer "busy" instead of timing out, so Turnip no longer reports DeviceLost; 0 resprings (milestone `g8b-kb1-fixed`) |
+| Known issue | 🟡 | lag under heavy load: ~3% of frames fall back to the CPU copy and about half the 60 Hz periods are skipped; pacing/vsync in G8c, clocks/DVFS in G8e. A rare user-space freeze (backboardd stops submitting) is still under investigation |
+| Known issue | 🟡 | the keyboard's 123 key does not switch layout: iOS lays the iPad keyboard out wider than the 20:9 screen (bottom rows shifted, right end cut off); taps arrive cleanly; fixed with the screen-size work in G8d. Workaround: swipe down on a key for its number/symbol |
 | SMP | ✅ | 8/8 cores |
 | Memory | ✅ | 8 GiB usable (was 4.75 GiB), in-memory compressor on |
 | GPU (Adreno 810) | 🟡 in progress | backboardd, SpringBoard and system clients on the GPU at 763 MHz (G7f-2), thermal guard (70 °C → 510 MHz, back below 65 °C); **GPU presenter drives the panel (G8a) ✅** |
@@ -33,11 +32,13 @@ iPadOS 17.7.11 running on the Xiaomi Redmi Note 14 Pro+ 5G (`amethyst`, SM7635),
 | Time zone | 🟡 | defaults to US/Pacific; local time zone comes with the next seed |
 | Blur | 🟡 | visible, but collapses to one colour (brown); fix in progress (M1) |
 | Icons | ❌ | `lsd` waits for an `IONetworkController` before icon services start; en0 exists since W4, re-check pending |
-| Shut down / reboot | ✅ | Restart and Shut Down reach the firmware (PSCI 1.1) cleanly (H1); quirk: Shut Down reboots to Android (the PMIC is left set to reset) |
+| Known issue | 🟡 | Photos → Hidden / Recently Deleted ask for a passcode that can't be set or turned off (software keybag); backlog |
+| Shut down / reboot | ✅ | H1: Restart and Shut Down unmount cleanly and reach the firmware (PSCI 1.1) (milestone `h1-power-buttons`). Quirk: Shut Down reboots to Android (the PMIC is left set to reset) |
 | Persistence | ❌ | Data lives in RAM |
-| Wi-Fi | ✅ | WCN6750 with the ath11k driver: joins WPA2 from Settings, **DHCP, DNS and HTTPS work** (W5); Safari pages do not render yet (WebKit's GPU process is refused the GPU) |
+| Wi-Fi | ✅ | WCN6750 with the ath11k driver: **joins a WPA2 network from Settings**, **DHCP, DNS and HTTPS work** (W5, milestone `w5-network`). Known: joining takes ~27 s so Settings first says "Unable to join" (link comes up anyway); no status-bar icon yet; scans are slow (1 ms polling) |
+| Safari | 🟡 | network works and WebKit starts, but pages stay black: WebKit's GPU process is denied the GPU by its sandbox; fix in backlog (test: Safari → Feature Flags → GPU Process off) |
 | Audio | 🔜 planned | same-SoC reference (asteroids speakers) |
-| Buttons | 🟡 | volume and Home reach iOS from the PMIC (H1); power does not lock/wake yet (iOS drops it in user space); volume changes no level (no audio route yet) |
+| Buttons | 🟡 | H1: volume and Home reach iOS from the PMIC (`amethyst-buttons=1`); volume changes no level yet (no audio route). Known issue: power does not lock/wake (the kernel sends it like volume; iOS drops it in user space) |
 | Battery | 🔜 planned | references found (HakiOS) |
 | BT / cellular / camera | ❌ | research only, see roadmap |
 
@@ -68,8 +69,8 @@ iPadOS 17.7.11 running on the Xiaomi Redmi Note 14 Pro+ 5G (`amethyst`, SM7635),
 | G7f-2a | map wait no longer holds the driver's global lock ✅ |
 | G7f-2 | buffering, 510 → 763 MHz, SpringBoard and system clients on the GPU, resumable teardown, touch preset ✅ (milestones) |
 | G8a | **GPU presenter drives the panel**: backboardd's plugin GPU-copies every frame into the scanout; 10 min, 0 failures, 0.6% CPU copies ✅ (milestone) |
-| G8b | **KB-1 fixed**: no more SpringBoard GPU device-lost after the keyboard/Messages (bounded busy waits, switch reservation) ✅ (milestone) |
-| G8c–G8e | vsync 60 Hz (G8c), screen size + acceptance (G8d), 120 Hz (G8e) 🎯 |
+| G8b | **KB-1 fixed**: probe (G8b-1), Metal bridge never hands out a nil encoder (G8b-2), "busy" instead of timeout on address-space switches (G8b-3), batching with display-first priority (G8b-4), freeze probes (G8b-5); 0 resprings, no DeviceLost ✅ (milestone) |
+| G8c–G8e | vsync 60 Hz (G8c), screen size + 123 key + acceptance (G8d), 120 Hz (G8e) 🎯 |
 
 Every hardware stage runs behind its own boot argument, a store guard, bounded waits and a host-side chain test (fault runs + mutants) before it ever touches the phone. Each passing stage is kept as a `milestone/*` tag.
 
@@ -85,18 +86,19 @@ Every hardware stage runs behind its own boot argument, a store guard, bounded w
 | W2 / W2c | **WCN supplies + WLFW handshake**: rails 968/1856/1256 mV acked, S1J set, board data `bdwlan.elf` downloaded, **firmware ready (FW_INIT_DONE)** ✅ (milestone) |
 | W3 | **ath11k scan**: the Linux ath11k driver (asteroids' module, 102 objects) runs the firmware session itself on its own kernel thread; DMA window + SMMU route; self-test scan found **2 networks, 2.4 + 5 GHz** (names logged only as length + hash); 300 s soak with no firmware fault ✅ (milestone) |
 | W4 / W4b | **WPA2 connected from Settings**: `en0` for iOS, wifid → the control socket → wpa_supplicant 2.12 (built in CI, pinned by CDHash); iPadOS 17's 856-byte join request; connected in 20 s, **held 300 s, 0 drops** (names, addresses and keys never logged) ✅ (milestone) |
-| W5 | **internet**: DHCP lease, DNS and HTTPS (TCP and QUIC) answers, joined 300 s without a break; Safari rendering is a known issue ✅ (milestone) |
+| W5 / W5b | **internet**: DHCP lease in ~1 s, DNS answered, QUIC/TCP 443 connections established, held 300 s, 0 drops; WebKit launch constraints passed for its 3 system processes (Apple binaries from the built-in trust cache only) ✅ (milestone) |
 
 Reference path: [filipnavara/UniXNU-asteroids](https://github.com/filipnavara/UniXNU-asteroids) (Nothing Phone 3a, SM7635), whose Qualcomm SMEM/SMP2P/QMP/GLINK/QRTR/MDT libraries W1 uses unchanged. Plan: `PLAN-wifi.md`.
 
 ## Roadmap
 
-Done: G8b (KB-1), W5 (internet), H1 (buttons + restart/power-off through PSCI). Next, in order: **G8c** (vsync 60 Hz, plus the RTC read fix) → G8d (screen size fixes incl. the keyboard + 30-minute acceptance run, target Dec 25) → G8e (120 Hz, stretch).
+Next, in order: **G8c** (vsync 60 Hz, plus the RTC read fix) → G8d (screen size fixes incl. the keyboard + 30-minute acceptance run, target Dec 25) → G8e (120 Hz, stretch). Backlog: Safari GPU process, faster Wi-Fi join/scans (interrupts), status-bar Wi-Fi icon, freeze investigation.
 
 | Series | What | Difficulty |
 |---|---|---|
 | G8c–G8e | vsync (G8c), screen size + acceptance (G8d), 120 Hz stretch (G8e); G8a–G8b done | hard |
-| — | power button lock/wake (iOS user space), audio route for volume | medium |
+| — | power button lock/wake (iOS user space) | medium |
+| — | Safari GPU process, Wi-Fi interrupts / faster join | medium |
 | B1–B5 | battery % and charging | partly easy |
 | — | time zone, About serial/model | easy |
 | TTW1–TTW6 | screen sleep/wake and tap to wake | medium |
