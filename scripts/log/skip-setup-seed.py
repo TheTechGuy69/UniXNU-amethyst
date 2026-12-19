@@ -86,14 +86,16 @@ for _domain in ('backboardd', '.GlobalPreferences'):
     PREFERENCES[_domain] = dict(CA_FRAMEBUFFER)
 # touch5: accessibility (mobile domain com.apple.Accessibility; keys and domain string sit together in libAccessibility's
 # cstrings in the 21H461 dyld cache). Bold Text off: with it on, SpringBoard SIGSEGVs in CI::GLContext (CUIShapeEffectStack
-# sharedCIContext needs a GPU) and resprings forever (touch4, 13 .ips). Reduce Transparency on (no blur until the GPU).
+# sharedCIContext needs a GPU) and resprings forever (touch4, 13 .ips). Reduce Transparency was on until the GPU (touch5).
+# 2026-12-19 (owner): Reduce Transparency OFF. The "brown blur" (M0/M1) was this setting: with it on, iOS draws its flat tinted
+# stand-in for every material; turned off in Settings on the G8c boot, the real blur renders. Real blur costs more GPU: measured in the perf stage.
 # touch6 (owner): Reduce Motion OFF (animations wanted; touch5 had it on).
 # Corner gestures are NOT set: the "off" values of SBCornerGestureDefaults' SBBottom{Left,Right}CornerGesture* are unverified.
 # Settings > Accessibility crashes in the same CoreImage GL path (MobileIcons _MI_sharedIconCompositorContext, touch5); no daemon is involved.
 PREFERENCES['com.apple.Accessibility'] = {
     'EnhancedTextLegibilityEnabled': False,       # Bold Text
     'ReduceMotionEnabled': False,                 # Reduce Motion
-    'EnhancedBackgroundContrastEnabled': True}    # Reduce Transparency
+    'EnhancedBackgroundContrastEnabled': False}   # Reduce Transparency (off: real blur, owner 2026-12-19)
 CONTAINERS = ('Bundle', 'Data/System', 'Shared/SystemGroup', 'Temp')
 # touch3-4: tzinit (/usr/libexec/tzinit) looks for the timezone dataset at /var/db/timezone/zoneinfo. The seed has only
 # db/timezone/localtime (-> /var/db/timezone/zoneinfo/US/Pacific), so every first boot took tzinit's "Unable to locate data; resetting to
@@ -261,7 +263,7 @@ def check():
         assert keep not in DISABLED_JOBS, keep
     assert PREFERENCES['com.apple.Accessibility']['EnhancedTextLegibilityEnabled'] is False
     assert PREFERENCES['com.apple.Accessibility']['ReduceMotionEnabled'] is False
-    assert PREFERENCES['com.apple.Accessibility']['EnhancedBackgroundContrastEnabled'] is True
+    assert PREFERENCES['com.apple.Accessibility']['EnhancedBackgroundContrastEnabled'] is False
     print('PASS: Setup preferences merged; existing keys preserved; timezone link created once, idempotent, conflicts refused')
 
 

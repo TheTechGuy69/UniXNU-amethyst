@@ -30,7 +30,7 @@ iPadOS 17.7.11 running on the Xiaomi Redmi Note 14 Pro+ 5G (`amethyst`, SM7635),
 | GPU (Adreno 810) | 🟡 in progress | backboardd, SpringBoard and system clients on the GPU at 763 MHz (G7f-2), thermal guard (70 °C → 510 MHz, back below 65 °C); **GPU presenter drives the panel (G8a) ✅** |
 | Date/time | ✅ | set at boot from the PMIC RTC counter + a saved offset (or a PC stamp); refused safely if the counter resets |
 | Time zone | 🟡 | defaults to US/Pacific; local time zone comes with the next seed |
-| Blur | 🟡 | visible, but collapses to one colour (brown); fix in progress (M1) |
+| Blur | ✅ | real blur: the "brown blur" was Reduce Transparency, set on in the seed since touch5 (before the GPU); off now (seed change, next seed build). Its GPU cost is measured in the perf stage |
 | Icons | ❌ | `lsd` waits for an `IONetworkController` before icon services start; en0 exists since W4, re-check pending |
 | Known issue | 🟡 | Photos → Hidden / Recently Deleted ask for a passcode that can't be set or turned off (software keybag); backlog |
 | Shut down / reboot | ✅ | H1: Restart and Shut Down unmount cleanly and reach the firmware (PSCI 1.1) (milestone `h1-power-buttons`). Quirk: Shut Down reboots to Android (the PMIC is left set to reset) |

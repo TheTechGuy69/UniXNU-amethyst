@@ -601,3 +601,12 @@ DeviceLost/-803/-816); RTC read=1.
 - RTC: art_command under amethyst_spmi_lock (lock before the guard; unlock on every exit); busy -> read=-160 (the clock field's
   clock=-160 is a different field). check-rtc: case busy + 4 mutants (27 caught).
 - Stages g8c (boot 1, fifo) and g8c-mbox (boot 2): [g8b5-kb1]'s rules + the G8c rows/verdict + RTC read=1; milestone g8c-vsync-60.
+
+### 13.21 Brown blur closed (owner, 2026-12-19, during G8c boot 1)
+- Cause: Reduce Transparency (com.apple.Accessibility EnhancedBackgroundContrastEnabled) set ON by our seed since touch5
+  (skip-setup-seed.py, "no blur until the GPU"). With it on, iOS draws a flat tinted stand-in for every material (the M0 "wallpaper mean").
+  The owner turned it off in Settings: the real blur renders. M0/M1 closed; no metal2vulkan change needed.
+- Seed: skip-setup-seed.py now writes EnhancedBackgroundContrastEnabled = False (self-check updated); takes effect with the next seed
+  build (amethyst-ram-seed.yml, owner's CI run), batched with the pending Asia/Manila time zone item.
+- Real blur costs GPU (blur passes per material). Measure it in the perf stage (G8e): the same swipe window with Reduce Transparency on vs
+  off; until the new seed, G8c's numbers depend on what the owner's Settings toggle was at boot (it persists only for that boot: RAM Data).
