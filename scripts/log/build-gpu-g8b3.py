@@ -403,13 +403,15 @@ if H1B:
         ('trail: never on the panic path (panic_begin_called checked)', '!panic_begin_called && (type == kPEHaltCPU || type == kPERestartCPU || type == kPEUPSDelayHaltCPU) && amethyst_halt_on()' in tadd),
         ('trail: the platform call is unchanged (same haltRestart, result returned)', 'int amethyst_rc = gIOPlatform->haltRestart(type);' in tadd and 'return amethyst_rc;' in tadd),
         ('trail: adds code only', len(tdel) == 0),
+        ('trail: no added line right after an attribute line (an __abortlike once made amethyst_preflush_on noreturn)',
+            ' __abortlike\n+' not in tp and ' __abortlike\n #endif\n+' not in tp),
         ('bootlog: flush cap 24', '>= 24) return -4;' in bl and '>= 4) return -4;' not in bl),
         ('spmi: read8 and write8 take the shared lock and release it on every exit', 'if(amethyst_spmi_lock(ctx,delay))return -16;' in rd_h and rd_h.count('amethyst_spmi_unlock();') == 1
                                                                                          and 'if (amethyst_spmi_lock(io->ctx, io->delay_us)) return AN3B_TIMEOUT;' in wr_h
                                                                                          and wr_h.count('amethyst_spmi_unlock();') == 1),
     ]:
         if not ok: raise SystemExit(f'source proof failed: {what}')
-    print('PASS H1b source proofs (9)', flush=True)
+    print('PASS H1b source proofs (10)', flush=True)
     import subprocess as _sp, tempfile as _tf
     def _cbs(src_dir, out):
         _sp.run(['cc', '-Wall', '-Wextra', '-Werror', *SAN, '-I', str(src_dir), '-I', str(KIT), str(src_dir / 'check-buttons-spmi.c'), '-o', str(out)], check=True, capture_output=True, text=True)

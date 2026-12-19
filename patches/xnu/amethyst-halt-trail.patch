@@ -102,10 +102,10 @@ logged first, read-only SMC queries), and before the 30 s "Halt/Restart Timed Ou
  	halt_log_enter("if_down_all", 0, mach_absolute_time() - startTime);
 --- a/iokit/Kernel/IOPlatformExpert.cpp
 +++ b/iokit/Kernel/IOPlatformExpert.cpp
-@@ -874,12 +874,51 @@
- #if !defined(__x86_64)
- __abortlike
- #endif
+@@ -868,6 +868,43 @@
+ 	}
+ }
+ 
 +/*
 + * amethyst H1b (PLAN-h1.md): shutdown rows with a log flush (bsd/kern/kern_xxx.c amethyst_preflush, amethyst-log-preflush=1 only),
 + * and read-only PSCI queries (PSCI_VERSION, PSCI_FEATURES) over SMC, the conduit ArmDTPlatform uses for SYSTEM_OFF / SYSTEM_RESET.
@@ -143,9 +143,10 @@ logged first, read-only SMC queries), and before the 30 s "Halt/Restart Timed Ou
 +#endif
 +}
 +
- static void
- IOShutdownNotificationsTimedOut(
- 	thread_call_param_t p0,
+ /* IOShutdownNotificationsTimedOut
+  * - Called from a timer installed by PEHaltRestart
+  */
+@@ -880,6 +917,8 @@
  	thread_call_param_t p1)
  {
  #if !defined(__x86_64__)
