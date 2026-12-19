@@ -23,7 +23,7 @@ iPadOS 17.7.11 running on the Xiaomi Redmi Note 14 Pro+ 5G (`amethyst`, SM7635),
 | Display | ✅ | backboardd composites on the GPU and the **GPU copies every frame to the panel** (G8a); the CPU copy is only the fallback |
 | Touch | ✅ | Goodix, single finger; keyboard, Control Center, Spotlight work; one-argument **touch preset** (G7f-2t) ✅ |
 | KB-1 (keyboard / App Library respring) | ✅ fixed | G8b: GPU address-space switches answer "busy" instead of timing out, so Turnip no longer reports DeviceLost; 0 resprings (milestone `g8b-kb1-fixed`) |
-| Known issue | 🟡 | lag under heavy load: ~3% of frames fall back to the CPU copy and about half the 60 Hz periods are skipped; pacing/vsync in G8c, clocks/DVFS in G8e. A rare user-space freeze (backboardd stops submitting) is still under investigation |
+| Known issue | 🟡 | lag under heavy load: about half the 60 Hz periods are skipped while swiping (GPU throughput: rendering plus a full-frame 26.5 MB copy per frame); G8d copies only the changed area and raises the memory-bandwidth vote, clocks/DVFS in G8e. A rare user-space freeze (backboardd stops submitting) is still under investigation |
 | Known issue | 🟡 | the keyboard's 123 key does not switch layout: iOS lays the iPad keyboard out wider than the 20:9 screen (bottom rows shifted, right end cut off); taps arrive cleanly; fixed with the screen-size work in G8d. Workaround: swipe down on a key for its number/symbol |
 | SMP | ✅ | 8/8 cores |
 | Memory | ✅ | 8 GiB usable (was 4.75 GiB), in-memory compressor on |
@@ -70,7 +70,8 @@ iPadOS 17.7.11 running on the Xiaomi Redmi Note 14 Pro+ 5G (`amethyst`, SM7635),
 | G7f-2 | buffering, 510 → 763 MHz, SpringBoard and system clients on the GPU, resumable teardown, touch preset ✅ (milestones) |
 | G8a | **GPU presenter drives the panel**: backboardd's plugin GPU-copies every frame into the scanout; 10 min, 0 failures, 0.6% CPU copies ✅ (milestone) |
 | G8b | **KB-1 fixed**: probe (G8b-1), Metal bridge never hands out a nil encoder (G8b-2), "busy" instead of timeout on address-space switches (G8b-3), batching with display-first priority (G8b-4), freeze probes (G8b-5); 0 resprings, no DeviceLost ✅ (milestone) |
-| G8c–G8e | vsync 60 Hz (G8c), screen size + 123 key + acceptance (G8d), 120 Hz (G8e) 🎯 |
+| G8c | **60 Hz vsync from the original sender**: QuartzCore registers for the framebuffer vsync (125 registrations, 60–61 sends/s), 0 resprings; RTC read fix ✅ (milestone) |
+| G8d–G8e | changed-area copy + bandwidth vote + tearing + screen size + 123 key + 30-min acceptance (G8d), 120 Hz (G8e) 🎯 |
 
 Every hardware stage runs behind its own boot argument, a store guard, bounded waits and a host-side chain test (fault runs + mutants) before it ever touches the phone. Each passing stage is kept as a `milestone/*` tag.
 
@@ -92,11 +93,11 @@ Reference path: [filipnavara/UniXNU-asteroids](https://github.com/filipnavara/Un
 
 ## Roadmap
 
-Next, in order: **G8c** (vsync 60 Hz, plus the RTC read fix) → G8d (screen size fixes incl. the keyboard + 30-minute acceptance run, target Dec 25) → G8e (120 Hz, stretch). Backlog: Safari GPU process, faster Wi-Fi join/scans (interrupts), status-bar Wi-Fi icon, freeze investigation.
+Next, in order: **G8d** (boot 1: changed-area copy, bandwidth vote, tearing survey; boot 2: screen size fixes incl. the keyboard + 30-minute acceptance run, target Dec 25) → G8e (120 Hz, stretch). Backlog: Safari GPU process, faster Wi-Fi join/scans (interrupts), status-bar Wi-Fi icon, freeze investigation.
 
 | Series | What | Difficulty |
 |---|---|---|
-| G8c–G8e | vsync (G8c), screen size + acceptance (G8d), 120 Hz stretch (G8e); G8a–G8b done | hard |
+| G8d–G8e | copy cost + tearing + screen size + acceptance (G8d), 120 Hz stretch (G8e); G8a–G8c done | hard |
 | — | power button lock/wake (iOS user space) | medium |
 | — | Safari GPU process, Wi-Fi interrupts / faster join | medium |
 | B1–B5 | battery % and charging | partly easy |
