@@ -665,3 +665,12 @@ Pass: no split visible in the swipe window (owner) + [g8s]-style row of copies s
   (amethyst-ca-env=1), one log row with the pid and the result.
 - Risk: in framebuffer-vsync mode QC has no timer fallback: if our sender stops, the compositor stops. G8c's sender ticks
   every period while a client is registered (software timer), so it cannot stop while the system runs; -822/-821 catch gaps.
+
+### 13.25 G8c boot 2 BUILT 2026-12-19 (owner-approved)
+- amethyst-ca-env.patch (last in the series): with amethyst-ca-env=1, exactly /usr/libexec/backboardd gets CA_FORCE_TIMER=1 after its own
+  environment (exec_extract_strings, accounted like an env entry; a failure fails that exec); row
+  `amethyst-ca-env: /usr/libexec/backboardd gets CA_FORCE_TIMER=1 rc 0 (env N)` per exec.
+- Command line 991/1000: amethyst-rtc=1 folded (the reader runs when amethyst-rtc-offset= is present; explicit amethyst-rtc=0 still wins;
+  check-rtc 41 cases / 29 mutants). amethyst-present=fifo kept (absent = no present policy, not fifo).
+- [g8m] swipe-window tag. Gate PASS (6 G8c2 proofs), chain --no-cache PASS (270 mutants), image ~/unixnu/boot-m5-g8c2.img sha256 7b0c9ce5…,
+  17 kernel strings. Stage g8c2 (milestone g8c-vsync-60 on PASS).
