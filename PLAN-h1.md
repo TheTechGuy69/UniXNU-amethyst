@@ -127,3 +127,12 @@ power does nothing; after Shut Down the screen froze, power held at ~60 s.
   and Power page 0xc usage 0x30 down 1 / down 0 at 177.0 s. Power leaves the kernel like volume and Home; iOS drops it after that
   (backboardd/SpringBoard sender predicate) = K-POWER, user-space, known issue.
 - Run B (one volume press + Restart) still to do.
+
+## RTC read=-155 on every H1 boot (owner asked, 2026-12-19)
+- Every boot from W1b..W5b: control=80 read=1. Every boot from H1 on (h1, h1b, h1c, h1d): control=01 read=-155 ("disabled"), raw 0,
+  same APIDs 94/516. H1 is when AmethystButtons polling started.
+- H1d timing: button polling thread starts 66.384 s, its first PON/GPIO reads 66.397 s, the RTC read finishes 66.401 s. The RTC reader
+  (AmethystRtc.h art_command) drives the SPMI observer directly and does NOT take amethyst_spmi_lock (H1b added it to read8 and the Wi-Fi
+  write path only). control=01 is a button-register-shaped value: the RTC read collided with button polling, the RTC is not disabled.
+- Fix (small, with G8c): the RTC sequence takes amethyst_spmi_lock for each command and releases it (same bounded wait; busy = a new
+  -157 "busy", never a guess), plus a check-rtc fault mode for the busy lock.
