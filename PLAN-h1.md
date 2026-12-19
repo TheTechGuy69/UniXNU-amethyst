@@ -80,3 +80,19 @@ Owner: build H1 next, one image, real power-off/restart proof; Safari GPU Proces
 2. Bound the final pass on this port: one busy retry (1 s) instead of six (63 s), then continue to buffers / network / PSCI.
    /private/var (the only persistent data) is already unmounted in the first pass. With amethyst-log-preflush=1 only.
 3. BootLog flush cap 24 -> 48 (per-mount rows).
+
+## H1c built (2026-12-19, owner-approved)
+Owner, run A of H1b: volume presses reach iOS (Control Center slider animates; level and HUD unchanged = no audio route, audio stage),
+power does nothing; after Shut Down the screen froze, power held at ~60 s.
+- patches/xnu/amethyst-halt-final.patch: final pass `amethyst-halt: final unmount <name> (<fs>) rootfs r system s` + flush before each
+  dounmount, `final unmount done <name> error e` + flush after (mount not read after), `final pass busy (n), one retry in 1 s`, then
+  `still busy ... continuing` instead of the 63 s ladder. BootLog flush cap 48.
+- Power: report 2 already sends Consumer Power 0x30 from a Built-In device (sheng-touch-hid=1 combined device), whose primary usage is
+  the Generic Desktop keyboard; iOS took Menu and volume from it but not Power. ShengHidInput 0003 (AMETHYST_H1C only, own pinned hash):
+  with amethyst-buttons=2 the buttons move to a separate device whose primary usage is Consumer Control (0x0C/0x01), Built-In, transport
+  SPMI, report 4 (Power, Volume Increment, Volume Decrement); never touch-enabled; it alone owns the button sink. Rows:
+  `amethyst-home: buttons device init/attached/running`, `buttons report N id/bits rc` (24), `amethyst-hid: dispatched keyboard N page
+  usage down driver` (first 24 keyboard events any wrapped driver dispatches = what left the kernel for backboardd; the dispatch
+  wrapper now also wraps the button device's driver when its dispatch is the same original).
+- If power still does nothing with `page 0xc usage 0x30` dispatched from the button device's driver, the next suspect is backboardd's
+  sender check (needs a user-space look), not the kernel path.

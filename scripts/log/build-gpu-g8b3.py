@@ -31,7 +31,10 @@ B5 = os.environ.get('AMETHYST_G8B5') == '1'
 # buttons (AmethystButtons.cpp, amethyst-buttons=1); the 123 position log off (amethyst-touch-pos dropped); stage h1, its own script.
 # H1b (PLAN-h1.md; build-gpu-h1b.py sets AMETHYST_H1B=1): H1 + amethyst-halt-trail.patch (a row + flush per shutdown step, PSCI version /
 # features), the shared SPMI lock (AmethystSpmiRead.h / AmethystSpmiWrite.h), error-tolerant button polling, BootLog flush cap 24. Stage h1b.
-H1B = os.environ.get('AMETHYST_H1B') == '1'
+# H1c (PLAN-h1.md; build-gpu-h1c.py sets AMETHYST_H1C=1): H1b + amethyst-halt-final.patch (final unmount pass rows, one busy retry),
+# BootLog cap 48, ShengHidInput 0003 (built-in Consumer Control button device, amethyst-buttons=2, keyboard event rows). Stage h1c.
+H1C = os.environ.get('AMETHYST_H1C') == '1'
+H1B = os.environ.get('AMETHYST_H1B') == '1' or H1C
 H1 = os.environ.get('AMETHYST_H1') == '1' or H1B
 W5B = os.environ.get('AMETHYST_W5B') == '1' or H1
 W5 = os.environ.get('AMETHYST_W5') == '1' or W5B
@@ -223,7 +226,7 @@ kick = disp.split('    void kickOnce() {', 1)[1].split('\n    }\n', 1)[0]
 gpu_done = disp.split('    void finishGpuSwap(int status) {', 1)[1].split('\n    }\n', 1)[0]
 pres = (NMD / 'NativeGOPPresenter.cpp').read_text()
 log_fn = pres.split('void NativeGOPPresenter::logRow(unsigned seconds,uint32_t gpuFaults,uint32_t gpuStuck) {', 1)[1].split('\n}\n', 1)[0]
-script = (Path.home() / ('unixnu/verify-h1b/build-h1b.sh' if H1B else 'unixnu/verify-h1/build-h1.sh' if H1 else 'unixnu/verify-w5b/build-w5b.sh' if W5B else 'unixnu/verify-w5/build-w5.sh' if W5 else 'unixnu/verify-g8b5/build-g8b5.sh' if B5 else 'unixnu/verify-g8b4/build-g8b4.sh' if B4 else 'unixnu/verify-g8b3b/build-g8b3b.sh' if B else 'unixnu/verify-g8b3/build-g8b3.sh')).read_text()
+script = (Path.home() / ('unixnu/verify-h1c/build-h1c.sh' if H1C else 'unixnu/verify-h1b/build-h1b.sh' if H1B else 'unixnu/verify-h1/build-h1.sh' if H1 else 'unixnu/verify-w5b/build-w5b.sh' if W5B else 'unixnu/verify-w5/build-w5.sh' if W5 else 'unixnu/verify-g8b5/build-g8b5.sh' if B5 else 'unixnu/verify-g8b4/build-g8b4.sh' if B4 else 'unixnu/verify-g8b3b/build-g8b3b.sh' if B else 'unixnu/verify-g8b3/build-g8b3.sh')).read_text()
 base = [l for l in script.splitlines() if l.startswith('BASE="')]
 if len(base) != 1: raise SystemExit('build-g8b3.sh: not exactly one BASE= line')
 base = ' ' + base[0][6:-1] + ' '
@@ -261,7 +264,7 @@ PROOFS = [
                                                            and 'failed=ngj_smooth' not in log_fn),
     ('presenter: [g8p] row', 'ngq_row(prow,sizeof prow,seconds,&q)' in log_fn),
     ('image: mailbox first, one present mode, never immediate', ' amethyst-present=mailbox ' in base and base.count('amethyst-present=') == 1 and 'immediate' not in base),
-    ('image: stage screen g8b3, 60 Hz kept, no touch-pos (cmdline <= 1000)', (' amethyst-stage=h1b ' if H1B else ' amethyst-stage=h1 ' if H1 else ' amethyst-stage=w5b ' if W5B else ' amethyst-stage=w5 ' if W5 else ' amethyst-stage=g8b5 ' if B5 else ' amethyst-stage=g8b4 ' if B4 else ' amethyst-stage=g8b3b ' if B else ' amethyst-stage=g8b3 ') in base and ' sheng-vsync=60 ' in base and ('amethyst-touch-pos' not in base if not W5B else (('amethyst-touch-pos' not in base and ' amethyst-buttons=1 ' in base) if H1 else base.count('amethyst-touch-pos=') == 1 and ' amethyst-touch-pos=2 ' in base)
+    ('image: stage screen g8b3, 60 Hz kept, no touch-pos (cmdline <= 1000)', (' amethyst-stage=h1c ' if H1C else ' amethyst-stage=h1b ' if H1B else ' amethyst-stage=h1 ' if H1 else ' amethyst-stage=w5b ' if W5B else ' amethyst-stage=w5 ' if W5 else ' amethyst-stage=g8b5 ' if B5 else ' amethyst-stage=g8b4 ' if B4 else ' amethyst-stage=g8b3b ' if B else ' amethyst-stage=g8b3 ') in base and ' sheng-vsync=60 ' in base and ('amethyst-touch-pos' not in base if not W5B else (('amethyst-touch-pos' not in base and (' amethyst-buttons=2 ' if H1C else ' amethyst-buttons=1 ') in base) if H1 else base.count('amethyst-touch-pos=') == 1 and ' amethyst-touch-pos=2 ' in base)
                                                                                 and ' amethyst-webkit-lc=1 ' in base and 'amethyst-color' not in base)),
 ]
 # G8b-4: the reservation became turns (NativeAdrenoTurn.h) and the default present mode fifo (§13.13): these proofs are replaced below.
@@ -345,7 +348,8 @@ if W5B:
     for what, ok in [
         ('xnu: the WebKit pass is last in the series (H1: then the halt patch), adds code only', ((DEV / 'patches/xnu/series').read_text().rstrip().endswith('\namethyst-webkit-lc.patch')
                                                                      or (DEV / 'patches/xnu/series').read_text().rstrip().endswith('\namethyst-webkit-lc.patch\namethyst-halt-root.patch')
-                                                                     or (DEV / 'patches/xnu/series').read_text().rstrip().endswith('\namethyst-webkit-lc.patch\namethyst-halt-root.patch\namethyst-halt-trail.patch'))
+                                                                     or (DEV / 'patches/xnu/series').read_text().rstrip().endswith('\namethyst-webkit-lc.patch\namethyst-halt-root.patch\namethyst-halt-trail.patch')
+                                                                     or (DEV / 'patches/xnu/series').read_text().rstrip().endswith('\namethyst-webkit-lc.patch\namethyst-halt-root.patch\namethyst-halt-trail.patch\namethyst-halt-final.patch'))
                                                                      and not any(l.startswith('-') and not l.startswith('---') for l in body.splitlines())),
         ('xnu: only with amethyst-webkit-lc=1', 'PE_parse_boot_argn("amethyst-webkit-lc", &on, sizeof(on)) || on != 1' in fn and fn.index('"amethyst-webkit-lc"') < fn.index('vn_getpath(')),
         ('xnu: exactly the three system paths, whole-path match', added.count('"/System/Library/ExtensionKit/Extensions/') == 3 and 'WebContentExtension.appex/com.apple.WebKit.WebContent"' in added
@@ -369,14 +373,14 @@ if H1:
     btn = (KIT / 'AmethystButtons.cpp').read_text()
     tb = (KIT / 'build-touch.py').read_text()
     for what, ok in [
-        ('xnu: the halt patch is last in the series (H1b: then the trail)', (DEV / 'patches/xnu/series').read_text().rstrip().endswith('\namethyst-halt-root.patch' + ('\namethyst-halt-trail.patch' if H1B else ''))),
+        ('xnu: the halt patch is last in the series (H1b: then the trail)', (DEV / 'patches/xnu/series').read_text().rstrip().endswith('\namethyst-halt-root.patch' + ('\namethyst-halt-trail.patch' if H1B else '') + ('\namethyst-halt-final.patch' if H1C else ''))),
         ('xnu: only "/" without MNT_ROOTFS/MNTK_SYSTEM, only in the non-system pass', 'if (uip->u_only_non_system && !(mp->mnt_flag & MNT_ROOTFS) && !(mp->mnt_kern_flag & MNTK_SYSTEM) && strcmp(mntname, "/") == 0) {' in hadd
                                                                                 and 'mount_iterdrop(mp);     // VFS_ITERATE_CB_DROPREF' in hadd),
         ('xnu: the stock skip kept (one changed line: its if becomes else if)', len(hdel) == 1 and hdel[0].strip() == '-\tif (uip->u_only_non_system'
                                                                                   and '} else if (uip->u_only_non_system' in hadd),
         ('xnu: halt row + flush only with amethyst-log-preflush, before force_reboot', 'if (amethyst_preflush_on()) {' in hadd and 'amethyst_preflush((howto & RB_HALT) ? "halt" : "restart");' in hadd
                                                                                       and hp.index('amethyst_preflush((howto') < hp.index('force_reboot:')),
-        ('buttons: only with amethyst-buttons=1, read-only SPMI (no write command)', 'PE_parse_boot_argn("amethyst-buttons",&enabled,sizeof enabled) && enabled==1' in btn
+        ('buttons: only with amethyst-buttons=1, read-only SPMI (no write command)', ('PE_parse_boot_argn("amethyst-buttons",&enabled,sizeof enabled) && (enabled==1 || enabled==2)' if H1C else 'PE_parse_boot_argn("amethyst-buttons",&enabled,sizeof enabled) && enabled==1') in btn
                                                                                        and 'amethyst_spmi_write' not in btn and 'AmethystSpmiWrite.h' not in btn),
         ('buttons: H1 stops on the first read error / H1b on denied or 100 in a row, raw rows capped at 32', 'rawRows<32' in btn and
             (('int stop=amethyst_buttons_error(&errors,rc,status);' in btn and 'if(!stop) {IOSleep(10);continue;}' in btn and 'if(rc)break;' not in btn) if H1B else 'if(rc)break;' in btn)),
@@ -405,7 +409,7 @@ if H1B:
         ('trail: adds code only', len(tdel) == 0),
         ('trail: no added line right after an attribute line (an __abortlike once made amethyst_preflush_on noreturn)',
             ' __abortlike\n+' not in tp and ' __abortlike\n #endif\n+' not in tp),
-        ('bootlog: flush cap 24', '>= 24) return -4;' in bl and '>= 4) return -4;' not in bl),
+        ('bootlog: flush cap 24 (H1c: 48)', (('>= 48) return -4;' in bl) if H1C else ('>= 24) return -4;' in bl)) and '>= 4) return -4;' not in bl),
         ('spmi: read8 and write8 take the shared lock and release it on every exit', 'if(amethyst_spmi_lock(ctx,delay))return -16;' in rd_h and rd_h.count('amethyst_spmi_unlock();') == 1
                                                                                          and 'if (amethyst_spmi_lock(io->ctx, io->delay_us)) return AN3B_TIMEOUT;' in wr_h
                                                                                          and wr_h.count('amethyst_spmi_unlock();') == 1),
@@ -441,6 +445,41 @@ if H1B:
             if rc == 0: raise SystemExit(f'H1b mutant SURVIVED: {what}')
             caught += 1
         print(f'PASS check-buttons-spmi (lock, error policy, filter release) + H1b mutants {caught}/{len(H1B_MUTANTS)} caught', flush=True)
+if H1C:
+    fp = (DEV / 'patches/xnu/amethyst-halt-final.patch').read_text()
+    fadd = '\n'.join(l[1:] for l in fp.splitlines() if l.startswith('+') and not l.startswith('+++'))
+    fdel = [l for l in fp.splitlines() if l.startswith('-') and not l.startswith('---')]
+    hp3 = (DEV / 'patches/ShengHidInput/0003-hid-hardware-buttons-as-a-built-in-consumer-control-device.patch').read_text()
+    h3add = '\n'.join(l[1:] for l in hp3.splitlines() if l.startswith('+') and not l.startswith('+++'))
+    nld = (DEV / 'scripts/build-native-legacy-display.py').read_text()
+    home = (DEV / 'package/AmethystHomeOnce.cpp').read_text()
+    for what, ok in [
+        ('final: the halt-final patch is last and only touches vfs_subr.c', (DEV / 'patches/xnu/series').read_text().rstrip().endswith('\namethyst-halt-final.patch')
+                                                                            and fp.count('--- a/') == 1 and '--- a/bsd/vfs/vfs_subr.c' in fp),
+        ('final: rows only in the final pass, before and after dounmount, mount not read after it',
+            fadd.count('if (!uip->u_only_non_system) {') == 2 and 'amethyst_halt_mount("final unmount", mp, mntname, 0);' in fadd
+            and 'amethyst_halt_mount("final unmount done", NULL, mntname, error);' in fadd),
+        ('final: one busy retry, only in the final pass and only with preflush on', 'if (!only_non_system && amethyst_halt_busy(ui.u_busy, sec)) {' in fadd
+            and 'if (sec > 1) {' in fadd and fadd.index('if (!amethyst_preflush_on()) {\n\t\treturn 0;') < fadd.index('if (sec > 1) {')),
+        ('final: adds code only', len(fdel) == 0),
+        ('final: no added line right after an attribute line', '__abortlike' not in fp and '__attribute__' not in fadd),
+        ('hid 0003: only with AMETHYST_H1C, its own pinned hash', "HID_H1C = os.environ.get('AMETHYST_H1C') == '1'" in nld
+            and "if HID_H1C or not p.name.startswith('0003')" in nld and "HID_PATCHED_SHA256 = 'd8c842a36c1573fbce6d8a412afedc98bb4cf37fa9bf34a7cbf2eb45bf7b6cec'" in nld),
+        ('hid 0003: the button device is never touch-enabled and is Built-In', 'touchEnabled=!buttonsOnly && PE_parse_boot_argn("sheng-touch-hid"' in h3add
+            and 'if(buttonsOnly)setProperty("Built-In",true);' in h3add),
+        ('hid 0003: one sink owner (the button device with amethyst-buttons=2)', h3add.count('(buttonsOnly || (!touchOnly && !buttonsSplit)) && &native_buttons_set_sink') == 2
+            and 'buttonsSplit=PE_parse_boot_argn("amethyst-buttons",&buttonMode,sizeof(buttonMode)) && buttonMode==2;' in h3add),
+        ('hid 0003: Consumer Control collection, report 4, Power / Vol+ / Vol-', '0x05,0x0c,0x09,0x01,0xa1,0x01,0x85,0x04,' in h3add
+            and '0x09,0x30,0x09,0xe9,0x09,0xea,0x15,0x00,0x25,0x01,0x75,0x01,0x95,0x03,0x81,0x02,' in h3add
+            and 'report[0]=4;report[1]=static_cast<unsigned char>((self->buttons>>1)&7);' in h3add),
+        ('hid 0003: a second driver is wrapped only when its dispatch is the wrapped original', 'if(table[kDispatch]!=originalDispatch)return;' in h3add
+            and 'if(originalDispatch){installSecond(driver);return;}' in h3add),
+        ('hid 0003: keyboard rows capped at 24', 'native_hid_keyboard_rows<kKeyboardRows' in h3add and 'kKeyboardRows=24' in h3add),
+        ('home: the button device only with amethyst-buttons=2 and the 0003 symbol present', '&native_hid_buttons_allocate && PE_parse_boot_argn("amethyst-buttons", &buttonMode, sizeof buttonMode) && buttonMode == 2' in home
+            and 'native_hid_buttons_allocate(void) __attribute__((weak_import));' in home),
+    ]:
+        if not ok: raise SystemExit(f'source proof failed: {what}')
+    print('PASS H1c source proofs (12)', flush=True)
 if B5:
     xp = (DEV / 'patches/xnu/amethyst-thread-dump.patch').read_text()
     added = '\n'.join(l[1:] for l in xp.splitlines() if l.startswith('+') and not l.startswith('+++'))
@@ -449,7 +488,8 @@ if B5:
         ('xnu: the thread dump patch is in the series, last (W5 boot 2: then the WebKit pass)', (DEV / 'patches/xnu/series').read_text().rstrip().endswith('amethyst-thread-dump.patch')
                                                                                                or (DEV / 'patches/xnu/series').read_text().rstrip().endswith('amethyst-thread-dump.patch\namethyst-webkit-lc.patch')
                                                                                                or (DEV / 'patches/xnu/series').read_text().rstrip().endswith('amethyst-thread-dump.patch\namethyst-webkit-lc.patch\namethyst-halt-root.patch')
-                                                                                               or (DEV / 'patches/xnu/series').read_text().rstrip().endswith('amethyst-thread-dump.patch\namethyst-webkit-lc.patch\namethyst-halt-root.patch\namethyst-halt-trail.patch')),
+                                                                                               or (DEV / 'patches/xnu/series').read_text().rstrip().endswith('amethyst-thread-dump.patch\namethyst-webkit-lc.patch\namethyst-halt-root.patch\namethyst-halt-trail.patch')
+                                                                                               or (DEV / 'patches/xnu/series').read_text().rstrip().endswith('amethyst-thread-dump.patch\namethyst-webkit-lc.patch\namethyst-halt-root.patch\namethyst-halt-trail.patch\namethyst-halt-final.patch')),
         ('xnu: the dump only adds code to task.c, one dump at a time', xp.startswith('--- a/osfmk/kern/task.c\n+++ b/osfmk/kern/task.c\n') and not any(l.startswith('-') and not l.startswith('---') for l in xp.splitlines())
                                                                          and 'os_atomic_cmpxchg(&busy, 0, 1, acquire)' in added and added.count('os_atomic_store(&busy, 0, release);') == 2),
         ('xnu: reads only (no suspend, no state write, no signal)', not any(x in added for x in ('thread_suspend', 'task_suspend', 'thread_set_state', 'set_saved_state', 'psignal', 'thread_abort', 'vm_map_write_user'))),

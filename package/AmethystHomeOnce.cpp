@@ -19,6 +19,9 @@
 extern "C" kern_return_t OSKextLoadKextWithIdentifier(const char *);
 extern "C" void native_hid_static_init(void) __asm__("__GLOBAL__sub_I_NativeHidInput.cpp");
 extern "C" IOService *native_hid_input_allocate(void);
+// H1c (PLAN-h1.md): ShengHidInput 0003 (AMETHYST_H1C builds only) adds the separate button device; weak, so other builds link as before.
+extern "C" IOService *native_hid_buttons_allocate(void) __attribute__((weak_import));
+extern "C" volatile uint32_t native_hid_buttons_last __attribute__((weak_import));
 extern "C" volatile uint32_t native_legacy_transfer_calls;   // AmethystDisplayOnlyProbe.cpp: one per frame copied to the GOP framebuffer
 extern "C" {
 volatile uint32_t amethyst_home_stage, amethyst_home_presses, amethyst_home_requests;
@@ -82,6 +85,16 @@ void amethyst_hid_publish(void) {
     bool attached = initialized && device->attach(resource);
     bool running = attached && device->start(resource);
     if (!running && device) { if (attached) device->detach(resource); device->release(); }
+    // H1c: with amethyst-buttons=2 the hardware buttons get their own built-in Consumer Control device on the same resource.
+    unsigned buttonMode = 0;
+    if (&native_hid_buttons_allocate && PE_parse_boot_argn("amethyst-buttons", &buttonMode, sizeof buttonMode) && buttonMode == 2) {
+        IOService *buttons = native_hid_buttons_allocate();
+        bool binit = buttons && buttons->init();
+        bool battached = binit && buttons->attach(resource);
+        bool brunning = battached && buttons->start(resource);
+        if (!brunning && buttons) { if (battached) buttons->detach(resource); buttons->release(); }
+        printf("amethyst-home: buttons device init=%u attached=%u running=%u (Consumer Control, built-in)\n", binit, battached, brunning);
+    }
     resource->release();
     amethyst_home_status = running ? kIOReturnSuccess : kIOReturnError;
     if (running) amethyst_home_stage = 5;
@@ -100,6 +113,14 @@ void native_hid_input_observed(unsigned event, int result) {
         return;
     }
     if (event == 4 || event == 5) printf("amethyst-home: Home %s rc=0x%x\n", event == 4 ? "press" : "release", (unsigned)result);
+    if (event == 7) {   // H1c: a report 4 of the button device (first 24)
+        static unsigned rows;
+        if (rows < 24) {
+            ++rows;
+            printf("amethyst-home: buttons report %u id/bits 0x%x rc=0x%x\n", rows, &native_hid_buttons_last ? (unsigned)native_hid_buttons_last : 0u,
+                (unsigned)result);
+        }
+    }
 }
 // display6: the lock screen is ready about when WidgetRenderer_Default starts (frames resumed 1-2 s after its launch in every run:
 // display1 247/248 s, display2 294/295, display3 292/294, display4 316/317, display5 135/135). The timer below looks for that process

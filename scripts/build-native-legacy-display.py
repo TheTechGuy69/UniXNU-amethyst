@@ -322,8 +322,14 @@ if not hid_tree.exists():
 # The build copy: pinned source + the device's ShengHidInput patches, in order. Its hash is fixed here, so a changed patch or source stops
 # the build instead of linking something unreviewed.
 HID_PATCHED_SHA256 = '801da9768af75d0d2689401301153cfdf524c7e0b5bb4e4aecf20f1e9be734d6'
-hid_patches = sorted((DEVICE / 'patches/ShengHidInput').glob('*.patch'))
-require([p.name[:4] for p in hid_patches] == ['0001', '0002'], f'ShengHidInput patches 0001 and 0002 only: {[p.name for p in hid_patches]}')
+# H1c (PLAN-h1.md; AMETHYST_H1C=1): + 0003, the separate built-in Consumer Control button device (amethyst-buttons=2) and the keyboard
+# event rows. Other stages keep 0001 + 0002 and their hash.
+HID_H1C = os.environ.get('AMETHYST_H1C') == '1'
+if HID_H1C:
+    HID_PATCHED_SHA256 = 'd8c842a36c1573fbce6d8a412afedc98bb4cf37fa9bf34a7cbf2eb45bf7b6cec'
+hid_patches = sorted(p for p in (DEVICE / 'patches/ShengHidInput').glob('*.patch') if HID_H1C or not p.name.startswith('0003'))
+require([p.name[:4] for p in hid_patches] == (['0001', '0002', '0003'] if HID_H1C else ['0001', '0002']),
+        f'ShengHidInput patches 0001 and 0002 (H1c: and 0003) only: {[p.name for p in hid_patches]}')
 hid_build = OUT / 'ShengHidInput-patched'
 hid_build.mkdir(exist_ok=True)
 (hid_build / 'NativeHidInput.cpp').write_bytes((hid_source_dir / 'NativeHidInput.cpp').read_bytes())

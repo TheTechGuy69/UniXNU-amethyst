@@ -1,0 +1,78 @@
+amethyst H1c (PLAN-h1.md): the final unmount pass on the shutdown trail. With amethyst-log-preflush=1 only: a row + log flush before each
+final-pass dounmount (name, fs type, MNT_ROOTFS, MNTK_SYSTEM) and after it (error; the mount is not read again), and one busy retry
+(1 s) instead of six (1+2+..+32 = 63 s), then on to buffers / network / the platform. /private/var is unmounted by the first pass.
+
+--- a/bsd/vfs/vfs_subr.c
++++ b/bsd/vfs/vfs_subr.c
+@@ -4241,6 +4241,47 @@
+ 	int     u_only_non_system;
+ };
+ 
++/*
++ * amethyst H1c (PLAN-h1.md): the final unmount pass on the trail. H1b run A stopped inside vfs_unmountall(FALSE) with nothing on disk:
++ * one row + log flush before and after each final-pass dounmount (the mount is not touched after it, it may be gone) and at a busy
++ * retry. This port gets one busy retry (1 s) instead of six (63 s): /private/var, the only persistent data, is already unmounted by the
++ * first pass. All only with amethyst-log-preflush=1.
++ */
++static void
++amethyst_halt_mount(const char *what, mount_t mp, const char *name, int error)
++{
++	extern int amethyst_preflush_on(void);
++	extern void amethyst_preflush(const char *why);
++	if (!amethyst_preflush_on()) {
++		return;
++	}
++	if (mp != NULL) {
++		printf("amethyst-halt: %s %s (%s) rootfs %d system %d\n", what, name, mp->mnt_vfsstat.f_fstypename,
++		    (mp->mnt_flag & MNT_ROOTFS) ? 1 : 0, (mp->mnt_kern_flag & MNTK_SYSTEM) ? 1 : 0);
++	} else {
++		printf("amethyst-halt: %s %s error %d\n", what, name, error);
++	}
++	amethyst_preflush(mp != NULL ? "final-unmount" : "final-unmount-done");
++}
++
++static int
++amethyst_halt_busy(int busy, int sec)
++{
++	extern int amethyst_preflush_on(void);
++	extern void amethyst_preflush(const char *why);
++	if (!amethyst_preflush_on()) {
++		return 0;
++	}
++	if (sec > 1) {
++		printf("amethyst-halt: final pass still busy (%d), continuing without more retries\n", busy);
++		amethyst_preflush("final-busy-giveup");
++		return 1;
++	}
++	printf("amethyst-halt: final pass busy (%d), one retry in 1 s\n", busy);
++	amethyst_preflush("final-busy");
++	return 0;
++}
++
+ static int
+ unmount_callback(mount_t mp, void *arg)
+ {
+@@ -4271,7 +4312,13 @@
+ 
+ 		mount_ref(mp, 0);
+ 		mount_iterdrop(mp);     // VFS_ITERATE_CB_DROPREF
++		if (!uip->u_only_non_system) {
++			amethyst_halt_mount("final unmount", mp, mntname, 0);
++		}
+ 		error = dounmount(mp, MNT_FORCE, 1, vfs_context_current());
++		if (!uip->u_only_non_system) {
++			amethyst_halt_mount("final unmount done", NULL, mntname, error);
++		}
+ 		if (error) {
+ 			uip->u_errs++;
+ 			printf("Unmount of %s failed (%d)\n", mntname ? mntname:"?", error);
+@@ -4315,6 +4362,9 @@
+ 		goto out;
+ 	}
+ 	if (ui.u_busy > 0) {            // Busy mounts - wait & retry
++		if (!only_non_system && amethyst_halt_busy(ui.u_busy, sec)) {
++			goto out;
++		}
+ 		tsleep(&nummounts, PVFS, "busy mount", sec * hz);
+ 		sec *= 2;
+ 		if (sec <= 32) {

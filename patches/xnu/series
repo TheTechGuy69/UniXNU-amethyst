@@ -20,3 +20,4 @@ amethyst-thread-dump.patch
 amethyst-webkit-lc.patch
 amethyst-halt-root.patch
 amethyst-halt-trail.patch
+amethyst-halt-final.patch

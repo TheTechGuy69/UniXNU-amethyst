@@ -91,7 +91,8 @@ extern "C" void native_buttons_set_sink(void (*callback)(void *,uint32_t),void *
     IOLockLock(sinkLock);sink=callback;sinkContext=context;
     if(sink)sink(sinkContext,current);IOLockUnlock(sinkLock);
     static bool started=false;unsigned enabled=0;
-    if(callback && PE_parse_boot_argn("amethyst-buttons",&enabled,sizeof enabled) && enabled==1 &&
+    // H1c: 2 = the same polling, reported through the separate button device (ShengHidInput 0003)
+    if(callback && PE_parse_boot_argn("amethyst-buttons",&enabled,sizeof enabled) && (enabled==1 || enabled==2) &&
         !__atomic_exchange_n(&started,true,__ATOMIC_ACQ_REL)) {
         thread_t thread=THREAD_NULL;
         kern_return_t rc=kernel_thread_start(worker,nullptr,&thread);
