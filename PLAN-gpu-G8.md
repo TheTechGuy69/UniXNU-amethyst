@@ -674,3 +674,19 @@ Pass: no split visible in the swipe window (owner) + [g8s]-style row of copies s
   check-rtc 41 cases / 29 mutants). amethyst-present=fifo kept (absent = no present policy, not fifo).
 - [g8m] swipe-window tag. Gate PASS (6 G8c2 proofs), chain --no-cache PASS (270 mutants), image ~/unixnu/boot-m5-g8c2.img sha256 7b0c9ce5…,
   17 kernel strings. Stage g8c2 (milestone g8c-vsync-60 on PASS).
+
+### 13.26 Lag ranking accepted (owner, 2026-12-19): ~/unixnu/research-lag-ranked-2026-12-19.md
+Before Dec 25, added to G8d:
+- (a) Raise the GPU memory-bandwidth vote (HFI index 5 = 6.67 GB/s today, never changed). Cheap, guarded, read back: refuse on a
+  bad vote/ack, log before/after, keep 763 MHz. Goal: scanout copy p50 below the 4.7 ms seen at idle in G8c boot 1.
+- (b) G8d-0 read-only survey, alongside the screen-size and scanline survey:
+  - CPU clock state (EPSS, read-only; Route A never sets it);
+  - fence-poll time (native_adreno_wait_outer[1], plus user-side polls);
+  - cache-flush counters (native_adreno_maint[]);
+  - changed-area sizes (the swap-request update rect, as a distribution).
+After Dec 25 (perf/G8e):
+- pipeline warm-up / a prebuilt pipeline cache in the seed (CI);
+- GPU clock climb 895 -> 960 -> 1050 MHz under the 70/65 C guard;
+- CPU governor;
+- CPU-fallback copy speedup.
+Unchanged: G8d keeps screen size, 123 key, tearing (G8d-1 A / G8d-2 B), brightness/K-POWER, and the 30-min acceptance.
