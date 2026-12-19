@@ -690,3 +690,75 @@ After Dec 25 (perf/G8e):
 - CPU governor;
 - CPU-fallback copy speedup.
 Unchanged: G8d keeps screen size, 123 key, tearing (G8d-1 A / G8d-2 B), brightness/K-POWER, and the 30-min acceptance.
+
+### 13.27 G8d perf + tearing plan (owner request 2026-12-19): PLAN ONLY, NOT BUILT, awaits owner
+Research, read-only, verified by Opus where noted.
+- Damage: QuartzCore calls IOMFB swap_dirty_region (0x1b63cfcb0; call site 0x189503910) on every swap.
+  - The rect lands at fb+0x2b0..0x2bc with flag fb+0x2e4. In our request that is inferred +273 (x,y,w,h) and flag +325.
+  - Inferred from the active-region rects at +17/+81, 64 bytes apart (= pipe stride).
+  - "Non-Dirty Frames"/"Skipped Frames" stats strings exist. CA_DISABLE_DIRTY_REGIONS exists.
+  - No IOSurface seed is reachable, so hashing would need a full read. Hashing is rejected: a GPU compare reads 26.5 MB, the same as the copy.
+- Pipelines (Opus-checked):
+  - The 1869 builds / 36.4 s are mostly the background primer: `PR made=1655`. About 214 are UI-driven.
+  - Every cache sits on the RAM Data: `drv load 0 save 274`, `SC fn 0/2064 cp 0/1622 rp 0/200`, 77 MB written then lost.
+  - The primer sorts its list (std::set, PrimeShaders.h:47/61), so QuartzCore/CoreUI come after MPS/MetalFX (not reached by 704 s). It starts at 90 s.
+  - The designed fix is capture-on-phone: `NativeAdrenoMetal.cacheexport` → export over the UFS log → `--pipeline-pack` → `.m2vpack` imported before the device opens. It is keyed by the exact m2v+Turnip build.
+  - A populated pack therefore needs CI run → capture boot → a 2nd CI run with the same m2v/Turnip.
+- Upstream (asteroids, same SM7635) already has zero-copy direct scanout (`dpu-scanout=2`, GopFramebuffer NativeLegacyDisplay.cpp:43-268).
+  - The display pipe fetches the compositor surface through the display SMMU bank (NativeUfs native_ufs_dpu_map).
+  - The flip latches in vblank (i562: ≤5.4 ms). It is flicker-free with gpuwait (T49).
+  - It is off upstream only for iPadOS 27 artifacts.
+  - DPU 9.2 layout from there: MDP 0xae01000; VIG0/1 0x4000/0x6000 (SRC0 addr +0x14, stride +0x24); CTL0 0x15000 (flush +0x18).
+
+**CI add-on run (one, optimized), patch patches/plugin/g8d-plugin.patch over g8b2:**
+- P1 damage copy:
+  - New wire NGP_METHOD_WAIT_SWAP2: NGPSwap + flags + ≤4 rects; NGP_VERSION bump; old kernels use the old method.
+  - The copy kernel dispatches only over the rect union (16x8 tiles).
+  - Full copy when: no hint, first frame, after any failed/stale completion, after a scanout change, and on every 60th frame (self-heal).
+  - Audit frames (1 in 60): a compare pass counts tiles that differ OUTSIDE the hint (hint misses). Any miss → the kernel turns damage off for the boot and logs it.
+- P2 skip unchanged = a valid hint with an empty rect: complete with no GPU work. No hashing (see above).
+- P3 pipelines:
+  - (a) Primer: ordered list, QuartzCore/CoreUI/RenderBox/SpringBoard libraries first, start at 30 s, keep waitForQuiet.
+  - (b) `[g8k]` 60 s delta row: pipelines n/ms, cache hit/miss, render/compute split, primer libs done/made, pack imported y/n.
+  - (c) Ship `NativeAdrenoMetal.cacheexport` so this boot captures the cache. The export runs only after 540 s idle; int-245: an export halves the frame rate while it scans.
+  - (d) After that boot (after Dec 25): CI run 2 with `--pipeline-pack` from the capture, same m2v/Turnip build.
+- P4 NGP_METHOD_COMPLETE_SWAP2: the plugin returns bytes copied, tiles copied, audit misses and frames skipped, on top of the G8b-2 timing.
+
+**Kernel, same G8d image:**
+- K1 hint:
+  - validateSwap reads +273/+325; the first 16 swaps log raw words +260..+330 (offset proof).
+  - The hint is used only if flag ∈ {0,1} and the rect lies inside the surface.
+  - Rects are unioned over dropped/replaced swaps (mailbox/expiry).
+  - `[g8y]` row every 60 s: frames full/partial/skipped, MB copied, MB a full copy would have cost, the boot's total GB (the "87 GB" baseline = offers × 26.5 MB), audit misses, hint off y/n.
+- K2 bandwidth vote:
+  - `amethyst-gpu-bw=<index>`: 6 = 8.17 GB/s, 7 = 18.6 GB/s; today index 5 = 6.67.
+  - Applied inside gpuVote, so the thermal guard and every re-vote keep it.
+  - A/B in one boot: table bandwidth until 300 s, then the raised index.
+  - Guard: the HFI blocking ack; a failed or late ack reverts to the table index and logs.
+  - Read back: the ack status plus native_gpu_perf_vote in a `[g8y] bw` row; the effect shows as [g8t] copy p50 before/after.
+- K3 G8d-0 survey, read-only:
+  - CPU: EPSS DOMAIN_STATE/LUT/PERF_STATE from CpuFreqProbe's read-only stage (0x17d91000/2000/3000).
+  - Display (MDP window 0xae01000, uncached, reads only):
+    - VIG0/1 SRC0 address vs our scanout PA; CTL0 flush.
+    - INTF_0..3 TIMING_ENGINE_EN 0x0, FRAME_COUNT 0xAC, LINE_COUNT 0xB0 (DPU layout, survey proves which one moves). From these: rate, lines/frame, frame period.
+  - GPU counters: native_adreno_wait_outer[] (fence-poll time), native_adreno_maint[] (cache-flush counters).
+  - Damage: rect size distribution (from K1).
+  - Plus the G8d geometry survey.
+  - The IO allowlist grows exactly by these windows.
+- K4 option A, scanline-timed copy: on only if K3 proves the counter usable in the same boot (monotonic, wraps at a plausible line count, 59-61 or 119-121 Hz).
+  - waitSwap holds the hand-off ≤ 8 ms until the scan is outside the damage band for the copy's expected time.
+  - It logs the scan line at hand-off and at completion: copies that overlapped the scan band.
+  - Limit: the copy shares the in-order GPU ring, so its start is not fully controllable; the row shows how often A fails.
+- Command line: 991/1000. A stage preset carries the new defaults: `amethyst-stage=g8d` implies damage=1, survey=1, scan-A=1 and gpu-bw=7 after 300 s. Explicit args win.
+**Gates:** host tests for the wire, union, audit, hint plausibility and the A window, with mutants; G8d proofs in the builder (the BW vote is the only new store: the HFI command and its doorbell, as gpuVote does today); chain --no-cache.
+**Pass (G8d perf):**
+- `[g8y]` total GB ≥ 50% below the full-copy baseline, with audit misses 0;
+- no tear in the swipe window (owner), and A overlaps ≤ 5% when A runs;
+- the BW ack is OK and the [g8t] copy p50 before/after is reported;
+- `[g8k]` shows the primer reaching QuartzCore by 300 s;
+- the G8c rules hold (0 resprings, no DeviceLost/-803/-816).
+**Not in G8d:**
+- populated pipeline pack (CI run 2, after a capture boot);
+- zero-copy direct scanout (= option B's better form, G8e, own approval: display SMMU bank + pipe source writes);
+- real-descriptor warm-up from the R journal;
+- `out->reserved=0` re-import (import p95 0.2 ms: Nah).
