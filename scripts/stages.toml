@@ -6421,3 +6421,38 @@ forbid = [
   "Halt/Restart Timed Out",
   "panic(",
 ]
+[h1d-restart]
+# H1d run B scope (owner 2026-12-19): Restart only. The full check is [h1d] (run A: Shut Down + buttons, PASS). Run B had no
+# volume press (volume proven in run A); expect is h1d minus "AmethystButtons: report=", plus the restart platform call (type 1).
+builder = "scripts/log/build-gpu-h1d.py"
+adreno_src = "NativeAdreno-ba74198"
+script = "~/unixnu/verify-h1d/build-h1d.sh"
+archive_log = "~/unixnu/verify-h1d/archive-build.log"
+build_log = "~/unixnu/log-m5-h1d-build.log"
+image = "~/unixnu/boot-m5-h1d.img"
+logdir = "~/unixnu/logs/m5-h1d"
+report = "~/unixnu/REPORT-boot-m5-h1d.md"
+boot = "stamped"
+expect = [
+  "AMETHYST GPU-CX: screen: stage H1D ",
+  "AmethystButtons: polling thread rc=0",
+  "unmount(1) / skipped (amethyst: the root without MNT_ROOTFS waits for the final pass)",
+  "amethyst-halt: final unmount done ",
+  "amethyst-halt: final unmount of the root / (apfs) skipped: mnt_flag 0x",
+  "amethyst-halt: step buffers ",
+  "amethyst-halt: step network-down ",
+  "amethyst-halt: psci version 0x",
+  "amethyst-halt: step platform-call type 1 rc 0 ",
+]
+forbid = [
+  "amethyst-home: buttons device",
+  "AmethystButtons: polling stopped",
+  "AmethystButtons: polling pon=-1 ",
+  " gpio=-1 version=",
+  "AmethystButtons: polling map failed",
+  "amethyst-exc: pid 1 (launchd)",
+  "amethyst-halt: step platform-returned ",
+  "amethyst-halt: step timeout-30s ",
+  "Halt/Restart Timed Out",
+  "panic(",
+]
