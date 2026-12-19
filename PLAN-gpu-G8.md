@@ -610,3 +610,20 @@ DeviceLost/-803/-816); RTC read=1.
   build (amethyst-ram-seed.yml, owner's CI run), batched with the pending Asia/Manila time zone item.
 - Real blur costs GPU (blur passes per material). Measure it in the perf stage (G8e): the same swipe window with Reduce Transparency on vs
   off; until the new seed, G8c's numbers depend on what the owner's Settings toggle was at boot (it persists only for that boot: RAM Data).
+
+### 13.22 Tearing (owner, 2026-12-19, G8c boot 1): plan, NOT BUILT
+Seen: a horizontal split, the next frame above/below the previous one, with Reduce Transparency on or off.
+Cause (expected since §5/§7): one scanout buffer (the GOP framebuffer), and the panel is a video-mode panel (every amethyst panel in
+live.dtb is `o16u_*_dsc_vid`), so the display engine reads that buffer continuously at the panel rate while the presenter's GPU copy
+writes it at an unrelated moment. No TE line, no DSI interrupt; the G8c vsync timer is software and not locked to the scan.
+Options:
+- A. Scan-synced copy (no new hardware writes): read the display engine's interface line/frame counter (read-only MMIO), start each GPU
+  copy right after the scan passes the bottom (vertical blanking) and keep the copy ahead of the scan; also gives the real panel rate
+  and a real vblank time for the vsync sender (G8c's timer can lock to it).
+- B. Double buffer + flip: a second scanout buffer (1220x2712x4 = 13.2 MiB, display-reachable), copy into the hidden one, then switch the
+  display engine's source address and flush; in video mode the switch latches at the next vblank by itself. The real fix, but new
+  writes to display-engine registers UEFI configured (their own guard, read-back, owner approval).
+Order: G8d-0 read-only survey first (with G8d's geometry survey): which panel/mode/rate is live, the interface's line and frame counter
+registers (do they move, at what rate), the source-address register (does it equal our scanout buffer), the flush register, the
+display SMMU route for a second buffer. Then A (G8d-1); B only if A cannot keep the copy ahead of the scan (G8d-2, own approval).
+Pass: no split visible in the swipe window (owner) + [g8s]-style row of copies started outside vblank = 0 (A) or flips latched = frames (B).
