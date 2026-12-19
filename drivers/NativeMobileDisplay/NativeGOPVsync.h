@@ -110,7 +110,7 @@ static inline int ngw_row(char *out, size_t size, const NgwWindow *w) {
     const uint64_t frames = (uint64_t)v->n + v->skipped;
     const unsigned permille = frames ? (unsigned)(v->skipped * 1000u / frames) : 0;
     const uint32_t p50 = ngi_pct(v, 50), p95 = ngi_pct(v, 95);
-    const int n = snprintf(out, size, "[g8s] swipe window 60 s: intervals=%u p50<=%u.%02u p95<=%u.%02u max=%u.%02u ms skipped=%llu (%u.%u%%) idle-gaps=%u verdict=%d",
+    const int n = snprintf(out, size, "[g8m] swipe window 60 s: intervals=%u p50<=%u.%02u p95<=%u.%02u max=%u.%02u ms skipped=%llu (%u.%u%%) idle-gaps=%u verdict=%d",
         v->n, p50 / 1000u, p50 % 1000u / 10u, p95 / 1000u, p95 % 1000u / 10u, v->max_us / 1000u, v->max_us % 1000u / 10u,
         (unsigned long long)v->skipped, permille / 10u, permille % 10u, v->idle, w->verdict);
     return n < 0 || (size_t)n >= size ? -1 : n;

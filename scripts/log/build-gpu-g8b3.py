@@ -36,7 +36,7 @@ B5 = os.environ.get('AMETHYST_G8B5') == '1'
 # H1d (PLAN-h1.md; build-gpu-h1d.py sets AMETHYST_H1D=1): H1c + amethyst-halt-rootskip.patch (the final pass leaves the MNT_ROOTFS
 # mount mounted: flags row, sync if read-write), buttons back on report 2 (amethyst-buttons=1; 0003 kept, split off). Stage h1d.
 # G8c (PLAN-gpu-G8.md §13.19; build-gpu-g8c.py sets AMETHYST_G8C=1): H1d + the original vsync sender and setDisplayRefreshProperties
-# bound (build-native-legacy-display.py re-proves them: -820), the vsync judge [g8v] (-821/-822/-823), the volume-up swipe window [g8s]
+# bound (build-native-legacy-display.py re-proves them: -820), the vsync judge [g8v] (-821/-822/-823), the volume-up swipe window [g8m] ([g8s] = the old silent-thread dumps)
 # (-824/-825), refresh published at 60 Hz, amethyst-present=fifo (mbox alias for boot 2), the RTC under the SPMI lock (-160). Stage g8c.
 G8C = os.environ.get('AMETHYST_G8C') == '1'
 H1D = os.environ.get('AMETHYST_H1D') == '1' or G8C

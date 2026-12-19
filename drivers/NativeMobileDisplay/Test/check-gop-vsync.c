@@ -1,5 +1,5 @@
 // G8c host test for NativeGOPVsync.h (PLAN-gpu-G8.md §13.19): the vsync judge (-821 rate, -822 send with no client, -823 never registered)
-// and the slow-swipe window (-824 frames, -825 no window / too few frames), the [g8v] / [g8s] rows and the combined verdict.
+// and the slow-swipe window (-824 frames, -825 no window / too few frames), the [g8v] / [g8m] rows and the combined verdict.
 // Build: cc -Wall -Wextra -Werror -fsanitize=address,undefined -I.. check-gop-vsync.c && ./a.out
 #include <stdio.h>
 #include <string.h>
@@ -63,7 +63,7 @@ int main(void) {
     // the window: 60 Hz pass
     NgwWindow w = window_with(16667, 3000);
     CHECK(w.verdict == 1 && w.iv.n >= 3000 && w.iv.skipped == 0);
-    CHECK(ngw_row(row, sizeof row, &w) > 0 && strstr(row, "[g8s] swipe window 60 s:") && strstr(row, "skipped=0 (0.0%) idle-gaps=0 verdict=1"));
+    CHECK(ngw_row(row, sizeof row, &w) > 0 && strstr(row, "[g8m] swipe window 60 s:") && strstr(row, "skipped=0 (0.0%) idle-gaps=0 verdict=1"));
     // 30 fps: p50 33 ms -> -824
     NgwWindow h = window_with(33333, 1700); CHECK(h.verdict == -824);
     // p50 at 18 ms -> -824 (above 17.75)

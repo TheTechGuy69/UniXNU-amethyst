@@ -6459,7 +6459,7 @@ forbid = [
 
 [g8c]
 # G8c (PLAN-gpu-G8.md §13.19, owner 2026-12-19): H1d + the original vsync sender / setDisplayRefreshProperties bound, [g8v] judge,
-# the volume-up slow-swipe window [g8s], refresh at 60 Hz, the RTC under the SPMI lock. Boot 1, fifo. Rules = [g8b5-kb1] (KB-1 scope:
+# the volume-up slow-swipe window [g8m], refresh at 60 Hz, the RTC under the SPMI lock. Boot 1, fifo. Rules = [g8b5-kb1] (KB-1 scope:
 # every g8a code but -807/-812, -816, -810, busy errors, DeviceLost) + the G8c verdict (-821..-825) + RTC read=1 (-160 = lock busy).
 builder = "scripts/log/build-gpu-g8c.py"
 adreno_src = "NativeAdreno-ba74198"
@@ -6629,7 +6629,7 @@ expect = [
   "AMETHYST G8: [g8v] refresh properties published at 60 Hz: ok",
   "AMETHYST G8: [g8v] t=",
   "AMETHYST G8: [g8v] send 1 args count=1 ",
-  "AMETHYST G8: [g8s] swipe window 60 s: ",
+  "AMETHYST G8: [g8m] swipe window 60 s: ",
   "AMETHYST G8: g8c verdict=1 at ",
   " refused=0 read=1",
 ]
@@ -6905,7 +6905,7 @@ expect = [
   "AMETHYST G8: [g8v] refresh properties published at 60 Hz: ok",
   "AMETHYST G8: [g8v] t=",
   "AMETHYST G8: [g8v] send 1 args count=1 ",
-  "AMETHYST G8: [g8s] swipe window 60 s: ",
+  "AMETHYST G8: [g8m] swipe window 60 s: ",
   "AMETHYST G8: g8c verdict=1 at ",
   " refused=0 read=1",
 ]
