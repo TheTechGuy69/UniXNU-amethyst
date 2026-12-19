@@ -46,7 +46,7 @@ if G8C2 and not G8C: raise SystemExit('AMETHYST_G8C2 needs AMETHYST_G8C')
 
 def series_text():
     # The older series-end proofs read the series without G8c boot 2's last patch (which must be last when G8C2 is on).
-    text = series_text().rstrip()
+    text = (DEV / 'patches/xnu/series').read_text().rstrip()
     tail = '\namethyst-ca-env.patch'
     if text.endswith(tail):
         if not G8C2: raise SystemExit('source proof failed: amethyst-ca-env.patch is in the series without AMETHYST_G8C2')
