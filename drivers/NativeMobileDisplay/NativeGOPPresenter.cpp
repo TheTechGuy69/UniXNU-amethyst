@@ -15,6 +15,14 @@
 #include "NativeGOPRow.h"
 #include "NativeGOPTiming.h"   // G8b-2: the plugin's per-frame timing ([g8t])
 #include "NativeGOPPresent.h"   // G8b-3: the display's present policy ([g8p])
+#if AMETHYST_G8C
+// G8c (PLAN-gpu-G8.md §13.19): the display's vsync judge (NativeLegacyDisplay.cpp) and the owner's volume-up mark (AmethystButtons.cpp;
+// weak: 0 without it). The slow-swipe window is fed here, under the gate, from every offered frame.
+#include "NativeGOPVsync.h"
+extern "C" {extern NgvState native_legacy_vsync_judge;extern volatile uint32_t amethyst_g8c_mark __attribute__((weak));}
+static NgwWindow g8cWindow;
+static int g8cFinal;
+#endif
 extern "C" void proc_selfname(char *,int);
 extern "C" {
 volatile uint32_t native_gop_ready,native_gop_failures;
@@ -310,14 +318,6 @@ extern "C" {extern volatile uint32_t amethyst_g8b_frozen __attribute__((weak));}
 // G8b-3: the GPU watcher's -810 second (weak: 0 without the GPU archive), and the display's present policy (NativeLegacyDisplay.cpp).
 extern "C" {extern volatile uint32_t amethyst_g8b_devlost __attribute__((weak));}
 extern "C" {extern NgqState native_legacy_present;extern volatile int native_legacy_present_on;}
-#if AMETHYST_G8C
-// G8c (PLAN-gpu-G8.md §13.19): the display's vsync judge (NativeLegacyDisplay.cpp) and the owner's volume-up mark (AmethystButtons.cpp;
-// weak: 0 without it). The slow-swipe window is fed here, under the gate, from every offered frame.
-#include "NativeGOPVsync.h"
-extern "C" {extern NgvState native_legacy_vsync_judge;extern volatile uint32_t amethyst_g8c_mark __attribute__((weak));}
-static NgwWindow g8cWindow;
-static int g8cFinal;
-#endif
 void NativeGOPPresenter::logRow(unsigned seconds,uint32_t gpuFaults,uint32_t gpuStuck) {
     NgrCounters c;
     NgjGpu g={gpuFaults,gpuStuck,0};
