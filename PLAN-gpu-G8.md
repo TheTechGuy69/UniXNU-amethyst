@@ -633,3 +633,17 @@ Pass: no split visible in the swipe window (owner) + [g8s]-style row of copies s
   survey's counters prove usable in the same boot, else it stays off and logs why).
 - Owner (2026-12-19, later): keep Reduce Transparency ON in the seed for performance until the perf stage / G8e, then re-evaluate. The seed
   change above is reverted (skip-setup-seed.py back to True, comment records the cause); M0/M1 stay closed.
+
+### 13.23 G8c boot 1 (fifo) result, 2026-12-19 (logs/m5-g8c/untagged-36658947): g8c verdict=-823
+- Vsync: refresh properties published at 60 Hz ok; NO client ever registered (selector 72 never reached the list: registered 0,
+  sends 0 for 600 s) -> -823 "binding unused". The binding itself is untested, not wrong. iOS's compositor did not ask our framebuffer for
+  vsync at all, so it paces itself some other way (its own timer / a different display source): research before boot 2.
+- Swipe window (volume-up mark 165 s, closed 242 s): intervals 1153, p50<=24.75 ms, p95<=50 ms, max 99 ms, skipped 38.3% -> -824
+  (same as the G8b-5 baseline: GPU-bound at 763 MHz; vsync pacing cannot help while no client uses it).
+- G8b rules held: 0 resprings, no DeviceLost, no -803/-816/-810, map waits 0 timed out. RTC read=1, refused 0 (fix works, no -160).
+  Logged only: -807 (offers 3276, CPU copies 68 = 2.1% vs 2%), -812 (36% skipped since boot). Peak 59.6 C.
+- Wi-Fi: w3 self-test scan found 0 networks (-644 scan-empty) -> w4 not started; stage check FAIL on that (router reachable?).
+- Bug: the swipe-window tag [g8s] collides with the old SpringBoard silent-5-s dump rows ([g8s] silent): rename the window row in the
+  next build.
+- Boot 2 (mailbox, same image) would repeat -823: decision 4 says boot 2 is the fix when boot 1 fails on the binding, so it waits for
+  the registration research.
