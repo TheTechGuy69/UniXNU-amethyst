@@ -55,3 +55,14 @@ Owner: build H1 next, one image, real power-off/restart proof; Safari GPU Proces
 4. If SYSTEM_OFF / SYSTEM_RESET returns: log the PSCI result and PSCI_FEATURES(SYSTEM_OFF/RESET/RESET2) + PSCI_VERSION, then spin
    (no fallback writes in H1b). The Qualcomm PS_HOLD path (PMIC PON reset-type config + drop PS_HOLD) needs register facts this repo
    does not have (gen-3 PMK8550 PON lives in TZ-owned blocks on Linux, which only calls PSCI): plan it only if H1b shows PSCI returns.
+
+## H1b built (2026-12-19, owner-approved as proposed)
+- patches/xnu/amethyst-halt-trail.patch (after amethyst-halt-root.patch): `amethyst-halt: step <name>` + flush before process-exit
+  notice, proc_shutdown x2, sync, root-unmount notice, unmount x2, DEXT notice, buffers, network-down; `power-off-notices` before
+  handlePlatformHaltRestart; `psci version .. features off/reset/reset2` then `platform-call` before haltRestart and
+  `platform-returned rc` after it; `timeout-30s` before the "Halt/Restart Timed Out" panic; `slow <step> N ms` for halt_log steps
+  >= 100 ms. All only with amethyst-log-preflush=1. BootLog preflush cap 4 -> 24.
+- AmethystSpmiRead.h / AmethystSpmiWrite.h: one weak `amethyst_spmi_busy` lock around every command (bounded 20000 polls, busy = no
+  command, -16 / AN3B_TIMEOUT). AmethystButtons.h `amethyst_buttons_error`: keep polling on dropped/failed/timeout/busy, stop on
+  denied or 100 in a row; first 4 errors logged; a stop releases held keys.
+- check-buttons-spmi.c now runs in the gate with 8 mutants. Stage h1b; run B adds one volume press so both runs share the rows.

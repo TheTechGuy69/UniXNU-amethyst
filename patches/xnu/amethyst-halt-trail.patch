@@ -1,0 +1,206 @@
+amethyst H1b (PLAN-h1.md): the shutdown trail. With amethyst-log-preflush=1 only: one row + log flush before each reboot_kernel step
+(process-exit notice, proc_shutdown x2, sync, root-unmount notice, unmount x2, DEXT notice, buffers, network), before the IOKit
+power-off notices, before and after the platform haltRestart (PSCI version + PSCI_FEATURES for SYSTEM_OFF / SYSTEM_RESET / RESET2
+logged first, read-only SMC queries), and before the 30 s "Halt/Restart Timed Out" panic; slow halt_log steps (>= 100 ms) printed.
+
+--- a/bsd/kern/kern_shutdown.c
++++ b/bsd/kern/kern_shutdown.c
+@@ -88,6 +88,23 @@
+ static void zprint_panic_info(void);
+ extern void halt_log_enter(const char * what, const void * pc, uint64_t time);
+ 
++/*
++ * amethyst H1b (PLAN-h1.md): one row and one log flush before each shutdown step, so a pull after a power-off or a hang shows the
++ * last step reached. Only with amethyst-log-preflush=1; thread context only (reboot_kernel).
++ */
++static void
++amethyst_halt_step(const char *step, int howto)
++{
++	extern int amethyst_preflush_on(void);
++	extern void amethyst_preflush(const char *why);
++	if (amethyst_preflush_on()) {
++		uint64_t ns;
++		absolutetime_to_nanoseconds(mach_absolute_time(), &ns);
++		printf("amethyst-halt: step %s howto 0x%x at %llu ms\n", step, howto, ns / 1000000ULL);
++		amethyst_preflush(step);
++	}
++}
++
+ #if DEVELOPMENT || DEBUG
+ extern boolean_t kdp_has_polled_corefile(void);
+ #endif /* DEVELOPMENT || DEBUG */
+@@ -211,6 +228,7 @@
+ 	/*
+ 	 * Notify the power management root domain that the system will shut down.
+ 	 */
++	amethyst_halt_step("process-exit-notice", howto);
+ 	IOSystemShutdownNotification(howto, kIOSystemShutdownNotificationStageProcessExit);
+ 
+ 	if ((howto & RB_QUICK) == RB_QUICK) {
+@@ -229,6 +247,7 @@
+ 
+ 		/* handle live procs (deallocate their root and current directories), suspend initproc */
+ 
++		amethyst_halt_step("proc-shutdown-1", howto);
+ 		startTime = mach_absolute_time();
+ 		proc_shutdown(TRUE);
+ 		halt_log_enter("proc_shutdown", 0, mach_absolute_time() - startTime);
+@@ -245,6 +264,7 @@
+ 		}
+ #endif
+ 
++		amethyst_halt_step("sync", howto);
+ 		startTime = mach_absolute_time();
+ 		sync((proc_t)NULL, (void *)NULL, (int *)NULL);
+ 
+@@ -254,6 +274,7 @@
+ 			halt_log_enter("shutdown.trace", 0, mach_absolute_time() - startTime);
+ 		}
+ 
++		amethyst_halt_step("root-unmount-notice", howto);
+ 		IOSystemShutdownNotification(howto, kIOSystemShutdownNotificationStageRootUnmount);
+ 
+ 		if (cl_sparse_push_error) {
+@@ -269,12 +290,15 @@
+ #endif /* DEVELOPMENT || DEBUG */
+ 		{
+ 			startTime = mach_absolute_time();
++			amethyst_halt_step("unmount-1", howto);
+ 			vfs_unmountall(TRUE);
+ 			halt_log_enter("vfs_unmountall", 0, mach_absolute_time() - startTime);
+ 		}
+ 
++		amethyst_halt_step("dext-notice", howto);
+ 		IOSystemShutdownNotification(howto, kIOSystemShutdownNotificationTerminateDEXTs);
+ 
++		amethyst_halt_step("proc-shutdown-2", howto);
+ 		startTime = mach_absolute_time();
+ 		proc_shutdown(FALSE);
+ 		halt_log_enter("proc_shutdown", 0, mach_absolute_time() - startTime);
+@@ -284,12 +308,14 @@
+ #endif /* DEVELOPMENT || DEBUG */
+ 		{
+ 			startTime = mach_absolute_time();
++			amethyst_halt_step("unmount-2", howto);
+ 			vfs_unmountall(FALSE);
+ 			halt_log_enter("vfs_unmountall", 0, mach_absolute_time() - startTime);
+ 		}
+ 
+ 
+ 
++		amethyst_halt_step("buffers", howto);
+ 		/* Wait for the buffer cache to clean remaining dirty buffers */
+ 		startTime = mach_absolute_time();
+ 		for (iter = 0; iter < 100; iter++) {
+@@ -313,6 +339,7 @@
+ 	 * because that will lock out softints which the disk
+ 	 * drivers depend on to finish DMAs.
+ 	 */
++	amethyst_halt_step("network-down", howto);
+ 	startTime = mach_absolute_time();
+ 	if_down_all();
+ 	halt_log_enter("if_down_all", 0, mach_absolute_time() - startTime);
+--- a/iokit/Kernel/IOPlatformExpert.cpp
++++ b/iokit/Kernel/IOPlatformExpert.cpp
+@@ -874,12 +874,51 @@
+ #if !defined(__x86_64)
+ __abortlike
+ #endif
++/*
++ * amethyst H1b (PLAN-h1.md): shutdown rows with a log flush (bsd/kern/kern_xxx.c amethyst_preflush, amethyst-log-preflush=1 only),
++ * and read-only PSCI queries (PSCI_VERSION, PSCI_FEATURES) over SMC, the conduit ArmDTPlatform uses for SYSTEM_OFF / SYSTEM_RESET.
++ */
++extern "C" int amethyst_preflush_on(void);
++extern "C" void amethyst_preflush(const char *why);
++static bool
++amethyst_halt_on(void)
++{
++	return amethyst_preflush_on() != 0;
++}
++static void
++amethyst_halt_platform_step(const char *step, unsigned int type, int rc)
++{
++	if (amethyst_halt_on()) {
++		uint64_t ns;
++		absolutetime_to_nanoseconds(mach_absolute_time(), &ns);
++		printf("amethyst-halt: step %s type %u rc %d at %llu ms\n", step, type, rc, ns / 1000000ULL);
++		amethyst_preflush(step);
++	}
++}
++static uint64_t
++amethyst_psci_query(uint64_t function, uint64_t argument)
++{
++#if defined(__arm64__)
++	register uint64_t x0 __asm__("x0") = function;
++	register uint64_t x1 __asm__("x1") = argument;
++	register uint64_t x2 __asm__("x2") = 0;
++	register uint64_t x3 __asm__("x3") = 0;
++	__asm__ volatile ("smc #0" : "+r" (x0), "+r" (x1), "+r" (x2), "+r" (x3) : : "memory");
++	return x0;
++#else
++	(void)function; (void)argument;
++	return ~0ULL;
++#endif
++}
++
+ static void
+ IOShutdownNotificationsTimedOut(
+ 	thread_call_param_t p0,
+ 	thread_call_param_t p1)
+ {
+ #if !defined(__x86_64__)
++	/* amethyst H1b (PLAN-h1.md): say so on disk before the panic (amethyst-log-preflush=1) */
++	amethyst_halt_platform_step("timeout-30s", (unsigned int)(uintptr_t)p0, 0);
+ 	/* 30 seconds has elapsed - panic */
+ 	panic("Halt/Restart Timed Out");
+ 
+@@ -1040,6 +1079,7 @@
+ 			thread_call_enter1_delayed( shutdown_hang, (thread_call_param_t)(uintptr_t)timeout, deadline );
+ 		}
+ 
++		amethyst_halt_platform_step("power-off-notices", type, 0);
+ 		pmRootDomain->handlePlatformHaltRestart(type);
+ 		/* This notification should have few clients who all do
+ 		 *  their work synchronously.
+@@ -1095,6 +1135,17 @@
+ 	if (gIOPlatform) {
+ 		// note that this will not necessarily halt or restart the system...
+ 		// Implementors of this function will check the type and take action accordingly
++		if (!panic_begin_called && (type == kPEHaltCPU || type == kPERestartCPU || type == kPEUPSDelayHaltCPU) && amethyst_halt_on()) {
++			/* amethyst H1b (PLAN-h1.md): what the firmware says it supports, then the platform call (PSCI in ArmDTPlatform) */
++			uint64_t version = amethyst_psci_query(0x84000000ULL, 0);
++			printf("amethyst-halt: psci version 0x%llx features off 0x%llx reset 0x%llx reset2 0x%llx\n", version,
++			    amethyst_psci_query(0x8400000AULL, 0x84000008ULL), amethyst_psci_query(0x8400000AULL, 0x84000009ULL),
++			    amethyst_psci_query(0x8400000AULL, 0xC4000012ULL));
++			amethyst_halt_platform_step("platform-call", type, 0);
++			int amethyst_rc = gIOPlatform->haltRestart(type);
++			amethyst_halt_platform_step("platform-returned", type, amethyst_rc);
++			return amethyst_rc;
++		}
+ 		return gIOPlatform->haltRestart(type);
+ 	} else {
+ 		return -1;
+--- a/iokit/Kernel/IOPMrootDomain.cpp
++++ b/iokit/Kernel/IOPMrootDomain.cpp
+@@ -946,11 +946,21 @@
+ 	return 0;
+ }
+ 
++/* amethyst H1b (PLAN-h1.md): slow shutdown steps on the console too (amethyst-log-preflush=1, bsd/kern/kern_xxx.c), print only */
++extern "C" int amethyst_preflush_on(void);
++
+ extern "C" void
+ halt_log_enter(const char * what, const void * pc, uint64_t time)
+ {
+ 	uint64_t nano, millis;
+ 
++	if (amethyst_preflush_on()) {
++		uint64_t amethyst_nano;
++		absolutetime_to_nanoseconds(time, &amethyst_nano);
++		if (amethyst_nano / NSEC_PER_MSEC >= 100) {
++			printf("amethyst-halt: slow %s %llu ms\n", what, (unsigned long long)(amethyst_nano / NSEC_PER_MSEC));
++		}
++	}
+ 	if (!gHaltLog) {
+ 		return;
+ 	}

@@ -1730,7 +1730,7 @@ int amethyst_boot_log_preflush(const char *why) {
   if (enabled < 0) {unsigned v = 0; enabled = PE_parse_boot_argn("amethyst-log-preflush", &v, sizeof v) && v == 1;}
   if (!enabled) return -1;
   static volatile uint32_t calls;
-  if (__atomic_fetch_add(&calls, 1, __ATOMIC_RELAXED) >= 4) return -4;
+  if (__atomic_fetch_add(&calls, 1, __ATOMIC_RELAXED) >= 24) return -4;   // H1b (PLAN-h1.md): the shutdown trail flushes ~15 times
   if (&native_ram_block_ready)
     printf("amethyst-preflush: %s ramblock ready=%u reads=%llu writes=%llu failures=%llu resident=%llu\n", why ? why : "?",
            native_ram_block_ready, (unsigned long long)native_ram_block_reads, (unsigned long long)native_ram_block_writes,

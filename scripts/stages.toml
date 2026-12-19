@@ -6304,3 +6304,41 @@ forbid = [
   "Halt/Restart Timed Out",
   "panic(",
 ]
+
+[h1b]
+# H1b (PLAN-h1.md, owner 2026-12-19): H1 + the shutdown trail, the shared SPMI lock, error-tolerant buttons. Same two runs: A = buttons
+# then Settings > Shut Down (dark until the power button), B = a volume press then AssistiveTouch Restart (restarts by itself). Judged
+# on the button and halt rows only; "platform-returned" or "timeout-30s" means the platform call did not end the boot.
+# Milestone h1-power-buttons after both runs pass.
+builder = "scripts/log/build-gpu-h1b.py"
+adreno_src = "NativeAdreno-ba74198"
+script = "~/unixnu/verify-h1b/build-h1b.sh"
+archive_log = "~/unixnu/verify-h1b/archive-build.log"
+build_log = "~/unixnu/log-m5-h1b-build.log"
+image = "~/unixnu/boot-m5-h1b.img"
+logdir = "~/unixnu/logs/m5-h1b"
+report = "~/unixnu/REPORT-boot-m5-h1b.md"
+milestone_name = "h1-power-buttons"
+boot = "stamped"
+expect = [
+  "AMETHYST GPU-CX: screen: stage H1B ",
+  "AmethystButtons: polling thread rc=0",
+  "AmethystButtons: polling pon=",
+  "AmethystButtons: report=",
+  "unmount(1) / skipped (amethyst: the root without MNT_ROOTFS waits for the final pass)",
+  "amethyst-halt: step network-down ",
+  "amethyst-halt: unmounts and buffers done, howto 0x",
+  "amethyst-halt: psci version 0x",
+  "amethyst-halt: step platform-call ",
+]
+forbid = [
+  "AmethystButtons: polling stopped",
+  "AmethystButtons: polling pon=-1 ",
+  " gpio=-1 version=",
+  "AmethystButtons: polling map failed",
+  "amethyst-exc: pid 1 (launchd)",
+  "amethyst-halt: step platform-returned ",
+  "amethyst-halt: step timeout-30s ",
+  "Halt/Restart Timed Out",
+  "panic(",
+]

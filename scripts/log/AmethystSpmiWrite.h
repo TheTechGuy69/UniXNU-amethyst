@@ -70,14 +70,18 @@ static inline int an3b_write8(An3bIo *io, unsigned ppid, unsigned apid, uint8_t 
     *status = 0;
     if (!an3b_allowed(ppid, apid, reg, value, io->keep) || io->writes >= (io->keep ? 5u : AN3B_MAX_WRITES)) {++io->refused; return AN3B_REFUSED;}
     ++io->writes;
+    // H1b: the shared SPMI lock (AmethystSpmiRead.h); busy -> AN3B_TIMEOUT with no command issued (the caller reverts as for a timeout)
+    if (amethyst_spmi_lock(io->ctx, io->delay_us)) return AN3B_TIMEOUT;
+    int rc = AN3B_TIMEOUT;
     io->chn_write(io->chn, 0x10, value);                       // WDATA0
     io->chn_write(io->chn, 0x00, (0u << 27) | ((uint32_t)reg << 4) | 0u);               // CMD: EXT_WRITEL, 1 byte
     for (unsigned i = 0; i < AN3B_POLLS; ++i) {
         *status = io->chn_read(io->chn, 0x08);
-        if (*status & 1u) return (*status & 0xeu) ? AN3B_STATUS : 0;
+        if (*status & 1u) {rc = (*status & 0xeu) ? AN3B_STATUS : 0; break;}
         io->delay_us(io->ctx);
     }
-    return AN3B_TIMEOUT;
+    amethyst_spmi_unlock();
+    return rc;
 }
 static inline int an3b_read(An3bIo *io, uint8_t reg, uint8_t *v) {
     uint32_t sts = 0;

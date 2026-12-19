@@ -21,3 +21,14 @@ static inline int amethyst_buttons_step(struct AmethystButtonsFilter *f,
     if(changed)f->stable=sample;
     f->previous=sample;*report=f->stable;return changed;
 }
+// H1b (PLAN-h1.md): the polling error policy. Run A stopped at the first error (one dropped command while Wi-Fi used the bus).
+// Keep polling through transient errors (dropped, failed, timeout, lock busy); stop on a denied status (bit 2: the arbiter refuses
+// this EE, retrying cannot help) or after AMETHYST_BUTTONS_ERROR_RUN errors in a row. Returns 1 when polling must stop.
+#define AMETHYST_BUTTONS_ERROR_RUN 100u
+struct AmethystButtonsErrors { unsigned total,run; };
+static inline int amethyst_buttons_error(struct AmethystButtonsErrors *e,int rc,uint32_t status) {
+    if(!rc) {e->run=0;return 0;}
+    ++e->total;++e->run;
+    if(rc==-5 && (status&4))return 1;
+    return e->run>=AMETHYST_BUTTONS_ERROR_RUN;
+}

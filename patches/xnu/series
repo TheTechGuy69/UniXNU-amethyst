@@ -19,3 +19,4 @@ amethyst-wifi-w4.patch
 amethyst-thread-dump.patch
 amethyst-webkit-lc.patch
 amethyst-halt-root.patch
+amethyst-halt-trail.patch
