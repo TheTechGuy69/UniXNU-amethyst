@@ -136,3 +136,13 @@ power does nothing; after Shut Down the screen froze, power held at ~60 s.
   write path only). control=01 is a button-register-shaped value: the RTC read collided with button polling, the RTC is not disabled.
 - Fix (small, with G8c): the RTC sequence takes amethyst_spmi_lock for each command and releases it (same bounded wait; busy = a new
   -157 "busy", never a guess), plus a check-rtc fault mode for the busy lock.
+
+## K-POWER update (owner, 2026-12-19): iOS does receive Power
+- Power + volume up shows "slide to power off": backboardd/SpringBoard accept our Consumer Power 0x30 (it is not a sender/usage filter).
+- H1d single press: one down at 176.993 s, one up at 177.080 s (87 ms), raw PMIC rows one change each way: no bounce, no repeat, no
+  timing problem. Nothing display-related logged after it (no display power-state or brightness request reached our driver's rows).
+- Likely: a single press means "lock = turn the display off", which iOS does through the display/backlight path (display power state and
+  brightness on the framebuffer service), which this port does not implement: so the press is taken and nothing visible happens.
+- Plan (with G8d brightness, same build): log every display power-state / brightness / property request backboardd sends to our display
+  driver (first N, with values); then map display-off to panel off (backlight 0 / DCS display off) and display-on back. If no request
+  arrives at all, the gap is earlier (a missing backlight service backboardd looks up) and the log says which lookup fails.
