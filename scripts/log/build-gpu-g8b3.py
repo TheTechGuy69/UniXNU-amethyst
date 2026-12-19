@@ -396,7 +396,7 @@ if H1B:
         ('trail: only with amethyst-log-preflush (both helpers check it first)', tadd.count('if (amethyst_preflush_on()) {') == 2 and 'if (amethyst_halt_on()) {' in tadd
                                                                                 and 'amethyst_preflush_on() && ' not in tadd),
         ('trail: notices, platform call and return, 30 s timeout rows', all(f'amethyst_halt_platform_step("{x}"' in tadd for x in ('power-off-notices', 'platform-call', 'platform-returned', 'timeout-30s'))
-                                                                          and tadd.index('amethyst_halt_platform_step("timeout-30s"') < tadd.index('panic("Halt/Restart Timed Out");')),
+                                                                          and tp.index('amethyst_halt_platform_step("timeout-30s"') < tp.index('panic("Halt/Restart Timed Out");')),
         ('trail: PSCI queries are VERSION and FEATURES only (no other function id)', 'amethyst_psci_query(0x84000000ULL, 0)' in tadd
                                                                                       and tadd.count('amethyst_psci_query(0x8400000AULL, ') == 3
                                                                                       and tadd.count('amethyst_psci_query(0x') == 4),
