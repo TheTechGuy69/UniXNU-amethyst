@@ -762,3 +762,7 @@ Research, read-only, verified by Opus where noted.
 - zero-copy direct scanout (= option B's better form, G8e, own approval: display SMMU bank + pipe source writes);
 - real-descriptor warm-up from the R journal;
 - `out->reserved=0` re-import (import p95 0.2 ms: Nah).
+- Owner decisions (2026-12-19): (1) bandwidth index 7 (18.6 GB/s) at 300 s; refused/reverted without the ack, read back, temperatures
+  watched (70/65 C guard stays). (2) Cache export at the end of boot 1 (after 540 s idle). (3) Boot 1 = perf/tearing + survey; boot 2 =
+  screen size, 123, brightness/K-POWER, 30-min acceptance. (4) Zero-copy scanout -> G8e, own approval. One CI run only. Build only after
+  G8c boot 2 (g8c2) is pulled and evaluated.
