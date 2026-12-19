@@ -33,11 +33,12 @@ iPadOS 17.7.11 running on the Xiaomi Redmi Note 14 Pro+ 5G (`amethyst`, SM7635),
 | Time zone | 🟡 | defaults to US/Pacific; local time zone comes with the next seed |
 | Blur | 🟡 | visible, but collapses to one colour (brown); fix in progress (M1) |
 | Icons | ❌ | `lsd` waits for an `IONetworkController` before icon services start; en0 exists since W4, re-check pending |
-| Shut down / reboot | ❌ | hangs at "shutting down"; force reboot for now |
+| Shut down / reboot | ✅ | Restart and Shut Down reach the firmware (PSCI 1.1) cleanly (H1); quirk: Shut Down reboots to Android (the PMIC is left set to reset) |
 | Persistence | ❌ | Data lives in RAM |
-| Wi-Fi | 🟡 in progress | WCN6750 with the ath11k driver: **joins a WPA2 network from Settings** (W4: checkmark, the router lists the phone, held 300 s with 0 drops); no internet yet: DHCP next (W5) |
+| Wi-Fi | ✅ | WCN6750 with the ath11k driver: joins WPA2 from Settings, **DHCP, DNS and HTTPS work** (W5); Safari pages do not render yet (WebKit's GPU process is refused the GPU) |
 | Audio | 🔜 planned | same-SoC reference (asteroids speakers) |
-| Battery / buttons / reboot | 🔜 planned | references found (HakiOS, PSCI) |
+| Buttons | 🟡 | volume and Home reach iOS from the PMIC (H1); power does not lock/wake yet (iOS drops it in user space); volume changes no level (no audio route yet) |
+| Battery | 🔜 planned | references found (HakiOS) |
 | BT / cellular / camera | ❌ | research only, see roadmap |
 
 ## GPU bring-up
@@ -67,7 +68,8 @@ iPadOS 17.7.11 running on the Xiaomi Redmi Note 14 Pro+ 5G (`amethyst`, SM7635),
 | G7f-2a | map wait no longer holds the driver's global lock ✅ |
 | G7f-2 | buffering, 510 → 763 MHz, SpringBoard and system clients on the GPU, resumable teardown, touch preset ✅ (milestones) |
 | G8a | **GPU presenter drives the panel**: backboardd's plugin GPU-copies every frame into the scanout; 10 min, 0 failures, 0.6% CPU copies ✅ (milestone) |
-| G8b–G8e | KB-1 + steady 60 Hz (G8b), vsync (G8c), screen size + acceptance (G8d), 120 Hz (G8e) 🎯 |
+| G8b | **KB-1 fixed**: no more SpringBoard GPU device-lost after the keyboard/Messages (bounded busy waits, switch reservation) ✅ (milestone) |
+| G8c–G8e | vsync 60 Hz (G8c), screen size + acceptance (G8d), 120 Hz (G8e) 🎯 |
 
 Every hardware stage runs behind its own boot argument, a store guard, bounded waits and a host-side chain test (fault runs + mutants) before it ever touches the phone. Each passing stage is kept as a `milestone/*` tag.
 
@@ -83,21 +85,20 @@ Every hardware stage runs behind its own boot argument, a store guard, bounded w
 | W2 / W2c | **WCN supplies + WLFW handshake**: rails 968/1856/1256 mV acked, S1J set, board data `bdwlan.elf` downloaded, **firmware ready (FW_INIT_DONE)** ✅ (milestone) |
 | W3 | **ath11k scan**: the Linux ath11k driver (asteroids' module, 102 objects) runs the firmware session itself on its own kernel thread; DMA window + SMMU route; self-test scan found **2 networks, 2.4 + 5 GHz** (names logged only as length + hash); 300 s soak with no firmware fault ✅ (milestone) |
 | W4 / W4b | **WPA2 connected from Settings**: `en0` for iOS, wifid → the control socket → wpa_supplicant 2.12 (built in CI, pinned by CDHash); iPadOS 17's 856-byte join request; connected in 20 s, **held 300 s, 0 drops** (names, addresses and keys never logged) ✅ (milestone) |
-| W5 | DHCP/DNS (internet) 🔜 |
+| W5 | **internet**: DHCP lease, DNS and HTTPS (TCP and QUIC) answers, joined 300 s without a break; Safari rendering is a known issue ✅ (milestone) |
 
 Reference path: [filipnavara/UniXNU-asteroids](https://github.com/filipnavara/UniXNU-asteroids) (Nothing Phone 3a, SM7635), whose Qualcomm SMEM/SMP2P/QMP/GLINK/QRTR/MDT libraries W1 uses unchanged. Plan: `PLAN-wifi.md`.
 
 ## Roadmap
 
-Next, in order: **G8b** (KB-1 fix + steady 60 Hz) → W5 (internet) → HWB buttons + reboot/power-off (PSCI) → G8c (vsync 60 Hz) → G8d (screen size fixes incl. the keyboard + 30-minute acceptance run, target Dec 25) → G8e (120 Hz, stretch).
+Done: G8b (KB-1), W5 (internet), H1 (buttons + restart/power-off through PSCI). Next, in order: **G8c** (vsync 60 Hz, plus the RTC read fix) → G8d (screen size fixes incl. the keyboard + 30-minute acceptance run, target Dec 25) → G8e (120 Hz, stretch).
 
 | Series | What | Difficulty |
 |---|---|---|
-| G8b–G8e | KB-1 + 60 Hz (G8b), vsync (G8c), screen size + acceptance (G8d), 120 Hz stretch (G8e); G8a done | hard |
-| W5 | Wi-Fi internet (DHCP/DNS) | medium |
-| HWB1–HWB3 | hardware buttons (removes the automatic Home press) | easy |
+| G8c–G8e | vsync (G8c), screen size + acceptance (G8d), 120 Hz stretch (G8e); G8a–G8b done | hard |
+| — | power button lock/wake (iOS user space), audio route for volume | medium |
 | B1–B5 | battery % and charging | partly easy |
-| — | reboot / power-off (PSCI), time zone, About serial/model | easy |
+| — | time zone, About serial/model | easy |
 | TTW1–TTW6 | screen sleep/wake and tap to wake | medium |
 | A1–A4 | audio | medium |
 | SEN1–SEN4 | sensors | medium-hard |
