@@ -551,3 +551,36 @@ c. Fix: the presenter's fence numbers (strong reference through the display arch
   its run loop's mach_msg receive: idle, not a hang. G8b-4's 21 s backboardd freeze (GPU idle, turn owned, queue empty) not reproduced.
 - Known issue K-FREEZE (G8 backlog): user-side freeze, GPU idle; the G8b-5 -816 dump stays in the image line to catch it. No G8b-6 without
   the owner. The 123 key -> G8d (geometry); refused/expired CPU copies -> G8c. Next: W5, then G8c. Report REPORT-boot-m5-g8b5-2026-12-17.md.
+
+### 13.19 G8c plan (2026-12-19; NOT BUILT, awaiting owner; budget 2 boots)
+Research (1 Sonnet agent, read-only, own worktree; key facts re-checked by Opus in the disassembly):
+- check-g8-binding.py PASS again on f18b4df8 / 0ca5f0ba. Vsync sender 0xfffffff005796720: 404 B, sha256 59f1a7b1dfc4…565f,
+  callees memset/send wrapper/log, one caller (the forwarder 0x578b06c, called once from 0x578a8c4 in slot 346 = the swap-retire pump).
+  setDisplayRefreshProperties 0xfffffff00579ebb8: 484 B, sha256 00a13a4c8f2e…a2a2, no caller, publishes IOMFBDisplayRefresh (6 numbers
+  from slot 301: min/max interval in 32.32 s + mach time, step). No PAC/BTI in either; no lock taken by either.
+- **Our call is wrong today (never reached: no stub panic ever happened = no vsync client ever registered).** Original call site
+  0x578a8b8..c4: x1 = this+256 (vblank COUNT, ++ per vblank by 0x579662c), x2 = this+264 (vblank time), x3 = this+272 (interval, mach).
+  vsyncTick passes (now, continuous time, interval). G8c passes (our own count, mach_absolute_time, interval in mach ticks).
+- The sender walks the client list at +5592 and sends 6 words per client through the stored async reference (inferred
+  sendAsyncResult64 with CanDrop; "dropped VBL message" on failure, no unlink). Original pacing: one send per slot-346 retire pass while
+  clients exist; the vblank stamp function has no caller in the image (its platform subclass is absent). None when no client.
+- At 60 Hz nothing publishes IOMFBDisplayRefresh today (registerService publishes only for sheng-vsync > 60).
+
+Build (G8C on top of H1d, kernel + display archive only, no CI):
+1. Bind both hooks only if the builder re-proves: full sha256 + length of both functions, the forwarder's single caller 0x578a8c4 in
+   slot 346 (vtable entry 0x578a428), the x1/x2/x3 loads at 0x578a8b8..c0, no pac/aut/bti words. Any mismatch: builder prints -820 and
+   makes no image. The panicking stubs leave the probe only in the G8C build.
+2. vsyncTick: (count, mach_absolute_time(), interval); refresh properties published at sheng-vsync=60 too (G8C only).
+3. [g8v] row every 60 s: clients registered/removed (selector 72), vsync sent, per-second rate min/max over windows with a client, sends
+   with no client (must be 0), dropped-VBL count (log text), late ticks, refresh published once; first 3 sends logged with their args.
+4. Present mode: fifo default. amethyst-present accepts `mbox` (= mailbox, same length as fifo); boot-stamped.py --present mbox swaps the
+   one exact `amethyst-present=fifo` in the image (same image, same sha before stamping).
+5. RTC: art_command takes amethyst_spmi_lock (bounded, same 20000 polls) around each command, unlocks on every exit; busy -> ART_BUSY ->
+   verdict -160 (new; -157/-158/-159 are taken) with no guessed value; check-rtc fault "busy" + mutants (lock dropped, unlock missing).
+6. Gate: G8C proofs + mutants, chain --no-cache, kernel/archive string checks; stage g8c, milestone g8c-vsync-60.
+
+Codes: -820 binding mismatch (build, no image); -821 vsync rate outside 59-61 /s in a 60 s window with a client registered and frames
+queued; -822 a vsync sent while no client is registered, or sends continuing 10 s after the last client left; -823 (new, decision)
+no vsync client registered by 300 s (binding unused: honest negative, not a pass).
+Pass: 60 ± 1 vsync/s while frames are queued, none when idle; frame interval p50 16.7 ± 1 ms; skipped < 5%; G8b rules (0 resprings, no
+DeviceLost/-803/-816); RTC read=1.
