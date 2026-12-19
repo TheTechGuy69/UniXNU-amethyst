@@ -96,3 +96,12 @@ power does nothing; after Shut Down the screen froze, power held at ~60 s.
   wrapper now also wraps the button device's driver when its dispatch is the same original).
 - If power still does nothing with `page 0xc usage 0x30` dispatched from the button device's driver, the next suspect is backboardd's
   sender check (needs a user-space look), not the kernel path.
+
+## H1c run A result (2026-12-19, logs/m5-h1c/untagged-339c010a): check FAIL, no milestone
+- Shutdown: the final pass unmounted this port's "/" (apfs, rootfs 0) in 251 ms, error 0, and /dev (devfs) error 0, then started the
+  real root "/" (apfs, MNT_ROOTFS 1) at 200.457 s and never returned: no "final unmount done" row, phone stayed on (owner). The hang is
+  in dounmount(MNT_FORCE) of the MNT_ROOTFS mount, not a busy retry.
+- Buttons: the separate device started (init/attached/running 1), every press became a report 4 accepted with rc 0 (vol+ 0x402,
+  vol- 0x404), its driver (AppleUserHIDEventService) got the dispatch wrapper, but no keyboard event was dispatched (0 rows) and iOS
+  reacted to nothing: volume no longer moves the Control Center slider (it did from report 2), power still nothing. The Consumer Control
+  device is a step back. Home presses (report 2, combined device) still rc 0; that driver was never wrapped (wrapped on first touch).
