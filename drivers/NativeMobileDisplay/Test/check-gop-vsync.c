@@ -85,8 +85,8 @@ int main(void) {
     // frames after 60 s are not counted
     {
         NgwWindow k; memset(&k, 0, sizeof k);
-        ngw_offer(&k, 0, 1);
-        ngw_offer(&k, NGW_SPAN_US + 16667, 1); CHECK(k.iv.n == 0);
+        ngw_offer(&k, 1000, 1); ngw_offer(&k, 17667, 1); CHECK(k.iv.n == 1);
+        ngw_offer(&k, 1000 + NGW_SPAN_US + 10000, 1); ngw_offer(&k, 1000 + NGW_SPAN_US + 26667, 1); CHECK(k.iv.n == 1);   // two frames past 60 s: not counted
     }
     // too few frames -> -825
     NgwWindow few = window_with(16667, 20); CHECK(few.verdict == -825);
