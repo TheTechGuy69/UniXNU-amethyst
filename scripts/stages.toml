@@ -6382,3 +6382,42 @@ forbid = [
   "Halt/Restart Timed Out",
   "panic(",
 ]
+
+[h1d]
+# H1d (PLAN-h1.md, owner 2026-12-19): H1c + the final pass leaves the MNT_ROOTFS mount mounted (flags row; read-write synced),
+# buttons back on report 2 (amethyst-buttons=1); keyboard event rows from 0003 kept (diagnostic, not expected). Same two runs (A: buttons + Shut Down, B: one
+# volume press + Restart). Whether power locks the screen is the owner's observation; the rows show what the kernel dispatched.
+builder = "scripts/log/build-gpu-h1d.py"
+adreno_src = "NativeAdreno-ba74198"
+script = "~/unixnu/verify-h1d/build-h1d.sh"
+archive_log = "~/unixnu/verify-h1d/archive-build.log"
+build_log = "~/unixnu/log-m5-h1d-build.log"
+image = "~/unixnu/boot-m5-h1d.img"
+logdir = "~/unixnu/logs/m5-h1d"
+report = "~/unixnu/REPORT-boot-m5-h1d.md"
+milestone_name = "h1-power-buttons"
+boot = "stamped"
+expect = [
+  "AMETHYST GPU-CX: screen: stage H1D ",
+  "AmethystButtons: polling thread rc=0",
+  "AmethystButtons: report=",
+  "unmount(1) / skipped (amethyst: the root without MNT_ROOTFS waits for the final pass)",
+  "amethyst-halt: final unmount done ",
+  "amethyst-halt: final unmount of the root / (apfs) skipped: mnt_flag 0x",
+  "amethyst-halt: step buffers ",
+  "amethyst-halt: step network-down ",
+  "amethyst-halt: psci version 0x",
+  "amethyst-halt: step platform-call ",
+]
+forbid = [
+  "amethyst-home: buttons device",
+  "AmethystButtons: polling stopped",
+  "AmethystButtons: polling pon=-1 ",
+  " gpio=-1 version=",
+  "AmethystButtons: polling map failed",
+  "amethyst-exc: pid 1 (launchd)",
+  "amethyst-halt: step platform-returned ",
+  "amethyst-halt: step timeout-30s ",
+  "Halt/Restart Timed Out",
+  "panic(",
+]

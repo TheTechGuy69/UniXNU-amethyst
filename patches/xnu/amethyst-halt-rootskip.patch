@@ -1,0 +1,45 @@
+amethyst H1d (PLAN-h1.md): the final unmount pass leaves the MNT_ROOTFS mount mounted (H1c run A hung in its forced unmount); its
+flags are logged, a read-write one is synced and reported. Only with amethyst-log-preflush=1.
+--- a/bsd/vfs/vfs_subr.c
++++ b/bsd/vfs/vfs_subr.c
+@@ -4282,6 +4282,31 @@
+ 	return 0;
+ }
+ 
++/*
++ * amethyst H1d (PLAN-h1.md): H1c run A hung in the final pass inside dounmount(MNT_FORCE) of the MNT_ROOTFS mount (apfs) and never got
++ * to the platform. On this port the final pass leaves that mount mounted: its flags are logged; a read-write one is synced (MNT_WAIT)
++ * first and reported. /private/var and this port's "/" are unmounted before it. Only with amethyst-log-preflush=1; returns 1 = skipped.
++ */
++static int
++amethyst_halt_rootfs(mount_t mp, const char *name)
++{
++	extern int amethyst_preflush_on(void);
++	extern void amethyst_preflush(const char *why);
++	if (!amethyst_preflush_on()) {
++		return 0;
++	}
++	const uint32_t flags = (uint32_t)mp->mnt_flag;
++	const int rdonly = (flags & MNT_RDONLY) ? 1 : 0;
++	printf("amethyst-halt: final unmount of the root %s (%s) skipped: mnt_flag 0x%x rdonly %d\n", name, mp->mnt_vfsstat.f_fstypename,
++	    flags, rdonly);
++	if (!rdonly) {
++		int sync_error = VFS_SYNC(mp, MNT_WAIT, vfs_context_current());
++		printf("amethyst-halt: the root %s is READ-WRITE: synced (MNT_WAIT) rc %d before the skip\n", name, sync_error);
++	}
++	amethyst_preflush("final-root-skip");
++	return 1;
++}
++
+ static int
+ unmount_callback(mount_t mp, void *arg)
+ {
+@@ -4307,6 +4332,8 @@
+ 	    && ((mp->mnt_flag & MNT_ROOTFS) || (mp->mnt_kern_flag & MNTK_SYSTEM))) { //MNTK_BACKS_ROOT
+ 		printf("unmount(%d) %s skipped\n", uip->u_only_non_system, mntname);
+ 		mount_iterdrop(mp);     // VFS_ITERATE_CB_DROPREF
++	} else if (!uip->u_only_non_system && (mp->mnt_flag & MNT_ROOTFS) && amethyst_halt_rootfs(mp, mntname)) {
++		mount_iterdrop(mp);     // VFS_ITERATE_CB_DROPREF
+ 	} else {
+ 		printf("unmount(%d) %s\n", uip->u_only_non_system, mntname);
+ 

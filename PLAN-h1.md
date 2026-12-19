@@ -105,3 +105,16 @@ power does nothing; after Shut Down the screen froze, power held at ~60 s.
   vol- 0x404), its driver (AppleUserHIDEventService) got the dispatch wrapper, but no keyboard event was dispatched (0 rows) and iOS
   reacted to nothing: volume no longer moves the Control Center slider (it did from report 2), power still nothing. The Consumer Control
   device is a step back. Home presses (report 2, combined device) still rc 0; that driver was never wrapped (wrapped on first touch).
+
+## H1d built (2026-12-19, owner-approved)
+- patches/xnu/amethyst-halt-rootskip.patch: in the final pass the MNT_ROOTFS mount is left mounted (preflush on only):
+  `amethyst-halt: final unmount of the root / (apfs) skipped: mnt_flag 0x.. rdonly r`; if rdonly is 0 it is synced (MNT_WAIT) first and
+  `is READ-WRITE: synced ... rc` is printed (owner wants that reported). The pass then goes on to buffers, network, PSCI.
+- Buttons back on report 2 (amethyst-buttons=1). ShengHidInput 0003 stays (split off); its keyboard dispatch rows now cover the combined
+  device (wrapped on first touch), so the pull shows whether page 0xc usage 0x30 leaves the kernel.
+- Lock-button research (iPadOS 17.7.11 shared cache, strings only): backboardd tags every HID event with a BKSHIDEventSenderDescriptor
+  (hardwareType, associatedDisplay, authenticated, primaryPage, primaryUsage, senderID) and SpringBoard consumes button presses through
+  dispatching predicates built from sender descriptors (consumeLockButton*WithPriority, SBHardwareButtonService). Which primary
+  page/usage or authenticated flag the lock predicate needs is not readable from strings: no fix in H1d (owner: only if clear). The
+  separate Consumer Control device also produced no events at all in H1c (event driver side), so it is not usable for that test yet.
+  Power-lock stays a known issue (K-POWER); H1 is judged on shutdown + restart.

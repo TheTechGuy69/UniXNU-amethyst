@@ -33,7 +33,10 @@ B5 = os.environ.get('AMETHYST_G8B5') == '1'
 # features), the shared SPMI lock (AmethystSpmiRead.h / AmethystSpmiWrite.h), error-tolerant button polling, BootLog flush cap 24. Stage h1b.
 # H1c (PLAN-h1.md; build-gpu-h1c.py sets AMETHYST_H1C=1): H1b + amethyst-halt-final.patch (final unmount pass rows, one busy retry),
 # BootLog cap 48, ShengHidInput 0003 (built-in Consumer Control button device, amethyst-buttons=2, keyboard event rows). Stage h1c.
-H1C = os.environ.get('AMETHYST_H1C') == '1'
+# H1d (PLAN-h1.md; build-gpu-h1d.py sets AMETHYST_H1D=1): H1c + amethyst-halt-rootskip.patch (the final pass leaves the MNT_ROOTFS
+# mount mounted: flags row, sync if read-write), buttons back on report 2 (amethyst-buttons=1; 0003 kept, split off). Stage h1d.
+H1D = os.environ.get('AMETHYST_H1D') == '1'
+H1C = os.environ.get('AMETHYST_H1C') == '1' or H1D
 H1B = os.environ.get('AMETHYST_H1B') == '1' or H1C
 H1 = os.environ.get('AMETHYST_H1') == '1' or H1B
 W5B = os.environ.get('AMETHYST_W5B') == '1' or H1
@@ -226,7 +229,7 @@ kick = disp.split('    void kickOnce() {', 1)[1].split('\n    }\n', 1)[0]
 gpu_done = disp.split('    void finishGpuSwap(int status) {', 1)[1].split('\n    }\n', 1)[0]
 pres = (NMD / 'NativeGOPPresenter.cpp').read_text()
 log_fn = pres.split('void NativeGOPPresenter::logRow(unsigned seconds,uint32_t gpuFaults,uint32_t gpuStuck) {', 1)[1].split('\n}\n', 1)[0]
-script = (Path.home() / ('unixnu/verify-h1c/build-h1c.sh' if H1C else 'unixnu/verify-h1b/build-h1b.sh' if H1B else 'unixnu/verify-h1/build-h1.sh' if H1 else 'unixnu/verify-w5b/build-w5b.sh' if W5B else 'unixnu/verify-w5/build-w5.sh' if W5 else 'unixnu/verify-g8b5/build-g8b5.sh' if B5 else 'unixnu/verify-g8b4/build-g8b4.sh' if B4 else 'unixnu/verify-g8b3b/build-g8b3b.sh' if B else 'unixnu/verify-g8b3/build-g8b3.sh')).read_text()
+script = (Path.home() / ('unixnu/verify-h1d/build-h1d.sh' if H1D else 'unixnu/verify-h1c/build-h1c.sh' if H1C else 'unixnu/verify-h1b/build-h1b.sh' if H1B else 'unixnu/verify-h1/build-h1.sh' if H1 else 'unixnu/verify-w5b/build-w5b.sh' if W5B else 'unixnu/verify-w5/build-w5.sh' if W5 else 'unixnu/verify-g8b5/build-g8b5.sh' if B5 else 'unixnu/verify-g8b4/build-g8b4.sh' if B4 else 'unixnu/verify-g8b3b/build-g8b3b.sh' if B else 'unixnu/verify-g8b3/build-g8b3.sh')).read_text()
 base = [l for l in script.splitlines() if l.startswith('BASE="')]
 if len(base) != 1: raise SystemExit('build-g8b3.sh: not exactly one BASE= line')
 base = ' ' + base[0][6:-1] + ' '
@@ -264,7 +267,7 @@ PROOFS = [
                                                            and 'failed=ngj_smooth' not in log_fn),
     ('presenter: [g8p] row', 'ngq_row(prow,sizeof prow,seconds,&q)' in log_fn),
     ('image: mailbox first, one present mode, never immediate', ' amethyst-present=mailbox ' in base and base.count('amethyst-present=') == 1 and 'immediate' not in base),
-    ('image: stage screen g8b3, 60 Hz kept, no touch-pos (cmdline <= 1000)', (' amethyst-stage=h1c ' if H1C else ' amethyst-stage=h1b ' if H1B else ' amethyst-stage=h1 ' if H1 else ' amethyst-stage=w5b ' if W5B else ' amethyst-stage=w5 ' if W5 else ' amethyst-stage=g8b5 ' if B5 else ' amethyst-stage=g8b4 ' if B4 else ' amethyst-stage=g8b3b ' if B else ' amethyst-stage=g8b3 ') in base and ' sheng-vsync=60 ' in base and ('amethyst-touch-pos' not in base if not W5B else (('amethyst-touch-pos' not in base and (' amethyst-buttons=2 ' if H1C else ' amethyst-buttons=1 ') in base) if H1 else base.count('amethyst-touch-pos=') == 1 and ' amethyst-touch-pos=2 ' in base)
+    ('image: stage screen g8b3, 60 Hz kept, no touch-pos (cmdline <= 1000)', (' amethyst-stage=h1d ' if H1D else ' amethyst-stage=h1c ' if H1C else ' amethyst-stage=h1b ' if H1B else ' amethyst-stage=h1 ' if H1 else ' amethyst-stage=w5b ' if W5B else ' amethyst-stage=w5 ' if W5 else ' amethyst-stage=g8b5 ' if B5 else ' amethyst-stage=g8b4 ' if B4 else ' amethyst-stage=g8b3b ' if B else ' amethyst-stage=g8b3 ') in base and ' sheng-vsync=60 ' in base and ('amethyst-touch-pos' not in base if not W5B else (('amethyst-touch-pos' not in base and (' amethyst-buttons=2 ' if H1C and not H1D else ' amethyst-buttons=1 ') in base) if H1 else base.count('amethyst-touch-pos=') == 1 and ' amethyst-touch-pos=2 ' in base)
                                                                                 and ' amethyst-webkit-lc=1 ' in base and 'amethyst-color' not in base)),
 ]
 # G8b-4: the reservation became turns (NativeAdrenoTurn.h) and the default present mode fifo (§13.13): these proofs are replaced below.
@@ -349,7 +352,8 @@ if W5B:
         ('xnu: the WebKit pass is last in the series (H1: then the halt patch), adds code only', ((DEV / 'patches/xnu/series').read_text().rstrip().endswith('\namethyst-webkit-lc.patch')
                                                                      or (DEV / 'patches/xnu/series').read_text().rstrip().endswith('\namethyst-webkit-lc.patch\namethyst-halt-root.patch')
                                                                      or (DEV / 'patches/xnu/series').read_text().rstrip().endswith('\namethyst-webkit-lc.patch\namethyst-halt-root.patch\namethyst-halt-trail.patch')
-                                                                     or (DEV / 'patches/xnu/series').read_text().rstrip().endswith('\namethyst-webkit-lc.patch\namethyst-halt-root.patch\namethyst-halt-trail.patch\namethyst-halt-final.patch'))
+                                                                     or (DEV / 'patches/xnu/series').read_text().rstrip().endswith('\namethyst-webkit-lc.patch\namethyst-halt-root.patch\namethyst-halt-trail.patch\namethyst-halt-final.patch')
+                                                                     or (DEV / 'patches/xnu/series').read_text().rstrip().endswith('\namethyst-webkit-lc.patch\namethyst-halt-root.patch\namethyst-halt-trail.patch\namethyst-halt-final.patch\namethyst-halt-rootskip.patch'))
                                                                      and not any(l.startswith('-') and not l.startswith('---') for l in body.splitlines())),
         ('xnu: only with amethyst-webkit-lc=1', 'PE_parse_boot_argn("amethyst-webkit-lc", &on, sizeof(on)) || on != 1' in fn and fn.index('"amethyst-webkit-lc"') < fn.index('vn_getpath(')),
         ('xnu: exactly the three system paths, whole-path match', added.count('"/System/Library/ExtensionKit/Extensions/') == 3 and 'WebContentExtension.appex/com.apple.WebKit.WebContent"' in added
@@ -373,7 +377,7 @@ if H1:
     btn = (KIT / 'AmethystButtons.cpp').read_text()
     tb = (KIT / 'build-touch.py').read_text()
     for what, ok in [
-        ('xnu: the halt patch is last in the series (H1b: then the trail)', (DEV / 'patches/xnu/series').read_text().rstrip().endswith('\namethyst-halt-root.patch' + ('\namethyst-halt-trail.patch' if H1B else '') + ('\namethyst-halt-final.patch' if H1C else ''))),
+        ('xnu: the halt patch is last in the series (H1b: then the trail)', (DEV / 'patches/xnu/series').read_text().rstrip().endswith('\namethyst-halt-root.patch' + ('\namethyst-halt-trail.patch' if H1B else '') + ('\namethyst-halt-final.patch' if H1C else '') + ('\namethyst-halt-rootskip.patch' if H1D else ''))),
         ('xnu: only "/" without MNT_ROOTFS/MNTK_SYSTEM, only in the non-system pass', 'if (uip->u_only_non_system && !(mp->mnt_flag & MNT_ROOTFS) && !(mp->mnt_kern_flag & MNTK_SYSTEM) && strcmp(mntname, "/") == 0) {' in hadd
                                                                                 and 'mount_iterdrop(mp);     // VFS_ITERATE_CB_DROPREF' in hadd),
         ('xnu: the stock skip kept (one changed line: its if becomes else if)', len(hdel) == 1 and hdel[0].strip() == '-\tif (uip->u_only_non_system'
@@ -454,7 +458,7 @@ if H1C:
     nld = (DEV / 'scripts/build-native-legacy-display.py').read_text()
     home = (DEV / 'package/AmethystHomeOnce.cpp').read_text()
     for what, ok in [
-        ('final: the halt-final patch is last and only touches vfs_subr.c', (DEV / 'patches/xnu/series').read_text().rstrip().endswith('\namethyst-halt-final.patch')
+        ('final: the halt-final patch is last (H1d: then rootskip) and only touches vfs_subr.c', (DEV / 'patches/xnu/series').read_text().rstrip().endswith('\namethyst-halt-final.patch' + ('\namethyst-halt-rootskip.patch' if H1D else ''))
                                                                             and fp.count('--- a/') == 1 and '--- a/bsd/vfs/vfs_subr.c' in fp),
         ('final: rows only in the final pass, before and after dounmount, mount not read after it',
             fadd.count('if (!uip->u_only_non_system) {') == 2 and 'amethyst_halt_mount("final unmount", mp, mntname, 0);' in fadd
@@ -480,6 +484,20 @@ if H1C:
     ]:
         if not ok: raise SystemExit(f'source proof failed: {what}')
     print('PASS H1c source proofs (12)', flush=True)
+if H1D:
+    rp = (DEV / 'patches/xnu/amethyst-halt-rootskip.patch').read_text()
+    radd = '\n'.join(l[1:] for l in rp.splitlines() if l.startswith('+') and not l.startswith('+++'))
+    for what, ok in [
+        ('rootskip: one file (vfs_subr.c), adds code only', rp.count('--- a/') == 1 and '--- a/bsd/vfs/vfs_subr.c' in rp
+            and not [l for l in rp.splitlines() if l.startswith('-') and not l.startswith('---')]),
+        ('rootskip: final pass only, MNT_ROOTFS only, iteration ref dropped', '} else if (!uip->u_only_non_system && (mp->mnt_flag & MNT_ROOTFS) && amethyst_halt_rootfs(mp, mntname)) {\n\t\tmount_iterdrop(mp);' in radd),
+        ('rootskip: only with preflush on; flags logged; read-write synced and reported', 'if (!amethyst_preflush_on()) {\n\t\treturn 0;' in radd
+            and 'skipped: mnt_flag 0x%x rdonly %d' in radd and 'if (!rdonly) {\n\t\tint sync_error = VFS_SYNC(mp, MNT_WAIT, vfs_context_current());' in radd
+            and 'is READ-WRITE: synced (MNT_WAIT) rc %d' in radd and 'amethyst_preflush("final-root-skip");' in radd),
+        ('rootskip: no attribute lines', '__abortlike' not in rp and '__attribute__' not in radd),
+    ]:
+        if not ok: raise SystemExit(f'source proof failed: {what}')
+    print('PASS H1d source proofs (4)', flush=True)
 if B5:
     xp = (DEV / 'patches/xnu/amethyst-thread-dump.patch').read_text()
     added = '\n'.join(l[1:] for l in xp.splitlines() if l.startswith('+') and not l.startswith('+++'))
@@ -489,7 +507,8 @@ if B5:
                                                                                                or (DEV / 'patches/xnu/series').read_text().rstrip().endswith('amethyst-thread-dump.patch\namethyst-webkit-lc.patch')
                                                                                                or (DEV / 'patches/xnu/series').read_text().rstrip().endswith('amethyst-thread-dump.patch\namethyst-webkit-lc.patch\namethyst-halt-root.patch')
                                                                                                or (DEV / 'patches/xnu/series').read_text().rstrip().endswith('amethyst-thread-dump.patch\namethyst-webkit-lc.patch\namethyst-halt-root.patch\namethyst-halt-trail.patch')
-                                                                                               or (DEV / 'patches/xnu/series').read_text().rstrip().endswith('amethyst-thread-dump.patch\namethyst-webkit-lc.patch\namethyst-halt-root.patch\namethyst-halt-trail.patch\namethyst-halt-final.patch')),
+                                                                                               or (DEV / 'patches/xnu/series').read_text().rstrip().endswith('amethyst-thread-dump.patch\namethyst-webkit-lc.patch\namethyst-halt-root.patch\namethyst-halt-trail.patch\namethyst-halt-final.patch')
+                                                                                               or (DEV / 'patches/xnu/series').read_text().rstrip().endswith('amethyst-thread-dump.patch\namethyst-webkit-lc.patch\namethyst-halt-root.patch\namethyst-halt-trail.patch\namethyst-halt-final.patch\namethyst-halt-rootskip.patch')),
         ('xnu: the dump only adds code to task.c, one dump at a time', xp.startswith('--- a/osfmk/kern/task.c\n+++ b/osfmk/kern/task.c\n') and not any(l.startswith('-') and not l.startswith('---') for l in xp.splitlines())
                                                                          and 'os_atomic_cmpxchg(&busy, 0, 1, acquire)' in added and added.count('os_atomic_store(&busy, 0, release);') == 2),
         ('xnu: reads only (no suspend, no state write, no signal)', not any(x in added for x in ('thread_suspend', 'task_suspend', 'thread_set_state', 'set_saved_state', 'psignal', 'thread_abort', 'vm_map_write_user'))),
