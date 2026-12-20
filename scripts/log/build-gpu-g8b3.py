@@ -755,7 +755,9 @@ if G8D:
                 'return status ? export_refuse(status, generation, offset, total) : 0;' in bl and 'base = gpu ? half :' in bl
                 and 'if (!gpu) diag_owned = half != 0;' in bl and bl.count('h.export_generation = export_ready;') == 2 and 'why=%x' in bl),
             ('lookup watch: namei hands only ENOENT/EACCES/EPERM, before the path is freed; the watch is off unless the stage sets it',
-                'if ((error == ENOENT || error == EACCES || error == EPERM) && cnp->cn_pnbuf) {' in lwadd and 'if (amethyst_lookup_failed) {' in lwadd
+                'if ((error == ENOENT || error == EACCES || error == EPERM) && cnp->cn_pnbuf) {' in lwadd
+                and '__attribute__((weak)) void\namethyst_lookup_failed(const char *path __unused, int error __unused)\n{\n}' in lwadd
+                and lwp.index('amethyst_lookup_failed(cnp->cn_pnbuf, error);') < lwp.index('zfree(ZV_NAMEI, cnp->cn_pnbuf);')
                 and 'if (!amethyst_lookup_watch_on || !path) return;' in lw and 'IOMalloc' not in lw and 'IOSleep' not in lw and 'Lock' not in lw),
         ]:
             if not ok: raise SystemExit(f'source proof failed: {what}')

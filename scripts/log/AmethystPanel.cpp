@@ -28,7 +28,6 @@
 #include <libkern/OSReturn.h>
 #include <libkern/c++/OSMetaClass.h>
 #include <kern/thread_call.h>
-extern "C" OSReturn OSKextRegisterBoardClasses(const char *, void (*)(void)) __attribute__((weak_import));
 
 // [0] stage (1 mapped, 2 test done, 3 service started, 4 service published, negative: the step that failed), [1] HW_VERSION, [2] DSI_CTRL,
 // [3] COMMAND_MODE_DMA_CTRL, [4] TRIG_CTRL, [5] INT_CTRL, [6] VIDEO_MODE_ACTIVE_V, [7] CLK_CTRL, [8] commands sent, [9] commands that
@@ -226,12 +225,9 @@ void panelThread(void *, wait_result_t) {
     } else if (gMode == 3) {
         // The service class registers with the kernel's module here (its static initializer is out of __mod_init_func), as sheng's
         // BacklightProbe.cpp does.
-        if (OSKextRegisterBoardClasses) {
-            const OSReturn status = OSKextRegisterBoardClasses(g_kernel_kmod_info.name, amethyst_backlight_static_init);
-            if (status) {fail(5, status == kOSKextReturnNoMemory ? -12 : status); return;}
-        } else {
-            // Route A (G8d boot 2): no OSKextRegisterBoardClasses in this kernel; the class registers in its own OSMetaClass window, as
-            // AmethystWifiW4.cpp does for WifiNet (the static initializer is staged out of __mod_init_func by build-touch.py).
+        {
+            // Route A (G8d boot 2): this kernel has no OSKextRegisterBoardClasses (the V series' board hook); the class registers in its own
+            // OSMetaClass window, as AmethystWifiW4.cpp does for WifiNet (the static initializer is staged out of __mod_init_func by build-touch.py).
             void *window = OSMetaClass::preModLoad(g_kernel_kmod_info.name);
             if (!window) {fail(5, -78); return;}
             amethyst_backlight_static_init();
