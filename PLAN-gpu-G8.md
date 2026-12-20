@@ -766,3 +766,30 @@ Research, read-only, verified by Opus where noted.
   watched (70/65 C guard stays). (2) Cache export at the end of boot 1 (after 540 s idle). (3) Boot 1 = perf/tearing + survey; boot 2 =
   screen size, 123, brightness/K-POWER, 30-min acceptance. (4) Zero-copy scanout -> G8e, own approval. One CI run only. Build only after
   G8c boot 2 (g8c2) is pulled and evaluated.
+
+### 13.28 123 key -> G8d boot 2 (owner clue 2026-12-20): PLAN ONLY, NOT BUILT
+
+Owner clue: tapping 123 turns shift off (iOS takes the key and starts the plane switch), but the number plane never appears. It is not a
+hit-test or geometry miss. Look at the keyboard processes (kbd, InputUI, the app's TextInput) around the tap.
+
+What the kernel logs already show (read 2026-12-20, m5-g8c, m5-g8c2, m5-wifi-w5b):
+- kbd starts and spawns InputUI on first keyboard use (g8c2 207 s, g8c 216 s). After that there are no rows from either process:
+  no crash, no exit, no sandbox denial, no MIG denial.
+- W5b: the sandbox refused InputUI's GPU opens (InputUI 46 opens, 45 refused, macf 1, e00002e2: iokit-open-user-client
+  AGXDeviceUserClient). Its Metal device failed with "no-cachedir device: Vulkan(VkResultCode(-3))". InputUI also had file-write-create
+  denials (Saved Application State, /private/var/mobile/tmp/m2v) and a user-preference-write denial.
+  In g8c/g8c2, InputUI never opened the GPU.
+- Swiping an app away from the switcher is followed by runningboardd "SBSUIUserSwipedToKillAction InputUI timeout" (g8c2 530 s, w5b 636 s):
+  SpringBoard waits on InputUI and times it out. This may be a second sign that InputUI does not answer.
+- The kernel log cannot show the keyboard's own os_log errors (layout or plane load, missing resource). Only kernel-visible failures can be
+  logged without a CI run.
+
+Proposed for G8d boot 2 (kernel only, keyed on amethyst-stage=g8d2, no new boot-arg bytes):
+- K1 failed lookups: one row per (process, path) when kbd, InputUI or the foreground app gets ENOENT/EACCES/EPERM on a path containing
+  Keyboard, TextInput, KB, InputUI or .car. Limited to the first 96 rows, then a total.
+- K2 IOSurface and GPU refusals from kbd and InputUI, with size and format (does the new plane fail to get a surface?).
+- K3 a 5 s window after each bottom-row tap: rows from K1/K2, sandbox and MIG denials, and exits, stamped with ms since the tap. This needs
+  the bottom-row tap phase log (touch-pos=2 logic) turned on by the stage, not by a boot argument.
+- K4 the openers row also reports InputUI and kbd when they open nothing.
+Phone A/B on boot 1 or 2 (no commands): try 123 in Notes, Spotlight and Safari, in portrait and landscape; also try the emoji/globe key.
+If the emoji plane appears but 123 does not, the fault is in loading the number layout; if no plane change appears, it is in drawing a new plane.
