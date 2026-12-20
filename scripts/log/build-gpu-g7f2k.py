@@ -41,7 +41,9 @@ elif os.environ.get('AMETHYST_G8B1') == '1':
 
 # G8b-2: AmethystGpuG7d.h carries the G8b-2 run's NativeAdrenoMetal CDHash, so the trust check is against that pair (PINS_G8B2).
 ADDON, TRUST_ENV = HOME / 'unixnu/gpu-addon', dict(os.environ)
-if os.environ.get('AMETHYST_G8B2') == '1':
+if os.environ.get('AMETHYST_G8D') == '1':   # G8d: the G8d run's plugin (AG7H_METAL 63c4b270)
+    ADDON, TRUST_ENV['AMETHYST_TRUST_BASE'] = HOME / 'unixnu/gpu-addon-g8d', 'g8d'
+elif os.environ.get('AMETHYST_G8B2') == '1':
     ADDON, TRUST_ENV['AMETHYST_TRUST_BASE'] = HOME / 'unixnu/gpu-addon-g8b2', 'g8b2'
 r = subprocess.run([sys.executable, '-I', KIT / 'check-owner-trust.py', ADDON / 'asteroids-metal.addon',
                     ADDON / 'owner-trust.bundle', HOME / 'unixnu/UniXNU/build/original-static-system-trust/original-static-system.bundle'], env=TRUST_ENV)

@@ -26,7 +26,13 @@ PINS = {'addon': 'd5c8212934eab21167c71bb2d03127cda8763007a82d415d65e667260fc0f8
 # CI run 49524787721 (2026-12-15, device dd80944, plugin patch eec8cff3), ~/unixnu/gpu-addon-g8b2.
 PINS_G8B2 = {'addon': 'f0aa5c88dfd75b8d9ec35a135dad2b639caaa2237acb85985ea8ffc64e9e6cc4',
              'owner': '9db4d1911c10f4ff7f30198025d4c3890e200e1bdf8ae8af4ec27caaded491d1'}
-if os.environ.get('AMETHYST_TRUST_BASE') == 'g8b2':
+# G8d (PLAN-gpu-G8.md section 13.27): AMETHYST_TRUST_BASE=g8d, CI run 50524900027 (2026-12-20, device 533bf91, plugin patches eec8cff3 +
+# d885bde6), ~/unixnu/gpu-addon-g8d.
+PINS_G8D = {'addon': '4689e43a39c9517f76831fb4d90078ad168b1408485680cef8cfa0d5ffb01f18',
+            'owner': '5a9d97e4118f3203ccf053851b30cb3d114b3eee36fb86c2f4d47daf4b2b5ce6'}
+if os.environ.get('AMETHYST_TRUST_BASE') == 'g8d':
+    PINS = dict(PINS, **PINS_G8D)
+elif os.environ.get('AMETHYST_TRUST_BASE') == 'g8b2':
     if not all(PINS_G8B2.values()): raise SystemExit('FAIL check-owner-trust: the G8b-2 add-on is not adopted yet (PINS_G8B2 empty)')
     PINS = dict(PINS, **PINS_G8B2)
 elif os.environ.get('AMETHYST_TRUST_BASE'):
