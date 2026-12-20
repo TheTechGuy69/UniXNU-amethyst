@@ -250,12 +250,23 @@ bool NativeGOPPresenter::offer(void *display,IOMemoryDescriptor *memory,uint64_t
     const bool accepted=ngs_offer(&st,display,memory,stride,width,height,ngsNowMs());
 #if AMETHYST_G8D
     uint32_t raw[20]={};bool rawRow=false;unsigned rawIndex=0;
+#if AMETHYST_G8D2
+    // G8d boot 2 (PLAN-gpu-G8 13.29 B8): boot 1's +256..+335 words were zero in all 16 swaps. QuartzCore's swap_dirty_region stores the
+    // rectangle in the framebuffer object (fb+0x2b0..0x2bc, flag fb+0x2e4; 13.27), so the display object's +0x2a0..+0x2ef is dumped too,
+    // with the request's first 256 bytes (the part boot 1 did not show; +0..+335 is known readable).
+    uint32_t rawLow[64]={},rawFb[20]={};
+#endif
     if(accepted) {
         const unsigned char *request=static_cast<const unsigned char *>(g8dRequest);
         NgdBand band={0,0};
         const int hint=ngd_hint(request,request?NGD_HINT_END:0,g8dDamage.width,g8dDamage.height,&band);
         ngd_offer(&g8dDamage,hint,band);
-        if(request && g8dRawRows<G8D_RAW_ROWS) {rawIndex=++g8dRawRows;rawRow=true;memcpy(raw,request+256,sizeof raw);}
+        if(request && g8dRawRows<G8D_RAW_ROWS) {rawIndex=++g8dRawRows;rawRow=true;memcpy(raw,request+256,sizeof raw);
+#if AMETHYST_G8D2
+            memcpy(rawLow,request,sizeof rawLow);
+            if(display)memcpy(rawFb,static_cast<const unsigned char *>(display)+0x2a0,sizeof rawFb);
+#endif
+        }
     }
     g8dRequest=nullptr;
 #endif
@@ -272,6 +283,18 @@ bool NativeGOPPresenter::offer(void *display,IOMemoryDescriptor *memory,uint64_t
     if(rawRow)IOLog("AMETHYST G8: [g8y] hint %u +256: %08x %08x %08x %08x | %08x %08x %08x %08x | %08x %08x %08x %08x | %08x %08x %08x %08x | %08x %08x %08x %08x\n",
                     rawIndex,raw[0],raw[1],raw[2],raw[3],raw[4],raw[5],raw[6],raw[7],raw[8],raw[9],raw[10],raw[11],raw[12],raw[13],raw[14],raw[15],
                     raw[16],raw[17],raw[18],raw[19]);
+#if AMETHYST_G8D2
+    if(rawRow) {
+        for(unsigned part=0;part<4;++part) {
+            const uint32_t *w=rawLow+16*part;
+            IOLog("AMETHYST G8: [g8y] hint %u +%u: %08x %08x %08x %08x %08x %08x %08x %08x %08x %08x %08x %08x %08x %08x %08x %08x\n",rawIndex,64*part,
+                  w[0],w[1],w[2],w[3],w[4],w[5],w[6],w[7],w[8],w[9],w[10],w[11],w[12],w[13],w[14],w[15]);
+        }
+        IOLog("AMETHYST G8: [g8y] hint %u fb+2a0: %08x %08x %08x %08x | %08x %08x %08x %08x | %08x %08x %08x %08x | %08x %08x %08x %08x | %08x %08x %08x %08x\n",
+              rawIndex,rawFb[0],rawFb[1],rawFb[2],rawFb[3],rawFb[4],rawFb[5],rawFb[6],rawFb[7],rawFb[8],rawFb[9],rawFb[10],rawFb[11],rawFb[12],rawFb[13],
+              rawFb[14],rawFb[15],rawFb[16],rawFb[17],rawFb[18],rawFb[19]);
+    }
+#endif
 #endif
     return accepted;
 }

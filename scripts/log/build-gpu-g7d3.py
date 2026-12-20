@@ -126,6 +126,9 @@ IMAGE_DEFINED = {'_native_adreno_publish_classes', '_amethyst_gpu_g8_row', '_ame
 IMAGE_DEFINED |= {'_amethyst_g8_offers', '_amethyst_touch_presses'}
 # G8b-5: weak too: the thread dump (this image's XNU, patches/xnu/amethyst-thread-dump.patch) and the presenter's overdue rows (display archive).
 IMAGE_DEFINED |= {'_amethyst_threads_dump', '_native_gop_overdue_rows'}
+# G8d boot 2 (PLAN-gpu-G8.md 13.29), weak: the display power state (display archive, slot 229), the panel start and the keyboard lookup
+# watch (touch archive with AMETHYST_G8D2=1).
+IMAGE_DEFINED |= {'_native_legacy_display_power_state', '_amethyst_panel_start_mode', '_amethyst_lookup_watch_on', '_amethyst_lookup_watch_stats'}
 
 
 def run(cmd):

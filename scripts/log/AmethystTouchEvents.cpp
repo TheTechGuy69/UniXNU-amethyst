@@ -17,6 +17,9 @@
 #include "AmethystTouchPower.h"
 // G8b-2 (PLAN-gpu-G8.md §13.8): presses so far (the diff detector's count), for the GPU watcher's -816 UI-frozen rule.
 extern "C" {volatile uint32_t amethyst_touch_presses;}
+// G8d boot 2 (PLAN-gpu-G8.md 13.28 K3): when the last new press was seen (0 = none yet), for AmethystLookupWatch.c's
+// "ms since the tap" stamp.
+extern "C" {volatile uint64_t amethyst_touch_last_press_abs;}   // mach_absolute_time() of the newest press
 
 extern "C" {
 #include "GeniSpi.h"
@@ -325,6 +328,7 @@ void frameWorker(void *,wait_result_t) {
         bool press=false;
         if(fstats.last.gridOk) {
             press=goodix_diff_frame(&diff,frame+goodix_berlin_frame_grid_offset(&layout));
+            if(diff.presses!=amethyst_touch_presses)amethyst_touch_last_press_abs=mach_absolute_time();   // G8d boot 2 (K3)
             amethyst_touch_presses=diff.presses;   // G8b-2: the GPU watcher's -816 rule counts presses (AmethystGpuLive.cpp, weak)
             if(hidEnabled)hidPublish();
             if(touchPos.on)touch_pos_frame(&touchPos,&diff,press?1:0,nowMs(),touchPosEmit);

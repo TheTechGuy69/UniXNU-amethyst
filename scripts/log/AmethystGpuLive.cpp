@@ -20,6 +20,10 @@ extern "C" {
 #include "AdrenoPM4.h"
 #include "AmethystGpuG7d.h"
 #include "AmethystG8bWatch.h"   // G8b-2: the -816 rule and the plugin text lines
+// G8d boot 2 (PLAN-gpu-G8.md section 13.29 B0): iOS's display power request as the display archive's slot-229 override saw it (1 on,
+// 0 off; absent before G8d2 = always on). While the display is off, no offer is expected: the -816 and silent rules rest and start over.
+extern "C" volatile uint32_t native_legacy_display_power_state __attribute__((weak_import));
+static bool displayOff() {return &native_legacy_display_power_state && !native_legacy_display_power_state;}
 }
 
 // NativeAdrenoGpuContext.cpp's `static NativeAdrenoGpuContext *board_gpu_context`, globalized at archive time under its own (mangled) name.
@@ -346,7 +350,8 @@ extern "C" void amethyst_g8b_status(unsigned t) {
         const uint64_t offers = &amethyst_g8_offers ? amethyst_g8_offers() : 0;
         const uint32_t presses = &amethyst_touch_presses ? amethyst_touch_presses : 0;
         unsigned idle = 0, pressed = 0;
-        if (g8bf_step(&freeze, t, offers, submitted, presses, &idle, &pressed)) {
+        if (displayOff()) freeze = G8bFreeze{};   // G8d boot 2: rests while iOS has the display off, re-arms after the wake
+        else if (g8bf_step(&freeze, t, offers, submitted, presses, &idle, &pressed)) {
             amethyst_g8b_frozen = t;
             IOLog("AMETHYST G8: g8b fail -816 at %u s: UI frozen: no display offer and no GPU submission for %u s while the screen was pressed %u times "
                   "(offers %llu, last fence submitted %u retired %u)\n", t, idle, pressed, static_cast<unsigned long long>(offers), submitted, retired);
@@ -383,6 +388,7 @@ extern "C" void amethyst_g8b_status(unsigned t) {
                 calls += r.calls;
                 if (r.last_call_ms > last) last = r.last_call_ms;
             }
+            if (displayOff()) {const uint32_t d = silent[k].dumps; silent[k] = G8bSilent{}; silent[k].dumps = d; continue;}   // G8d boot 2: as -816 (dump budget kept)
             if (calls && now_ms && g8bs_step(&silent[k], calls, last, now_ms, presses)) {
                 IOLog("AMETHYST G8: g8b silent t=%u s: %s made no GPU driver call for %u ms while the screen was pressed (last call at %u ms)\n", t, who[k], now_ms - last, last);
                 g8bDump(who[k], "silent 5 s");

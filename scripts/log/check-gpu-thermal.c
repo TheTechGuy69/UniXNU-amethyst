@@ -106,13 +106,21 @@ int main(void) {
     CHECK(!ag5_allow(&g, AG4D_WIN_GMU, AG4E_DOORBELL, 1) && g.bad_revote == 3); d.refused = 0;
     g.revote_armed = 1; g.revote_level = AG4F_RAISED; packet(256, 0x00f0041eu, 1, 7, 7);     // perf 7 under the raised entry
     CHECK(!ag5_allow(&g, AG4D_WIN_GMU, AG4E_DOORBELL, 1) && g.bad_revote == 3); d.refused = 0;
-    g.revote_armed = 1; g.revote_level = AG4F_RAISED + 1; packet(260, 0x0000041eu, 1, 6, 7); // past it: no such level
+    g.revote_armed = 1; g.revote_level = AG4F_CLIMB + 1; packet(260, 0x0000041eu, 1, 6, 7);  // past the climb: no such level
     CHECK(!ag5_allow(&g, AG4D_WIN_GMU, AG4E_DOORBELL, 1) && g.bad_revote == 4); d.refused = 0;
-    CHECK(ag4f_vote_level(AG4F_RAISED) == &ag4f_raised && !ag4f_vote_level(AG4F_LEVELS) && !ag4f_vote_level(AG4F_RAISED + 1) &&
+    CHECK(ag4f_vote_level(AG4F_RAISED) == &ag4f_raised && !ag4f_vote_level(AG4F_LEVELS) && ag4f_vote_level(AG4F_RAISED + 1) == &ag4f_climb && !ag4f_vote_level(AG4F_CLIMB + 1) &&
           ag4f_vote_level(AGT_TOP_LEVEL) == &ag4f_levels[AGT_TOP_LEVEL] && ag4f_raised.khz == AGT_TOP_KHZ);
     g.revote_armed = 1; g.revote_level = 0; packet(264, 0x0010041eu, 1, 1, 1);               // G7f-2e's vote still passes
     CHECK(ag5_allow(&g, AG4D_WIN_GMU, AG4E_DOORBELL, 1) && g.revote_rung == 4);
     CHECK(!ag5_allow(&g, AG4D_WIN_GMU, AG4E_DOORBELL, 1) && g.revote_rung == 4);             // one ring per arming
+    // G8d boot 2: the 895 MHz climb passes only perf 7 + bw 7; the raised packet (perf 6) and perf 7 + bw 5 are refused under it
+    d.refused = 0; g.revote_armed = 1; g.revote_level = AG4F_CLIMB; packet(268, 0x0020041eu, 1, 7, 7);
+    CHECK(ag5_allow(&g, AG4D_WIN_GMU, AG4E_DOORBELL, 1) && g.revote_rung == 5 && !d.refused);
+    g.revote_armed = 1; g.revote_level = AG4F_CLIMB; packet(272, 0x0030041eu, 1, 6, 7);
+    CHECK(!ag5_allow(&g, AG4D_WIN_GMU, AG4E_DOORBELL, 1) && g.bad_revote == 3); d.refused = 0;
+    g.revote_armed = 1; g.revote_level = AG4F_CLIMB; packet(276, 0x0040041eu, 1, 7, 5);
+    CHECK(!ag5_allow(&g, AG4D_WIN_GMU, AG4E_DOORBELL, 1) && g.bad_revote == 3); d.refused = 0;
+    CHECK(ag4f_climb.perf == 7u && ag4f_climb.bw == 7u && ag4f_climb.khz == 895000u && ag4f_climb.vote == 0x01400907u && ag4f_climb.dep == 0x0fffc9ffu);
     printf("PASS check-gpu-thermal: 763 MHz boot 69/70/66/64 C -> none/510/hold/763, edges 69.9/65.0/64.9/74.9/75.0, failed drop closes, failed "
            "return stays at 510, 75 C hands over to G7f-2e, 510/264 boots untouched, sensor validity, guard ring = the armed level only, G8d raised bw 7 entry (8 cases)\n");
     return 0;

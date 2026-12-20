@@ -5,7 +5,7 @@
 // conforms to AppleARMBacklight, reads min and max from IODisplayParameters brightness, and sets {brightness, FadePeriod (16.16 s)} through
 // setProperties; a fade is stepped every 16 ms by a timer on the service's own work loop. The hardware write differs: sheng drives two
 // KTZ8866 backlight chips over I2C, amethyst sends DCS 0x51 to the panel (AmethystPanel.cpp's amethyst_panel_level). It has no backlight
-// to turn off, so level 0 turns the panel off (display off, sleep in) and the next level above 0 turns it on before writing the level.
+// to turn off; level 0 is the panel minimum (G8d boot 2), and the panel turns off and on only with iOS's display power request.
 // Kept from sheng, with its reasons: the class answers user space's conformance query for AppleARMBacklight (impersonate) instead of
 // being called that, and NativeSandboxGrantProcess lets backboardd set its properties (UniXNU patches zzw/zzwb sandbox grants). Without
 // the conformance, CoreBrightness's libEDR server never starts and QuartzCore's synchronous send to it blocks the display server (sheng int-236).
@@ -22,7 +22,6 @@
 
 extern "C" {extern volatile int32_t native_panel_stats[16];}
 extern "C" int amethyst_panel_level(uint32_t level);
-extern "C" int amethyst_panel_power(bool on);
 
 namespace {
 constexpr uint32_t kMaxLevel = 4095, kStepMs = 16;
@@ -36,18 +35,14 @@ class AmethystBacklight : public IOService {
     IOTimerEventSource *fade = nullptr, *request = nullptr;
     uint32_t level = 0, from = 0, to = 0;
     uint64_t start = 0, period = 0;
-    bool panelOn = true;
 
     static uint64_t now() {return mach_absolute_time();}
 
     // On the work loop: level 0 turns the panel off; any other level turns it on first when it is off.
+    // G8d boot 2 (PLAN-gpu-G8 13.29, owner D1 and section 13 decision 5): level 0 is the panel's minimum (8), never off; only iOS's
+    // display power request turns the panel off and on (AmethystPanel.cpp amethyst_panel_display).
     void setLevel(uint32_t value) {
-        if (!value) {
-            if (panelOn) {amethyst_panel_power(false); panelOn = false;}
-            return;
-        }
-        if (!panelOn) {amethyst_panel_power(true); panelOn = true;}
-        amethyst_panel_level(value);
+        amethyst_panel_level(value ? value : 8);
     }
     static void fadeStep(OSObject *owner, IOTimerEventSource *sender) {
         AmethystBacklight *self = static_cast<AmethystBacklight *>(owner);   // see impersonate()

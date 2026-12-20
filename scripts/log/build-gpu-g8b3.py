@@ -47,11 +47,22 @@ if G8C2 and not G8C: raise SystemExit('AMETHYST_G8C2 needs AMETHYST_G8C')
 # primer at 30 s UI first, cache export at 540 s (boot 1). Stage g8d (boot 1), image ~/unixnu/verify-g8d/build-g8d.sh.
 G8D = os.environ.get('AMETHYST_G8D') == '1'
 if G8D and not G8C2: raise SystemExit('AMETHYST_G8D needs AMETHYST_G8C2')
+# G8d boot 2 (PLAN-gpu-G8.md 13.29; build-gpu-g8d2.py): + iOS's display power request (slot 229) driving the panel (DCS off/on, guarded) and
+# the brightness service (AmethystPanel/AmethystBacklight in the touch archive), the 895 MHz climb at 360 s, the export fixes (BootLog.c),
+# the wider hint dump, the keyboard lookup watch (amethyst-lookup-watch.patch, last in the series). Stage g8d2.
+G8D2 = os.environ.get('AMETHYST_G8D2') == '1'
+if G8D2 and not G8D: raise SystemExit('AMETHYST_G8D2 needs AMETHYST_G8D')
 
 
 def series_text():
-    # The older series-end proofs read the series without G8c boot 2's last patch (which must be last when G8C2 is on).
+    # The older series-end proofs read the series without G8c boot 2's last patch (which must be last when G8C2 is on), and without
+    # G8d boot 2's lookup watch after it (last when G8D2 is on).
     text = (DEV / 'patches/xnu/series').read_text().rstrip()
+    watch = '\namethyst-lookup-watch.patch'
+    if text.endswith(watch):
+        if not G8D2: raise SystemExit('source proof failed: amethyst-lookup-watch.patch is in the series without AMETHYST_G8D2')
+        text = text[:-len(watch)]
+    elif G8D2: raise SystemExit('source proof failed: amethyst-lookup-watch.patch is not last in the series')
     tail = '\namethyst-ca-env.patch'
     if text.endswith(tail):
         if not G8C2: raise SystemExit('source proof failed: amethyst-ca-env.patch is in the series without AMETHYST_G8C2')
@@ -252,7 +263,7 @@ kick = disp.split('    void kickOnce() {', 1)[1].split('\n    }\n', 1)[0]
 gpu_done = disp.split('    void finishGpuSwap(int status) {', 1)[1].split('\n    }\n', 1)[0]
 pres = (NMD / 'NativeGOPPresenter.cpp').read_text()
 log_fn = pres.split('void NativeGOPPresenter::logRow(unsigned seconds,uint32_t gpuFaults,uint32_t gpuStuck) {', 1)[1].split('\n}\n', 1)[0]
-script = (Path.home() / ('unixnu/verify-g8d/build-g8d.sh' if G8D else 'unixnu/verify-g8c2/build-g8c2.sh' if G8C2 else 'unixnu/verify-g8c/build-g8c.sh' if G8C else 'unixnu/verify-h1d/build-h1d.sh' if H1D else 'unixnu/verify-h1c/build-h1c.sh' if H1C else 'unixnu/verify-h1b/build-h1b.sh' if H1B else 'unixnu/verify-h1/build-h1.sh' if H1 else 'unixnu/verify-w5b/build-w5b.sh' if W5B else 'unixnu/verify-w5/build-w5.sh' if W5 else 'unixnu/verify-g8b5/build-g8b5.sh' if B5 else 'unixnu/verify-g8b4/build-g8b4.sh' if B4 else 'unixnu/verify-g8b3b/build-g8b3b.sh' if B else 'unixnu/verify-g8b3/build-g8b3.sh')).read_text()
+script = (Path.home() / ('unixnu/verify-g8d2/build-g8d2.sh' if G8D2 else 'unixnu/verify-g8d/build-g8d.sh' if G8D else 'unixnu/verify-g8c2/build-g8c2.sh' if G8C2 else 'unixnu/verify-g8c/build-g8c.sh' if G8C else 'unixnu/verify-h1d/build-h1d.sh' if H1D else 'unixnu/verify-h1c/build-h1c.sh' if H1C else 'unixnu/verify-h1b/build-h1b.sh' if H1B else 'unixnu/verify-h1/build-h1.sh' if H1 else 'unixnu/verify-w5b/build-w5b.sh' if W5B else 'unixnu/verify-w5/build-w5.sh' if W5 else 'unixnu/verify-g8b5/build-g8b5.sh' if B5 else 'unixnu/verify-g8b4/build-g8b4.sh' if B4 else 'unixnu/verify-g8b3b/build-g8b3b.sh' if B else 'unixnu/verify-g8b3/build-g8b3.sh')).read_text()
 base = [l for l in script.splitlines() if l.startswith('BASE="')]
 if len(base) != 1: raise SystemExit('build-g8b3.sh: not exactly one BASE= line')
 base = ' ' + base[0][6:-1] + ' '
@@ -290,7 +301,7 @@ PROOFS = [
                                                            and 'failed=ngj_smooth' not in log_fn),
     ('presenter: [g8p] row', 'ngq_row(prow,sizeof prow,seconds,&q)' in log_fn),
     ('image: mailbox first, one present mode, never immediate', ' amethyst-present=mailbox ' in base and base.count('amethyst-present=') == 1 and 'immediate' not in base),
-    ('image: stage screen g8b3, 60 Hz kept, no touch-pos (cmdline <= 1000)', (' amethyst-stage=g8d ' if G8D else ' amethyst-stage=g8c ' if G8C else ' amethyst-stage=h1d ' if H1D else ' amethyst-stage=h1c ' if H1C else ' amethyst-stage=h1b ' if H1B else ' amethyst-stage=h1 ' if H1 else ' amethyst-stage=w5b ' if W5B else ' amethyst-stage=w5 ' if W5 else ' amethyst-stage=g8b5 ' if B5 else ' amethyst-stage=g8b4 ' if B4 else ' amethyst-stage=g8b3b ' if B else ' amethyst-stage=g8b3 ') in base and ' sheng-vsync=60 ' in base and ('amethyst-touch-pos' not in base if not W5B else (('amethyst-touch-pos' not in base and (' amethyst-buttons=2 ' if H1C and not H1D else ' amethyst-buttons=1 ') in base) if H1 else base.count('amethyst-touch-pos=') == 1 and ' amethyst-touch-pos=2 ' in base)
+    ('image: stage screen g8b3, 60 Hz kept, no touch-pos (cmdline <= 1000)', (' amethyst-stage=g8d2 ' if G8D2 else ' amethyst-stage=g8d ' if G8D else ' amethyst-stage=g8c ' if G8C else ' amethyst-stage=h1d ' if H1D else ' amethyst-stage=h1c ' if H1C else ' amethyst-stage=h1b ' if H1B else ' amethyst-stage=h1 ' if H1 else ' amethyst-stage=w5b ' if W5B else ' amethyst-stage=w5 ' if W5 else ' amethyst-stage=g8b5 ' if B5 else ' amethyst-stage=g8b4 ' if B4 else ' amethyst-stage=g8b3b ' if B else ' amethyst-stage=g8b3 ') in base and ' sheng-vsync=60 ' in base and ('amethyst-touch-pos' not in base if not W5B else (('amethyst-touch-pos' not in base and (' amethyst-buttons=2 ' if H1C and not H1D else ' amethyst-buttons=1 ') in base) if H1 else base.count('amethyst-touch-pos=') == 1 and ' amethyst-touch-pos=2 ' in base)
                                                                                 and ' amethyst-webkit-lc=1 ' in base and 'amethyst-color' not in base)),
 ]
 # G8b-4: the reservation became turns (NativeAdrenoTurn.h) and the default present mode fifo (§13.13): these proofs are replaced below.
@@ -686,17 +697,69 @@ if G8D:
             and raise_fn.index('if (g7eVote(AG4F_RAISED)) {') < raise_fn.index('const bool back = g7eVote(AGT_TOP_LEVEL);')),
         ('bw: the thermal guard stays; its return goes back to the raised entry', 'g7eVote(level == AGT_TOP_LEVEL && gG8dRaised ? AG4F_RAISED : level)' in hold
             and 'gAgLevel = gG8dRaised ? &ag4f_raised : &ag4f_levels[AGT_TOP_LEVEL];' in hold and 'gAgLevel = &ag4f_levels[AGT_LOW_LEVEL];' in hold),
-        ('bw: [g8y] bw row every 60 s with temperatures', 'if (g8dStage() && !(s.seconds % 60u)) {' in hold and '[g8y] bw t=%u s level %u kHz bw %u raise %u temps' in hold),
-        ('add-on: one more file only on amethyst-stage=g8d (the export marker)', 'if (!strcmp(gAgStage, "g8d")) t.expected += AG7H_FILES_G8D;' in cx and '#define AG7H_FILES_G8D 1' in g7d),
-        ('plugin: primer at 30 s, stops at 530 s, export from 540 s only with the marker', 'prime::run((id<MTLDevice>)device, gCacheDirectory, 30,' in pkg
-            and 'prime::gStopMs.store(530000, std::memory_order_relaxed);' in pkg and '< 540000;) sleep(' in pkg
-            and pkg.index('if (requestedPath("NativeAdrenoMetal.cacheexport", exportPath, sizeof exportPath)) {') < pkg.index('prime::gStopMs.store(530000')),
+        ('bw: [g8y] bw row every 60 s with temperatures', 'if (g8dStage() && !(s.seconds % 60u)) {' in hold and '[g8y] bw t=%u s level %u kHz bw %u raise %u climb %u temps' in hold),
+        ('add-on: one more file only on amethyst-stage=g8d* (the export marker; G8d boot 2: any case, ags_stage_is)', 'if (ags_stage_is(gAgStage, "g8d")) t.expected += AG7H_FILES_G8D;' in cx and '#define AG7H_FILES_G8D 1' in g7d),
+        # G8d boot 2 (g8d2-plugin.patch): the export time comes from the marker's "at=<s>" (60-7200, else 540 s), the primer stops 10 s before
+        ('plugin: primer at 30 s, export at the marker time (default 540 s), primer stops 10 s before, only with the marker',
+            'prime::run((id<MTLDevice>)device, gCacheDirectory, 30,' in pkg and 'static uint64_t exportAtMs = 540000;' in pkg
+            and 'if (at >= 60 && at <= 7200) exportAtMs = (uint64_t)at * 1000;' in pkg
+            and 'prime::gStopMs.store(exportAtMs - 10000, std::memory_order_relaxed);' in pkg and '< exportAtMs;) sleep(' in pkg
+            and pkg.index('if (requestedPath("NativeAdrenoMetal.cacheexport", exportPath, sizeof exportPath)) {') < pkg.index('prime::gStopMs.store(exportAtMs')),
         ('plugin: [g8k] in row 63, blur rows stop at 62', 'g->mark(0xC000u | 63);' in pkg and 'for (unsigned i = 0; i < n && 48 + i < 63; ++i) {' in pkg),
         ('survey: reads only (every device pointer const volatile), G8d archive only', survey.count('volatile uint32_t') == survey.count('const volatile uint32_t')
             and "if G8D:\n    compile_cpp(survey, OUT / 'AmethystG8dSurvey.o')" in bnd and "require(simports <= sallowed," in bnd),
     ]:
         if not ok: raise SystemExit(f'source proof failed: {what}')
     print('PASS G8d source proofs (20)', flush=True)
+    if G8D2:
+        panel = (KIT / 'AmethystPanel.cpp').read_text()
+        blight = (KIT / 'AmethystBacklight.cpp').read_text()
+        live = (KIT / 'AmethystGpuLive.cpp').read_text()
+        bl = (KIT / 'BootLog.c').read_text()
+        tb = (KIT / 'build-touch.py').read_text()
+        lw = (KIT / 'AmethystLookupWatch.c').read_text()
+        lwp = (DEV / 'patches/xnu/amethyst-lookup-watch.patch').read_text()
+        lwadd = '\n'.join(l[1:] for l in lwp.splitlines() if l.startswith('+') and not l.startswith('+++'))
+        climb_fn = cx.split('static void g8d2Climb(unsigned t, bool eligible, const char *a, const char *b) {', 1)[1].split('\n}\n', 1)[0]
+        work = panel.split('void displayWork(thread_call_param_t, thread_call_param_t) {', 1)[1].split('\n}\n', 1)[0]
+        for what, ok in [
+            ('stage: case-insensitive prefix compare (boot 1: G8D vs g8d)', 'static bool g8dStage() {return ags_stage_is(gAgStage, "g8d");}' in cx),
+            ('lock: slot 229 owned only in G8D2, its override calls original 229 only after asking the panel',
+                "named[229] = ' virtual IOReturn requestPowerChange(uint64_t,void *);\\n'" in bnd and "([229] if G8D2 else [])" in bnd
+                and "require(power == [229]," in bnd and nld.index('if(amethyst_panel_display)amethyst_panel_display(state?1:0);')
+                < nld.index('const IOReturn status=IOMobileFramebufferLegacy::requestPowerChange(state,argument);')),
+            ('lock: off = 28 checked before 10; a failed 28 sends nothing more and leaves the panel lit',
+                'const int rc28 = dcsShort(0x28);' in work and 'if (!rc28) {rc10 = dcsShort(0x10); IOSleep(120);}' in work
+                and 'if (rc28) {IOLockUnlock(gLock); break;}' in work and 'if (!rc28) gAwake = 0;' in work),
+            ('lock: on = 11, 120 ms, 29; retried once after 50 ms, never looped; levels resume either way',
+                'int rc = wakeOnce();' in work and 'if (rc) {IOSleep(50); rc = wakeOnce();}' in work and 'gAwake = 1;' in work
+                and 'const int rc11 = dcsShort(0x11);' in panel and 'IOSleep(120);\n    const int rc29 = dcsShort(0x29);' in panel),
+            ('panel: writes only after the DSI0 snapshot looks like the boot loader left it (else read only)',
+                'const bool sane = hw && hw != 0xffffffffu && (ctrl & 3u) == 3u && (av >> 16) > (av & 0xffffu);' in panel and 'if (!sane) {fail(2, -95); return;}' in panel
+                and panel.index('if (!sane) {fail(2, -95); return;}') < panel.index('if (mode == 1) return;')),
+            ('brightness: level 0 is the minimum, never off; no level is sent while the display is off',
+                'amethyst_panel_level(value ? value : 8);' in blight and 'amethyst_panel_power' not in blight and 'if (!gAwake) return 0;' in panel),
+            ('panel: in the touch archive only with AMETHYST_G8D2, started only by amethyst-stage=g8d2 (mode 3)',
+                "if G8D2:\n    SOURCES.append(KIT / 'AmethystPanel.cpp')" in tb and 'if (ags_stage_is(gAgStage, "g8d2")) {' in cx
+                and 'if (&amethyst_panel_start_mode) amethyst_panel_start_mode(3);' in cx),
+            ('judges: -816 and silent rest while the display is off; the screen line too',
+                'if (displayOff()) freeze = G8bFreeze{};' in live and 'if (displayOff()) {const uint32_t d = silent[k].dumps;' in live
+                and 'const bool displayLit = !&native_legacy_display_power_state || native_legacy_display_power_state;' in cx),
+            ('climb: 895 MHz = perf 7 vote 01400907 dep 0fffc9ff with the raised row 7, its own packet check',
+                'static const struct ag4f_level ag4f_climb = {7u, 7u, 895000u, 0x01400907u, 0x0fffc9ffu, ' + row7 + '};' in g4f
+                and 'if (g->revote_level == AG4F_CLIMB)' in g5h),
+            ('climb: once at 360 s, only after the acked raise at the raised entry; refused = re-vote 763 bw 7',
+                '#define AG8D2_CLIMB_AT 360u' in cx and 'g8d2Climb(s.seconds, gG8dRaise == 1 && !l.closed' in hold and 'gAgLevel == &ag4f_raised, a, b);' in hold
+                and 'const bool back = g7eVote(AG4F_RAISED);' in climb_fn),
+            ('export: refusals logged with their code; crash/GPU rounds in the upper half, never owning; flush header has the export',
+                'return status ? export_refuse(status, generation, offset, total) : 0;' in bl and 'base = gpu ? half :' in bl
+                and 'if (!gpu) diag_owned = half != 0;' in bl and bl.count('h.export_generation = export_ready;') == 2 and 'why=%x' in bl),
+            ('lookup watch: namei hands only ENOENT/EACCES/EPERM, before the path is freed; the watch is off unless the stage sets it',
+                'if ((error == ENOENT || error == EACCES || error == EPERM) && cnp->cn_pnbuf) {' in lwadd and 'if (amethyst_lookup_failed) {' in lwadd
+                and 'if (!amethyst_lookup_watch_on || !path) return;' in lw and 'IOMalloc' not in lw and 'IOSleep' not in lw and 'Lock' not in lw),
+        ]:
+            if not ok: raise SystemExit(f'source proof failed: {what}')
+        print('PASS G8d boot 2 source proofs (12)', flush=True)
 
     def host(label, src, hdr_name, hdr_text, extra_inc, compiler, std, want):
         with _tf.TemporaryDirectory() as t:

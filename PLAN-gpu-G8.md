@@ -841,3 +841,25 @@ G8d boot 2 (stage g8d2):
   compare (CI). (D5)
 - Primer freezes (D4): (a) kernel only: the primer keeps running and freezes stay until ~530 s; (b) a CI run: the primer compiles only
   while the UI has been idle for 5 s and no frame is queued, which also gets the export fixed in the same run.
+
+### 13.30 G8d boot 2 as built (2026-12-20; owner D1-D5, B6 dropped; CI run 50611368170 adopted)
+- B0: `ags_stage_is` (case-insensitive prefix; boot 1 compared "G8D" with "g8d": no bw raise, g7f0 -215). -816 and the silent rows rest
+  while iOS has the display off (re-arm after the wake); the screen line is not drawn while off. -825 is not judged in [g8d2]. -807 unchanged.
+- B1 lock: NativeLegacyDisplay owns slot 229 (`requestPowerChange(state,arg)`; the builder proves the original's gated (state,arg) body and
+  that the override calls original 229 only). It records the state, asks the panel (thread call), then runs the original. Panel off = DCS 28
+  (checked) then 10 + 120 ms; a failed 28 sends nothing more (panel lit, screen black). On = 11, 120 ms, 29; one retry after 50 ms; then
+  the level again. Rows `[g8l]`.
+- B2 brightness: AmethystPanel + AmethystBacklight in the touch archive (AMETHYST_G8D2), class registered in a preModLoad/postModLoad
+  window (Route A has no OSKextRegisterBoardClasses), started by amethyst-stage=g8d2 in mode 3 (no boot arg). Write guard: DSI0 version
+  read, ctrl enabled + video mode, active-v sane, else read only (-95). Level 0 = minimum 8; no levels while off. `[g8l] level` rows.
+- B3 screen: boot 1 composed 1220x2712 (metal2vulkan texture rows) = the panel, published at scale 2 (610x1356 pt). Option (a) is
+  therefore already in effect: nothing stretched; the right-edge keyboard crop is iPadOS laying out below its 744 pt minimum width, not a
+  mode mismatch. No change in boot 2; next step needs an owner decision (publish scale 1 = 1220 pt wide, tiny UI; or (b) letterbox).
+- B4 123: K1+K3 = amethyst-lookup-watch.patch (namei error exit, weak hook) + AmethystLookupWatch.c: `[g8n] lookup <proc> err <e> +<ms>
+  since press: <path>` for Keyboard/TextInput/KB/InputUI/.car paths, 96 distinct rows, counts every 60 s. K2/K4: the refused-openers row.
+- B5: 895 MHz (perf 7, vote 01400907, dep 0fffc9ff, bw row 7) once at 360 s after the acked raise; refused = re-vote 763/bw 7; guard 70 C ->
+  510, cooled -> 763 (never 895 again). `[g8y] climb` row; `climb N` in the 60 s bw row.
+- B7: export refusals logged with the code (`[g8k] export refused`, `why=` bits in [export]); crash/GPU diag rounds use the upper half and
+  never own the region; the plugin export always the lower half; the shutdown flush header carries export/diag fields; marker at=1560.
+- B8: `[g8y] hint N +0..+192` (request bytes 0..255) and `fb+2a0` (display object +0x2a0..+0x2ef, where swap_dirty_region stores the rect).
+- Plugin (CI): primer compiles only after 5 s without UI commits; export time from the marker.

@@ -2361,6 +2361,13 @@ void g7gBase() {
           static_cast<unsigned long long>(native_adreno_wait_outer[1]), static_cast<unsigned long long>(native_adreno_wait_outer[3]));
 }
 extern char gAgStage[];   // amethyst-stage=<name> (defined below)
+// G8d boot 2 (PLAN-gpu-G8.md section 13.29): the display archive's record of iOS's display power request (weak: 1 on, 0 off), and the
+// touch archive's panel service (AmethystPanel.cpp), started on amethyst-stage=g8d2 (no amethyst-panel boot argument: no room).
+extern "C" volatile uint32_t native_legacy_display_power_state __attribute__((weak_import));
+extern "C" void amethyst_panel_start_mode(unsigned mode) __attribute__((weak_import));
+// G8d boot 2 (13.28 K1): the touch archive's lookup watch (AmethystLookupWatch.c), switched on by the stage; its counts in the 60 s row.
+extern "C" volatile uint32_t amethyst_lookup_watch_on __attribute__((weak_import));
+extern "C" volatile uint32_t amethyst_lookup_watch_stats[4] __attribute__((weak_import));
 // G7f-0: the add-on and its trust, logged once before the accelerator (the kernel installed and mounted the add-on before launchd's first exec).
 void g7hTrust() {
     ag7h_trust &t = amethyst_gpu_g7h;
@@ -2369,7 +2376,7 @@ void g7hTrust() {
     uint32_t wifiMode = 0;
     if (!PE_parse_boot_argn("amethyst-wifi", &wifiMode, sizeof wifiMode)) wifiMode = 0;
     t.expected = wifiMode == 7 ? AG7H_FILES_W4 : AG7H_FILES;   // W4's add-on also carries the supplicant and its config
-    if (!strcmp(gAgStage, "g8d")) t.expected += AG7H_FILES_G8D;   // G8d boot 1: + addons/NativeAdrenoMetal.cacheexport (the export at 540 s)
+    if (ags_stage_is(gAgStage, "g8d")) t.expected += AG7H_FILES_G8D;   // G8d boot 1: + addons/NativeAdrenoMetal.cacheexport (the export at 540 s)
     gG7hVerdict = ag7h_verdict(&t);
     IOLog("AMETHYST GPU-CX: g7f0 trust: apple %x vulkan %x metal %x absent %x; addon files %d (expected %d) written %d same %d failed %d error %d; "
           "mounts extensions %d/%d daemons %d/%d wallpaper %d/%d\n", t.apple, t.vulkan, t.metal, t.absent, t.files, t.expected, t.written, t.same, t.failed,
@@ -2674,7 +2681,7 @@ static void g7eDeci(char *out, size_t size, int d) {snprintf(out, size, "%s%d.%d
 #define AG8D_RAISE_AT 300u
 static bool gG8dRaised;
 static unsigned gG8dRaise;   // 0 not tried, 1 raised, 2 refused and back at row 5, 3 refused and the re-vote failed too, 4 not tried (state)
-static bool g8dStage() {return !strncmp(gAgStage, "g8d", 3);}   // g8d (boot 1) and g8d2 (boot 2)
+static bool g8dStage() {return ags_stage_is(gAgStage, "g8d");}   // g8d (boot 1) and g8d2 (boot 2)
 static void g8dRaise(unsigned t, bool eligible, const char *a, const char *b) {
     if (!eligible) {gG8dRaise = 4; IOLog("AMETHYST G8: [g8y] bw t=%u s not raised: %u kHz bw %u (needs 763000 kHz bw 5, not throttled, open, temps good)\n", t,
                                          gAgLevel->khz, gAgLevel->bw); return;}
@@ -2688,6 +2695,27 @@ static void g8dRaise(unsigned t, bool eligible, const char *a, const char *b) {
     const bool back = g7eVote(AGT_TOP_LEVEL);
     gG8dRaise = back ? 2 : 3;
     IOLog("AMETHYST G8: [g8y] bw t=%u s REFUSED: row 7 vote status %x guard %u fw %x; re-vote row 5 %s (status %x)\n", t, why, guard, fw,
+          back ? "acked" : "FAILED", amethyst_gpu_g7e_drop[2]);
+}
+
+// G8d boot 2 (PLAN-gpu-G8.md section 13.29 B5): at 360 s of an amethyst-stage=g8d2 boot, once the 300 s raise was acked and the GPU is
+// still at the raised entry (not throttled, open, temps good), one vote for 895 MHz (AG4F_CLIMB, bw row 7). Refused: one re-vote of the
+// raised entry (763 MHz, bw 7), logged. The thermal guard drops from 895 to 510 MHz and returns to 763 (never 895 again).
+#define AG8D2_CLIMB_AT 360u
+static unsigned gG8d2Climb;   // 0 not yet, 1 at 895, 2 refused + back at 763, 3 refused + re-vote failed, 4 not eligible
+static void g8d2Climb(unsigned t, bool eligible, const char *a, const char *b) {
+    if (!eligible) {gG8d2Climb = 4; IOLog("AMETHYST G8: [g8y] climb t=%u s not voted: %u kHz bw %u raise %u (needs the acked raise, not throttled, open, temps good)\n", t,
+                                          gAgLevel->khz, gAgLevel->bw, gG8dRaise); return;}
+    if (g7eVote(AG4F_CLIMB)) {
+        gG8d2Climb = 1; gAgLevel = &ag4f_climb;
+        IOLog("AMETHYST G8: [g8y] climb t=%u s voted: 763000 -> 895000 kHz at bw 7, guard %u, acked in %u us (%u polls), temps %s C %s C\n", t,
+              amethyst_gpu_g7e_drop[6], amethyst_gpu_g7e_drop[4], amethyst_gpu_g7e_drop[3], a, b);
+        return;
+    }
+    const uint32_t why = amethyst_gpu_g7e_drop[2], guard = amethyst_gpu_g7e_drop[6], fw = amethyst_gpu_g7e_drop[5];
+    const bool back = g7eVote(AG4F_RAISED);
+    gG8d2Climb = back ? 2 : 3;
+    IOLog("AMETHYST G8: [g8y] climb t=%u s REFUSED: 895 MHz vote status %x guard %u fw %x; re-vote 763 MHz bw 7 %s (status %x)\n", t, why, guard, fw,
           back ? "acked" : "FAILED", amethyst_gpu_g7e_drop[2]);
 }
 
@@ -2772,11 +2800,17 @@ unsigned g7iHold() {
         }
         if (g8dStage() && s.seconds == AG8D_RAISE_AT)   // G8d
             g8dRaise(s.seconds, !l.closed && heat == AG7D_RUNNING && !s.bad_run && thermal.on && !thermal.throttled && !thermal.limited && gAgLevel == &ag4f_levels[AGT_TOP_LEVEL], a, b);
+        if (ags_stage_is(gAgStage, "g8d2") && s.seconds == AG8D2_CLIMB_AT)   // G8d boot 2
+            g8d2Climb(s.seconds, gG8dRaise == 1 && !l.closed && heat == AG7D_RUNNING && !s.bad_run && thermal.on && !thermal.throttled && !thermal.limited &&
+                                 gAgLevel == &ag4f_raised, a, b);
         if (g8dStage() && !(s.seconds % 60u)) {
             char m0[12], m1[12];
             g7eDeci(m0, sizeof m0, s.max[0]); g7eDeci(m1, sizeof m1, s.max[1]);
-            IOLog("AMETHYST G8: [g8y] bw t=%u s level %u kHz bw %u raise %u temps %s C %s C max %s C %s C drops %u returns %u\n", s.seconds, gAgLevel->khz,
-                  gAgLevel->bw, gG8dRaise, a, b, m0, m1, thermal.drops, thermal.returns);
+            IOLog("AMETHYST G8: [g8y] bw t=%u s level %u kHz bw %u raise %u climb %u temps %s C %s C max %s C %s C drops %u returns %u\n", s.seconds, gAgLevel->khz,
+                  gAgLevel->bw, gG8dRaise, gG8d2Climb, a, b, m0, m1, thermal.drops, thermal.returns);
+            if (&amethyst_lookup_watch_stats && &amethyst_lookup_watch_on && amethyst_lookup_watch_on)
+                IOLog("AMETHYST G8: [g8n] t=%u s lookups matched %u logged %u over %u busy %u\n", s.seconds, amethyst_lookup_watch_stats[0],
+                      amethyst_lookup_watch_stats[1], amethyst_lookup_watch_stats[2], amethyst_lookup_watch_stats[3]);
         }
         if (!agt_old_rule(&thermal) && heat == AG7D_HOT) {
             // the guard owns 70 C (below its 75 C hand-over): no G7f-2e drop, no close
@@ -2814,7 +2848,9 @@ unsigned g7iHold() {
         if (amethyst_gpu_g7i_diag && (dbg ? !(s.seconds % AG7I_DIAG_EVERY) : s.seconds == s.hold)) amethyst_gpu_g7i_diag(s.seconds, s.seconds == s.hold ? 2u : 0u);
         if (s.seconds == s.hold) g7iVerdict();
         else if (dbg && !(s.seconds % AG7G_ROW_EVERY)) {if (amethyst_gpu_g7g.registered) g7gRows(s.seconds); g7iRow(s.seconds);}   // W3 diet: logdbg only
-        if (!(s.seconds % AG7D_SCREEN_EVERY) && s.seconds != s.hold) {
+        // G8d boot 2 (section 13.29 B0): no status lines while iOS has the display off (boot 1: the timer stayed on the black screen)
+        const bool displayLit = !&native_legacy_display_power_state || native_legacy_display_power_state;
+        if (!(s.seconds % AG7D_SCREEN_EVERY) && s.seconds != s.hold && displayLit) {
             char line1[AG5S_COLS + 1], line2[AG5S_COLS + 1];
             if (gAgStage[0]) {   // G8a boot 2: the stage's own status (g7f1's code stays in the log)
                 int on = 0, verdict = 0; uint64_t cpu = 0;
@@ -3201,6 +3237,12 @@ void amethyst_gpu_read_start(void) {
     {char stage[32] = {}; if (PE_parse_boot_arg_str("amethyst-stage", stage, sizeof stage) && !ags_name(stage, gAgStage))
         AGV("AMETHYST GPU-CX: amethyst-stage refused (1-%u letters, digits or -): the screen keeps the G7f-1 lines\n", AGS_NAME_MAX);}
     if (gAgStage[0]) AGV("AMETHYST GPU-CX: screen: stage %s (its own status; g7f1 in the log only)\n", gAgStage);
+    if (ags_stage_is(gAgStage, "g8d2")) {   // G8d boot 2: the brightness service and the display power path (mode 3)
+        if (&amethyst_panel_start_mode) amethyst_panel_start_mode(3);
+        IOLog("AMETHYST G8: [g8l] panel service %s\n", &amethyst_panel_start_mode ? "asked to start (mode 3)" : "NOT LINKED");
+        if (&amethyst_lookup_watch_on) amethyst_lookup_watch_on = 1;
+        IOLog("AMETHYST G8: [g8n] keyboard lookup watch %s\n", &amethyst_lookup_watch_on ? "on" : "NOT LINKED");
+    }
     unsigned dbg = 0;   // W3 log diet: only amethyst-gpu-logdbg=1 brings the periodic rows back
     if (PE_parse_boot_argn("amethyst-gpu-logdbg", &dbg, sizeof dbg) && dbg == 1) amethyst_gpu_log_debug = 1;
     AGV("AMETHYST GPU-CX: log level %u; periodic rows %s\n", level, amethyst_gpu_log_debug ? "on (amethyst-gpu-logdbg=1)" : "off (W3 diet; amethyst-gpu-logdbg=1 for them)");

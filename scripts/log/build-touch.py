@@ -57,6 +57,15 @@ if W4:
 # native_buttons_set_sink that NativeHidInput (display archive) imports weakly.
 if os.environ.get('AMETHYST_H1') == '1':
     SOURCES.append(KIT / 'AmethystButtons.cpp')
+# G8d boot 2 (PLAN-gpu-G8 13.29 B1/B2; AMETHYST_G8D2=1): the panel's DCS path and the iOS brightness service (AmethystPanel.cpp,
+# AmethystBacklight.cpp; started by the GPU archive on amethyst-stage=g8d2). AmethystBacklight's class registers late: its static
+# initializer is staged out of __mod_init_func, as WifiNet's.
+G8D2 = os.environ.get('AMETHYST_G8D2') == '1'
+BACKLIGHT = KIT / 'AmethystBacklight.cpp'
+BACKLIGHT_INIT = '__GLOBAL__sub_I_AmethystBacklight.cpp'
+if G8D2:
+    SOURCES.append(KIT / 'AmethystPanel.cpp')
+    SOURCES.append(KIT / 'AmethystLookupWatch.c')   # G8d boot 2 (13.28 K1): namei's failed keyboard lookups (amethyst-lookup-watch.patch)
 # W3: the ath11k module's objects (vendor/asteroids-wifi scripts/build-ath11k-wifi.py output, globals renamed _nwk* but the entry points)
 W3_MODULE = os.environ.get('AMETHYST_W3_MODULE')
 # The one symbol the rest of the kernel may call into this archive (BootLog.c); everything else is internal or data.
@@ -122,6 +131,19 @@ def main():
             require(bad not in strings, f'WifiNet.touch.o contains {bad!r} (the W4 macros did not apply)')
         late.append(obj)
         print('PASS: compiled WifiNet.cpp (W4 macros; static initializer staged for the OSMetaClass window)')
+    if G8D2:
+        record = recipe(RECIPE_CPP)
+        kept = [a for a in record['arguments'] if a.startswith('-Wno-')]
+        full = OUT / 'AmethystBacklight.full.o'
+        build_log.compile_command(record, BACKLIGHT, full, FLAGS + kept, False)
+        sections = run(['llvm-objdump', '-h', full])
+        require('__mod_init_func' in sections and '__mod_term_func' not in sections, 'AmethystBacklight.o: expected exactly a __mod_init_func')
+        require(BACKLIGHT_INIT in run(['llvm-nm', full]), f'AmethystBacklight.o: no {BACKLIGHT_INIT}')
+        obj = OUT / 'AmethystBacklight.touch.o'
+        run(['llvm-objcopy', '--remove-section=__DATA,__mod_init_func', f'--globalize-symbol={BACKLIGHT_INIT}', full, obj]); full.unlink()
+        require('__mod_init_func' not in run(['llvm-objdump', '-h', obj]), 'AmethystBacklight.touch.o still has a static initializer')
+        late.append(obj)
+        print('PASS: compiled AmethystBacklight.cpp (static initializer staged for the OSMetaClass window)')
     module = []
     if W3_MODULE:   # W3: the module's objects as built (no initializers; every global renamed _nwk* except the module's entry points)
         report = json.loads((Path(W3_MODULE) / 'build-report.json').read_text())
@@ -141,7 +163,7 @@ def main():
     defined = sorted({l.split()[-1] for l in run(['llvm-nm', '-g', '--defined-only', archive]).splitlines() if len(l.split()) == 3})
     require(ENTRY in defined, 'entry point defined')
     (OUT / 'build-report.json').write_text(json.dumps(dict(
-        source_sha256={str(p): sha(p) for p in SOURCES + [Path(__file__), KIT / 'AmethystTouchPreset.h', KIT / 'AmethystWifiW0.h', KIT / 'AmethystWifiFat.h', KIT / 'AmethystWifiFwSurvey.h', KIT / 'AmethystWifiFwPins.h', KIT / 'AmethystSpmiWrite.h', KIT / 'AmethystWifiW1.h', KIT / 'AmethystWifiW1Glue.h', KIT / 'AmethystWifiW2.h', KIT / 'AmethystWifiW3.h', NW_ABI / 'nw_abi.h']
+        source_sha256={str(p): sha(p) for p in SOURCES + ([BACKLIGHT] if G8D2 else []) + [Path(__file__), KIT / 'AmethystTouchPreset.h', KIT / 'AmethystWifiW0.h', KIT / 'AmethystWifiFat.h', KIT / 'AmethystWifiFwSurvey.h', KIT / 'AmethystWifiFwPins.h', KIT / 'AmethystSpmiWrite.h', KIT / 'AmethystWifiW1.h', KIT / 'AmethystWifiW1Glue.h', KIT / 'AmethystWifiW2.h', KIT / 'AmethystWifiW3.h', NW_ABI / 'nw_abi.h']
                       + ([KIT / 'AmethystWifiW4.h', WIFINET] if W4 else [])
                       + [KIT / f'Qcom{n}.h' for n in ('Smem', 'Smp2p', 'Qmp', 'Glink', 'Qrtr', 'Mdt', 'Scm')]},
         object_sha256={o.name: sha(o) for o in objects + late}, w4=W4, wifinet_flags=WIFINET_FLAGS if W4 else [], module_object_sha256={o.name: sha(o) for o in module}, archive_sha256=sha(archive), defines=['AMETHYST_TOUCH_ROUTEA=1'],

@@ -30,7 +30,13 @@ PINS_G8B2 = {'addon': 'f0aa5c88dfd75b8d9ec35a135dad2b639caaa2237acb85985ea8ffc64
 # d885bde6), ~/unixnu/gpu-addon-g8d.
 PINS_G8D = {'addon': '4689e43a39c9517f76831fb4d90078ad168b1408485680cef8cfa0d5ffb01f18',
             'owner': '5a9d97e4118f3203ccf053851b30cb3d114b3eee36fb86c2f4d47daf4b2b5ce6'}
-if os.environ.get('AMETHYST_TRUST_BASE') == 'g8d':
+# G8d boot 2 (PLAN-gpu-G8.md section 13.29, D4): AMETHYST_TRUST_BASE=g8d2, CI run 50611368170 (2026-12-20, device c97e138, plugin patches
+# eec8cff3 + d885bde6 + cdcf04f3), ~/unixnu/gpu-addon-g8d2.
+PINS_G8D2 = {'addon': 'c238b567055364367e3c81212be76d08fb8226eed192a89625baaf50314b4aaf',
+             'owner': 'a85d2f90b2eb4d82ff7d3cd79750cb2feb928221503c088e004ecae07f38f55a'}
+if os.environ.get('AMETHYST_TRUST_BASE') == 'g8d2':
+    PINS = dict(PINS, **PINS_G8D2)
+elif os.environ.get('AMETHYST_TRUST_BASE') == 'g8d':
     PINS = dict(PINS, **PINS_G8D)
 elif os.environ.get('AMETHYST_TRUST_BASE') == 'g8b2':
     if not all(PINS_G8B2.values()): raise SystemExit('FAIL check-owner-trust: the G8b-2 add-on is not adopted yet (PINS_G8B2 empty)')
@@ -140,6 +146,10 @@ W4_FILES = {'wifi-bin/wifiFirmwareLoader': 0o755, 'etc/wifi/wpa_supplicant.conf'
 # G8d boot 1 (PLAN-gpu-G8.md §13.27, owner decision 2): AMETHYST_CACHE_EXPORT=1 adds the marker that starts the plugin's cache export at
 # 540 s (one line, 0644; the kernel expects one more file on amethyst-stage=g8d, AG7H_FILES_G8D).
 CACHE_EXPORT = ('addons/NativeAdrenoMetal.cacheexport', 0o644, b'export at 540 s (G8d boot 1)\n')
+# G8d boot 2 (PLAN-gpu-G8.md 13.29 B7, D3): the plugin (g8d2-plugin.patch) reads "at=<s>" (60-7200; else 540): export at 1560 s (26 min, inside the
+# 30-minute acceptance run), its primer stops 10 s before.
+if os.environ.get('AMETHYST_G8D2') == '1':
+    CACHE_EXPORT = ('addons/NativeAdrenoMetal.cacheexport', 0o644, b'at=1560 (G8d boot 2: export at 1560 s)\n')
 if os.environ.get('AMETHYST_CACHE_EXPORT') == '1': W4_FILES[CACHE_EXPORT[0]] = CACHE_EXPORT[1]
 W4_CONF_BAD = (b'network=', b'psk', b'passphrase', b'password', b'sae_password', b'wep_key', b'ctrl_interface')
 

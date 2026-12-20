@@ -26,6 +26,8 @@
 #include <mach/mach_time.h>
 #include <pexpert/pexpert.h>
 #include <libkern/OSReturn.h>
+#include <libkern/c++/OSMetaClass.h>
+#include <kern/thread_call.h>
 extern "C" OSReturn OSKextRegisterBoardClasses(const char *, void (*)(void)) __attribute__((weak_import));
 
 // [0] stage (1 mapped, 2 test done, 3 service started, 4 service published, negative: the step that failed), [1] HW_VERSION, [2] DSI_CTRL,
@@ -108,15 +110,23 @@ int dcsShort(uint8_t command) {
 }  // namespace
 
 // The panel's brightness, 0..4095 (values 1..7 become the panel's minimum 8): DCS long write (0x39) 51 hi lo, high speed.
+// G8d boot 2 (PLAN-gpu-G8 13.29 B1/B2, owner D1): the level iOS last asked for (written again after a wake) and whether the panel is
+// awake: while it is off (iOS locked the display) a level is only remembered, never sent to a sleeping panel.
+static volatile uint32_t gWantedLevel = 2048, gAwake = 1, gLevelLogs;
 extern "C" int amethyst_panel_level(uint32_t level) {
     if (!gDsi) return -1;
     if (level > kMaxLevel) level = kMaxLevel;
     if (level && level < kMinLevel) level = kMinLevel;
+    gWantedLevel = level;
+    if (!gAwake) return 0;
     const uint32_t words[2] = {0xc0000000u | (0x39u << 16) | 3u, 0x51u | ((level >> 8) & 0xffu) << 8 | (level & 0xffu) << 16 | 0xffu << 24};
     IOLockLock(gLock);
     const int rc = sendPacket(words, 2, false);
     IOLockUnlock(gLock);
     if (!rc) native_panel_stats[11] = (int32_t)level;
+    // G8d boot 2: the first 16 levels and then every 64th, and every failure (a fade sends one per 16 ms)
+    const uint32_t n = ++gLevelLogs;
+    if (rc || n <= 16 || !(n % 64)) IOLog("AMETHYST G8: [g8l] level %u rc=%d us=%d (n=%u)\n", level, rc, native_panel_stats[10], n);
     return rc;
 }
 
@@ -132,6 +142,62 @@ extern "C" int amethyst_panel_power(bool on) {
     IOLockUnlock(gLock);
     if (!rc) native_panel_stats[12] = on ? 1 : 0;
     return rc;
+}
+
+// G8d boot 2 (owner D1): iOS's display power request (the framebuffer's slot 229, NativeLegacyDisplay.cpp) turns the panel off with 28
+// then 10 and on with 11, 120 ms, 29, each send checked (DMA done). Off: if 28 fails nothing more is sent and the panel stays on (the
+// screen is only black). On: a failed sequence is retried once after 50 ms; if that fails too the panel is left as it is and the UI
+// keeps running (logged, never a loop). Runs on a thread call: the request is answered at once, the newest request wins.
+namespace {
+thread_call_t gDisplayCall;
+volatile uint32_t gDisplayWanted = 1, gDisplayChanges;
+uint64_t usSince(uint64_t began) {uint64_t ns = 0; absolutetime_to_nanoseconds(mach_absolute_time() - began, &ns); return ns / 1000;}
+int wakeOnce() {
+    const uint64_t began = mach_absolute_time();
+    const int rc11 = dcsShort(0x11);
+    IOSleep(120);
+    const int rc29 = dcsShort(0x29);
+    IOSleep(10);
+    IOLog("AMETHYST G8: [g8l] on: 11 rc=%d, 29 rc=%d in %llu us\n", rc11, rc29, usSince(began));
+    return rc11 | rc29;
+}
+void displayWork(thread_call_param_t, thread_call_param_t) {
+    for (uint32_t want; (want = gDisplayWanted) != gAwake;) {
+        IOLockLock(gLock);
+        if (!want) {
+            const uint64_t began = mach_absolute_time();
+            const int rc28 = dcsShort(0x28);
+            int rc10 = -2;
+            if (!rc28) {rc10 = dcsShort(0x10); IOSleep(120);}
+            if (!rc28) gAwake = 0;   // display off took: no levels until the wake
+            IOLog("AMETHYST G8: [g8l] off: 28 rc=%d, 10 rc=%d in %llu us%s\n", rc28, rc10, usSince(began),
+                  rc28 ? " -> FAILED, panel left on (black screen only)" : "");
+            if (rc28) {IOLockUnlock(gLock); break;}
+        } else {
+            int rc = wakeOnce();
+            if (rc) {IOSleep(50); rc = wakeOnce();}
+            gAwake = 1;   // even after two failures: never stop sending levels (the panel may be up), never retry in a loop
+            if (rc) IOLog("AMETHYST G8: [g8l] on: FAILED twice -> fallback: the UI keeps running, panel state unknown\n");
+            else {
+                const uint32_t level = gWantedLevel ? gWantedLevel : kMinLevel;
+                const uint32_t words[2] = {0xc0000000u | (0x39u << 16) | 3u, 0x51u | ((level >> 8) & 0xffu) << 8 | (level & 0xffu) << 16 | 0xffu << 24};
+                const int rcl = sendPacket(words, 2, false);
+                IOLog("AMETHYST G8: [g8l] on: level %u again rc=%d\n", level, rcl);
+            }
+        }
+        native_panel_stats[12] = (int32_t)gAwake;
+        IOLockUnlock(gLock);
+    }
+}
+}  // namespace
+extern "C" volatile uint32_t amethyst_panel_awake;   // read by the GPU archive's judges and screen line (weak); 1 = lit
+volatile uint32_t amethyst_panel_awake = 1;
+extern "C" void amethyst_panel_display(int on) {
+    gDisplayWanted = on ? 1 : 0;
+    amethyst_panel_awake = on ? 1 : 0;
+    const uint32_t n = ++gDisplayChanges;
+    IOLog("AMETHYST G8: [g8l] display power %s (request %u)%s\n", on ? "on" : "off", n, gDsi && gDisplayCall ? "" : ": no panel service, nothing sent");
+    if (gDsi && gDisplayCall) thread_call_enter(gDisplayCall);
 }
 
 extern kmod_info_t g_kernel_kmod_info;
@@ -160,18 +226,38 @@ void panelThread(void *, wait_result_t) {
     } else if (gMode == 3) {
         // The service class registers with the kernel's module here (its static initializer is out of __mod_init_func), as sheng's
         // BacklightProbe.cpp does.
-        if (!OSKextRegisterBoardClasses) {fail(5, -78); return;}
-        const OSReturn status = OSKextRegisterBoardClasses(g_kernel_kmod_info.name, amethyst_backlight_static_init);
-        if (status) {fail(5, status == kOSKextReturnNoMemory ? -12 : status); return;}
-        if (!amethyst_backlight_start()) {fail(6, -19); return;}
+        if (OSKextRegisterBoardClasses) {
+            const OSReturn status = OSKextRegisterBoardClasses(g_kernel_kmod_info.name, amethyst_backlight_static_init);
+            if (status) {fail(5, status == kOSKextReturnNoMemory ? -12 : status); return;}
+        } else {
+            // Route A (G8d boot 2): no OSKextRegisterBoardClasses in this kernel; the class registers in its own OSMetaClass window, as
+            // AmethystWifiW4.cpp does for WifiNet (the static initializer is staged out of __mod_init_func by build-touch.py).
+            void *window = OSMetaClass::preModLoad(g_kernel_kmod_info.name);
+            if (!window) {fail(5, -78); return;}
+            amethyst_backlight_static_init();
+            const OSReturn status = OSMetaClass::postModLoad(window);
+            if (status) {fail(5, status); IOLog("AMETHYST G8: [g8l] backlight class registration FAILED %d\n", status); return;}
+        }
+        if (!amethyst_backlight_start()) {fail(6, -19); IOLog("AMETHYST G8: [g8l] backlight service did not start\n"); return;}
+        gDisplayCall = thread_call_allocate(displayWork, nullptr);
         native_panel_stats[0] = 3;
+        IOLog("AMETHYST G8: [g8l] brightness service up (stage %d), display power %s\n", native_panel_stats[0], gDisplayCall ? "armed" : "NOT armed");
     }
 }
 }  // namespace
 
+static void panelStart(unsigned mode);
 extern "C" void amethyst_panel_probe(void) {
     unsigned mode = 0;
     if (!PE_parse_boot_argn("amethyst-panel", &mode, sizeof mode) || !mode || mode > 4 || native_panel_stats[0]) return;
+    panelStart(mode);
+}
+// G8d boot 2: started by the stage (amethyst-stage=g8d2, AmethystGpuCxProbe.cpp) in mode 3, no boot argument (the command line is full).
+extern "C" void amethyst_panel_start_mode(unsigned mode) {
+    if (!mode || mode > 4 || native_panel_stats[0]) return;
+    panelStart(mode);
+}
+static void panelStart(unsigned mode) {
     PE_parse_boot_argn("amethyst-panel-level", &gLevel, sizeof gLevel);
     if (gLevel > kMaxLevel) gLevel = kMaxLevel;
     gLock = IOLockAlloc();
@@ -183,6 +269,14 @@ extern "C" void amethyst_panel_probe(void) {
     snapshot();
     native_panel_stats[12] = 1;
     native_panel_stats[0] = 1;
+    // G8d boot 2 (owner D1, first run on amethyst): no write unless DSI0 is what the boot loader leaves scanning: a version read back,
+    // the controller enabled (DSI_CTRL bit 0) in video mode (bit 1), an active area (VIDEO_MODE_ACTIVE_V end > start). Else read only.
+    const uint32_t hw = (uint32_t)native_panel_stats[1], ctrl = (uint32_t)native_panel_stats[2], av = (uint32_t)native_panel_stats[6];
+    const bool sane = hw && hw != 0xffffffffu && (ctrl & 3u) == 3u && (av >> 16) > (av & 0xffffu);
+    IOLog("AMETHYST G8: [g8l] dsi0 hw %08x ctrl %08x dma %08x trig %08x int %08x active-v %08x clk %08x: %s (mode %u)\n", hw, ctrl,
+          (uint32_t)native_panel_stats[3], (uint32_t)native_panel_stats[4], (uint32_t)native_panel_stats[5], av, (uint32_t)native_panel_stats[7],
+          sane ? "as expected" : "NOT as expected, read only", mode);
+    if (!sane) {fail(2, -95); return;}
     if (mode == 1) return;
     gMode = mode;
     thread_t thread = nullptr;

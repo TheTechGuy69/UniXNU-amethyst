@@ -29,6 +29,10 @@ static unsigned legacyArg(const char *name, unsigned preset, unsigned fallback) 
     return PE_parse_boot_argn("offline-legacy", &on, sizeof(on)) && on == 1 ? preset : fallback;
 }
 extern "C" __attribute__((noreturn)) void native_legacy_backend_guard(unsigned,void *,void *);
+#if AMETHYST_G8D2
+extern "C" void amethyst_panel_display(int on) __attribute__((weak_import));   // touch archive (AmethystPanel.cpp)
+extern "C" {volatile uint32_t native_legacy_display_power_state=1,native_legacy_display_power_requests;}   // read by the GPU archive (weak)
+#endif
 extern "C" IOService *native_legacy_display_allocate(void);
 extern "C" bool native_legacy_gop_mapping_observed(IOService *,IOMemoryMap *,uint32_t,uint32_t);
 extern "C" void native_legacy_registration_observed(IOService *);
@@ -450,6 +454,20 @@ public:
         IOReturn status=IOMobileFramebufferLegacy::setPowerState(ordinal,device);
         native_legacy_pm_observed(4,status,ordinal);return status;
     }
+#if AMETHYST_G8D2
+    // G8d boot 2 (PLAN-gpu-G8.md section 13.29 B1, owner D1): iOS's display power request. Locking calls the power controller's
+    // request_power_change, which calls this slot with the state (0 off, 1 on; boot 1 logged powerstate0/1 at each lock and wake).
+    // The panel is asked first (AmethystPanel.cpp: DCS 28/10 off, 11/29 on, checked, retried once, on its own thread call, so this
+    // returns at once), then the original slot 229 runs as before (it records the state through the command gate).
+    IOReturn requestPowerChange(uint64_t state,void *argument) override {
+        native_legacy_display_power_requests=native_legacy_display_power_requests+1;
+        native_legacy_display_power_state=state?1:0;
+        if(amethyst_panel_display)amethyst_panel_display(state?1:0);
+        const IOReturn status=IOMobileFramebufferLegacy::requestPowerChange(state,argument);
+        IOLog("AMETHYST G8: [g8l] display power request %llu (%u): original slot 229 %#x\n",state,native_legacy_display_power_requests,status);
+        return status;
+    }
+#endif
     // The explicit offline system-client experiment publishes only the real
     // GOP mode. Unknown backend calls retain their stop-with-caller guards.
     void registerService(IOOptionBits options=0) override {

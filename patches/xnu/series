@@ -23,3 +23,4 @@ amethyst-halt-trail.patch
 amethyst-halt-final.patch
 amethyst-halt-rootskip.patch
 amethyst-ca-env.patch
+amethyst-lookup-watch.patch

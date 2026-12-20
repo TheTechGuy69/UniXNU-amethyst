@@ -1,0 +1,23 @@
+amethyst G8d boot 2 (PLAN-gpu-G8.md 13.28 K1, 13.29 B4): namei() hands a failed lookup (ENOENT, EACCES, EPERM) and its path to the
+boot log's lookup watch (scripts/log/AmethystLookupWatch.c, weak import; off unless amethyst-stage=g8d2) before the path buffer is freed.
+--- a/bsd/vfs/vfs_lookup.c
++++ b/bsd/vfs/vfs_lookup.c
+@@ -590,6 +590,18 @@
+ 		rootdir_with_usecount = NULLVP;
+ 	}
+ 
++	/*
++	 * Amethyst diagnostic (G8d boot 2, PLAN-gpu-G8.md 13.28 K1): a failed lookup (ENOENT, EACCES, EPERM) with its path, before the path
++	 * buffer is freed, to the boot log's lookup watch (scripts/log/AmethystLookupWatch.c, weak: absent = nothing). The watch is off
++	 * unless the stage turns it on, filters keyboard paths and never sleeps. The lookup's result is unchanged.
++	 */
++	if ((error == ENOENT || error == EACCES || error == EPERM) && cnp->cn_pnbuf) {
++		extern void amethyst_lookup_failed(const char *, int) __attribute__((weak_import));
++		if (amethyst_lookup_failed) {
++			amethyst_lookup_failed(cnp->cn_pnbuf, error);
++		}
++	}
++
+ 	if ((cnp->cn_flags & HASBUF)) {
+ 		cnp->cn_flags &= ~HASBUF;
+ 		zfree(ZV_NAMEI, cnp->cn_pnbuf);

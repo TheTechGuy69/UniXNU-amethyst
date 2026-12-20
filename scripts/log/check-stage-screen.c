@@ -11,6 +11,11 @@ int main(void) {
     CHECK(ags_name("G8B-2", n) && !strcmp(n, "G8B-2"));
     CHECK(ags_name("ABCDEFGH", n) && !strcmp(n, "ABCDEFGH"));          // 8: the longest
     CHECK(!ags_name("ABCDEFGHI", n) && !n[0]);                          // 9: refused
+    // G8d boot 2: the stage checks go through ags_name's output (boot 1 compared "G8D" with "g8d")
+    CHECK(ags_name("g8d", n) && ags_stage_is(n, "g8d") && ags_stage_is(n, "G8D"));
+    CHECK(ags_name("g8d2", n) && ags_stage_is(n, "g8d") && ags_stage_is(n, "g8d2") && !ags_stage_is(n, "g8d3"));
+    CHECK(ags_name("g8c2", n) && !ags_stage_is(n, "g8d") && !ags_stage_is(n, "") && !ags_stage_is(NULL, "g8d"));
+    CHECK(ags_name("g8", n) && !ags_stage_is(n, "g8d"));               // shorter than the prefix
     CHECK(!ags_name("", n) && !ags_name(NULL, n) && !ags_name("G8 A", n) && !ags_name("G8.A", n) && !ags_name("g8a%s", n));
     ags_lines(l1, sizeof l1, l2, sizeof l2, "G8A", 1, 1, 1, 0, 120, "48.1", "48.3", 0);
     CHECK(!strcmp(l1, "G8A P=ON V=1 T=120") && !strcmp(l2, "CPU=0 48.1 48.3"));

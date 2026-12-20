@@ -59,7 +59,14 @@ static const struct ag4f_level ag4f_levels[AG4F_LEVELS] = {
 // bw 5 (check-gpu-g4f.c), so ag4f_level_for and the boot-arg levels stay as they were.
 #define AG4F_RAISED 7u
 static const struct ag4f_level ag4f_raised = {6u, 7u, 763000u, 0x1000706u, 0xfffc7ffu, {0x68a62298u, 0x6fffffffu, 0x60000004u}};   // vote, dep = level 6's
-static inline const struct ag4f_level *ag4f_vote_level(unsigned i) {return i < AG4F_LEVELS ? &ag4f_levels[i] : i == AG4F_RAISED ? &ag4f_raised : 0;}
+// G8d boot 2 (PLAN-gpu-G8.md section 13.29 B5): 895 MHz (HFI performance level 7, G4a's row "gpu7 895000k vote=01400907 dep=0fffc9ff") with the raised
+// bandwidth row 7, voted once at 360 s of an amethyst-stage=g8d2 boot after the 300 s raise was acked. Its own index again; the thermal guard
+// drops it to 510 MHz and returns to the raised 763 MHz entry, never to 895.
+#define AG4F_CLIMB 8u
+static const struct ag4f_level ag4f_climb = {7u, 7u, 895000u, 0x01400907u, 0x0fffc9ffu, {0x68a62298u, 0x6fffffffu, 0x60000004u}};   // row = the raised row 7
+static inline const struct ag4f_level *ag4f_vote_level(unsigned i) {
+    return i < AG4F_LEVELS ? &ag4f_levels[i] : i == AG4F_RAISED ? &ag4f_raised : i == AG4F_CLIMB ? &ag4f_climb : 0;
+}
 static inline const struct ag4f_level *ag4f_level_for(unsigned perf) {
     for (unsigned i = 0; i < AG4F_LEVELS; ++i) if (ag4f_levels[i].perf == perf) return &ag4f_levels[i];
     return 0;

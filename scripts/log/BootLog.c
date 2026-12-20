@@ -306,8 +306,20 @@ extern uint64_t boot_diag_scan_gpu(uint64_t) __attribute__((weak_import));
 // BootCrashExport.c: the CrashReporter .ips files (sheng-crash-export); rotates through the quarters like the GPU trace rounds.
 extern uint64_t boot_diag_scan_crash(uint64_t) __attribute__((weak_import));
 extern int boot_diag_stream(int (*)(const void *, uint32_t, void *), void *) __attribute__((weak_import));
+// G8d boot 2 (PLAN-gpu-G8 13.29 B7): every refusal's status, first of each kind logged (boot 1: 22 refusals, no reason anywhere).
+static volatile uint32_t export_refusals, export_refused_kinds;
+static int export_refuse(int status, uint32_t generation, uint32_t offset, uint32_t total) {
+  export_refusals = export_refusals + 1;
+  const uint32_t bit = status < 0 && status > -32 ? 1u << -status : 1u;
+  if (!(export_refused_kinds & bit)) {
+    export_refused_kinds = export_refused_kinds | bit;
+    IOLog("AMETHYST G8: [g8k] export refused %d (generation %u offset %u of %u; region %u blocks, diag owned %d, ready %u)\n", status,
+          generation, offset, total, export_region, diag_owned, export_ready);
+  }
+  return status;
+}
 int boot_log_export_put(uint32_t generation, uint32_t total, uint32_t offset, const void *data, uint32_t size) {
-  if (!export_lock || !generation || !total || !data || !size || offset > total || size > total - offset) return -1;
+  if (!export_lock || !generation || !total || !data || !size || offset > total || size > total - offset) return export_refuse(-1, generation, offset, total);
   IOLockLock(export_lock);
   int status = 0;
   const uint32_t half = export_region / 2, stage = LogExportStage * LogBlock;
@@ -319,7 +331,10 @@ int boot_log_export_put(uint32_t generation, uint32_t total, uint32_t offset, co
   if (!status && !export_stage) status = -2;
   if (!status && offset == 0) {
     export_generation = generation; export_total = total; export_filled = 0;
-    export_target = export_ready && export_ready_first == 0 ? half : 0;
+    // G8d boot 2: always the lower half (the repeated crash/GPU-trace rounds keep to the upper half); the blob being replaced is no
+    // longer named while the new one is written.
+    export_target = 0;
+    if (export_ready_first == 0) {export_ready = 0; export_ready_bytes = 0;}
   }
   if (!status && (generation != export_generation || total != export_total || offset != export_filled)) status = -3;   // only in order
   const uint8_t *from = (const uint8_t *)data;
@@ -338,7 +353,7 @@ int boot_log_export_put(uint32_t generation, uint32_t total, uint32_t offset, co
     if (!status && done) {export_ready = export_generation; export_ready_bytes = export_total; export_ready_first = export_target;}
   }
   IOLockUnlock(export_lock);
-  return status;
+  return status ? export_refuse(status, generation, offset, total) : 0;
 }
 
 // The diagnostic export's writer: the same staging as boot_log_export_put, into its own half.
@@ -367,12 +382,14 @@ static void diag_thread(void *arg, wait_result_t wait) {
   const int kind = (int)(uintptr_t)arg;
   const int gpu = kind != DiagFull;   // a repeated round (GPU trace or crash reports): one quarter, alternating
   IOLockLock(export_lock);
-  const uint32_t half = export_region / 2, base = export_ready && export_ready_first == 0 ? half : 0, quarter = half / 2;
+  // G8d boot 2: a repeated round (crash reports, GPU trace) always uses the upper half's two quarters and no longer owns the region (boot 1:
+  // sheng-crash-export's rounds set diag_owned and the plugin's cache export was refused all boot); the full export still takes a half.
+  const uint32_t half = export_region / 2, base = gpu ? half : export_ready && export_ready_first == 0 ? half : 0, quarter = half / 2;
   uint32_t room = half;
   struct diag_sink k = {NULL, base, 0};
   if (gpu) {k.target = diag_bytes && diag_first == base ? base + quarter : base; room = quarter;}
   else diag_bytes = 0;   // the full export overwrites the quarter the header may name
-  diag_owned = half != 0;
+  if (!gpu) diag_owned = half != 0;
   IOLockUnlock(export_lock);
   int status = -4;
   if (half && &native_ufs_export_write && (k.stage = (uint8_t *)IOMallocAligned(LogExportStage * LogBlock, LogBlock))) {
@@ -843,8 +860,9 @@ static size_t compose(char *out, size_t cap, uint32_t slot, unsigned now) {
   }
   if (&native_adreno_export_stats && (native_adreno_export_stats[0] || native_adreno_export_stats[1])) {
     char row[120];
-    snprintf(row, sizeof row, "[export] pieces=%u refused=%u generation=%u bytes=%u | complete generation=%u bytes=%u", native_adreno_export_stats[0],
-             native_adreno_export_stats[1], native_adreno_export_stats[2], native_adreno_export_stats[3], export_ready, export_ready_bytes);
+    snprintf(row, sizeof row, "[export] pieces=%u refused=%u generation=%u bytes=%u | complete generation=%u bytes=%u why=%x", native_adreno_export_stats[0],
+             native_adreno_export_stats[1], native_adreno_export_stats[2], native_adreno_export_stats[3], export_ready, export_ready_bytes,
+             export_refused_kinds);   // G8d boot 2: bit n = status -n seen
     at = put(out, at, cap, row, sizeof row);
   }
   // WiFi bring-up (WifiProbe.cpp): stage, GCC votes, PCIe0 GDSC, halted branches, WLAN_EN/SW_CTRL/PERST# pins, LTSSM, root port ID, link.
@@ -1700,6 +1718,11 @@ int amethyst_boot_log_flush(const char *why) {
   h.slot_first = LogSlotFirst; h.slot_blocks = LogSlotBlocks;
   h.slot_count = (uint32_t)((startup_blocks - LogSlotFirst) / LogSlotBlocks);
   h.state = 5;                     // checkpoint flush, not a writer round
+  // G8d boot 2 (PLAN-gpu-G8 13.29 B7): the export fields too. Boot 1's shutdown flushes wrote a header without them, so a finished export
+  // (or the crash rounds) would have been invisible to the pull. Read under export_lock (held: the try-lock above).
+  h.export_blocks = export_region; h.export_below = export_region;
+  h.export_generation = export_ready; h.export_bytes = export_ready_bytes; h.export_first = export_ready_first;
+  h.diag_first = diag_first; h.diag_bytes = diag_bytes;
   h.msg_bytes = copy_msgbuf(boot_log_panic_buffer);
   h.slots_written = boot_log_rounds;
   h.uptime_s = 0;

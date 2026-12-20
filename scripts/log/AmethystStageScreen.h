@@ -32,6 +32,20 @@ static inline int ags_name(const char *arg, char out[AGS_NAME_MAX + 1]) {
     return n > 0;
 }
 
+// G8d boot 2: does the shown name (ags_name's upper-case output) start with this stage prefix, in any case? Boot 1 compared the
+// shown "G8D" with "g8d" and never matched (no bandwidth raise, wrong add-on file count).
+static inline int ags_stage_is(const char *shown, const char *prefix) {
+    size_t n = 0;
+    if (!shown || !prefix || !prefix[0]) return 0;
+    for (; prefix[n]; ++n) {
+        char a = shown[n], b = prefix[n];
+        if (a >= 'a' && a <= 'z') a = (char)(a - 'a' + 'A');
+        if (b >= 'a' && b <= 'z') b = (char)(b - 'a' + 'A');
+        if (!a || a != b) return 0;
+    }
+    return 1;
+}
+
 // line1: "<STAGE> P=ON V=1 T=120" (with a status) or "<STAGE> LIVE T=120"; line2: "CPU=12 63.5 64.3 HOT" or "GPU 63.5 C 64.3 C HOT".
 static inline void ags_lines(char *l1, size_t n1, char *l2, size_t n2, const char *stage, int have, int on, int verdict, uint64_t cpu,
                              unsigned seconds, const char *t1, const char *t2, int hot) {
