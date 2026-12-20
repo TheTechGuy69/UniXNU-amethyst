@@ -1,0 +1,108 @@
+diff --git a/drivers/AdrenoMetal/CacheExport.h b/drivers/AdrenoMetal/CacheExport.h
+index 191f28c..251e7c1 100644
+--- a/drivers/AdrenoMetal/CacheExport.h
++++ b/drivers/AdrenoMetal/CacheExport.h
+@@ -30,6 +30,8 @@
+ 
+ namespace cacheexport {
+ 
++// G8d boot 2 (UniXNU-amethyst section 13.29 B7): the last marker, the last refused call's status and the attempts, for the [g8k] row.
++inline std::atomic<uint32_t> gState{0}, gStatus{0}, gTries{0};
+ // kLimit: the largest export blob, one half of the kernel's 256 MiB export region.
+ constexpr uint32_t kMethod = 0x7100, kPiece = 3968, kLimit = 128u << 20;
+ struct File {std::string path; struct stat st;};
+@@ -276,12 +278,13 @@ static int importStream(PackReader &r, const std::string &directory) {
+ // f1 no selector, f2 a file changed or vanished while it was read, f3 a piece refused, f4 the new files exceed one export.
+ static void run(Gpu &marker, std::string root) {
+     while (root.size() > 1 && root.back() == '/') root.pop_back();
+-    marker.mark(0x6900);
++    auto note = [&marker](uint32_t code) {gState.store(code, std::memory_order_relaxed); marker.mark(code);};
++    note(0x6900);
+     Gpu link;
+     link.call = marker.call; link.openFn = marker.openFn; link.closeFn = marker.closeFn; link.port = marker.port;
+-    if (!link.openFn || link.openFn(link.port, mach_task_self(), 0x4148, &link.conn) != 0 || !link.conn) {marker.mark(0x69f0); return;}
+-    if (!link.probe()) {marker.mark(0x69f1); return;}
+-    marker.mark(0x6901);
++    if (!link.openFn || link.openFn(link.port, mach_task_self(), 0x4148, &link.conn) != 0 || !link.conn) {note(0x69f0); return;}
++    if (!link.probe()) {note(0x69f1); return;}
++    note(0x6901);
+     uint64_t previous = 0, exported = 0;
+     uint32_t generation = 0;
+     std::vector<uint8_t> buffer(24 + kPiece);
+@@ -295,14 +298,17 @@ static void run(Gpu &marker, std::string root) {
+         previous = now;
+         if (!stable || now == exported || files.empty()) continue;
+         const uint64_t total = 16 + streamBytes(root, files);
+-        if (total > kLimit) {marker.mark(0x69f4); exported = now; continue;}
++        if (total > kLimit) {note(0x69f4); exported = now; continue;}
+         ++generation;
+         uint32_t offset = 0, filled = 0;
+         bool sent = true;
+         auto flush = [&]() {
+             const uint32_t header[6] = {kTunnelMagic, kMethod, generation, (uint32_t)total, offset, filled};
+             memcpy(buffer.data(), header, sizeof header);
+-            sent = link.call(link.conn, link.selector, buffer.data(), sizeof header + filled, nullptr, nullptr) == 0;
++            const int status = link.call(link.conn, link.selector, buffer.data(), sizeof header + filled, nullptr, nullptr);
++            if (!offset) gTries.fetch_add(1, std::memory_order_relaxed);
++            if (status) gStatus.store((uint32_t)status, std::memory_order_relaxed);
++            sent = status == 0;
+             offset += filled;
+             filled = 0;
+             return sent;
+@@ -321,10 +327,10 @@ static void run(Gpu &marker, std::string root) {
+         memcpy(head + 8, &streamed, 4);
+         const bool read = emit(head, sizeof head) && stream(root, files, emit);
+         if (read && filled) flush();
+-        if (!sent) {marker.mark(0x69f3); continue;}       // retried after the next change or period
+-        if (!read || offset != total) {marker.mark(0x69f2); continue;}
++        if (!sent) {note(0x69f3); continue;}       // retried after the next change or period
++        if (!read || offset != total) {note(0x69f2); continue;}
+         exported = now;
+-        marker.mark(0x6902);
++        note(0x6902);
+         marker.mark(0x6B00 | (uint32_t)(total >> 20 > 0xff ? 0xff : total >> 20));
+     }
+ }
+diff --git a/drivers/AdrenoMetal/PrimeShaders.h b/drivers/AdrenoMetal/PrimeShaders.h
+index 10c32e3..b23215b 100644
+--- a/drivers/AdrenoMetal/PrimeShaders.h
++++ b/drivers/AdrenoMetal/PrimeShaders.h
+@@ -150,22 +150,19 @@ static std::vector<std::string> libraries(const std::string &listPath, std::stri
+ // it (int-250: 12 per 250 ms, 460 pipelines made during the swipes at a 48 ms median). With a fixed 120 Hz vsync the idle desktop draws 6
+ // per 250 ms (i516), so the bar is 8: still under any animation, which draws 15 to 30. A desktop that never drops under it still gets one
+ // pipeline every 10 s (i513-i515: priming sat at 15/162 for the whole run without making a pipeline). Returns the milliseconds it waited.
++// G8d boot 2 (UniXNU-amethyst PLAN-gpu-G8 section 13.29 D4): compile only after 5 s of UI idle. Idle = no command buffer committed in
++// the last 5 s (a frame of the render server commits at least one; the ring holds 32). No forced compile: boot 1's compiles under
++// animation were its 0.3-0.6 s freezes. Returns the milliseconds it waited (also when the stop came first).
++constexpr uint64_t kIdleUs = 5000000;
+ static uint64_t waitForQuiet() {
+     const uint64_t began = nowMs();
+-    uint64_t quietSince = 0;
+-    bool busy = false;
+     native_prime_rate = 0;
+     for (;;) {
+-        const uint64_t now = nowMs();
+-        const unsigned commits = native_bridge_metal_recent_commits(250000);
++        const unsigned commits = native_bridge_metal_recent_commits(kIdleUs);
+         if (commits > native_prime_rate) native_prime_rate = commits;
+-        if (now - began >= 10000) return now - began;
+-        if (commits > 8) {busy = true; quietSince = 0; native_prime_compiling = 2;}
+-        else if (!busy) return 0;
+-        else if (!quietSince) quietSince = now;
+-        // After animation, two seconds without it before the next compile, so a pause between two swipes does not let one in.
+-        else if (now - quietSince >= 2000) return now - began;
+-        usleep(100000);
++        if (!commits || stopped()) return nowMs() - began;
++        native_prime_compiling = 2;
++        usleep(250000);
+     }
+ }
+ 
+@@ -260,6 +257,7 @@ static std::string library(id<MTLDevice> device, const std::string &path, const
+                 if (type != MTLFunctionTypeKernel && type != MTLFunctionTypeVertex) continue;
+                 if (stopped()) {native_prime_compiling = 0; break;}   // G8d
+                 waited += waitForQuiet();
++                if (stopped()) {native_prime_compiling = 0; break;}   // G8d boot 2: the stop may have come during the wait
+                 writeCurrent(current, key);
+                 native_prime_compiling = 1;
+                 bool ok = false;

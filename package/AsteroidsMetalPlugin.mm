@@ -885,9 +885,12 @@ static id deviceForPort(unsigned port) {
                     // every 60 s). Read from the bridge's own rows ("V cache hit.. miss..", "SCb ... drv load .. save .. hit .. miss ..").
                     const uint64_t stopAt = prime::gStopMs.load(std::memory_order_relaxed);
                     char k[96];
-                    snprintf(k, sizeof k, "[g8k] hit=%llu miss=%llu drv l=%llu s=%llu h=%llu m=%llu prime %u/%u made=%u%s",   // <= 90 characters: the row limit
+                    snprintf(k, sizeof k, "[g8k] hit=%llu miss=%llu l=%llu s=%llu h=%llu m=%llu p%u/%u mk=%u%s x%x/%u/%x",   // <= 90 characters: the row limit
                              hit, miss, load, save, dhit, dmiss, (unsigned)native_prime_libraries_done, (unsigned)native_prime_libraries_total,
-                             (unsigned)native_prime_made, stopAt && clock_gettime_nsec_np(CLOCK_UPTIME_RAW) / 1000000 >= stopAt ? " stop" : "");
+                             (unsigned)native_prime_made, stopAt && clock_gettime_nsec_np(CLOCK_UPTIME_RAW) / 1000000 >= stopAt ? " stop" : "",
+                             // G8d boot 2 (section 13.29 B7): the export's last marker (0x69xx), attempts and the last refusal's status
+                             cacheexport::gState.load(std::memory_order_relaxed), cacheexport::gTries.load(std::memory_order_relaxed),
+                             cacheexport::gStatus.load(std::memory_order_relaxed));
                     g->mark(0xC000u | 63);
                     const size_t length = strlen(k) < 90 ? strlen(k) : 90;
                     for (size_t i = 0; i < length; i += 2) {
@@ -915,14 +918,26 @@ static id deviceForPort(unsigned port) {
         // The cache directory's export to the UFS log only when NativeAdrenoMetal.cacheexport sits beside the bundle: Data persists across
         // boots now, so the caches no longer need the trip through the host, and once priming has filled the directory, every rescan and
         // export competed with the render server (int-245: the scanning thread at 45% CPU, the sending one at 48%, frames twice as slow).
-        // G8d (§13.27, owner decision 2): the export runs at the end of boot 1: the primer stops for good at 530 s of uptime and the export
-        // starts at 540 s, so the directory it sends holds still (no primer write races its scan).
+        // G8d (§13.27, owner decision 2): the export runs at the end of the boot: the primer stops for good 10 s before the marker's time and the export
+        // starts then (540 s without "at="), so the directory it sends holds still (no primer write races its scan).
         char exportPath[1024];
         if (requestedPath("NativeAdrenoMetal.cacheexport", exportPath, sizeof exportPath)) {
-            prime::gStopMs.store(530000, std::memory_order_relaxed);
+            // G8d boot 2 (section 13.29 B7): the marker names the export's uptime ("at=<s>", 60..7200; else 540 s as boot 1), so the
+            // add-on sets it without a plugin build; the primer stops 10 s before it.
+            static uint64_t exportAtMs = 540000;
+            if (FILE *f = fopen(exportPath, "r")) {
+                unsigned at = 0;
+                char text[128] = {};
+                const size_t n = fread(text, 1, sizeof text - 1, f);
+                fclose(f);
+                text[n] = 0;
+                if (const char *p = strstr(text, "at=")) at = (unsigned)strtoul(p + 3, nullptr, 10);
+                if (at >= 60 && at <= 7200) exportAtMs = (uint64_t)at * 1000;
+            }
+            prime::gStopMs.store(exportAtMs - 10000, std::memory_order_relaxed);
             pthread_t exporter;
             pthread_create(&exporter, &attributes, [](void *arg) -> void * {
-                for (uint64_t now; (now = clock_gettime_nsec_np(CLOCK_UPTIME_RAW) / 1000000) < 540000;) sleep(now < 530000 ? 10 : 1);
+                for (uint64_t now; (now = clock_gettime_nsec_np(CLOCK_UPTIME_RAW) / 1000000) < exportAtMs;) sleep(now + 10000 < exportAtMs ? 10 : 1);
                 for (int i = 0; i < 30 && native_prime_compiling == 1; ++i) sleep(1);   // the last pipeline the primer had begun (at most 30 s)
                 cacheexport::run(*static_cast<Gpu *>(arg), gCacheDirectory);
                 return nullptr;
