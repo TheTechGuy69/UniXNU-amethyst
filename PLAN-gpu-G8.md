@@ -793,3 +793,51 @@ Proposed for G8d boot 2 (kernel only, keyed on amethyst-stage=g8d2, no new boot-
 - K4 the openers row also reports InputUI and kbd when they open nothing.
 Phone A/B on boot 1 or 2 (no commands): try 123 in Notes, Spotlight and Safari, in portrait and landscape; also try the emoji/globe key.
 If the emoji plane appears but 123 does not, the fault is in loading the number layout; if no plane change appears, it is in drawing a new plane.
+
+### 13.29 G8d boot 1 result (2026-12-20) and the G8d boot 2 plan: PLAN ONLY, NOT BUILT, owner decisions D1-D5 open
+
+Boot 1 (log ~/unixnu/logs/m5-g8d/untagged-3f3b62f9, image c38864e3, pulled at ~935 s): check FAIL, no milestone. Owner: tearing
+mostly gone; 0.5-1.5 s freezes after 300 s; 123 still shows no number plane.
+
+Why the check failed (all four reasons understood):
+1. My bug: ags_name() stores the stage upper case ("G8D"); g8dStage() and g7hTrust compare lower case "g8d". So the bandwidth raise
+   never ran (no [g8y] bw rows at all), and the add-on check expected 8 files and saw 9 -> g7f0 -215. The host tests never ran the
+   stage name through ags_name. Fix: compare against ags_name's output, plus a host case through ags_name.
+2. -825 (no swipe window): the g8c2 rules came along, but boot 1 asked for no swipe test (volume up came only at 798 s).
+3. -816 at 901 s: "frozen" while the display was off (powerstate0 at 880.9 s). The judge must pause while iOS has the display off.
+4. -807: CPU copies 80/2753 = 2.9% (> 2%). They come from the 40 expired/late GPU copies (below).
+
+Findings:
+- Damage hint: wrong layout. Request bytes +256..+335 were zero in all 16 sampled requests; hints none=4989, ok=0. Every frame stayed
+  a full copy (shadow mode, 35.6 GB copied in 780 s). Nothing was audited or trusted, so nothing could go wrong on screen.
+- Freezes = the primer. All 30 late swaps of 100-624 ms fall at uptime 176-499 s. The worst (300-624 ms) fall at 314-499 s, while the
+  primer went from 358 to 861 pipelines. After the primer stopped (530 s) there were no more late swaps. The bandwidth was never raised,
+  so it is not the cause. Fence waits: 65 s in total by 780 s, longest 258 ms.
+- [g8k]: pipeline cache hit=0 all boot (miss 2038, driver loads 0). Primer 37/155 libraries, 861 pipelines, stopped as designed.
+- Cache export: nothing arrived. Header export_bytes=0, export_below=0 (no export region?), no [export] row, and the plugin's
+  0x69xx export markers are not logged. So boot 2 cannot start from this export.
+- Survey: panel INTF1 counts 120 frames/s (the panel runs at 120 Hz; we present at 60). The line counter moves (0..2711) and the tear
+  check is off, so option A (scanline-timed copy) is feasible. VIG0 scans out the console buffer e3940000, stride 4880 (1220 px).
+  CPU clusters: d1/d2 at their top (2400/2496 MHz); d0 1017 MHz at 120 s, 1593 MHz at 420 s (top 1804).
+- Lock (K-POWER): power+vol-up makes iOS ask the display for powerstate0 (798.9 s, 880.9 s) and powerstate1 (812.4 s, 914.0 s)
+  ("request_power_change second_external 0 powerstateN"). A plain power tap (807 s, 840 s) produced no request. Nothing acts on the
+  request: the panel stays powered, backboardd draws black and our timer is still drawn over it.
+- 123: boot 1 has no kbd/InputUI rows at all (no GPU opens or denials). The section 13.28 probe is still needed.
+
+G8d boot 2 (stage g8d2):
+- B0 fixes: stage case (bandwidth raise at 300 s, add-on file count), -816 pauses while the display is off, no -825 forbid. Keep -807
+  but count CPU copies after the primer's stop only, or D4 decides.
+- B1 lock: hook the display power request. powerstate0 -> panel off through the existing DCS path (0x28 display off, then 0x10 sleep in)
+  and the presenter idles; our timer overlay is not drawn while off. powerstate1 -> 0x11, 120 ms, 0x29, and a full redraw. Each step is
+  read back and logged; if a DCS send fails, fall back to black + overlay off. (D1)
+- B2 brightness: log iOS brightness requests and map them to DCS 0x51 (existing path), clamped, logged. (D1)
+- B3 screen size: section 13.5 (iPadOS layout on the 1220x2712 20:9 panel, touch matched). (D2: which of 13.5's options)
+- B4 123: section 13.28 K1-K4.
+- B5 GPU 895 MHz step: after the bandwidth raise is acked (300 s), vote 895 MHz at 360 s. The 70/65 C guard drops to 763/510;
+  refused = back to 763 and logged.
+- B6 Reduce Motion in the seed (Accessibility ReduceMotion on in the seed Data; owner wants it).
+- B7 cache: no export arrived, so nothing to bake in. Boot 2 logs the export markers and the [export] row to find out why. (D3)
+- B8 damage: dump the request at +0..+512 for 16 swaps to find the real dirty rectangle, or drop the kernel hint and let the plugin
+  compare (CI). (D5)
+- Primer freezes (D4): (a) kernel only: the primer keeps running and freezes stay until ~530 s; (b) a CI run: the primer compiles only
+  while the UI has been idle for 5 s and no frame is queued, which also gets the export fixed in the same run.
