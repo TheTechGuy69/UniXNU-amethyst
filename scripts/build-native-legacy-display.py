@@ -391,10 +391,17 @@ HID_W5D = os.environ.get('AMETHYST_W5D') == '1'
 if HID_W5D:
     require(HID_H1C, 'AMETHYST_W5D needs AMETHYST_H1C (0004 applies on top of 0003)')
     HID_PATCHED_SHA256 = '40cf307cc93e2f91a1e1e1a7e2336b6c9cb44ab4c7595451506e06e7e391656c'
+# W5c A5 (owner 2026-12-23; AMETHYST_W5E=1, W5d builds only): + 0005, digit keys on Volume Up (amethyst-webkit-lc bit 512), Home on a long
+# Volume Down (bit 1024), and A4's narrow bottom band only with bit 2048 (48 px again otherwise; bit 64 = the [w5t] rows alone).
+HID_W5E = os.environ.get('AMETHYST_W5E') == '1'
+if HID_W5E:
+    require(HID_W5D, 'AMETHYST_W5E needs AMETHYST_W5D (0005 applies on top of 0004)')
+    HID_PATCHED_SHA256 = '24b2d5dc7bb45555d1c1ca39690cb77e5e6423d80255c3d860892b1ac49f2e1e'
 hid_patches = sorted(p for p in (DEVICE / 'patches/ShengHidInput').glob('*.patch') if HID_H1C or not p.name.startswith('0003')
-                     if HID_W5D or not p.name.startswith('0004'))
-require([p.name[:4] for p in hid_patches] == (['0001', '0002', '0003', '0004'] if HID_W5D else ['0001', '0002', '0003'] if HID_H1C else ['0001', '0002']),
-        f'ShengHidInput patches 0001 and 0002 (H1c: and 0003; W5d: and 0004) only: {[p.name for p in hid_patches]}')
+                     if HID_W5D or not p.name.startswith('0004')
+                     if HID_W5E or not p.name.startswith('0005'))
+require([p.name[:4] for p in hid_patches] == (['0001', '0002', '0003', '0004', '0005'] if HID_W5E else ['0001', '0002', '0003', '0004'] if HID_W5D else ['0001', '0002', '0003'] if HID_H1C else ['0001', '0002']),
+        f'ShengHidInput patches 0001 and 0002 (H1c: and 0003; W5d: and 0004; W5e: and 0005) only: {[p.name for p in hid_patches]}')
 hid_build = OUT / 'ShengHidInput-patched'
 hid_build.mkdir(exist_ok=True)
 (hid_build / 'NativeHidInput.cpp').write_bytes((hid_source_dir / 'NativeHidInput.cpp').read_bytes())

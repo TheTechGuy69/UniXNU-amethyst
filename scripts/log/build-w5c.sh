@@ -16,7 +16,9 @@ W5C_IMG=${W5C_IMG:-a}
 # A4 (owner 2026-12-23): A2 + the icon seed (seed-icons) and [icn] rows (32) + A3's [w5n]/[g8s] rows (16) + bit 64 (HID 0004: the bottom
 # edge band 16 px, sides 16 px in the bottom 120 pt; a [w5t] row per bottom-row tap) + bit 128 (no more Home presses once the owner touches
 # after press 1) + bit 256 (the -816/silent rules rest while the brightness is at the lock fade's minimum) = 503. One image.
-case "$W5C_IMG" in a|a2) W5C_MODE=7;; b|b2) W5C_MODE=15; export SKIP_KERNEL=1;; a3) W5C_MODE=23;; icn|icn-cc) W5C_MODE=39;; a4) W5C_MODE=503; export AMETHYST_W5D=1;; *) echo "w5c exit=1 (W5C_IMG must be a, b, a2, b2, a3, a4, icn or icn-cc)"; exit 1;; esac
+# A5 (owner overnight 2026-12-23): A4 + HID 0005: bit 512 digit keys (hold Volume Up, tap a tenth of the width: 1 2 3 4 5 6 7 8 9 0),
+# bit 1024 Home on Volume Down held 0.6-5 s; without bit 2048 the bottom band is 48 px again (bit 64 = [w5t] rows only) = 2039.
+case "$W5C_IMG" in a|a2) W5C_MODE=7;; b|b2) W5C_MODE=15; export SKIP_KERNEL=1;; a3) W5C_MODE=23;; icn|icn-cc) W5C_MODE=39;; a4) W5C_MODE=503; export AMETHYST_W5D=1;; a5) W5C_MODE=2039; export AMETHYST_W5D=1 AMETHYST_W5E=1;; *) echo "w5c exit=1 (W5C_IMG must be a, b, a2, b2, a3, a4, a5, icn or icn-cc)"; exit 1;; esac
 # G8d boot 1 (2026-12-20, PLAN-gpu-G8.md §13.27, owner decisions 2026-12-19): G8c boot 2 + the changed area (damage hint, shadow audits,
 # band copies after 100 clean audits; amethyst-damage=0 would turn it off), the bandwidth vote to row 7 (18.6 GB/s) at 300 s (70/65 C guard kept),
 # the read-only G8d-0 survey [g8z], [g8k] pipeline-cache row, primer at 30 s UI first, cache export at 540 s (the add-on's
@@ -61,10 +63,10 @@ export SHENG_AKS=1 DATA_RAMDISK=$HOME/unixnu/seed3/out2/seed-skipsetup.packed FD
 # Icons (PROBLEMS-gpu.md icons plan, owner 2026-12-22): icn = A2 (7) + the [icn] rows (32) = 39 on the NEW seed seed-icons (iconservicesagent
 # no longer disabled); icn-cc the same on seed-icons-cc (+ CommCenter). The CI run's decrypted folder is ICN_SEED_DIR (default
 # ~/unixnu/seed4/out); its seed-public.json gives the APFS volume UUID (random per run), set here by a last overlay, never assumed.
-if [ "$W5C_IMG" = icn ] || [ "$W5C_IMG" = icn-cc ] || [ "$W5C_IMG" = a4 ]; then
+if [ "$W5C_IMG" = icn ] || [ "$W5C_IMG" = icn-cc ] || [ "$W5C_IMG" = a4 ] || [ "$W5C_IMG" = a5 ]; then
   ICN_SEED_DIR=${ICN_SEED_DIR:-$HOME/unixnu/seed4/out}
   ICN_SEED=$ICN_SEED_DIR/seed-${W5C_IMG/icn/icons}.packed
-  [ "$W5C_IMG" = a4 ] && ICN_SEED=$ICN_SEED_DIR/seed-icons.packed
+  { [ "$W5C_IMG" = a4 ] || [ "$W5C_IMG" = a5 ]; } && ICN_SEED=$ICN_SEED_DIR/seed-icons.packed
   ( cd "$ICN_SEED_DIR" && sha256sum -c --quiet SHA256SUMS ) || { echo "w5c exit=1 ($ICN_SEED_DIR/SHA256SUMS does not verify)"; exit 1; }
   ICN_UUID=$(python3 -c "import json,re,sys; u=json.load(open(sys.argv[1]))['volume_uuid']; assert re.fullmatch(r'[0-9A-F]{8}(-[0-9A-F]{4}){3}-[0-9A-F]{12}',u); print(u)" "$ICN_SEED_DIR/seed-public.json") \
     || { echo "w5c exit=1 (no volume UUID in $ICN_SEED_DIR/seed-public.json)"; exit 1; }
@@ -193,7 +195,7 @@ L=$HOME/unixnu/UniXNU/out/amethyst/ipados-17.7.11-21H461/amethyst/tree/build/nat
 for s in 'fb+140' 'slot 354' '[g8s] scanout'; do
   LC_ALL=C grep -aqF "$s" "$L" && { echo "w5c exit=1 (display archive has G8d boot 3/4 code: \"$s\")" | tee -a ~/unixnu/log-m5-w5c-$W5C_IMG-build.log; exit 1; }
 done
-if [ "$W5C_IMG" = a2 ] || [ "$W5C_IMG" = b2 ] || [ "$W5C_IMG" = a3 ] || [ "$W5C_IMG" = a4 ] || [ "$W5C_IMG" = icn ] || [ "$W5C_IMG" = icn-cc ]; then
+if [ "$W5C_IMG" = a2 ] || [ "$W5C_IMG" = b2 ] || [ "$W5C_IMG" = a3 ] || [ "$W5C_IMG" = a4 ] || [ "$W5C_IMG" = a5 ] || [ "$W5C_IMG" = icn ] || [ "$W5C_IMG" = icn-cc ]; then
   for s in '[w5c] gpu pass REFUSED pid %d (%s): %s' '[w5c] sysctl pass %u: pid %d hw.pagesize read' '[w5c] %s pass %u: pid %d AGXDeviceUserClient' \
       '[w5c] gpu call FAILED pid %d %s (method %u, sel %u)' '[w5c] gpu call first ok: pid %d %s (sel %u)%s' '[w5c] gpu submit %u: pid %d fence %llu' \
       '[w5c] gpu job finished: pid %d fence %llu' '[w5c] surface %u: pid %d %s IOSurfaceRootUserClient' '; gpu calls %llu submits %u finished waits %llu' \
@@ -202,7 +204,7 @@ if [ "$W5C_IMG" = a2 ] || [ "$W5C_IMG" = b2 ] || [ "$W5C_IMG" = a3 ] || [ "$W5C_
   done
   echo "PASS W5c A2/B2 kernel strings (12)" | tee -a ~/unixnu/log-m5-w5c-$W5C_IMG-build.log
 fi
-if [ "$W5C_IMG" = a3 ] || [ "$W5C_IMG" = a4 ]; then
+if [ "$W5C_IMG" = a3 ] || [ "$W5C_IMG" = a4 ] || [ "$W5C_IMG" = a5 ]; then
   for s in '[w5n] path %u: pid %d %s%s: %s result %s policy %u' '[w5n] connect%s %u: pid %d %s%s%d %s v%d port %u: error %d%s' \
       '[w5n] udp %u: pid %d %s sends to port %u (v%d)' '[w5n] drop %u: pid %d %s%s%d %s %s port %u: policy %u' \
       '[w5n] sysctl net.necp.%s written by pid %d %s' '[w5n] link %s #%u %s%u: display offers %llu' '[w5n] link %s #%u +%u s: display offers' \
@@ -211,7 +213,7 @@ if [ "$W5C_IMG" = a3 ] || [ "$W5C_IMG" = a4 ]; then
   done
   echo "PASS W5c A3 kernel strings (10)" | tee -a ~/unixnu/log-m5-w5c-$W5C_IMG-build.log
 fi
-if [ "$W5C_IMG" = icn ] || [ "$W5C_IMG" = icn-cc ] || [ "$W5C_IMG" = a4 ]; then
+if [ "$W5C_IMG" = icn ] || [ "$W5C_IMG" = icn-cc ] || [ "$W5C_IMG" = a4 ] || [ "$W5C_IMG" = a5 ]; then
   for s in '[icn] agent start %u: pid %d (%s) uid %d, parent pid %d %s' '[icn] agent exit pid %d after %lld ms' \
       '[icn] ask %u: pid %d %s asked launchd for %s' '[icn] agent pid %d message %u from pid %d %s' '[icn] rows on: the receive hook is live' \
       'com.apple.iconservices' "$ICN_UUID"; do
@@ -219,22 +221,37 @@ if [ "$W5C_IMG" = icn ] || [ "$W5C_IMG" = icn-cc ] || [ "$W5C_IMG" = a4 ]; then
   done
   echo "PASS W5c icon kernel strings (7, volume $ICN_UUID)" | tee -a ~/unixnu/log-m5-w5c-$W5C_IMG-build.log
 fi
-if [ "$W5C_IMG" = a4 ]; then
+if [ "$W5C_IMG" = a4 ] || [ "$W5C_IMG" = a5 ]; then
   for s in 'amethyst-hid: [w5t] tap %u: down at x %d y %d pt, edge %s, moved max %d pt (at lift dx %d dy %d), down->up %llu ms' \
       'amethyst-hid: [w5t] on: bottom edge band 16 px' 'amethyst-home: [w5h] touch stop armed at Home press 1 (%u contacts before it)' \
       'amethyst-home: [w5h] touched after Home press %u (%u contacts since press 1): presses %u..%u skipped'; do
     LC_ALL=C grep -aqF "$s" "$K" || { echo "w5c exit=1 (A4 kernel lacks \"$s\")" | tee -a ~/unixnu/log-m5-w5c-$W5C_IMG-build.log; exit 1; }
   done
-  python3 - "$K" >> ~/unixnu/log-m5-w5c-$W5C_IMG-build.log 2>&1 <<'PY' || { echo "w5c exit=1 (display archive is not the A4 one: HID 0004)" | tee -a ~/unixnu/log-m5-w5c-$W5C_IMG-build.log; exit 1; }
-import json, pathlib
+  python3 - "$W5C_IMG" >> ~/unixnu/log-m5-w5c-$W5C_IMG-build.log 2>&1 <<'PY' || { echo "w5c exit=1 (display archive is not the $W5C_IMG one: HID 0004/0005)" | tee -a ~/unixnu/log-m5-w5c-$W5C_IMG-build.log; exit 1; }
+import json, pathlib, sys
 t = pathlib.Path.home() / 'unixnu/UniXNU/out/amethyst/ipados-17.7.11-21H461/amethyst/tree/build/native-legacy-display'
 import hashlib
 h = hashlib.sha256((t / 'ShengHidInput-patched/NativeHidInput.cpp').read_bytes()).hexdigest()
-assert h == '40cf307cc93e2f91a1e1e1a7e2336b6c9cb44ab4c7595451506e06e7e391656c', f'patched HID {h[:16]} is not 0001-0004'
-print('PASS A4 HID: ShengHidInput 0001-0004 (40cf307c)')
+if sys.argv[1] == 'a5':
+    assert h == '24b2d5dc7bb45555d1c1ca39690cb77e5e6423d80255c3d860892b1ac49f2e1e', f'patched HID {h[:16]} is not 0001-0005'
+    print('PASS A5 HID: ShengHidInput 0001-0005 (24b2d5dc)')
+else:
+    assert h == '40cf307cc93e2f91a1e1e1a7e2336b6c9cb44ab4c7595451506e06e7e391656c', f'patched HID {h[:16]} is not 0001-0004'
+    print('PASS A4 HID: ShengHidInput 0001-0004 (40cf307c)')
 PY
   llvm-nm -u "$A" | grep -qx '_native_panel_stats' || { echo "w5c exit=1 (GPU archive lacks the lock-fade rest: no native_panel_stats import)" | tee -a ~/unixnu/log-m5-w5c-$W5C_IMG-build.log; exit 1; }
   echo "PASS W5c A4 strings (4: [w5t] tap/on, [w5h] armed/touched), HID 0001-0004, GPU -816 lock-fade rest" | tee -a ~/unixnu/log-m5-w5c-$W5C_IMG-build.log
+fi
+if [ "$W5C_IMG" = a5 ]; then
+  for s in 'amethyst-hid: [w5t] on: edge bands 48 px, a row per tap that starts in the bottom 120 pt' \
+      'amethyst-hid: [w5d] on: hold volume up and tap for a digit (10 columns, 1 to 0 left to right), never logged' \
+      'amethyst-hid: [w5v] on: hold volume down 0.6 s and let go = Home (not with power or volume up)' \
+      'amethyst-hid: [w5v] volume down held %llu ms: Home press'; do
+    LC_ALL=C grep -aqF "$s" "$K" || { echo "w5c exit=1 (A5 kernel lacks \"$s\")" | tee -a ~/unixnu/log-m5-w5c-$W5C_IMG-build.log; exit 1; }
+  done
+  python3 -I ~/unixnu/UniXNU-amethyst/scripts/log/check-hid-digits.py ~/unixnu/UniXNU/out/amethyst/ipados-17.7.11-21H461/amethyst/tree/build/native-legacy-display/ShengHidInput-patched/NativeHidInput.cpp \
+    >> ~/unixnu/log-m5-w5c-$W5C_IMG-build.log 2>&1 || { echo "w5c exit=1 (check-hid-digits failed on the built HID source)" | tee -a ~/unixnu/log-m5-w5c-$W5C_IMG-build.log; exit 1; }
+  echo "PASS W5c A5 strings (4: [w5t] 48 px, [w5d] on, [w5v] on/press), HID 0001-0005, check-hid-digits on the built source" | tee -a ~/unixnu/log-m5-w5c-$W5C_IMG-build.log
 fi
 echo "PASS W5c kernel strings (10), no G8d boot 3/4 display code, arguments = G8d boot 2's with amethyst-webkit-lc=$W5C_MODE" | tee -a ~/unixnu/log-m5-w5c-$W5C_IMG-build.log
 [ "$W5C_IMG" = a ] && exec env W5C_IMG=b bash ~/unixnu/verify-w5c/build-w5c.sh
