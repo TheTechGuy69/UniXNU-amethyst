@@ -6,7 +6,10 @@ process and Safari with lifetime/signal/reason/last exception, exceptions with t
 IOKit opens, MIG denials, the first opens of the global preferences file), 8 Safari's GPU-process switches (DOM, canvas, WebGL,
 accelerated drawing = false) in the mobile user's .GlobalPreferences.plist, written before launchd; 4 without 8 restores the seed's
 file. Image A = 7, image B = 15. Applied after amethyst-lookup-watch.patch (G8d boot 2's series).
-
+A2/B2 (section 51.11, owner approval 2026-12-22): bit 2 also lets that same binary map and unmap an AGXDeviceUserClient's memory of the
+AGXAccelerator (MIG 2863/2864, refused by its sandbox) and read hw.pagesize; the shader cache stays refused. Bit 4 adds rows: each pass
+with the call's result, the GPU process's first successful driver call of each method (device opened), its failures, first submits and
+finished waits, WebKit's IOSurfaceRootUserClient calls, and the GPU process's driver counts in its exit row.
 diff -ruN a/bsd/kern/kern_exec.c b/bsd/kern/kern_exec.c
 --- a/bsd/kern/kern_exec.c
 +++ b/bsd/kern/kern_exec.c
@@ -217,7 +220,7 @@ diff -ruN a/bsd/kern/kern_exec.c b/bsd/kern/kern_exec.c
 diff -ruN a/bsd/kern/kern_exit.c b/bsd/kern/kern_exit.c
 --- a/bsd/kern/kern_exit.c
 +++ b/bsd/kern/kern_exit.c
-@@ -1892,6 +1892,42 @@
+@@ -1892,6 +1892,47 @@
  	}
  }
  
@@ -229,6 +232,7 @@ diff -ruN a/bsd/kern/kern_exit.c b/bsd/kern/kern_exit.c
 +extern uint32_t amethyst_w5c_mask(void);
 +extern int amethyst_w5c_kind(proc_t p);
 +extern int amethyst_w5c_last_fault(int pid, uint64_t out[4]);
++extern void amethyst_w5c_gpu_counts(char *out, size_t size);
 +static uint32_t amethyst_w5c_exits;
 +static void
 +amethyst_w5c_exit(proc_t p, int rv)
@@ -249,18 +253,22 @@ diff -ruN a/bsd/kern/kern_exit.c b/bsd/kern/kern_exit.c
 +	char *desc = r != OS_REASON_NULL ? exit_reason_get_string_desc(r) : NULL;
 +	uint64_t f[4] = {0, 0, 0, 0};
 +	int faults = amethyst_w5c_last_fault(proc_getpid(p), f);
++	char gpu[160] = "";
++	if (kind == 3) {   /* A2/B2: the GPU process's driver counts */
++		amethyst_w5c_gpu_counts(gpu, sizeof(gpu));
++	}
 +	printf("AMETHYST WIFI: [w5c] exit pid %d %s (%s) after %lld ms: %s %d; reason %s ns %u code 0x%llx flags 0x%llx \"%s\"; "
-+	    "exceptions %d, last exc %llu code 0x%llx addr 0x%llx pc 0x%llx\n",
++	    "exceptions %d, last exc %llu code 0x%llx addr 0x%llx pc 0x%llx%s\n",
 +	    proc_getpid(p), kinds[kind], proc_best_name(p), ms, WIFSIGNALED(rv) ? "signal" : "exit",
 +	    WIFSIGNALED(rv) ? WTERMSIG(rv) : WEXITSTATUS(rv), r != OS_REASON_NULL ? "yes" : "none",
 +	    r != OS_REASON_NULL ? r->osr_namespace : 0, r != OS_REASON_NULL ? r->osr_code : 0ULL,
-+	    r != OS_REASON_NULL ? r->osr_flags : 0ULL, desc != NULL ? desc : "", faults, f[0], f[1], f[2], f[3]);
++	    r != OS_REASON_NULL ? r->osr_flags : 0ULL, desc != NULL ? desc : "", faults, f[0], f[1], f[2], f[3], gpu);
 +}
 +
  void
  proc_prepareexit(proc_t p, int rv, boolean_t perf_notify)
  {
-@@ -1911,6 +1947,7 @@
+@@ -1911,6 +1952,7 @@
  	boot_progress_exit(proc_getpid(p),p->p_name,rv,
  	    p->p_exit_reason ? p->p_exit_reason->osr_namespace : 0,
  	    p->p_exit_reason ? p->p_exit_reason->osr_code : 0);
@@ -268,6 +276,28 @@ diff -ruN a/bsd/kern/kern_exit.c b/bsd/kern/kern_exit.c
  
  	if (p->p_crash_behavior != 0 || p == initproc) {
  		proc_handle_critical_exit(p, rv);
+diff -ruN a/bsd/kern/kern_newsysctl.c b/bsd/kern/kern_newsysctl.c
+--- a/bsd/kern/kern_newsysctl.c
++++ b/bsd/kern/kern_newsysctl.c
+@@ -1779,6 +1779,18 @@
+ 		    req->oldlen,
+ 		    req->newptr,
+ 		    req->newlen);
++		/*
++		 * amethyst W5c A2/B2 (security/mac_process.c amethyst_w5c_gpu_pass): WebKit's GPU process may read hw.pagesize although its
++		 * sandbox refuses it; a read only, that one name, that exact binary.
++		 */
++		if (error && req->newptr == USER_ADDR_NULL && strcmp(namestring, "hw.pagesize") == 0) {
++			extern int amethyst_w5c_gpu_pass(int what);
++			extern void amethyst_w5c_pass_row(int msgid, int result);
++			if (amethyst_w5c_gpu_pass(1)) {
++				amethyst_w5c_pass_row(0, error);
++				error = 0;
++			}
++		}
+ 		if (error) {
+ 			goto dropref;
+ 		}
 diff -ruN a/bsd/vfs/vfs_vnops.c b/bsd/vfs/vfs_vnops.c
 --- a/bsd/vfs/vfs_vnops.c
 +++ b/bsd/vfs/vfs_vnops.c
@@ -289,7 +319,7 @@ diff -ruN a/bsd/vfs/vfs_vnops.c b/bsd/vfs/vfs_vnops.c
 diff -ruN a/iokit/Kernel/IOUserClient.cpp b/iokit/Kernel/IOUserClient.cpp
 --- a/iokit/Kernel/IOUserClient.cpp
 +++ b/iokit/Kernel/IOUserClient.cpp
-@@ -4359,6 +4359,25 @@
+@@ -4359,6 +4359,46 @@
  	return false;
  }
  
@@ -300,6 +330,27 @@ diff -ruN a/iokit/Kernel/IOUserClient.cpp b/iokit/Kernel/IOUserClient.cpp
 + */
 +extern "C" int amethyst_w5c_gpu_grant(const char * service_class, int site);
 +extern "C" void amethyst_w5c_open_row(const char * service_class, uint32_t type, int result, int stage);
++
++/* amethyst W5c A2/B2 (osfmk/kern/ipc_kobject.c amethyst_w5c_connect_is_agx): exactly an AGXDeviceUserClient attached to the
++ * AGXAccelerator, the driver's own connection class (drivers/Adreno740 NativeAdrenoPublish.cpp). */
++static bool
++amethyst_w5c_is_agx(IOUserClient * client)
++{
++	if (client == NULL || strcmp(client->getMetaClass()->getClassName(), "AGXDeviceUserClient") != 0) {
++		return false;
++	}
++	IOService * provider = client->getProvider();
++	return provider != NULL && strcmp(provider->getMetaClass()->getClassName(), "AGXAccelerator") == 0;
++}
++extern "C" int amethyst_w5c_client_is_agx(void * client);
++extern "C" int
++amethyst_w5c_client_is_agx(void * client)
++{
++	return amethyst_w5c_is_agx(OSDynamicCast(IOUserClient, (OSObject *) client)) ? 1 : 0;
++}
++extern "C" uint32_t amethyst_w5c_mask(void);
++extern "C" void amethyst_w5c_call_row(int agx, uint32_t selector, const void * in, uint32_t in_size, const void * out,
++    uint32_t out_size, int result);
 +static bool
 +native_sandbox_grant_open(IOService * service, int site)
 +{
@@ -315,7 +366,7 @@ diff -ruN a/iokit/Kernel/IOUserClient.cpp b/iokit/Kernel/IOUserClient.cpp
  kern_return_t
  is_io_service_open_extended(
  	io_object_t _service,
-@@ -4387,7 +4406,8 @@
+@@ -4387,7 +4427,8 @@
  	}
  
  #if CONFIG_MACF
@@ -325,7 +376,7 @@ diff -ruN a/iokit/Kernel/IOUserClient.cpp b/iokit/Kernel/IOUserClient.cpp
  		return kIOReturnNotPermitted;
  	}
  #endif
-@@ -4547,7 +4567,7 @@
+@@ -4547,7 +4588,7 @@
  			}
  #if CONFIG_MACF
  			/* The service's grant (native_sandbox_grant) stands in for the sandbox's verdict on the render server's open. */
@@ -334,7 +385,7 @@ diff -ruN a/iokit/Kernel/IOUserClient.cpp b/iokit/Kernel/IOUserClient.cpp
  			    && 0 != mac_iokit_check_open(kauth_cred_get(), client, connect_type)) {
  				IOLog("IOUC %s failed MACF in process %s\n",
  				    client->getMetaClass()->getClassName(), creatorNameCStr);
-@@ -4556,7 +4576,7 @@
+@@ -4556,7 +4597,7 @@
  #endif
  
  			if ((kIOReturnSuccess == res)
@@ -343,7 +394,7 @@ diff -ruN a/iokit/Kernel/IOUserClient.cpp b/iokit/Kernel/IOUserClient.cpp
  			    && gIOUCFilterCallbacks
  			    && gIOUCFilterCallbacks->io_filter_resolver) {
  				io_filter_policy_t filterPolicy;
-@@ -4591,6 +4611,7 @@
+@@ -4591,6 +4632,7 @@
  		}
  	}while (false);
  
@@ -351,6 +402,24 @@ diff -ruN a/iokit/Kernel/IOUserClient.cpp b/iokit/Kernel/IOUserClient.cpp
  	*connection = client;
  	*result = res;
  
+@@ -5118,6 +5160,17 @@
+ 	*inband_outputCnt = args.structureOutputSize;
+ 	*ool_output_size  = args.structureOutputDescriptorSize;
+ 
++	/* amethyst W5c A2/B2 (bit 4): the GPU process's driver calls and WebKit's IOSurface calls, read after the call
++	 * (security/mac_process.c amethyst_w5c_call_row). Two class-name compares per call while bit 4 is set; nothing when it is not. */
++	if (amethyst_w5c_mask() & 4) {
++		const char * cls = client->getMetaClass()->getClassName();
++		if (amethyst_w5c_is_agx(client)) {
++			amethyst_w5c_call_row(1, selector, inband_input, inband_inputCnt, inband_output, *inband_outputCnt, ret);
++		} else if (strcmp(cls, "IOSurfaceRootUserClient") == 0) {
++			amethyst_w5c_call_row(0, selector, inband_input, inband_inputCnt, inband_output, *inband_outputCnt, ret);
++		}
++	}
++
+ 	if (inputMD) {
+ 		inputMD->release();
+ 	}
 diff -ruN a/osfmk/kern/exception.c b/osfmk/kern/exception.c
 --- a/osfmk/kern/exception.c
 +++ b/osfmk/kern/exception.c
@@ -367,9 +436,57 @@ diff -ruN a/osfmk/kern/exception.c b/osfmk/kern/exception.c
 diff -ruN a/osfmk/kern/ipc_kobject.c b/osfmk/kern/ipc_kobject.c
 --- a/osfmk/kern/ipc_kobject.c
 +++ b/osfmk/kern/ipc_kobject.c
-@@ -776,7 +776,11 @@
+@@ -650,6 +650,26 @@
+ 	    msgid == 2806 ? "plane" : "type", type[0] ? type : "-", mcnt, out[0] ? out : "-");
+ }
+ 
++#if CONFIG_MACF
++/*
++ * amethyst W5c A2/B2: whether a connect port is an AGXDeviceUserClient of the AGXAccelerator (the class check is in
++ * iokit/Kernel/IOUserClient.cpp). The same lookup the MIG routine makes; its reference is dropped here. Nothing locked.
++ */
++extern int amethyst_w5c_client_is_agx(void *client);
++int amethyst_w5c_connect_is_agx(ipc_port_t connect_port);
++int
++amethyst_w5c_connect_is_agx(ipc_port_t connect_port)
++{
++	io_object_t obj = iokit_lookup_connect_port(connect_port);
++	if (obj == NULL) {
++		return 0;
++	}
++	int agx = amethyst_w5c_client_is_agx((void *)obj);
++	iokit_remove_connect_reference(obj);
++	return agx;
++}
++#endif
++
+ /*
+  *	Routine:	ipc_kobject_server_internal
+  *	Purpose:
+@@ -764,6 +784,7 @@
+ 
+ 	/* Check if the kobject call should be filtered */
+ #if CONFIG_MACF
++	int amethyst_w5c_passed = 0;
+ 	int idx = ptr->kobjidx;
+ 	uint8_t *filter_mask = task_get_mach_kobj_filter_mask(curtask);
+ 
+@@ -775,8 +796,24 @@
+ 		/* Not in filter mask, evaluate policy. */
  		kern_return_t kr = mac_task_kobj_msg_evaluate(curproc,
  		    request_msgh_id, idx);
++		/*
++		 * amethyst W5c A2/B2: WebKit's GPU process may map and unmap an AGXDeviceUserClient's memory (2863/2864) although its sandbox
++		 * refuses it (security/mac_process.c amethyst_w5c_gpu_pass: that exact binary only; the connection's class checked here).
++		 */
++		if (kr != KERN_SUCCESS && (request_msgh_id == 2863 || request_msgh_id == 2864) && ip_kotype(port) == IKOT_IOKIT_CONNECT) {
++			extern int amethyst_w5c_gpu_pass(int what);
++			extern int amethyst_w5c_connect_is_agx(ipc_port_t connect_port);
++			if (amethyst_w5c_gpu_pass(0) && amethyst_w5c_connect_is_agx(port)) {
++				amethyst_w5c_passed = request_msgh_id;
++				kr = KERN_SUCCESS;
++			}
++		}
  		if (kr != KERN_SUCCESS) {
 -			if (amethyst_mig_deny_bits() & 2) {
 +			/* amethyst W5c: also for WebKit's processes and Safari with amethyst-webkit-lc bit 4 (W5b's 12 refusals of kobjidx 135) */
@@ -380,6 +497,19 @@ diff -ruN a/osfmk/kern/ipc_kobject.c b/osfmk/kern/ipc_kobject.c
  				amethyst_mig_deny(curtask, curproc, port, request_msgh_id, idx, kr);
  			}
  			if (amethyst_mig_deny_bits() & 8) {
+@@ -793,6 +830,12 @@
+ 	/* See contract in header doc for ipc_kobject_reply_status() */
+ 	(*ptr->kroutine)(req_hdr, req_data, req_trailer, reply_hdr, reply_data);
+ 	__AfterKobjectServerTrace(idx);
++#if CONFIG_MACF
++	if (amethyst_w5c_passed != 0) {   /* amethyst W5c A2/B2: the passed call's own result, a row */
++		extern void amethyst_w5c_pass_row(int msgid, int result);
++		amethyst_w5c_pass_row(amethyst_w5c_passed, ipc_kobject_reply_status(reply));
++	}
++#endif
+ 
+ #if CONFIG_MACF
+ skip_kobjcall:
 diff -ruN a/osfmk/vm/bsd_vm.c b/osfmk/vm/bsd_vm.c
 --- a/osfmk/vm/bsd_vm.c
 +++ b/osfmk/vm/bsd_vm.c
@@ -584,7 +714,7 @@ diff -ruN a/osfmk/vm/vm_map.c b/osfmk/vm/vm_map.c
 diff -ruN a/security/mac_process.c b/security/mac_process.c
 --- a/security/mac_process.c
 +++ b/security/mac_process.c
-@@ -945,11 +945,169 @@
+@@ -945,11 +945,333 @@
  	"/System/Library/ExtensionKit/Extensions/NetworkingExtension.appex/com.apple.WebKit.Networking",
  	"/System/Library/ExtensionKit/Extensions/GPUExtension.appex/com.apple.WebKit.GPU",
  };
@@ -746,6 +876,170 @@ diff -ruN a/security/mac_process.c b/security/mac_process.c
 +		printf("AMETHYST WIFI: [w5c] open pid %d %s %s type %u: %s 0x%x\n", proc_getpid(p), kinds[kind],
 +		    service_class != NULL ? service_class : "?", type, stage == 0 ? "sandbox REFUSED" : "result", (unsigned)result);
 +	}
++}
++
++/*
++ * amethyst W5c A2/B2 (PLAN-wifi.md section 51.11): two sandbox refusals overridden for exactly WebKit's GPU process (bit 2, and the grant's
++ * own check: the GPUExtension path, Apple's platform binary from the static trust cache, amethyst_w5c_check_gpu_binary), nothing else:
++ *   what 0: the MIG filter's io_connect_map_memory_into_task (2863) and io_connect_unmap_memory_from_task (2864), and only on an
++ *           AGXDeviceUserClient connection of the AGXAccelerator (osfmk/kern/ipc_kobject.c; the class by iokit/Kernel/IOUserClient.cpp).
++ *           Turnip maps every buffer it writes with IOConnectMapMemory64 and loses the device when an unmap fails (A boot 1: the map's
++ *           refusal ended the device with VK_ERROR_MEMORY_MAP_FAILED).
++ *   what 1: the read of sysctl hw.pagesize (bsd/kern/kern_newsysctl.c), never a write.
++ * The shader cache stays refused (the runtime and Mesa both run without it). The process's check is remembered by its unique id, so a
++ * map costs one compare after the first.
++ */
++volatile uint32_t amethyst_w5c_pass_refusals;
++static volatile uint64_t amethyst_w5c_gpu_checked;   /* the unique id of the GPU process whose binary passed */
++static void *volatile amethyst_w5c_gpu_checked_blob; /* and its code signature, so an exec into another binary is checked again */
++int amethyst_w5c_gpu_pass(int what);
++int
++amethyst_w5c_gpu_pass(int what)
++{
++	if (!(amethyst_w5c_mask() & 2)) {
++		return 0;
++	}
++	proc_t p = current_proc();
++	if (amethyst_w5c_kind(p) != 3) {
++		return 0;
++	}
++	const uint64_t id = proc_uniqueid(p);
++	void *blob = (void *)csproc_get_blob(p);
++	if (id != 0 && blob != NULL && os_atomic_load(&amethyst_w5c_gpu_checked, relaxed) == id &&
++	    os_atomic_load(&amethyst_w5c_gpu_checked_blob, relaxed) == blob) {
++		return 1;
++	}
++	const char *why = amethyst_w5c_check_gpu_binary(p);
++	if (why != NULL) {
++		if (os_atomic_inc(&amethyst_w5c_pass_refusals, relaxed) <= 8) {
++			printf("AMETHYST WIFI: [w5c] gpu pass REFUSED pid %d (%s): %s\n", proc_getpid(p), what ? "hw.pagesize" : "map", why);
++		}
++		return 0;
++	}
++	os_atomic_store(&amethyst_w5c_gpu_checked, 0, relaxed);
++	os_atomic_store(&amethyst_w5c_gpu_checked_blob, blob, relaxed);
++	os_atomic_store(&amethyst_w5c_gpu_checked, id, relaxed);
++	return 1;
++}
++
++/* The pass's rows: every map/unmap passed (first 16, then counts in the exit row) with the call's own result, and every page-size read
++ * passed (first 4). */
++volatile uint32_t amethyst_w5c_maps_passed, amethyst_w5c_maps_failed, amethyst_w5c_unmaps_passed, amethyst_w5c_sysctls_passed;
++void amethyst_w5c_pass_row(int msgid, int result);
++void
++amethyst_w5c_pass_row(int msgid, int result)
++{
++	proc_t p = current_proc();
++	uint32_t n;
++	if (msgid == 0) {
++		n = os_atomic_inc(&amethyst_w5c_sysctls_passed, relaxed);
++		if (n <= 4) {
++			printf("AMETHYST WIFI: [w5c] sysctl pass %u: pid %d hw.pagesize read, refused by its sandbox, allowed (error %d)\n", n,
++			    proc_getpid(p), result);
++		}
++		return;
++	}
++	if (result != 0) {
++		os_atomic_inc(&amethyst_w5c_maps_failed, relaxed);
++	}
++	n = msgid == 2863 ? os_atomic_inc(&amethyst_w5c_maps_passed, relaxed) : os_atomic_inc(&amethyst_w5c_unmaps_passed, relaxed);
++	if (n <= 16 || result != 0) {
++		printf("AMETHYST WIFI: [w5c] %s pass %u: pid %d AGXDeviceUserClient, refused by its sandbox, allowed: result 0x%x\n",
++		    msgid == 2863 ? "map" : "unmap", n, proc_getpid(p), result);
++	}
++}
++
++/*
++ * Bit 4: the GPU process's driver calls and WebKit's IOSurface calls (iokit/Kernel/IOUserClient.cpp, after the call; read only):
++ *   AGXDeviceUserClient tunnel calls of the GPU process: the first success of each method (device opened = Query + GetDeviceInfo),
++ *   every failure (first 16), the first 4 submits with their fence, and the first 4 waits that saw a submitted fence finish.
++ *   IOSurfaceRootUserClient calls of WebKit's processes and Safari: the first 48 with selector, sizes and result, then failures (first 16).
++ * Counts go to the GPU process's exit row (amethyst_w5c_gpu_counts).
++ */
++static const char *const amethyst_w5c_methods[19] = {"?", "Query", "BoAlloc", "BoMap", "BoFree", "Submit", "WaitFence", "GetTimestamp",
++	                                             "GetStatus", "SetMetadata", "GetMetadata", "CreateQueue", "CloseQueue", "BoCpuMap",
++	                                             "BoCpuUnmap", "GetDeviceInfo", "BoImport", "SetPriority", "Note"};
++static volatile uint32_t amethyst_w5c_method_ok_seen, amethyst_w5c_method_failures, amethyst_w5c_submits, amethyst_w5c_finished_rows;
++static volatile uint32_t amethyst_w5c_surface_rows, amethyst_w5c_surface_failures;
++static volatile uint64_t amethyst_w5c_first_fence, amethyst_w5c_calls, amethyst_w5c_finished;
++void amethyst_w5c_call_row(int agx, uint32_t selector, const void *in, uint32_t in_size, const void *out, uint32_t out_size, int result);
++void
++amethyst_w5c_call_row(int agx, uint32_t selector, const void *in, uint32_t in_size, const void *out, uint32_t out_size, int result)
++{
++	proc_t p = current_proc();
++	const int kind = amethyst_w5c_kind(p);
++	if (!agx) {
++		if (kind == 0) {
++			return;
++		}
++		uint32_t n = os_atomic_inc(&amethyst_w5c_surface_rows, relaxed);
++		if (n <= 48 || (result != 0 && os_atomic_inc(&amethyst_w5c_surface_failures, relaxed) <= 16)) {
++			printf("AMETHYST WIFI: [w5c] surface %u: pid %d %s IOSurfaceRootUserClient sel %u in %u out %u: 0x%x\n", n, proc_getpid(p),
++			    proc_best_name(p), selector, in_size, out_size, result);
++		}
++		return;
++	}
++	if (kind != 3 || in == NULL || in_size < 8) {
++		return;
++	}
++	uint32_t header[2];
++	memcpy(header, in, sizeof(header));
++	if (header[0] != 0x4e544e4cu || header[1] == 0xffffffffu) {
++		return;   /* not a tunnel call, or the selector probe */
++	}
++	const uint32_t method = header[1];
++	const char *mname = method < 19 ? amethyst_w5c_methods[method] : "?";
++	os_atomic_inc(&amethyst_w5c_calls, relaxed);
++	if (result == (int)0xe00002d6 || (result == (int)0xe00002c7 && method >= 17)) {
++		return;   /* a wait slice that timed out (Turnip waits in 100 ms slices), SetPriority/Note (this kernel answers unsupported) */
++	}
++	if (result != 0) {
++		if (os_atomic_inc(&amethyst_w5c_method_failures, relaxed) <= 16) {
++			printf("AMETHYST WIFI: [w5c] gpu call FAILED pid %d %s (method %u, sel %u): 0x%x\n", proc_getpid(p), mname, method, selector,
++			    result);
++		}
++		return;
++	}
++	if (method < 19) {
++		const uint32_t bit = 1u << method;
++		if (!(os_atomic_or_orig(&amethyst_w5c_method_ok_seen, bit, relaxed) & bit)) {
++			printf("AMETHYST WIFI: [w5c] gpu call first ok: pid %d %s (sel %u)%s\n", proc_getpid(p), mname, selector,
++			    method == 15 ? " = the device opened (Query, GetDeviceInfo)" : "");
++		}
++	}
++	uint64_t fence = 0;
++	if (method == 5 && out != NULL && out_size >= 8) {   /* Submit: the reply's fence */
++		memcpy(&fence, out, 8);
++		uint32_t n = os_atomic_inc(&amethyst_w5c_submits, relaxed);
++		if (n == 1) {
++			os_atomic_store(&amethyst_w5c_first_fence, fence, relaxed);
++		}
++		if (n <= 4) {
++			printf("AMETHYST WIFI: [w5c] gpu submit %u: pid %d fence %llu\n", n, proc_getpid(p), fence);
++		}
++	} else if (method == 6 && in_size >= 16) {   /* WaitFence {fence, timeout}: success = that fence finished */
++		memcpy(&fence, (const uint8_t *)in + 8, 8);
++		const uint64_t first = os_atomic_load(&amethyst_w5c_first_fence, relaxed);
++		if (first != 0 && fence >= first) {
++			os_atomic_inc(&amethyst_w5c_finished, relaxed);
++			if (os_atomic_inc(&amethyst_w5c_finished_rows, relaxed) <= 4) {
++				printf("AMETHYST WIFI: [w5c] gpu job finished: pid %d fence %llu (first submit's fence %llu)\n", proc_getpid(p), fence,
++				    first);
++			}
++		}
++	}
++}
++
++/* For the GPU process's exit row. */
++void amethyst_w5c_gpu_counts(char *out, size_t size);
++void
++amethyst_w5c_gpu_counts(char *out, size_t size)
++{
++	snprintf(out, size, "; gpu calls %llu submits %u finished waits %llu, maps passed %u unmaps %u failed %u, page-size reads %u",
++	    os_atomic_load(&amethyst_w5c_calls, relaxed), os_atomic_load(&amethyst_w5c_submits, relaxed),
++	    os_atomic_load(&amethyst_w5c_finished, relaxed), os_atomic_load(&amethyst_w5c_maps_passed, relaxed),
++	    os_atomic_load(&amethyst_w5c_unmaps_passed, relaxed), os_atomic_load(&amethyst_w5c_maps_failed, relaxed),
++	    os_atomic_load(&amethyst_w5c_sysctls_passed, relaxed));
 +}
  static int
  amethyst_webkit_lc_exempt(struct image_params *imgp)
