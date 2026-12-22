@@ -9,7 +9,8 @@ src = Path(sys.argv[1]).read_text()
 def cut(start, end):
     i = src.index(start); return src[i:src.index(end, i)]
 hashfn = cut('uint32_t name_hash(', '\n#endif')
-code = cut('bool security_rows_on() {', '#endif\n', )
+code = cut('bool gSecurityRows;', '#endif\n')
+start = cut('  { uint32_t lc = 0; gSecurityRows =', '#endif\n')
 prog = r'''
 #include <cstdint>
 #include <cstdio>
@@ -18,11 +19,11 @@ prog = r'''
 #include <string>
 #include <vector>
 #include <cassert>
-static std::vector<std::string> rows; static unsigned gLc;
+static std::vector<std::string> rows; static unsigned gLc; static void net_start();
 static bool PE_parse_boot_argn(const char *, void *v, int) { *(uint32_t *)v = gLc; return gLc != 0; }
 void log(int, const char *fmt, ...) { char line[160]; va_list ap; va_start(ap, fmt); vsnprintf(line, sizeof line, fmt, ap); va_end(ap); rows.push_back(line); }
 struct nw_bss_info { uint8_t bssid[6]; uint8_t ssid_len; uint8_t ssid[32]; uint32_t freq_mhz; int8_t signal_dbm; uint16_t caps, beacon_int; uint32_t age_ms; uint16_t ie_len; uint8_t ie[384]; };
-''' + hashfn + '\n' + code + r'''
+''' + hashfn + '\n' + code + '\nstatic void net_start() {\n' + start + '}\n' + r'''
 static nw_bss_info bss(const char *name, uint8_t last, std::vector<uint8_t> ie) {
   nw_bss_info b{}; b.ssid_len = strlen(name); memcpy(b.ssid, name, b.ssid_len); const uint8_t mac[6] = {0x02, 0xab, 0xcd, 0xef, 0x12, last}; memcpy(b.bssid, mac, 6);
   b.freq_mhz = 2432; std::vector<uint8_t> all = {0, (uint8_t)b.ssid_len}; all.insert(all.end(), name, name + b.ssid_len); all.insert(all.end(), ie.begin(), ie.end());
@@ -46,17 +47,17 @@ int main() {
 '''
 wps = '{221, 4, 0, 0x50, 0xf2, 4}'
 cases = {
- 'bit off: no row': 'gLc = 2039; security_row(bss("Hotspot", 1, rsn(4, {4}, {2}, 0))); assert(rows.empty());',
- 'pure WPA2-PSK CCMP (hotspot shape)': 'gLc = 8192; security_row(bss("Hotspot", 1, rsn(4, {4}, {2}, 0x000c))); assert(has("[w5s] on:")); '
+ 'bit off: no row': 'gLc = 2039; net_start(); security_row(bss("Hotspot", 1, rsn(4, {4}, {2}, 0))); assert(rows.empty());',
+ 'pure WPA2-PSK CCMP (hotspot shape)': 'gLc = 8192; net_start(); security_row(bss("Hotspot", 1, rsn(4, {4}, {2}, 0x000c))); assert(has("[w5s] on:")); '
    'assert(has("ap 1 security: rsn g4 p4 a2 c000c; wpa1 -; wps 0 rsnxe 0")); assert(has(", whole elements"));',
- 'WPA/WPA2 mixed, TKIP group, WPS': 'gLc = 8192|2039; security_row(bss("HomeRouter", 2, cat({rsn(2, {4, 2}, {2}, 0), wpa1(2, {2, 4}), ' + wps + '}))); '
+ 'WPA/WPA2 mixed, TKIP group, WPS': 'gLc = 8192|2039; net_start(); security_row(bss("HomeRouter", 2, cat({rsn(2, {4, 2}, {2}, 0), wpa1(2, {2, 4}), ' + wps + '}))); '
    'assert(has("rsn g2 p4,2 a2 c0000; wpa1 g2 p2,4 a2; wps 1 rsnxe 0"));',
- 'WPA3 transition with PMF capable + RSNXE': 'gLc = 8192; security_row(bss("SecretNet", 3, cat({rsn(4, {4}, {2, 8}, 0x0080), {244, 1, 0x20}}))); assert(has("rsn g4 p4 a2,8 c0080; wpa1 -; wps 0 rsnxe 1"));',
- 'element cut at the 384-byte copy': 'gLc = 8192; std::vector<uint8_t> pad; for (int k = 0; k < 2; ++k) { pad.push_back(221); pad.push_back(200); pad.insert(pad.end(), 200, 0x11); } '
+ 'WPA3 transition with PMF capable + RSNXE': 'gLc = 8192; net_start(); security_row(bss("SecretNet", 3, cat({rsn(4, {4}, {2, 8}, 0x0080), {244, 1, 0x20}}))); assert(has("rsn g4 p4 a2,8 c0080; wpa1 -; wps 0 rsnxe 1"));',
+ 'element cut at the 384-byte copy': 'gLc = 8192; net_start(); std::vector<uint8_t> pad; for (int k = 0; k < 2; ++k) { pad.push_back(221); pad.push_back(200); pad.insert(pad.end(), 200, 0x11); } '
    'security_row(bss("HomeRouter", 4, cat({rsn(4, {4}, {2}, 0), pad}))); assert(has("elements 384 bytes, last element cut (at the 384-byte limit)"));',
- 'once per access point, 16 at most': 'gLc = 8192; for (int k = 0; k < 3; ++k) security_row(bss("Hotspot", 5, rsn(4, {4}, {2}, 0))); size_t n = rows.size(); assert(n == 3); '
+ 'once per access point, 16 at most': 'gLc = 8192; net_start(); for (int k = 0; k < 3; ++k) security_row(bss("Hotspot", 5, rsn(4, {4}, {2}, 0))); size_t n = rows.size(); assert(n == 3); '
    'for (int k = 0; k < 30; ++k) security_row(bss("Hotspot", (uint8_t)(10 + k), rsn(4, {4}, {2}, 0))); assert(rows.size() == 1 + 2 * 16);',
- 'malformed RSN (short)': 'gLc = 8192; security_row(bss("Hotspot", 6, {48, 3, 1, 0, 0})); assert(has("rsn bad"));',
+ 'malformed RSN (short)': 'gLc = 8192; net_start(); security_row(bss("Hotspot", 6, {48, 3, 1, 0, 0})); assert(has("rsn bad"));',
 }
 d = Path(tempfile.mkdtemp(prefix='w5s-')); fails = 0
 for name, case in cases.items():
