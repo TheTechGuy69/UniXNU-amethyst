@@ -46,11 +46,11 @@ static volatile uint32_t native_touch_seq,native_touch_count,native_touch_hid_re
 static volatile int native_touch_xs[12],native_touch_ys[12],native_touch_ids[12];
 static void native_hid_input_observed(unsigned,IOReturn){}
 static volatile uint32_t native_hid_buttons_last;
-static volatile uint32_t native_hid_digit_guide;   // 0006 (A6); unused by A5's source
 static int toPtX(int v){return (int)((long long)v*1366/32767);} static int toPtY(int v){return (int)((long long)v*1024/32767);}
 static bool tapRowFor(int x,int y){bool on=false; TAPRULE return on;}
 static uint64_t gNow;
-namespace edge {static bool digitsOn; static volatile bool volumeUpHeld; static volatile uint32_t native_touch_hid_multi[4];}
+namespace edge {static bool digitsOn; static volatile bool volumeUpHeld; static volatile uint32_t native_touch_hid_multi[4];
+  static volatile uint32_t native_hid_digit_guide;}   // 0006 (A6): declared inside namespace edge, as in the driver; unused by A5's source
 static NativeHidInput *gKeyboardDevice;
 struct NativeHidInput : OSObject {
   IOWorkLoop loop; IOWorkLoop *inputLoop=&loop; IOTimerEventSource tm; IOTimerEventSource *timer=&tm;
@@ -118,11 +118,11 @@ import re
 if 'native_hid_digit_guide=' in src:
     cases.update({
      'A6 guide flag: volume up held with digit keys on = 1, release = 0':
-       'edge::digitsOn=true; press(4,100); assert(native_hid_digit_guide==1); press(0,200); assert(native_hid_digit_guide==0);',
+       'edge::digitsOn=true; press(4,100); assert(edge::native_hid_digit_guide==1); press(0,200); assert(edge::native_hid_digit_guide==0);',
      'A6 guide flag: digit keys off = never 1':
-       'edge::digitsOn=false; press(4,100); assert(native_hid_digit_guide==0); press(0,200);',
+       'edge::digitsOn=false; press(4,100); assert(edge::native_hid_digit_guide==0); press(0,200);',
      'A6 guide flag: the buttons-only device never writes it':
-       'edge::digitsOn=true; keyDev.buttonsOnly=true; press(4,100); assert(native_hid_digit_guide==0); keyDev.buttonsOnly=false;',
+       'edge::digitsOn=true; keyDev.buttonsOnly=true; press(4,100); assert(edge::native_hid_digit_guide==0); keyDev.buttonsOnly=false;',
      'A6 tap rows: letter rows and space bar never, 123 row corners yes':
        'auto px=[](int pt){return (int)((long long)pt*32767/1366)+1;}; auto py=[](int pt){return (int)((long long)pt*32767/1024)+1;}; '
        'assert(!tapRowFor(px(100),py(979))); assert(!tapRowFor(px(700),py(990))); assert(!tapRowFor(px(480),py(1000))); assert(!tapRowFor(px(990),py(1010))); '

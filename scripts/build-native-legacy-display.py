@@ -402,7 +402,7 @@ if HID_W5E:
 HID_W5F = os.environ.get('AMETHYST_W5F') == '1'
 if HID_W5F:
     require(HID_W5E, 'AMETHYST_W5F needs AMETHYST_W5E (0006 applies on top of 0005)')
-    HID_PATCHED_SHA256 = 'e0f3616bcc49be0b9f03118fd3dc25d4676860303543a6d69c8e232a3d0f2080'
+    HID_PATCHED_SHA256 = 'c45024649da596f1a6dcbb90267c0793fd1628265334f9dcdc64ac76cdf85f37'
 hid_patches = sorted(p for p in (DEVICE / 'patches/ShengHidInput').glob('*.patch') if HID_H1C or not p.name.startswith('0003')
                      if HID_W5D or not p.name.startswith('0004')
                      if HID_W5E or not p.name.startswith('0005')

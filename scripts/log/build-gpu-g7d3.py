@@ -132,6 +132,9 @@ IMAGE_DEFINED |= {'_native_legacy_display_power_state', '_amethyst_panel_start_m
 # W5c A4 (owner 2026-12-23), weak: the panel's last brightness level (touch archive, AmethystPanel.cpp native_panel_stats[11]) for the
 # -816/silent rest at the lock fade (amethyst-webkit-lc bit 256).
 IMAGE_DEFINED |= {'_native_panel_stats'}
+# W5c A6 (owner 2026-12-23), weak: Volume Up held with digit keys on (touch archive, ShengHidInput patch 0006) for the digit guide
+# (amethyst-webkit-lc bit 4096); never which digit was tapped.
+IMAGE_DEFINED |= {'_native_hid_digit_guide'}
 
 
 def run(cmd):

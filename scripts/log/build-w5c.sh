@@ -235,8 +235,8 @@ t = pathlib.Path.home() / 'unixnu/UniXNU/out/amethyst/ipados-17.7.11-21H461/amet
 import hashlib
 h = hashlib.sha256((t / 'ShengHidInput-patched/NativeHidInput.cpp').read_bytes()).hexdigest()
 if sys.argv[1] == 'a6':
-    assert h == 'e0f3616bcc49be0b9f03118fd3dc25d4676860303543a6d69c8e232a3d0f2080', f'patched HID {h[:16]} is not 0001-0006'
-    print('PASS A6 HID: ShengHidInput 0001-0006 (e0f3616b)')
+    assert h == 'c45024649da596f1a6dcbb90267c0793fd1628265334f9dcdc64ac76cdf85f37', f'patched HID {h[:16]} is not 0001-0006'
+    print('PASS A6 HID: ShengHidInput 0001-0006 (c4502464)')
 elif sys.argv[1] == 'a5':
     assert h == '24b2d5dc7bb45555d1c1ca39690cb77e5e6423d80255c3d860892b1ac49f2e1e', f'patched HID {h[:16]} is not 0001-0005'
     print('PASS A5 HID: ShengHidInput 0001-0005 (24b2d5dc)')

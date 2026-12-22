@@ -40,7 +40,7 @@ the z-m letter row, so a tap row could have shown a letter typed into a password
          const uint8_t was=self->buttons;
          self->buttons=static_cast<uint8_t>(uintptr_t(mask)&0xe);
          if(!self->buttonsOnly)edge::volumeUpHeld=(self->buttons&4)!=0;   // 0005 bit 512 (report 2: bit 1 power, 2 volume up, 3 volume down)
-+        if(!self->buttonsOnly)native_hid_digit_guide=edge::digitsOn && edge::volumeUpHeld ? 1u : 0u;   // 0006: the guide
++        if(!self->buttonsOnly)edge::native_hid_digit_guide=edge::digitsOn && edge::volumeUpHeld ? 1u : 0u;   // 0006: the guide
          if(self->homeByVolume && !self->buttonsOnly) {   // 0005 bit 1024
              const bool downNow=(self->buttons&8)!=0,downBefore=(was&8)!=0;
              if(downNow && !downBefore){self->volumeDownSince=nowMs();self->volumeDownSpoiled=(self->buttons&6)!=0;}
