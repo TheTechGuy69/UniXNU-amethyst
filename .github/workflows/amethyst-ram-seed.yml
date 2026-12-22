@@ -2,7 +2,8 @@ name: Amethyst RAM Data seed
 
 # One self-contained job (no run ids, no downloaded earlier artifacts, no upstream artifact names):
 #   original OS image (pinned) -> APFS Data volume (2 GiB, RAM-only) -> pack -> [watchdog-unavailable override] -> [Setup skipped]
-# and three packed seeds come out: clean, watchdog, skipsetup (watchdog + Setup skipped). Each is verified by attaching it READ-ONLY.
+# and four packed seeds come out: clean, watchdog, icons (watchdog + Setup skipped, iconservicesagent no longer disabled) and icons-cc
+# (icons + CommCenter enabled, a test seed). Each is verified by attaching it READ-ONLY.
 # The result is encrypted with this repository's ARTIFACT_PASSPHRASE environment secret (the seed is an Apple-derived /private/var,
 # artifacts of a public repository are not private); a small public seed-public.json (UUID, hashes, sizes) travels beside it.
 # Decrypt and verify on the PC with scripts/seed/decrypt-verify-seed.py. Nothing here touches a phone.
@@ -125,21 +126,24 @@ jobs:
             --packer "$PWD/work/packed_ramdisk.py" --volume-uuid "$SEED_UUID"
           sudo chown -R "$(id -u):$(id -g)" output
 
-      - name: Skip Setup on a copy of the watchdog seed
+      - name: Skip Setup on two copies of the watchdog seed (icons; icons + CommCenter)
         run: |
           set -euo pipefail
-          sudo python3 scripts/log/skip-setup-seed.py output/seed-watchdog.packed output/seed-skipsetup.packed \
+          sudo python3 scripts/log/skip-setup-seed.py output/seed-watchdog.packed output/seed-icons.packed \
             --packer "$PWD/work/packed_ramdisk.py" --volume-uuid "$SEED_UUID"
+          sudo python3 scripts/log/skip-setup-seed.py output/seed-watchdog.packed output/seed-icons-cc.packed \
+            --packer "$PWD/work/packed_ramdisk.py" --volume-uuid "$SEED_UUID" --enable com.apple.CommCenter
           sudo chown -R "$(id -u):$(id -g)" output
           mkdir -p work/edit-logs
           cp output/*.json work/edit-logs/ 2>/dev/null || true
 
-      - name: Verify the three seeds (attached read-only)
+      - name: Verify the four seeds (attached read-only)
         run: |
           set -euo pipefail
           sudo python3 scripts/seed/verify-seed-macos.py --packer "$PWD/work/packed_ramdisk.py" --uuid "$SEED_UUID" \
-            --json work/verify.json \
-            clean=output/seed-clean.packed:clean watchdog=output/seed-watchdog.packed:watchdog skipsetup=output/seed-skipsetup.packed:skipsetup
+            --json work/verify.json --enabled icons-cc=com.apple.CommCenter \
+            clean=output/seed-clean.packed:clean watchdog=output/seed-watchdog.packed:watchdog \
+            icons=output/seed-icons.packed:skipsetup icons-cc=output/seed-icons-cc.packed:skipsetup
           sudo chown -R "$(id -u):$(id -g)" work output
 
       - name: Write seed-public.json and the checksums
@@ -170,7 +174,7 @@ jobs:
           Path('output/seed-public.json').write_text(json.dumps(record, indent=2) + '\n')
           print(json.dumps({k: record[k] for k in ('volume_uuid', 'kernel_config')}, indent=2))
           PY
-          (cd output && shasum -a 256 seed-clean.packed seed-watchdog.packed seed-skipsetup.packed seed-watchdog.packed.json seed-skipsetup.packed.json seed-public.json > SHA256SUMS && cat SHA256SUMS)
+          (cd output && shasum -a 256 seed-clean.packed seed-watchdog.packed seed-icons.packed seed-icons-cc.packed seed-watchdog.packed.json seed-icons.packed.json seed-icons-cc.packed.json seed-public.json > SHA256SUMS && cat SHA256SUMS)
 
       - name: Encrypt
         env:
@@ -179,7 +183,7 @@ jobs:
           set -euo pipefail
           [ -n "$ARTIFACT_PASSPHRASE" ] || { echo "::error::No ARTIFACT_PASSPHRASE secret: nothing is uploaded."; exit 1; }
           mkdir -p "$RUNNER_TEMP/encrypted"
-          tar -C output -czf - seed-clean.packed seed-watchdog.packed seed-skipsetup.packed seed-watchdog.packed.json seed-skipsetup.packed.json seed-public.json SHA256SUMS \
+          tar -C output -czf - seed-clean.packed seed-watchdog.packed seed-icons.packed seed-icons-cc.packed seed-watchdog.packed.json seed-icons.packed.json seed-icons-cc.packed.json seed-public.json SHA256SUMS \
             | openssl enc -aes-256-cbc -pbkdf2 -iter 200000 -salt -pass env:ARTIFACT_PASSPHRASE \
               -out "$RUNNER_TEMP/encrypted/ram-seed.tar.gz.enc"
           cp output/seed-public.json "$RUNNER_TEMP/encrypted/seed-public.json"
