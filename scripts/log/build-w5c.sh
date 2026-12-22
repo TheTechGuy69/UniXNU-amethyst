@@ -244,7 +244,7 @@ else:
     assert h == '40cf307cc93e2f91a1e1e1a7e2336b6c9cb44ab4c7595451506e06e7e391656c', f'patched HID {h[:16]} is not 0001-0004'
     print('PASS A4 HID: ShengHidInput 0001-0004 (40cf307c)')
 PY
-  llvm-nm -u "$A" | grep -qx '_native_panel_stats' || { echo "w5c exit=1 (GPU archive lacks the lock-fade rest: no native_panel_stats import)" | tee -a ~/unixnu/log-m5-w5c-$W5C_IMG-build.log; exit 1; }
+  llvm-nm -u "$A" | grep -x '_native_panel_stats' >/dev/null || { echo "w5c exit=1 (GPU archive lacks the lock-fade rest: no native_panel_stats import)" | tee -a ~/unixnu/log-m5-w5c-$W5C_IMG-build.log; exit 1; }
   echo "PASS W5c A4 strings (4: [w5t] tap/on, [w5h] armed/touched), HID 0001-0004, GPU -816 lock-fade rest" | tee -a ~/unixnu/log-m5-w5c-$W5C_IMG-build.log
 fi
 if [ "$W5C_IMG" = a5 ] || [ "$W5C_IMG" = a6 ]; then
@@ -265,7 +265,7 @@ if [ "$W5C_IMG" = a6 ]; then
       'amethyst-hid: [w5t] rows only for the 123 row outside the space bar (y >= 982 pt, x < 460 or > 1000 pt)'; do
     LC_ALL=C grep -aqF "$s" "$K" || { echo "w5c exit=1 (A6 kernel lacks \"$s\")" | tee -a ~/unixnu/log-m5-w5c-$W5C_IMG-build.log; exit 1; }
   done
-  llvm-nm -u "$A" | grep -qx '_native_hid_digit_guide' || { echo "w5c exit=1 (GPU archive does not import native_hid_digit_guide)" | tee -a ~/unixnu/log-m5-w5c-$W5C_IMG-build.log; exit 1; }
+  llvm-nm -u "$A" | grep -x '_native_hid_digit_guide' >/dev/null || { echo "w5c exit=1 (GPU archive does not import native_hid_digit_guide)" | tee -a ~/unixnu/log-m5-w5c-$W5C_IMG-build.log; exit 1; }
   G6=$(mktemp -d) && cc -Wall -Wextra -Werror -I ~/unixnu/UniXNU-amethyst/scripts/log ~/unixnu/UniXNU-amethyst/scripts/log/check-digit-guide.c -o "$G6/g" && "$G6/g" >> ~/unixnu/log-m5-w5c-$W5C_IMG-build.log 2>&1 \
     || { echo "w5c exit=1 (check-digit-guide failed)" | tee -a ~/unixnu/log-m5-w5c-$W5C_IMG-build.log; exit 1; }
   python3 -I ~/unixnu/UniXNU-amethyst/scripts/log/check-wifi-security-rows.py ~/unixnu/UniXNU-amethyst/vendor/asteroids-wifi/package/WifiNet.cpp >> ~/unixnu/log-m5-w5c-$W5C_IMG-build.log 2>&1 \
