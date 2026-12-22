@@ -16,6 +16,9 @@ default route when unsatisfied), connect (connect/connectx result: protocol, por
 (socket send/receive refused by NECP), sysctl (writes of net.necp.drop_*_level and the writer), link (en* link on/off with display offers
 and GPU fences then and +2/5/10 s), all rate-limited; and [g8s] region rows (file, start, offset) for dump addresses outside the shared
 cache. No address or DNS name is printed. Image A3 = 23.
+Icons (PROBLEMS-gpu.md icons plan, owner 2026-12-22): bit 32 adds the [icn] rows, rows only: iconservicesagent's start (exec, uid,
+parent) and exit (status, reason, lifetime), who sends the agent messages (receive path, sender pid from the trailer), and who asks
+launchd for a name starting with com.apple.iconservices (seen even while the job is disabled). Icon image = 39 (A2's 7 + 32).
 diff -ruN a/bsd/kern/kern_event.c b/bsd/kern/kern_event.c
 --- a/bsd/kern/kern_event.c
 +++ b/bsd/kern/kern_event.c
@@ -50,7 +53,42 @@ diff -ruN a/bsd/kern/kern_event.c b/bsd/kern/kern_event.c
 diff -ruN a/bsd/kern/kern_exec.c b/bsd/kern/kern_exec.c
 --- a/bsd/kern/kern_exec.c
 +++ b/bsd/kern/kern_exec.c
-@@ -7236,6 +7236,30 @@
+@@ -922,6 +922,26 @@
+ extern int use_panic_on_proc_spawn_fail;
+ #endif
+ 
++/* amethyst [icn] rows (amethyst-webkit-lc bit 32, security/mac_process.c): one row per successful exec of iconservicesagent (first 32). */
++extern int amethyst_icn_on(void);
++extern int amethyst_icn_is_agent(proc_t p);
++static uint32_t amethyst_icn_starts;
++static void
++amethyst_icn_start(struct image_params *imgp, proc_t p)
++{
++	if (!amethyst_icn_on() || !amethyst_icn_is_agent(p) || os_atomic_inc(&amethyst_icn_starts, relaxed) > 32) {
++		return;
++	}
++	char parent[64] = "?";
++	proc_t pp = proc_find(p->p_ppid);
++	if (pp != PROC_NULL) {
++		strlcpy(parent, proc_best_name(pp), sizeof(parent));
++		proc_rele(pp);
++	}
++	printf("AMETHYST WIFI: [icn] agent start %u: pid %d (%s) uid %d, parent pid %d %s\n", os_atomic_load(&amethyst_icn_starts, relaxed),
++	    proc_getpid(p), imgp->ip_strings + strlen(EXECUTABLE_KEY), (int)p->p_uid, p->p_ppid, parent);
++}
++
+ void
+ set_proc_name(struct image_params *imgp, proc_t p)
+ {
+@@ -2002,6 +2022,7 @@
+ 	p->p_acflag &= ~AFORK;
+ 
+ 	set_proc_name(imgp, p);
++	amethyst_icn_start(imgp, p);
+ 
+ #if CONFIG_SECLUDED_MEMORY
+ 	if (secluded_for_apps &&
+@@ -7236,6 +7257,30 @@
  }
  #endif
  
@@ -81,7 +119,7 @@ diff -ruN a/bsd/kern/kern_exec.c b/bsd/kern/kern_exec.c
  #if defined(XNU_OWNER_DATA_MOUNT) && XNU_OWNER_DATA_MOUNT
  #if !defined(XNU_OWNER_BOOT_MANIFEST) || !XNU_OWNER_BOOT_MANIFEST
  #error Scratch Data mounting requires the authenticated original OS startup path
-@@ -8116,6 +8140,164 @@
+@@ -8116,6 +8161,164 @@
  	vnode_put(vp);
  }
  
@@ -246,7 +284,7 @@ diff -ruN a/bsd/kern/kern_exec.c b/bsd/kern/kern_exec.c
  static int
  native_owner_data_prepare(proc_t p, user_addr_t scratch)
  {
-@@ -8176,6 +8358,7 @@
+@@ -8176,6 +8379,7 @@
  	if (!error) native_owner_data_stage = 4;
  	if (!error) native_gpu_addon_prepare(p, scratch);
  	if (!error) native_staged_apps_prepare(p, scratch, data_mount);
@@ -257,7 +295,7 @@ diff -ruN a/bsd/kern/kern_exec.c b/bsd/kern/kern_exec.c
 diff -ruN a/bsd/kern/kern_exit.c b/bsd/kern/kern_exit.c
 --- a/bsd/kern/kern_exit.c
 +++ b/bsd/kern/kern_exit.c
-@@ -1892,6 +1892,47 @@
+@@ -1892,6 +1892,73 @@
  	}
  }
  
@@ -302,14 +340,41 @@ diff -ruN a/bsd/kern/kern_exit.c b/bsd/kern/kern_exit.c
 +	    r != OS_REASON_NULL ? r->osr_flags : 0ULL, desc != NULL ? desc : "", faults, f[0], f[1], f[2], f[3], gpu);
 +}
 +
++/* amethyst [icn] rows (amethyst-webkit-lc bit 32, security/mac_process.c): one row per iconservicesagent exit (first 32). */
++extern int amethyst_icn_on(void);
++extern int amethyst_icn_is_agent(proc_t p);
++extern uint32_t amethyst_icn_counts(uint32_t *asks);
++static uint32_t amethyst_icn_exits;
++static void
++amethyst_icn_exit(proc_t p, int rv)
++{
++	if (!amethyst_icn_on() || !amethyst_icn_is_agent(p) || os_atomic_inc(&amethyst_icn_exits, relaxed) > 32) {
++		return;
++	}
++	struct timeval now;
++	microtime(&now);
++	int64_t ms = ((int64_t)now.tv_sec - (int64_t)p->p_start.tv_sec) * 1000 +
++	    ((int64_t)now.tv_usec - (int64_t)p->p_start.tv_usec) / 1000;
++	os_reason_t r = p->p_exit_reason;
++	char *desc = r != OS_REASON_NULL ? exit_reason_get_string_desc(r) : NULL;
++	uint32_t asks = 0;
++	uint32_t msgs = amethyst_icn_counts(&asks);
++	printf("AMETHYST WIFI: [icn] agent exit pid %d after %lld ms: %s %d; reason %s ns %u code 0x%llx flags 0x%llx \"%s\"; "
++	    "agent messages so far %u, launchd asks so far %u\n",
++	    proc_getpid(p), ms, WIFSIGNALED(rv) ? "signal" : "exit", WIFSIGNALED(rv) ? WTERMSIG(rv) : WEXITSTATUS(rv),
++	    r != OS_REASON_NULL ? "yes" : "none", r != OS_REASON_NULL ? r->osr_namespace : 0, r != OS_REASON_NULL ? r->osr_code : 0ULL,
++	    r != OS_REASON_NULL ? r->osr_flags : 0ULL, desc != NULL ? desc : "", msgs, asks);
++}
++
  void
  proc_prepareexit(proc_t p, int rv, boolean_t perf_notify)
  {
-@@ -1911,6 +1952,7 @@
+@@ -1911,6 +1978,8 @@
  	boot_progress_exit(proc_getpid(p),p->p_name,rv,
  	    p->p_exit_reason ? p->p_exit_reason->osr_namespace : 0,
  	    p->p_exit_reason ? p->p_exit_reason->osr_code : 0);
 +	amethyst_w5c_exit(p, rv);
++	amethyst_icn_exit(p, rv);
  
  	if (p->p_crash_behavior != 0 || p == initproc) {
  		proc_handle_critical_exit(p, rv);
@@ -864,6 +929,38 @@ diff -ruN a/iokit/Kernel/IOUserClient.cpp b/iokit/Kernel/IOUserClient.cpp
  	if (inputMD) {
  		inputMD->release();
  	}
+diff -ruN a/osfmk/ipc/ipc_kmsg.c b/osfmk/ipc/ipc_kmsg.c
+--- a/osfmk/ipc/ipc_kmsg.c
++++ b/osfmk/ipc/ipc_kmsg.c
+@@ -4318,6 +4318,9 @@
+  *			As much of the body was handled as possible.
+  */
+ 
++extern int amethyst_icn_on(void);
++extern void amethyst_icn_msg(int sender, uint32_t msgh_id, const void *data, uint32_t len);
++
+ mach_msg_return_t
+ ipc_kmsg_copyout(
+ 	ipc_kmsg_t              kmsg,
+@@ -4331,6 +4334,18 @@
+ 
+ 	dsc_count = ipc_kmsg_validate_signature(kmsg);
+ 
++	/* amethyst [icn] rows (amethyst-webkit-lc bit 32, security/mac_process.c): the receiver is the current process; the sender's pid is
++	 * in the trailer; the inline data (not out-of-line memory) is passed for launchd's lookups. Read only. */
++	if (amethyst_icn_on()) {
++		mach_msg_size_t amethyst_kd = ikm_kdata_size(hdr);
++		mach_msg_size_t amethyst_len = hdr->msgh_size > amethyst_kd ? hdr->msgh_size - amethyst_kd : 0;
++		if (!ikm_is_linear(kmsg) && amethyst_len > kmsg->ikm_udata_size) {
++			amethyst_len = kmsg->ikm_udata_size;
++		}
++		amethyst_icn_msg((int)ipc_kmsg_get_trailer(kmsg)->msgh_audit.val[5], (uint32_t)hdr->msgh_id,
++		    amethyst_len ? ikm_udata_from_header(kmsg) : NULL, amethyst_len);
++	}
++
+ 	mr = ipc_kmsg_copyout_header(kmsg, hdr, space, option);
+ 	if (mr != MACH_MSG_SUCCESS) {
+ 		return mr;
 diff -ruN a/osfmk/kern/exception.c b/osfmk/kern/exception.c
 --- a/osfmk/kern/exception.c
 +++ b/osfmk/kern/exception.c
@@ -1265,7 +1362,7 @@ diff -ruN a/security/mac_process.c b/security/mac_process.c
  #include <pexpert/pexpert.h>
  #include <sys/codesign.h>
  #include <sys/trust_caches.h>
-@@ -945,11 +948,501 @@
+@@ -945,11 +948,629 @@
  	"/System/Library/ExtensionKit/Extensions/NetworkingExtension.appex/com.apple.WebKit.Networking",
  	"/System/Library/ExtensionKit/Extensions/GPUExtension.appex/com.apple.WebKit.GPU",
  };
@@ -1277,6 +1374,8 @@ diff -ruN a/security/mac_process.c b/security/mac_process.c
 + * who reads the preferences file); 8 Safari's GPU-process switches in the global preferences file (bsd/kern/kern_exec.c). One argument,
 + * because G8d boot 2's command line has 8 of its 1000 bytes free. Image A = 7, image B = 15.
 + * A3 (PLAN-wifi.md 51.12): 16 the [w5n] network rows (rows only, nothing is allowed or refused differently). Image A3 = 23.
++ * Icons (PROBLEMS-gpu.md icons plan, owner 2026-12-22): 32 the [icn] rows (iconservicesagent start/exit, who sends it messages, who
++ * asks launchd for com.apple.iconservices). Rows only. Icon image = 39 (A2's 7 + 32).
 + */
 +uint32_t amethyst_w5c_mask(void);
 +uint32_t
@@ -1289,7 +1388,7 @@ diff -ruN a/security/mac_process.c b/security/mac_process.c
 +		if (!PE_parse_boot_argn("amethyst-webkit-lc", &v, sizeof(v))) {
 +			v = 0;
 +		}
-+		v &= 31;
++		v &= 63;
 +		os_atomic_store(&cached, v, relaxed);
 +	}
 +	return v;
@@ -1600,6 +1699,132 @@ diff -ruN a/security/mac_process.c b/security/mac_process.c
 +amethyst_w5n_on(void)
 +{
 +	return (amethyst_w5c_mask() & 16) != 0;
++}
++
++/*
++ * [icn] rows (amethyst-webkit-lc bit 32, owner 2026-12-22). App icons show Apple's generic placeholder: IconServices returns it when
++ * its request to iconservicesagent fails ("Error returned from iconservicesagent image request", then RETURNING_PLACEHOLDER, 21H461
++ * dyld cache). The agent is on demand (launchd job com.apple.iconservices.iconservicesagent, Mach service com.apple.iconservices).
++ * Rows: the agent's start (kern_exec.c) and exit (kern_exit.c); here, from the receive path (osfmk/ipc/ipc_kmsg.c, the receiver is
++ * the current process, the sender's pid comes from the message trailer): who asks launchd for a name starting with
++ * com.apple.iconservices (seen even while the job is disabled, when no agent ever starts), and who sends the agent messages. First row
++ * per sender pid (32 each), then every 64th repeat. Rows only, nothing is changed.
++ */
++int amethyst_icn_on(void);
++int
++amethyst_icn_on(void)
++{
++	return (amethyst_w5c_mask() & 32) != 0;
++}
++
++int amethyst_icn_is_agent(proc_t p);
++int
++amethyst_icn_is_agent(proc_t p)
++{
++	const char *name = p != PROC_NULL ? proc_best_name(p) : NULL;
++	return name != NULL && strncmp(name, "iconservicesagent", 18) == 0;
++}
++
++#define AMETHYST_ICN_SENDERS 32
++static int amethyst_icn_ask_pids[AMETHYST_ICN_SENDERS];
++static int amethyst_icn_msg_pids[AMETHYST_ICN_SENDERS];
++static uint32_t amethyst_icn_asks, amethyst_icn_msgs, amethyst_icn_live;
++
++/* 1 = first time this pid is seen (slot taken), 0 = seen before, -1 = table full */
++static int
++amethyst_icn_first(int *table, int pid)
++{
++	for (int i = 0; i < AMETHYST_ICN_SENDERS; i++) {
++		int v = os_atomic_load(&table[i], relaxed);
++		if (v == pid) {
++			return 0;
++		}
++		if (v == 0 && os_atomic_cmpxchg(&table[i], 0, pid, relaxed)) {
++			return 1;
++		}
++		if (os_atomic_load(&table[i], relaxed) == pid) {
++			return 0;
++		}
++	}
++	return -1;
++}
++
++static void
++amethyst_icn_name(int pid, char *out, size_t size)
++{
++	strlcpy(out, "?", size);
++	proc_t sp = pid > 0 ? proc_find(pid) : PROC_NULL;
++	if (sp != PROC_NULL) {
++		strlcpy(out, proc_best_name(sp), size);
++		proc_rele(sp);
++	}
++}
++
++void amethyst_icn_msg(int sender, uint32_t msgh_id, const void *data, uint32_t len);
++void
++amethyst_icn_msg(int sender, uint32_t msgh_id, const void *data, uint32_t len)
++{
++	if (!amethyst_icn_on()) {
++		return;
++	}
++	if (os_atomic_cmpxchg(&amethyst_icn_live, 0, 1, relaxed)) {
++		printf("AMETHYST WIFI: [icn] rows on: the receive hook is live (agent start/exit, launchd asks, agent senders)\n");
++	}
++	proc_t me = current_proc();
++	const int rpid = proc_getpid(me);
++	char who[64];
++	if (rpid == 1) {
++		static const char key[] = "com.apple.iconservices";
++		const uint32_t klen = sizeof(key) - 1;
++		const char *d = (const char *)data;
++		if (d == NULL || len < klen || sender <= 1) {
++			return;
++		}
++		uint32_t n = len > 4096 ? 4096 : len;
++		for (uint32_t i = 0; i + klen <= n; i++) {
++			if (d[i] != 'c' || memcmp(d + i, key, klen) != 0) {
++				continue;
++			}
++			char asked[48];
++			uint32_t j = 0;
++			while (j < sizeof(asked) - 1 && i + j < n && d[i + j] > 0x20 && d[i + j] < 0x7f) {
++				asked[j] = d[i + j];
++				j++;
++			}
++			asked[j] = '\0';
++			uint32_t total = os_atomic_inc(&amethyst_icn_asks, relaxed);
++			int first = amethyst_icn_first(amethyst_icn_ask_pids, sender);
++			if (first == 1 || (total % 64) == 0) {
++				amethyst_icn_name(sender, who, sizeof(who));
++				printf("AMETHYST WIFI: [icn] ask %u: pid %d %s asked launchd for %s (msg id 0x%x, %u bytes)%s\n", total, sender, who,
++				    asked, msgh_id, len, first == 1 ? "" : " (repeat)");
++			}
++			return;
++		}
++		return;
++	}
++	if (sender <= 0 || sender == rpid || !amethyst_icn_is_agent(me)) {
++		return;
++	}
++	uint32_t total = os_atomic_inc(&amethyst_icn_msgs, relaxed);
++	int first = amethyst_icn_first(amethyst_icn_msg_pids, sender);
++	if (first == 1 || (total % 64) == 0) {
++		struct timeval now;
++		microtime(&now);
++		int64_t ms = ((int64_t)now.tv_sec - (int64_t)me->p_start.tv_sec) * 1000 +
++		    ((int64_t)now.tv_usec - (int64_t)me->p_start.tv_usec) / 1000;
++		amethyst_icn_name(sender, who, sizeof(who));
++		printf("AMETHYST WIFI: [icn] agent pid %d message %u from pid %d %s (msg id 0x%x, %u bytes) %lld ms after the agent started%s\n",
++		    rpid, total, sender, who, msgh_id, len, ms, first == 1 ? "" : " (repeat)");
++	}
++}
++
++uint32_t amethyst_icn_counts(uint32_t *asks);
++uint32_t
++amethyst_icn_counts(uint32_t *asks)
++{
++	*asks = os_atomic_load(&amethyst_icn_asks, relaxed);
++	return os_atomic_load(&amethyst_icn_msgs, relaxed);
 +}
 +
 +#define AMETHYST_W5N_PIDS     128
