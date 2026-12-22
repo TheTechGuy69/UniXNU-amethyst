@@ -2,8 +2,9 @@
 """macOS only: copy a packed RAM Data seed with Setup marked done, so SpringBoard
 starts instead of the "Press home to upgrade" Setup page.
 
-Usage: skip-setup-seed.py INPUT OUTPUT --packer /path/to/packed_ramdisk.py [--volume-uuid UUID]
+Usage: skip-setup-seed.py INPUT OUTPUT --packer /path/to/packed_ramdisk.py [--volume-uuid UUID] [--enable LABEL ...]
        (--volume-uuid: the UUID the kernel configuration expects; default upstream's seed A173DCC8-...)
+       (--enable: leave one DISABLED_JOBS label enabled in this output; only labels in ENABLE_ALLOWED)
        skip-setup-seed.py --check
 
 Preference values are those of UniXNU scripts/seed-data-skip-setup.py
@@ -51,8 +52,9 @@ PREFERENCES = {
 # list for 21H461 ("services that block the first boot"); the kernel lacks
 # sheng-disable-jobs, so they go in disabled.plist like the watchdog override.
 # bluetoothd and callservicesd only respawn every 10s here and flood msgbuf.
+# 2026-12-22 (owner): com.apple.iconservices.iconservicesagent is no longer disabled. It is on demand (RunAtLoad false, Mach service
+# com.apple.iconservices) and, disabled, its service was never advertised, so no app icon was ever drawn (PROBLEMS-gpu.md, icons plan).
 DISABLED_JOBS = ('com.apple.identityservicesd', 'com.apple.locationd', 'com.apple.CommCenter',
-                 'com.apple.iconservices.iconservicesagent',
                  'com.apple.bluetoothd', 'com.apple.telephonyutilities.callservicesd',
                  # Run 2 (v2): these crash and respawn every 10s; their spam pushes the first
                  # 220s (SpringBoard start) out of the 128 KiB log window. Unknown labels are ignored.
@@ -80,6 +82,9 @@ DISABLED_JOBS = ('com.apple.identityservicesd', 'com.apple.locationd', 'com.appl
 # framebuffers ('b3a8', two planes), which the GOP display path cannot scan out, so every swap failed verify_swap
 # and the screen stayed black. UniXNU add-gpu-plugin-data.py --publish and make-data-seed.py set these three for
 # backboardd and the global domain, for mobile and root; the render server reads them at launch.
+# Labels that --enable may leave enabled in one output (a test seed beside the normal one). CommCenter: the 2026-12-22 owner test
+# of whether its absence makes iPadOS report "not connected" (it installs the per-app Wi-Fi/cellular NECP path rules).
+ENABLE_ALLOWED = ('com.apple.CommCenter',)
 CA_FRAMEBUFFER = {'CAEnableDeepFramebuffer': False, 'CAEnableFramebufferCompression': False,
                   'CAEnableIOSurfaceCompression': False}
 for _domain in ('backboardd', '.GlobalPreferences'):
@@ -110,14 +115,20 @@ def merged(previous, values):
     return {**previous, **values}
 
 
-def disable_jobs(var):
+def disable_jobs(var, enable=()):
+    for job in enable:
+        if job not in ENABLE_ALLOWED or job not in DISABLED_JOBS:
+            raise ValueError(f'--enable {job}: not an allowed DISABLED_JOBS label')
     policy = var / 'db/com.apple.xpc.launchd/disabled.plist'
     marker = policy.with_name('disabled.migrated')
     for path in (policy, marker):
         if path.is_symlink():
             raise ValueError(f'refusing symlink {path}')
     previous = plistlib.loads(policy.read_bytes()) if policy.exists() else {}
-    data = merged(previous, {job: True for job in DISABLED_JOBS})
+    for job in enable:
+        if previous.get(job) is True:
+            raise ValueError(f'{job} is already disabled in the input seed; refusing')
+    data = merged(previous, {job: True for job in DISABLED_JOBS if job not in enable})
     policy.parent.mkdir(parents=True, exist_ok=True)
     staged = policy.with_suffix('.plist.new')
     with staged.open('xb') as stream:
@@ -243,6 +254,17 @@ def check():
                 plistlib.dumps({'com.apple.watchdogd': True, 'other': False}))
             jobs = disable_jobs(var)
             assert 'com.apple.watchdogd' in jobs and 'com.apple.locationd' in jobs and 'other' not in jobs
+            assert 'com.apple.CommCenter' in jobs and 'com.apple.iconservices.iconservicesagent' not in jobs
+            (var / 'db/com.apple.xpc.launchd/disabled.plist').write_bytes(plistlib.dumps({'com.apple.watchdogd': True}))
+            jobs = disable_jobs(var, enable=('com.apple.CommCenter',))
+            assert 'com.apple.CommCenter' not in jobs and len(jobs) == len(DISABLED_JOBS)   # watchdogd in, CommCenter out
+            for bad in (('com.apple.locationd',), ('com.apple.iconservices.iconservicesagent',)):
+                try:
+                    disable_jobs(var, enable=bad)
+                except ValueError:
+                    pass
+                else:
+                    raise AssertionError(f'accepted --enable {bad}')
     with tempfile.TemporaryDirectory() as td:
         var = Path(td)
         (var / 'db/timezone').mkdir(parents=True)
@@ -258,6 +280,8 @@ def check():
         else:
             raise AssertionError('accepted a different zoneinfo link')
     assert len(DISABLED_JOBS) == len(set(DISABLED_JOBS)), 'duplicate disabled job'
+    assert 'com.apple.iconservices.iconservicesagent' not in DISABLED_JOBS and len(DISABLED_JOBS) == 34
+    assert set(ENABLE_ALLOWED) <= set(DISABLED_JOBS)
     assert 'com.apple.fitcored' not in DISABLED_JOBS and 'com.apple.fitcore' in DISABLED_JOBS
     for keep in ('com.apple.ReportCrash', 'com.apple.osanalytics.osanalyticshelper', 'com.apple.diagnosticd', 'com.apple.mobileassetd'):
         assert keep not in DISABLED_JOBS, keep
@@ -273,6 +297,7 @@ def main():
     parser.add_argument('output', type=Path, nargs='?')
     parser.add_argument('--packer', type=Path)
     parser.add_argument('--volume-uuid', default=VOLUME_UUID)
+    parser.add_argument('--enable', action='append', default=[], metavar='LABEL')
     parser.add_argument('--check', action='store_true')
     args = parser.parse_args()
     args.volume_uuid = str(__import__('uuid').UUID(args.volume_uuid)).upper()
@@ -311,7 +336,7 @@ def main():
         if info['VolumeUUID'] != args.volume_uuid:
             raise ValueError('unexpected seed volume UUID; kernel configuration must not change')
         written, created = write_preferences(mount)
-        disabled = disable_jobs(mount)
+        disabled = disable_jobs(mount, enable=tuple(args.enable))
         tzlinks = timezone_links(mount)
         after = plistlib.loads(subprocess.check_output(['diskutil', 'info', '-plist', str(mount)]))
         assert after['VolumeUUID'] == args.volume_uuid
@@ -326,7 +351,7 @@ def main():
         'input_sha256': hashlib.sha256(args.input.read_bytes()).hexdigest(),
         'output_sha256': hashlib.sha256(args.output.read_bytes()).hexdigest(),
         'ram_only': True, 'hardware_tested': False, 'build': BUILD,
-        'preferences': written, 'containers_created': created, 'disabled_jobs': disabled, 'timezone_links': tzlinks,
+        'preferences': written, 'containers_created': created, 'disabled_jobs': disabled, 'enabled_by_option': sorted(args.enable), 'timezone_links': tzlinks,
         'source': 'UniXNU scripts/seed-data-skip-setup.py 12c5d44 --no-auto-dim',
         'work_directory': str(work),
     }, indent=2) + '\n')

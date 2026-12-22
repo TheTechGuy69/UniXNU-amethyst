@@ -30,6 +30,14 @@ from pathlib import Path
 
 PACKER_SHA256 = 'efb5fac21ae94dcb1aecd47da2b73a7112b487e43692ac6396858552d27a0e48'
 DEFAULT_PACKER = Path.home() / 'unixnu/UniXNU/drivers/DarwinBoot/Test/packed_ramdisk.py'
+# The 190-byte mobile .GlobalPreferences.plist the W5c kernel accepts (amethyst-w5c.patch amethyst_w5c_seed_prefs, sha256 c3d813d4...).
+W5C_GLOBAL_PREFS = bytes.fromhex(
+    '62706c6973743030d5010203040506080909095e4170706c654c616e6775616765735b4170706c654c6f63616c655f10'
+    '174341456e61626c65446565704672616d656275666665725f101e4341456e61626c654672616d65627566666572436f'
+    '6d7072657373696f6e5f101c4341456e61626c65494f53757266616365436f6d7072657373696f6ea10752656e55656e'
+    '5f5553080813222e4869888a8d930000000000000101000000000000000a00000000000000000000000000000094'
+)
+assert len(W5C_GLOBAL_PREFS) == 190
 LOGICAL = 2 * 1024**3
 MAX_PACKED = 8 * 1024 * 1024
 PAGE = 4096
@@ -164,9 +172,10 @@ def main():
             check(f'{name}: (heuristic) launchd override text for com.apple.watchdogd present', wd)
         if kind == 'skipsetup':
             check(f'{name}: (heuristic) Setup preference keys present', setup)
+            check(f'{name}: (heuristic) the 190-byte .GlobalPreferences the W5c kernel accepts is present', W5C_GLOBAL_PREFS in blob_all)
     if 'clean' in extents_by:
         base = pages(extents_by['clean'])
-        for name in ('watchdog', 'skipsetup'):
+        for name in (n for n, i in meta['seeds'].items() if i['kind'] in ('watchdog', 'skipsetup')):
             if name in extents_by:
                 other = pages(extents_by[name])
                 changed = sum(1 for k in set(base) | set(other) if base.get(k) != other.get(k))
