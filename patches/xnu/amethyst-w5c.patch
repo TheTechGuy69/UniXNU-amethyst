@@ -10,6 +10,43 @@ A2/B2 (section 51.11, owner approval 2026-12-22): bit 2 also lets that same bina
 AGXAccelerator (MIG 2863/2864, refused by its sandbox) and read hw.pagesize; the shader cache stays refused. Bit 4 adds rows: each pass
 with the call's result, the GPU process's first successful driver call of each method (device opened), its failures, first submits and
 finished waits, WebKit's IOSurfaceRootUserClient calls, and the GPU process's driver counts in its exit row.
+A3 (section 51.12, owner approval 2026-12-22): bit 16, rows only (nothing is allowed or refused differently): [w5n] path (NECP client
+result per process: satisfied, policy result/id, reason (4 = Wi-Fi denied), routed interface, required agents not active, drop levels, unscoped
+default route when unsatisfied), connect (connect/connectx result: protocol, port, error), udp (who sends to 53/443 and for whom), drop
+(socket send/receive refused by NECP), sysctl (writes of net.necp.drop_*_level and the writer), link (en* link on/off with display offers
+and GPU fences then and +2/5/10 s), all rate-limited; and [g8s] region rows (file, start, offset) for dump addresses outside the shared
+cache. No address or DNS name is printed. Image A3 = 23.
+diff -ruN a/bsd/kern/kern_event.c b/bsd/kern/kern_event.c
+--- a/bsd/kern/kern_event.c
++++ b/bsd/kern/kern_event.c
+@@ -8195,6 +8195,8 @@
+ #include <sys/domain.h>
+ #include <sys/mbuf.h>
+ #include <sys/kern_event.h>
++#include <net/if_var.h>
++#include <net/net_kev.h>
+ #include <sys/malloc.h>
+ #include <sys/sys_domain.h>
+ #include <sys/syslog.h>
+@@ -8506,6 +8508,18 @@
+ 	u_int32_t total_size;
+ 	int i;
+ 
++	/* amethyst W5c A3 (PLAN-wifi.md 51.12), amethyst-webkit-lc bit 16: the [w5n] link marker (security/mac_process.c), read only. */
++	if (event_msg->vendor_code == KEV_VENDOR_APPLE && event_msg->kev_class == KEV_NETWORK_CLASS &&
++	    event_msg->kev_subclass == KEV_DL_SUBCLASS &&
++	    (event_msg->event_code == KEV_DL_LINK_ON || event_msg->event_code == KEV_DL_LINK_OFF) &&
++	    event_msg->dv[0].data_ptr != NULL && event_msg->dv[0].data_length >= sizeof(struct net_event_data)) {
++		extern void amethyst_w5n_link_event(int up, const char *ifname, uint32_t unit);
++		const struct net_event_data *ned = (const struct net_event_data *)event_msg->dv[0].data_ptr;
++		char ifname[IFNAMSIZ];
++		strlcpy(ifname, ned->if_name, sizeof(ifname));
++		amethyst_w5n_link_event(event_msg->event_code == KEV_DL_LINK_ON, ifname, ned->if_unit);
++	}
++
+ #if SKYWALK && defined(XNU_TARGET_OS_OSX)
+ 	/*
+ 	 * Special hook for ALF state updates
 diff -ruN a/bsd/kern/kern_exec.c b/bsd/kern/kern_exec.c
 --- a/bsd/kern/kern_exec.c
 +++ b/bsd/kern/kern_exec.c
@@ -298,6 +335,413 @@ diff -ruN a/bsd/kern/kern_newsysctl.c b/bsd/kern/kern_newsysctl.c
  		if (error) {
  			goto dropref;
  		}
+diff -ruN a/bsd/kern/uipc_syscalls.c b/bsd/kern/uipc_syscalls.c
+--- a/bsd/kern/uipc_syscalls.c
++++ b/bsd/kern/uipc_syscalls.c
+@@ -750,6 +750,43 @@
+ 	           retval);
+ }
+ 
++/*
++ * amethyst W5c A3 (PLAN-wifi.md 51.12), amethyst-webkit-lc bit 16: the [w5n] connect row, read only. Each connect()/connectx() result
++ * of a process (first one, then each change of port/error; WebKit's processes and Safari 24 rows, others 6): A2's WebKit network process
++ * made no TCP connect at all, so whether it tries and what it gets back is the first question. No address is printed.
++ */
++extern int amethyst_w5n_on(void);
++extern int amethyst_w5c_kind(proc_t p);
++extern uint32_t amethyst_w5n_take(int pid, int channel, uint32_t sig, int kind, const char *name, char *out_name);
++static void
++amethyst_w5n_connect_row(struct socket *so, const struct sockaddr *dst, int error, int x)
++{
++	if (!amethyst_w5n_on() || so == NULL || dst == NULL) {
++		return;
++	}
++	proc_t p = current_proc();
++	const int pid = proc_getpid(p);
++	u_int16_t port = 0;
++	if (dst->sa_family == AF_INET) {
++		port = ntohs(((const struct sockaddr_in *)(const void *)dst)->sin_port);
++	} else if (dst->sa_family == AF_INET6) {
++		port = ntohs(((const struct sockaddr_in6 *)(const void *)dst)->sin6_port);
++	} else {
++		return;   /* unix sockets and the rest: not the network */
++	}
++	const int kind = amethyst_w5c_kind(p);
++	const u_int32_t sig = (u_int32_t)port | ((u_int32_t)(error & 0xff) << 16) | ((u_int32_t)(SOCK_PROTO(so) & 0x3f) << 24);
++	char name[24];
++	const uint32_t ev = amethyst_w5n_take(pid, 1, sig, kind, proc_best_name(p), name);
++	if (ev == 0) {
++		return;
++	}
++	const int epid = (so->so_flags & SOF_DELEGATED) ? so->e_pid : 0;
++	printf("AMETHYST WIFI: [w5n] connect%s %u: pid %d %s%s%d %s v%d port %u: error %d%s\n", x ? "x" : "", ev, pid, name,
++	    epid ? " delegate " : "", epid, SOCK_PROTO(so) == IPPROTO_TCP ? "tcp" : (SOCK_PROTO(so) == IPPROTO_UDP ? "udp" : "ip"),
++	    dst->sa_family == AF_INET ? 4 : 6, port, error, error == EINPROGRESS ? " (in progress = started)" : "");
++}
++
+ int
+ connect_nocancel(proc_t p, struct connect_nocancel_args *uap, int32_ref_t retval)
+ {
+@@ -1044,6 +1081,7 @@
+ 		so->so_error = 0;
+ 	}
+ out:
++	amethyst_w5n_connect_row(so, sa, error, 0);
+ 	socket_unlock(so, 1);
+ 	return error;
+ }
+@@ -1118,6 +1156,7 @@
+ 		so->so_error = 0;
+ 	}
+ out:
++	amethyst_w5n_connect_row(so, dst, error, 1);
+ 	socket_unlock(so, 1);
+ 	return error;
+ }
+diff -ruN a/bsd/net/necp.c b/bsd/net/necp.c
+--- a/bsd/net/necp.c
++++ b/bsd/net/necp.c
+@@ -787,12 +787,57 @@
+ }
+ 
+ // Sysctl handler
++/*
++ * amethyst W5c A3 (PLAN-wifi.md 51.12), amethyst-webkit-lc bit 16: [w5n] rows, read only. Who writes the global drop levels (lead 1:
++ * NetworkExtension keeps drop_all_level in /Library/Preferences/com.apple.networkextension.necp.plist and sets it), and every socket send
++ * or receive NECP refuses (first rows per process, security/mac_process.c amethyst_w5n_take).
++ */
++extern int amethyst_w5n_on(void);
++extern uint32_t amethyst_w5n_take(int pid, int channel, uint32_t sig, int kind, const char *name, char *out_name);
++static void
++amethyst_w5n_sysctl_row(const char *what, struct sysctl_req *req, int error, u_int32_t value)
++{
++	static uint32_t rows;
++	if (!amethyst_w5n_on() || req == NULL || req->newptr == USER_ADDR_NULL || os_atomic_inc(&rows, relaxed) > 24) {
++		return;
++	}
++	proc_t p = current_proc();
++	printf("AMETHYST WIFI: [w5n] sysctl net.necp.%s written by pid %d %s: value now %u (error %d) | drop-all order %u unentitled order %u "
++	    "mgmt order %u\n", what, proc_getpid(p), proc_best_name(p), value, error, necp_drop_all_order, necp_drop_unentitled_order,
++	    necp_drop_management_order);
++}
++
++static void
++amethyst_w5n_drop_row(struct inpcb *inp, u_int16_t remote_port, ifnet_t input_interface, necp_kernel_policy_id *policy_id)
++{
++	if (!amethyst_w5n_on() || inp == NULL || inp->inp_socket == NULL) {
++		return;
++	}
++	struct socket *so = inp->inp_socket;
++	const int pid = so->last_pid;
++	const int epid = (so->so_flags & SOF_DELEGATED) ? so->e_pid : 0;
++	const u_int32_t pol = policy_id != NULL ? *policy_id : inp->inp_policyresult.policy_id;
++	const u_int32_t res = inp->inp_policyresult.results.result;
++	const u_int16_t port = ntohs(remote_port);
++	const u_int32_t sig = (pol & 0xffff) | ((res & 0x1f) << 16) | ((input_interface != NULL ? 1u : 0u) << 21) | ((u_int32_t)(port & 0x3ff) << 22);
++	char name[24];
++	const uint32_t ev = amethyst_w5n_take(pid, 3, sig, 0, NULL, name);
++	if (ev == 0) {
++		return;
++	}
++	printf("AMETHYST WIFI: [w5n] drop %u: pid %d %s%s%d %s %s port %u: policy %u result %u (socket policy %u) | drop-all order %u "
++	    "unentitled order %u mgmt order %u\n", ev, pid, name[0] ? name : "?", epid ? " delegate " : "", epid,
++	    SOCK_PROTO(so) == IPPROTO_TCP ? "tcp" : (SOCK_PROTO(so) == IPPROTO_UDP ? "udp" : "ip"), input_interface != NULL ? "receive" : "send",
++	    port, pol, res, inp->inp_policyresult.policy_id, necp_drop_all_order, necp_drop_unentitled_order, necp_drop_management_order);
++}
++
+ static int
+ sysctl_handle_necp_level SYSCTL_HANDLER_ARGS
+ {
+ #pragma unused(arg1, arg2)
+ 	int error = sysctl_handle_int(oidp, oidp->oid_arg1, oidp->oid_arg2, req);
+ 	necp_drop_all_order = necp_get_first_order_for_priority(necp_drop_all_level);
++	amethyst_w5n_sysctl_row("drop_all_level", req, error, *(u_int32_t *)oidp->oid_arg1);
+ 	return error;
+ }
+ 
+@@ -802,6 +847,7 @@
+ #pragma unused(arg1, arg2)
+ 	int error = sysctl_handle_int(oidp, oidp->oid_arg1, oidp->oid_arg2, req);
+ 	necp_drop_unentitled_order = necp_get_first_order_for_priority(necp_drop_unentitled_level);
++	amethyst_w5n_sysctl_row("drop_unentitled_level", req, error, *(u_int32_t *)oidp->oid_arg1);
+ 	return error;
+ }
+ 
+@@ -826,6 +872,7 @@
+ #pragma unused(arg1, arg2)
+ 	int error = sysctl_handle_int(oidp, oidp->oid_arg1, oidp->oid_arg2, req);
+ 	necp_drop_management_order = necp_get_first_order_for_priority(necp_drop_management_level);
++	amethyst_w5n_sysctl_row("drop_management_level", req, error, *(u_int32_t *)oidp->oid_arg1);
+ 	return error;
+ }
+ 
+@@ -12058,8 +12105,12 @@
+ 	memcpy(&local.sin_addr, local_addr, sizeof(local.sin_addr));
+ 	memcpy(&remote.sin_addr, remote_addr, sizeof(remote.sin_addr));
+ 
+-	return necp_socket_is_allowed_to_send_recv_internal(inp, (struct sockaddr *)&local, (struct sockaddr *)&remote, input_interface,
+-	           pf_tag, return_policy_id, return_route_rule_id, return_skip_policy_id, return_pass_flags);
++	bool allowed = necp_socket_is_allowed_to_send_recv_internal(inp, (struct sockaddr *)&local, (struct sockaddr *)&remote, input_interface,
++	    pf_tag, return_policy_id, return_route_rule_id, return_skip_policy_id, return_pass_flags);
++	if (!allowed) {
++		amethyst_w5n_drop_row(inp, remote_port, input_interface, return_policy_id);
++	}
++	return allowed;
+ }
+ 
+ bool
+@@ -12074,17 +12125,25 @@
+ 	memcpy(&local.sin6_addr, local_addr, sizeof(local.sin6_addr));
+ 	memcpy(&remote.sin6_addr, remote_addr, sizeof(remote.sin6_addr));
+ 
+-	return necp_socket_is_allowed_to_send_recv_internal(inp, (struct sockaddr *)&local, (struct sockaddr *)&remote, input_interface,
+-	           pf_tag, return_policy_id, return_route_rule_id, return_skip_policy_id, return_pass_flags);
++	bool allowed = necp_socket_is_allowed_to_send_recv_internal(inp, (struct sockaddr *)&local, (struct sockaddr *)&remote, input_interface,
++	    pf_tag, return_policy_id, return_route_rule_id, return_skip_policy_id, return_pass_flags);
++	if (!allowed) {
++		amethyst_w5n_drop_row(inp, remote_port, input_interface, return_policy_id);
++	}
++	return allowed;
+ }
+ 
+ bool
+ necp_socket_is_allowed_to_send_recv(struct inpcb *inp, ifnet_t input_interface, u_int16_t pf_tag, necp_kernel_policy_id *return_policy_id,
+     u_int32_t *return_route_rule_id, necp_kernel_policy_id *return_skip_policy_id, u_int32_t *return_pass_flags)
+ {
+-	return necp_socket_is_allowed_to_send_recv_internal(inp, NULL, NULL, input_interface, pf_tag,
+-	           return_policy_id, return_route_rule_id,
+-	           return_skip_policy_id, return_pass_flags);
++	bool allowed = necp_socket_is_allowed_to_send_recv_internal(inp, NULL, NULL, input_interface, pf_tag,
++	    return_policy_id, return_route_rule_id,
++	    return_skip_policy_id, return_pass_flags);
++	if (!allowed) {
++		amethyst_w5n_drop_row(inp, inp->inp_fport, input_interface, return_policy_id);
++	}
++	return allowed;
+ }
+ 
+ int
+diff -ruN a/bsd/net/necp_client.c b/bsd/net/necp_client.c
+--- a/bsd/net/necp_client.c
++++ b/bsd/net/necp_client.c
+@@ -4433,6 +4433,99 @@
+ 	                                                                                        NECP_PARSED_PARAMETERS_FIELD_REQUIRED_AGENT |           \
+ 	                                                                                        NECP_PARSED_PARAMETERS_FIELD_REQUIRED_AGENT_TYPE)
+ 
++/*
++ * amethyst W5c A3 (PLAN-wifi.md 51.12), amethyst-webkit-lc bit 16: the [w5n] path row (security/mac_process.c has the rate limit). Read
++ * only. Whether libnetwork may use the path: SATISFIED needs a routed interface; a DROP result, or a required agent that is not active,
++ * makes it unusable. Printed for a process on its first result and each change (WebKit's processes and Safari 24 times, others 6).
++ */
++extern int amethyst_w5n_on(void);
++extern int amethyst_w5c_kind(proc_t p);
++extern uint32_t amethyst_w5n_take(int pid, int channel, uint32_t sig, int kind, const char *name, char *out_name);
++extern u_int32_t necp_drop_all_order, necp_drop_all_level, necp_drop_unentitled_order, necp_drop_unentitled_level,
++    necp_drop_management_order;
++static const char *const amethyst_w5n_results[19] = {"none", "pass", "skip", "DROP", "divert", "filter", "tunnel", "ip-filter", "trigger",
++	                                             "trigger-if-needed", "trigger-scoped", "no-trigger-scoped", "scoped", "route-rules",
++	                                             "use-agent", "agent-scoped", "scoped-direct", "allow-unentitled", "remove-agent"};
++static void
++amethyst_w5n_path_row(proc_t proc, struct necp_client *client, struct necp_client_parsed_parameters *pp,
++    struct necp_aggregate_result *r, u_int32_t flags, u_int32_t reason, const char *note)
++{
++	if (!amethyst_w5n_on() || client == NULL) {
++		return;
++	}
++	const int pid = client->proc_pid;
++	const bool own = proc != PROC_NULL && proc_getpid(proc) == pid;
++	const int kind = own ? amethyst_w5c_kind(proc) : 0;
++	u_int32_t agents = 0, inactive = 0;
++	if (r != NULL) {
++		for (int i = 0; i < NECP_MAX_NETAGENTS; i++) {
++			if (uuid_is_null(r->netagents[i])) {
++				break;
++			}
++			if (r->netagent_use_flags[i] & NECP_AGENT_USE_FLAG_REMOVE) {
++				continue;
++			}
++			agents++;
++			u_int32_t af = netagent_get_flags(r->netagents[i]);
++			if ((af & NETAGENT_FLAG_REGISTERED) && !(af & NETAGENT_FLAG_VOLUNTARY) && !(af & NETAGENT_FLAG_ACTIVE) &&
++			    !(af & NETAGENT_FLAG_SPECIFIC_USE_ONLY)) {
++				inactive++;
++			}
++		}
++	}
++	const bool satisfied = (flags & NECP_CLIENT_RESULT_FLAG_SATISFIED) != 0;
++	const u_int32_t res = r != NULL ? r->routing_result : 0;
++	const u_int32_t ifx = r != NULL ? r->routed_interface_index : 0;
++	const u_int32_t sig = (satisfied ? 1u : 0u) | (res << 1) | (reason << 6) | ((inactive ? 1u : 0u) << 9) | ((ifx & 0xff) << 10) |
++	    (((r != NULL ? r->policy_id : 0) & 0x3fff) << 18) | (note != NULL ? 1u << 31 : 0);
++	char name[24];
++	const uint32_t ev = amethyst_w5n_take(pid, 0, sig, kind, own ? proc_best_name(proc) : NULL, name);
++	if (ev == 0) {
++		return;
++	}
++	char ifname[IFNAMSIZ] = "-";
++	int default_v4 = -1;
++	ifnet_head_lock_shared();
++	if (ifx != 0 && ifx <= (u_int32_t)if_index && ifindex2ifnet[ifx] != NULL) {
++		strlcpy(ifname, ifindex2ifnet[ifx]->if_xname, sizeof(ifname));
++	}
++	ifnet_head_done();
++	if (!satisfied) {
++		/* is there a default route for an app that binds to no interface (the route Safari's own lookup uses)? */
++		struct sockaddr_in any = { .sin_len = sizeof(any), .sin_family = AF_INET };
++		struct rtentry *rt = rtalloc1_scoped(SA(&any), 0, 0, IFSCOPE_NONE);
++		default_v4 = (rt != NULL && rt->rt_ifp != NULL) ? (int)rt->rt_ifp->if_index : 0;
++		if (rt != NULL) {
++			rtfree(rt);
++		}
++	}
++	u_int16_t rport = 0;
++	if (pp != NULL && (pp->valid_fields & NECP_PARSED_PARAMETERS_FIELD_REMOTE_ADDR)) {
++		rport = ntohs(pp->remote_addr.sa.sa_family == AF_INET6 ? pp->remote_addr.sin6.sin6_port : pp->remote_addr.sin.sin_port);
++	}
++	const int epid = (pp != NULL && (pp->valid_fields & NECP_PARSED_PARAMETERS_FIELD_EFFECTIVE_PID)) ? pp->effective_pid : 0;
++	char ename[24] = "";
++	if (epid > 0 && epid != pid) {
++		proc_name(epid, ename, sizeof(ename));
++	}
++	char defbuf[40] = "";
++	if (default_v4 > 0) {
++		snprintf(defbuf, sizeof(defbuf), "; unscoped default v4 if %d", default_v4);
++	} else if (default_v4 == 0) {
++		strlcpy(defbuf, "; unscoped default v4 NONE", sizeof(defbuf));
++	}
++	char forbuf[40] = "";
++	if (epid > 0 && epid != pid) {
++		snprintf(forbuf, sizeof(forbuf), " for %d %s", epid, ename[0] ? ename : "?");
++	}
++	printf("AMETHYST WIFI: [w5n] path %u: pid %d %s%s: %s result %s policy %u reason %u if %u %s (asked if %u) port %u "
++	    "agents %u inactive %u flags 0x%x | drop-all %u/%u unentitled %u/%u mgmt %u%s\n",
++	    ev, pid, name[0] ? name : "?", forbuf, note != NULL ? note : (satisfied ? "satisfied" : "NOT satisfied"),
++	    res < 19 ? amethyst_w5n_results[res] : "?", r != NULL ? r->policy_id : 0, reason, ifx, ifname,
++	    pp != NULL ? pp->required_interface_index : 0, rport, agents, inactive, flags, necp_drop_all_level, necp_drop_all_order,
++	    necp_drop_unentitled_level, necp_drop_unentitled_order, necp_drop_management_order, defbuf);
++}
++
+ static bool
+ necp_update_client_result(proc_t proc,
+     struct necp_fd_data *client_fd,
+@@ -4469,6 +4562,7 @@
+ 	uuid_t override_euuid;
+ 	uuid_clear(override_euuid);
+ 	if (!necp_calculate_client_result(proc, client, parsed_parameters, &result, &flags, &reason, &v4_gateway, &v6_gateway, &override_euuid)) {
++		amethyst_w5n_path_row(proc, client, parsed_parameters, NULL, 0, 0, "no matching interface (result not updated)");
+ 		kfree_type(struct necp_client_parsed_parameters, parsed_parameters);
+ 		return FALSE;
+ 	}
+@@ -4527,6 +4621,7 @@
+ 		// Clients without flows determine viability based on having some routable interface
+ 		flags |= NECP_CLIENT_RESULT_FLAG_SATISFIED;
+ 	}
++	amethyst_w5n_path_row(proc, client, parsed_parameters, &result, flags, reason, NULL);
+ 
+ 	bool updated = FALSE;
+ 	u_int8_t *cursor = client->result;
+diff -ruN a/bsd/netinet/udp_usrreq.c b/bsd/netinet/udp_usrreq.c
+--- a/bsd/netinet/udp_usrreq.c
++++ b/bsd/netinet/udp_usrreq.c
+@@ -1518,6 +1518,37 @@
+ 	return 0;
+ }
+ 
++/*
++ * amethyst W5c A3 (PLAN-wifi.md 51.12), amethyst-webkit-lc bit 16: the [w5n] udp row, read only. Who sends DNS (53) and QUIC (443): the
++ * sending process and the process it sends for (a delegated socket, as mDNSResponder and nsurlsessiond use). First send of a process
++ * to a port, then each change; no address.
++ */
++extern int amethyst_w5n_on(void);
++extern int amethyst_w5c_kind(proc_t p);
++extern uint32_t amethyst_w5n_take(int pid, int channel, uint32_t sig, int kind, const char *name, char *out_name);
++static void
++amethyst_w5n_udp_row(struct socket *so, u_int16_t port, int v)
++{
++	if (!amethyst_w5n_on() || so == NULL) {
++		return;
++	}
++	proc_t p = current_proc();
++	const int pid = proc_getpid(p);
++	const int epid = (so->so_flags & SOF_DELEGATED) ? so->e_pid : 0;
++	char name[24], ename[24] = "";
++	const uint32_t ev = amethyst_w5n_take(pid, 2, (u_int32_t)port | ((u_int32_t)(epid & 0x7fff) << 16), amethyst_w5c_kind(p),
++	    proc_best_name(p), name);
++	if (ev == 0) {
++		return;
++	}
++	if (epid > 0 && epid != pid) {
++		proc_name(epid, ename, sizeof(ename));
++	}
++	printf("AMETHYST WIFI: [w5n] udp %u: pid %d %s sends to port %u (v%d)%s%s%s\n", ev, pid, name, port, v,
++	    epid > 0 && epid != pid ? " for " : "", epid > 0 && epid != pid ? (ename[0] ? ename : "?") : "",
++	    epid > 0 && epid != pid ? "" : "");
++}
++
+ int
+ udp_output(struct inpcb *inp, struct mbuf *m, struct sockaddr *addr,
+     struct mbuf *control, struct proc *p)
+@@ -1830,6 +1861,9 @@
+ 		so->so_flags1 |= SOF1_DNS_COUNTED;
+ 		INC_ATOMIC_INT64_LIM(net_api_stats.nas_socket_inet_dgram_dns);
+ 	}
++	if (fport == htons(53) || fport == htons(443)) {
++		amethyst_w5n_udp_row(so, ntohs(fport), 4);
++	}
+ 
+ 	/*
+ 	 * Calculate data length and get a mbuf
+diff -ruN a/bsd/netinet6/udp6_output.c b/bsd/netinet6/udp6_output.c
+--- a/bsd/netinet6/udp6_output.c
++++ b/bsd/netinet6/udp6_output.c
+@@ -146,6 +146,37 @@
+  * UDP protocol inplementation.
+  * Per RFC 768, August, 1980.
+  */
++/*
++ * amethyst W5c A3 (PLAN-wifi.md 51.12), amethyst-webkit-lc bit 16: the [w5n] udp row, read only. Who sends DNS (53) and QUIC (443): the
++ * sending process and the process it sends for (a delegated socket, as mDNSResponder and nsurlsessiond use). First send of a process
++ * to a port, then each change; no address.
++ */
++extern int amethyst_w5n_on(void);
++extern int amethyst_w5c_kind(proc_t p);
++extern uint32_t amethyst_w5n_take(int pid, int channel, uint32_t sig, int kind, const char *name, char *out_name);
++static void
++amethyst_w5n_udp_row(struct socket *so, u_int16_t port, int v)
++{
++	if (!amethyst_w5n_on() || so == NULL) {
++		return;
++	}
++	proc_t p = current_proc();
++	const int pid = proc_getpid(p);
++	const int epid = (so->so_flags & SOF_DELEGATED) ? so->e_pid : 0;
++	char name[24], ename[24] = "";
++	const uint32_t ev = amethyst_w5n_take(pid, 2, (u_int32_t)port | ((u_int32_t)(epid & 0x7fff) << 16), amethyst_w5c_kind(p),
++	    proc_best_name(p), name);
++	if (ev == 0) {
++		return;
++	}
++	if (epid > 0 && epid != pid) {
++		proc_name(epid, ename, sizeof(ename));
++	}
++	printf("AMETHYST WIFI: [w5n] udp %u: pid %d %s sends to port %u (v%d)%s%s%s\n", ev, pid, name, port, v,
++	    epid > 0 && epid != pid ? " for " : "", epid > 0 && epid != pid ? (ename[0] ? ename : "?") : "",
++	    epid > 0 && epid != pid ? "" : "");
++}
++
+ int
+ udp6_output(struct in6pcb *in6p, struct mbuf *m, struct sockaddr *addr6,
+     struct mbuf *control, struct proc *p)
+@@ -400,6 +431,9 @@
+ 		so->so_flags1 |= SOF1_DNS_COUNTED;
+ 		INC_ATOMIC_INT64_LIM(net_api_stats.nas_socket_inet_dgram_dns);
+ 	}
++	if (fport == htons(53) || fport == htons(443)) {
++		amethyst_w5n_udp_row(so, ntohs(fport), 6);
++	}
+ 
+ 	/*
+ 	 * Calculate data length and get a mbuf
 diff -ruN a/bsd/vfs/vfs_vnops.c b/bsd/vfs/vfs_vnops.c
 --- a/bsd/vfs/vfs_vnops.c
 +++ b/bsd/vfs/vfs_vnops.c
@@ -510,6 +954,103 @@ diff -ruN a/osfmk/kern/ipc_kobject.c b/osfmk/kern/ipc_kobject.c
  
  #if CONFIG_MACF
  skip_kobjcall:
+diff -ruN a/osfmk/kern/task.c b/osfmk/kern/task.c
+--- a/osfmk/kern/task.c
++++ b/osfmk/kern/task.c
+@@ -10299,9 +10299,69 @@
+ 	uint64_t tid, pc, lr, fp, sp, x16, ev;
+ 	int      state, hint, pri;
+ } amethyst_td[AMETHYST_TD_THREADS];
++static uint64_t amethyst_td_bt[AMETHYST_TD_THREADS][AMETHYST_TD_FRAMES];   /* W5c A3: the frames again, for the region rows */
+ static const char *const amethyst_td_hints[] = {"none", "kmutex", "port-recv", "portset-recv", "port-send", "send-transit", "semaphore",
+ 	                                        "krw-read", "krw-write", "krw-upgrade", "ulock", "pmutex", "prw-read", "prw-write", "condvar",
+ 	                                        "parked-wq", "workloop-sync", "on-process", "sleep-inherit", "eventlink", "compressor"};
++/*
++ * amethyst W5c A3 (PLAN-wifi.md 51.12), amethyst-webkit-lc bit 16: after the dump, which file each pc, lr and frame outside the shared
++ * cache belongs to: the mapping's start, size and file offset and the file's path (up to 12 mappings). A2's freeze dump showed
++ * backboardd's thread 939 running at 10675c564, outside the shared cache, with nothing to say which library that was.
++ */
++extern uint32_t amethyst_w5c_mask(void);
++struct vnode;
++extern int vnode_getwithvid(struct vnode *, uint32_t);
++extern int vnode_put(struct vnode *);
++extern int vn_getpath(struct vnode *, char *, int *);
++static void
++amethyst_td_regions(task_t task, const char *name, unsigned n)
++{
++	if (!(amethyst_w5c_mask() & 16)) {
++		return;
++	}
++	uint64_t seen[12];
++	unsigned nseen = 0;
++	for (unsigned i = 0; i < n && nseen < 12; i++) {
++		uint64_t addrs[2 + AMETHYST_TD_FRAMES];
++		addrs[0] = amethyst_td[i].pc;
++		addrs[1] = amethyst_td[i].lr & 0x0000007fffffffffULL;
++		memcpy(&addrs[2], amethyst_td_bt[i], sizeof(amethyst_td_bt[i]));
++		for (unsigned k = 0; k < 2 + AMETHYST_TD_FRAMES && nseen < 12; k++) {
++			const uint64_t a = addrs[k];
++			if (a == 0 || (a >= SHARED_REGION_BASE_ARM64 && a < SHARED_REGION_BASE_ARM64 + SHARED_REGION_SIZE_ARM64)) {
++				continue;
++			}
++			struct proc_regioninfo_internal info;
++			uintptr_t vp = 0;
++			uint32_t vid = 0;
++			bzero(&info, sizeof(info));
++			if (fill_procregioninfo(task, a, &info, &vp, &vid) == 0 || a < info.pri_address ||
++			    a >= info.pri_address + info.pri_size) {
++				continue;
++			}
++			bool dup = false;
++			for (unsigned j = 0; j < nseen; j++) {
++				dup = dup || seen[j] == info.pri_address;
++			}
++			if (dup) {
++				continue;
++			}
++			seen[nseen++] = info.pri_address;
++			char path[160] = "(anonymous)";
++			if (vp != 0 && vnode_getwithvid((struct vnode *)vp, vid) == 0) {
++				int len = sizeof(path);
++				if (vn_getpath((struct vnode *)vp, path, &len) != 0) {
++					strlcpy(path, "(no path)", sizeof(path));
++				}
++				vnode_put((struct vnode *)vp);
++			}
++			printf("AMETHYST G8: [g8s] %s region %llx size %llx prot %x file offset %llx (holds %llx = +%llx): %s\n", name,
++			    (unsigned long long)info.pri_address, (unsigned long long)info.pri_size, info.pri_protection,
++			    (unsigned long long)info.pri_offset, (unsigned long long)a, (unsigned long long)(a - info.pri_address), path);
++		}
++	}
++}
++
+ void amethyst_threads_dump(const char *name, const char *why);
+ void
+ amethyst_threads_dump(const char *name, const char *why)
+@@ -10366,6 +10426,7 @@
+ 	}
+ 	printf("AMETHYST G8: [g8s] %s: %s pid %d threads %u (shown %u), shared cache slide 0x%x\n", why, name, pid, total, n, slide);
+ 	for (unsigned i = 0; i < n; i++) {
++		bzero(amethyst_td_bt[i], sizeof(amethyst_td_bt[i]));
+ 		char frames[8 * 19 + 1] = "";
+ 		size_t used = 0;
+ 		uint64_t fp = amethyst_td[i].fp, rstart = 0, rsize = 0;
+@@ -10375,6 +10436,7 @@
+ 			if (vm_map_read_user(map, (vm_map_offset_t)fp, pair, sizeof(pair)) != KERN_SUCCESS) {
+ 				break;
+ 			}
++			amethyst_td_bt[i][f] = pair[1] & mask;
+ 			int w = snprintf(frames + used, sizeof(frames) - used, " %llx", (unsigned long long)(pair[1] & mask));
+ 			if (w <= 0 || (size_t)w >= sizeof(frames) - used) {
+ 				break;
+@@ -10402,6 +10464,7 @@
+ 		    (unsigned long long)rstart, (unsigned long long)(amethyst_td[i].pc - rstart), (unsigned long long)rsize,
+ 		    (unsigned long long)(amethyst_td[i].lr & mask), (unsigned long long)amethyst_td[i].sp, used ? frames : " -");
+ 	}
++	amethyst_td_regions(found, name, n);
+ 	if (map != VM_MAP_NULL) {
+ 		vm_map_deallocate(map);
+ 	}
 diff -ruN a/osfmk/vm/bsd_vm.c b/osfmk/vm/bsd_vm.c
 --- a/osfmk/vm/bsd_vm.c
 +++ b/osfmk/vm/bsd_vm.c
@@ -714,7 +1255,17 @@ diff -ruN a/osfmk/vm/vm_map.c b/osfmk/vm/vm_map.c
 diff -ruN a/security/mac_process.c b/security/mac_process.c
 --- a/security/mac_process.c
 +++ b/security/mac_process.c
-@@ -945,11 +945,333 @@
+@@ -77,6 +77,9 @@
+ #include <mach/mach_types.h>
+ #include <kern/task.h>
+ #include <kern/zalloc.h>
++#include <kern/locks.h>
++#include <kern/thread_call.h>
++#include <kern/clock.h>
+ #include <pexpert/pexpert.h>
+ #include <sys/codesign.h>
+ #include <sys/trust_caches.h>
+@@ -945,11 +948,501 @@
  	"/System/Library/ExtensionKit/Extensions/NetworkingExtension.appex/com.apple.WebKit.Networking",
  	"/System/Library/ExtensionKit/Extensions/GPUExtension.appex/com.apple.WebKit.GPU",
  };
@@ -725,6 +1276,7 @@ diff -ruN a/security/mac_process.c b/security/mac_process.c
 + * (amethyst_w5c_gpu_grant); 4 the [w5c] rows (exits, exceptions, JIT copies, IOKit opens, MIG denials of WebKit processes and Safari,
 + * who reads the preferences file); 8 Safari's GPU-process switches in the global preferences file (bsd/kern/kern_exec.c). One argument,
 + * because G8d boot 2's command line has 8 of its 1000 bytes free. Image A = 7, image B = 15.
++ * A3 (PLAN-wifi.md 51.12): 16 the [w5n] network rows (rows only, nothing is allowed or refused differently). Image A3 = 23.
 + */
 +uint32_t amethyst_w5c_mask(void);
 +uint32_t
@@ -737,7 +1289,7 @@ diff -ruN a/security/mac_process.c b/security/mac_process.c
 +		if (!PE_parse_boot_argn("amethyst-webkit-lc", &v, sizeof(v))) {
 +			v = 0;
 +		}
-+		v &= 15;
++		v &= 31;
 +		os_atomic_store(&cached, v, relaxed);
 +	}
 +	return v;
@@ -1028,6 +1580,173 @@ diff -ruN a/security/mac_process.c b/security/mac_process.c
 +			}
 +		}
 +	}
++}
++
++/*
++ * amethyst W5c A3 (PLAN-wifi.md 51.12), bit 16: the [w5n] rows. Read only: they say why an app's network path is unusable, never change
++ * it. Safari showed "not connected" on A2 while Wi-Fi was up, DNS was answered and an Apple server answered QUIC, and WebKit's
++ * network process made no TCP connect at all. The rows, each rate-limited here (amethyst_w5n_take):
++ *   path    (bsd/net/necp_client.c) a process's path result: satisfied or not, policy result and id, route rule, reason, routed interface,
++ *           agents that are required but not active, the global drop levels, and when unsatisfied whether an unscoped default route exists;
++ *   connect (bsd/kern/uipc_syscalls.c) every connect()/connectx() result of a process: family, protocol, remote port, error;
++ *   udp     (bsd/netinet/udp_usrreq.c, bsd/netinet6/udp6_output.c) who sends to port 53 and 443 (the process and its delegate);
++ *   drop    (bsd/net/necp.c) a socket's send or receive refused by NECP: the policy and its result;
++ *   sysctl  (bsd/net/necp.c) any write of net.necp.drop_all_level / drop_unentitled_level / drop_management_level and who wrote it;
++ *   link    (bsd/kern/kern_event.c) each link on/off posted for en*, with the display offers and GPU fences then and 2, 5 and 10 s later.
++ * Addresses are never printed (ports and interface indexes only), DNS names never.
++ */
++int amethyst_w5n_on(void);
++int
++amethyst_w5n_on(void)
++{
++	return (amethyst_w5c_mask() & 16) != 0;
++}
++
++#define AMETHYST_W5N_PIDS     128
++#define AMETHYST_W5N_CHANNELS 4
++#define AMETHYST_W5N_ROWS_MAX 480
++static struct {
++	int      pid;
++	uint32_t sig[AMETHYST_W5N_CHANNELS];
++	uint32_t events[AMETHYST_W5N_CHANNELS];
++	uint8_t  rows[AMETHYST_W5N_CHANNELS];
++	char     name[24];
++} amethyst_w5n_tab[AMETHYST_W5N_PIDS];
++static uint32_t amethyst_w5n_rows, amethyst_w5n_unlogged;
++static LCK_GRP_DECLARE(amethyst_w5n_grp, "amethyst_w5n");
++static LCK_SPIN_DECLARE(amethyst_w5n_lock, &amethyst_w5n_grp);
++
++/* channel 0 path, 1 connect, 2 udp, 3 drop. Returns the event number (> 0) when a row should be printed: the first event of a process on
++ * a channel, then each change of sig, at most 24 rows a channel for WebKit's processes and Safari (kind != 0) and 6 for any other
++ * process, 480 rows in all. name (may be NULL) is remembered for the pid; out_name (24 bytes, may be NULL) gets the remembered name. */
++uint32_t amethyst_w5n_take(int pid, int channel, uint32_t sig, int kind, const char *name, char *out_name);
++uint32_t
++amethyst_w5n_take(int pid, int channel, uint32_t sig, int kind, const char *name, char *out_name)
++{
++	uint32_t ev = 0;
++	if (out_name != NULL) {
++		out_name[0] = '\0';
++	}
++	if (!amethyst_w5n_on() || channel < 0 || channel >= AMETHYST_W5N_CHANNELS || pid <= 0) {
++		return 0;
++	}
++	lck_spin_lock(&amethyst_w5n_lock);
++	int slot = -1, freeslot = -1;
++	for (int i = 0; i < AMETHYST_W5N_PIDS; i++) {
++		if (amethyst_w5n_tab[i].pid == pid) {
++			slot = i;
++			break;
++		}
++		if (amethyst_w5n_tab[i].pid == 0 && freeslot < 0) {
++			freeslot = i;
++		}
++	}
++	if (slot < 0 && freeslot >= 0) {
++		slot = freeslot;
++		bzero(&amethyst_w5n_tab[slot], sizeof(amethyst_w5n_tab[slot]));
++		amethyst_w5n_tab[slot].pid = pid;
++		amethyst_w5n_tab[slot].sig[0] = amethyst_w5n_tab[slot].sig[1] = amethyst_w5n_tab[slot].sig[2] =
++		    amethyst_w5n_tab[slot].sig[3] = UINT32_MAX;
++	}
++	if (slot >= 0) {
++		if (name != NULL && name[0] != '\0') {
++			strlcpy(amethyst_w5n_tab[slot].name, name, sizeof(amethyst_w5n_tab[slot].name));
++		}
++		uint32_t n = ++amethyst_w5n_tab[slot].events[channel];
++		const uint8_t cap = kind != 0 ? 24 : 6;
++		if (amethyst_w5n_tab[slot].sig[channel] != sig) {
++			if (amethyst_w5n_tab[slot].rows[channel] < cap && amethyst_w5n_rows < AMETHYST_W5N_ROWS_MAX) {
++				amethyst_w5n_tab[slot].rows[channel]++;
++				amethyst_w5n_tab[slot].sig[channel] = sig;
++				amethyst_w5n_rows++;
++				ev = n;
++			} else {
++				amethyst_w5n_unlogged++;
++			}
++		}
++		if (out_name != NULL) {
++			strlcpy(out_name, amethyst_w5n_tab[slot].name, 24);
++		}
++	} else {
++		amethyst_w5n_unlogged++;
++	}
++	lck_spin_unlock(&amethyst_w5n_lock);
++	return ev;
++}
++
++/* The link marker: display offers and GPU fences (weak: absent from a kernel without the G8 presenter / NativeAdreno) at each link
++ * change of en*, and 2, 5 and 10 s later. A2's freeze began 0.7 s after the Wi-Fi rejoin; these rows show whether frames stop then. */
++extern uint64_t amethyst_g8_offers(void) __attribute__((weak));
++extern bool native_adreno_fences(uint32_t *submitted, uint32_t *retired) __attribute__((weak));
++static thread_call_t amethyst_w5n_link_call;
++static uint32_t amethyst_w5n_link_events, amethyst_w5n_link_step, amethyst_w5n_link_up;
++static uint64_t amethyst_w5n_link_offers;
++static uint32_t amethyst_w5n_link_submitted;
++static const uint32_t amethyst_w5n_link_after[3] = {2, 5, 10};
++
++static void
++amethyst_w5n_link_state(uint64_t *offers, uint32_t *submitted, uint32_t *retired)
++{
++	*offers = &amethyst_g8_offers != NULL ? amethyst_g8_offers() : 0;
++	*submitted = *retired = 0;
++	if (&native_adreno_fences != NULL) {
++		(void)native_adreno_fences(submitted, retired);
++	}
++}
++
++static void
++amethyst_w5n_link_later(__unused thread_call_param_t p0, __unused thread_call_param_t p1)
++{
++	uint64_t offers;
++	uint32_t submitted, retired;
++	amethyst_w5n_link_state(&offers, &submitted, &retired);
++	uint32_t step = os_atomic_load(&amethyst_w5n_link_step, relaxed);
++	if (step >= 3) {
++		return;
++	}
++	printf("AMETHYST WIFI: [w5n] link %s #%u +%u s: display offers %llu (+%llu), gpu fences submitted %u (+%u) retired %u; "
++	    "[w5n] rows %u, not logged %u\n", amethyst_w5n_link_up ? "on" : "off", os_atomic_load(&amethyst_w5n_link_events, relaxed),
++	    amethyst_w5n_link_after[step], offers, offers - amethyst_w5n_link_offers, submitted, submitted - amethyst_w5n_link_submitted,
++	    retired, os_atomic_load(&amethyst_w5n_rows, relaxed), os_atomic_load(&amethyst_w5n_unlogged, relaxed));
++	step++;
++	os_atomic_store(&amethyst_w5n_link_step, step, relaxed);
++	if (step < 3) {
++		uint64_t deadline;
++		clock_interval_to_deadline(amethyst_w5n_link_after[step] - amethyst_w5n_link_after[step - 1], NSEC_PER_SEC, &deadline);
++		thread_call_enter_delayed(amethyst_w5n_link_call, deadline);
++	}
++}
++
++void amethyst_w5n_link_event(int up, const char *ifname, uint32_t unit);
++void
++amethyst_w5n_link_event(int up, const char *ifname, uint32_t unit)
++{
++	if (!amethyst_w5n_on() || ifname == NULL || strncmp(ifname, "en", 2) != 0) {
++		return;
++	}
++	uint32_t n = os_atomic_inc(&amethyst_w5n_link_events, relaxed);
++	if (n > 16) {
++		return;
++	}
++	uint64_t offers;
++	uint32_t submitted, retired;
++	amethyst_w5n_link_state(&offers, &submitted, &retired);
++	printf("AMETHYST WIFI: [w5n] link %s #%u %s%u: display offers %llu, gpu fences submitted %u retired %u\n", up ? "on" : "off", n,
++	    ifname, unit, offers, submitted, retired);
++	if (amethyst_w5n_link_call == NULL) {
++		amethyst_w5n_link_call = thread_call_allocate(amethyst_w5n_link_later, NULL);
++		if (amethyst_w5n_link_call == NULL) {
++			return;
++		}
++	}
++	thread_call_cancel(amethyst_w5n_link_call);
++	amethyst_w5n_link_up = up ? 1 : 0;
++	amethyst_w5n_link_offers = offers;
++	amethyst_w5n_link_submitted = submitted;
++	os_atomic_store(&amethyst_w5n_link_step, 0, relaxed);
++	uint64_t deadline;
++	clock_interval_to_deadline(amethyst_w5n_link_after[0], NSEC_PER_SEC, &deadline);
++	thread_call_enter_delayed(amethyst_w5n_link_call, deadline);
 +}
 +
 +/* For the GPU process's exit row. */

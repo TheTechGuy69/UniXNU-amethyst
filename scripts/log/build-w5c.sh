@@ -11,7 +11,9 @@ W5C_IMG=${W5C_IMG:-a}
 # A2/B2 (PLAN-wifi.md 51.11, owner approval 2026-12-22): the same arguments (7, 15) on the A2/B2 kernel (amethyst-w5c.patch now also lets
 # WebKit's GPU binary map/unmap its AGXDeviceUserClient's memory and read hw.pagesize, + pass/driver-call/IOSurface rows). Image A2 here,
 # then B2 from A2's kernel. A and B (boot-m5-w5c-a/b.img) are kept as they were.
-case "$W5C_IMG" in a|a2) W5C_MODE=7;; b|b2) W5C_MODE=15; export SKIP_KERNEL=1;; *) echo "w5c exit=1 (W5C_IMG must be a, b, a2 or b2)"; exit 1;; esac
+# A3 (PLAN-wifi.md 51.12, owner approval 2026-12-22): A2 + bit 16 = the [w5n] network rows and the [g8s] region rows, rows only (the
+# offline leads did not prove a cause, so no fix and no second image). One image, amethyst-webkit-lc=23.
+case "$W5C_IMG" in a|a2) W5C_MODE=7;; b|b2) W5C_MODE=15; export SKIP_KERNEL=1;; a3) W5C_MODE=23;; *) echo "w5c exit=1 (W5C_IMG must be a, b, a2, b2 or a3)"; exit 1;; esac
 # G8d boot 1 (2026-12-20, PLAN-gpu-G8.md §13.27, owner decisions 2026-12-19): G8c boot 2 + the changed area (damage hint, shadow audits,
 # band copies after 100 clean audits; amethyst-damage=0 would turn it off), the bandwidth vote to row 7 (18.6 GB/s) at 300 s (70/65 C guard kept),
 # the read-only G8d-0 survey [g8z], [g8k] pipeline-cache row, primer at 30 s UI first, cache export at 540 s (the add-on's
@@ -171,7 +173,7 @@ L=$HOME/unixnu/UniXNU/out/amethyst/ipados-17.7.11-21H461/amethyst/tree/build/nat
 for s in 'fb+140' 'slot 354' '[g8s] scanout'; do
   LC_ALL=C grep -aqF "$s" "$L" && { echo "w5c exit=1 (display archive has G8d boot 3/4 code: \"$s\")" | tee -a ~/unixnu/log-m5-w5c-$W5C_IMG-build.log; exit 1; }
 done
-if [ "$W5C_IMG" = a2 ] || [ "$W5C_IMG" = b2 ]; then
+if [ "$W5C_IMG" = a2 ] || [ "$W5C_IMG" = b2 ] || [ "$W5C_IMG" = a3 ]; then
   for s in '[w5c] gpu pass REFUSED pid %d (%s): %s' '[w5c] sysctl pass %u: pid %d hw.pagesize read' '[w5c] %s pass %u: pid %d AGXDeviceUserClient' \
       '[w5c] gpu call FAILED pid %d %s (method %u, sel %u)' '[w5c] gpu call first ok: pid %d %s (sel %u)%s' '[w5c] gpu submit %u: pid %d fence %llu' \
       '[w5c] gpu job finished: pid %d fence %llu' '[w5c] surface %u: pid %d %s IOSurfaceRootUserClient' '; gpu calls %llu submits %u finished waits %llu' \
@@ -179,6 +181,15 @@ if [ "$W5C_IMG" = a2 ] || [ "$W5C_IMG" = b2 ]; then
     LC_ALL=C grep -aqF "$s" "$K" || { echo "w5c exit=1 (A2/B2 kernel lacks \"$s\")" | tee -a ~/unixnu/log-m5-w5c-$W5C_IMG-build.log; exit 1; }
   done
   echo "PASS W5c A2/B2 kernel strings (12)" | tee -a ~/unixnu/log-m5-w5c-$W5C_IMG-build.log
+fi
+if [ "$W5C_IMG" = a3 ]; then
+  for s in '[w5n] path %u: pid %d %s%s: %s result %s policy %u' '[w5n] connect%s %u: pid %d %s%s%d %s v%d port %u: error %d%s' \
+      '[w5n] udp %u: pid %d %s sends to port %u (v%d)' '[w5n] drop %u: pid %d %s%s%d %s %s port %u: policy %u' \
+      '[w5n] sysctl net.necp.%s written by pid %d %s' '[w5n] link %s #%u %s%u: display offers %llu' '[w5n] link %s #%u +%u s: display offers' \
+      'no matching interface (result not updated)' '; unscoped default v4 NONE' '[g8s] %s region %llx size %llx prot %x file offset %llx'; do
+    LC_ALL=C grep -aqF "$s" "$K" || { echo "w5c exit=1 (A3 kernel lacks \"$s\")" | tee -a ~/unixnu/log-m5-w5c-$W5C_IMG-build.log; exit 1; }
+  done
+  echo "PASS W5c A3 kernel strings (10)" | tee -a ~/unixnu/log-m5-w5c-$W5C_IMG-build.log
 fi
 echo "PASS W5c kernel strings (10), no G8d boot 3/4 display code, arguments = G8d boot 2's with amethyst-webkit-lc=$W5C_MODE" | tee -a ~/unixnu/log-m5-w5c-$W5C_IMG-build.log
 [ "$W5C_IMG" = a ] && exec env W5C_IMG=b bash ~/unixnu/verify-w5c/build-w5c.sh
