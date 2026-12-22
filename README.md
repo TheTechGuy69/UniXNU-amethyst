@@ -15,30 +15,33 @@ iPadOS 17.7.11 running on the Xiaomi Redmi Note 14 Pro+ 5G (`amethyst`, SM7635),
 | Branch | `log-routea` (development) |
 | Maintainer | [TheTechGuy69](https://github.com/TheTechGuy69) |
 
-## Status (2026-12-19)
+## Status (2026-12-23)
 
 | Area | Status | Notes |
 |---|---|---|
 | Boot to SpringBoard | ✅ | home screen in about 2 min |
-| Display | ✅ | backboardd composites on the GPU and the **GPU copies every frame to the panel** (G8a); the CPU copy is only the fallback |
+| Display | ✅ | backboardd composites on the GPU and the **GPU copies every frame to the panel** (G8a); the CPU copy is only the fallback. 60 Hz vsync (G8c), brightness slider works (G8d) |
 | Touch | ✅ | Goodix, single finger; keyboard, Control Center, Spotlight work; one-argument **touch preset** (G7f-2t) ✅ |
-| KB-1 (keyboard / App Library respring) | ✅ fixed | G8b: GPU address-space switches answer "busy" instead of timing out, so Turnip no longer reports DeviceLost; 0 resprings (milestone `g8b-kb1-fixed`) |
-| Known issue | 🟡 | lag under heavy load: about half the 60 Hz periods are skipped while swiping (GPU throughput: rendering plus a full-frame 26.5 MB copy per frame); G8d copies only the changed area and raises the memory-bandwidth vote, clocks/DVFS in G8e. A rare user-space freeze (backboardd stops submitting) is still under investigation |
-| Known issue | 🟡 | the keyboard's 123 key does not switch layout: iOS lays the iPad keyboard out wider than the 20:9 screen (bottom rows shifted, right end cut off); taps arrive cleanly; fixed with the screen-size work in G8d. Workaround: swipe down on a key for its number/symbol |
+| KB-1 (keyboard / App Library respring) | ✅ fixed | G8b: GPU address-space switches answer "busy" instead of timing out, so Turnip no longer reports DeviceLost; 0 resprings, retested since (milestone `g8b-kb1-fixed`) |
+| Known issue | 🟡 | performance: usable, with short 100-150 ms hitches. About half the 60 Hz periods are still skipped under load (rendering plus a full-frame 26.5 MB copy per frame), and stalls reach about 1 s when Safari and the UI compete for the GPU |
+| Known issue | 🟡 | rare UI freeze (`-816`): the GPU is idle and healthy, but backboardd stops asking for new frames; cause unknown, needs a reboot |
+| Known issue | 🟡 | the keyboard's 123 and ABC keys do not switch layout. The number layout itself works (fields that open it directly are fine). Likely cause, not proven: both keys sit in the bottom edge-swipe zone, so iOS cancels the touch; a fix is being built. Key flicks and copy/paste do not work either |
 | SMP | ✅ | 8/8 cores |
 | Memory | ✅ | 8 GiB usable (was 4.75 GiB), in-memory compressor on |
-| GPU (Adreno 810) | 🟡 in progress | backboardd, SpringBoard and system clients on the GPU at 763 MHz (G7f-2), thermal guard (70 °C → 510 MHz, back below 65 °C); **GPU presenter drives the panel (G8a) ✅** |
+| GPU (Adreno 810) | 🟡 in progress | backboardd, SpringBoard, apps and **WebKit** render on the GPU; clock steps 510 → 763 → 895 MHz, thermal guard (70 °C → 510 MHz, back below 65 °C); GPU presenter drives the panel (G8a) |
 | Date/time | ✅ | set at boot from the PMIC RTC counter + a saved offset (or a PC stamp); refused safely if the counter resets |
-| Time zone | 🟡 | defaults to US/Pacific; local time zone comes with the next seed |
-| Blur | ✅ | not a renderer bug: the "brown blur" is Reduce Transparency, on in the seed since the CPU-only days; turning it off in Settings renders real blur. It stays on by default for performance until the perf stage (G8e) |
-| Icons | ❌ | `lsd` waits for an `IONetworkController` before icon services start; en0 exists since W4, re-check pending |
+| Time zone | 🟡 | defaults to US/Pacific; local time zone planned |
+| Blur | ✅ off by default | not a renderer bug: the "brown blur" is Reduce Transparency, on in the seed since the CPU-only days; turning it off in Settings renders real blur. It stays on for performance |
+| Icons | 🟡 | apps show the generic placeholder icon. Likely cause found: the Data seed disables `iconservicesagent` (added when there was no GPU). A seed with it enabled is built and verified, not booted yet. The earlier `IONetworkController` theory is ruled out |
 | Known issue | 🟡 | Photos → Hidden / Recently Deleted ask for a passcode that can't be set or turned off (software keybag); backlog |
+| Known issue | 🟡 | iPad layouts are wider than the 20:9 screen, so the right edge of the keyboard is cut off |
+| Known issue | 🟡 | the lock screen expects a Home button; a boot helper presses Home automatically a few times after start |
 | Shut down / reboot | ✅ | H1: Restart and Shut Down unmount cleanly and reach the firmware (PSCI 1.1) (milestone `h1-power-buttons`). Quirk: Shut Down reboots to Android (the PMIC is left set to reset) |
 | Persistence | ❌ | Data lives in RAM |
 | Wi-Fi | ✅ | WCN6750 with the ath11k driver: **joins a WPA2 network from Settings**, **DHCP, DNS and HTTPS work** (W5, milestone `w5-network`). Known: joining takes ~27 s so Settings first says "Unable to join" (link comes up anyway); no status-bar icon yet; scans are slow (1 ms polling) |
-| Safari | 🟡 | network works and WebKit starts, but pages stay black: WebKit's GPU process is denied the GPU by its sandbox; fix in backlog (test: Safari → Feature Flags → GPU Process off) |
+| Safari | 🟡 | **WebKit renders on the GPU** (W5c): the local pages in Settings → Legal & Regulatory (1.2 MB included) display correctly. **Safari has not loaded a web page yet**: it reports "not connected to the internet" although the link, DHCP and DNS work, and makes no TCP connection; under investigation |
 | Audio | 🔜 planned | same-SoC reference (asteroids speakers) |
-| Buttons | 🟡 | H1: volume and Home reach iOS from the PMIC (`amethyst-buttons=1`); volume changes no level yet (no audio route). Known issue: power does not lock/wake (the kernel sends it like volume; iOS drops it in user space) |
+| Buttons | 🟡 | H1: volume reaches iOS from the PMIC (`amethyst-buttons=1`), but the level does not change yet (no audio route); Restart and Shut Down work. Power locks iOS, but the panel stays on and dim. Real panel off/on works in test images (G8d-3/4), which are parked: colours break after a wake and boot is slow |
 | Battery | 🔜 planned | references found (HakiOS) |
 | BT / cellular / camera | ❌ | research only, see roadmap |
 
@@ -71,7 +74,11 @@ iPadOS 17.7.11 running on the Xiaomi Redmi Note 14 Pro+ 5G (`amethyst`, SM7635),
 | G8a | **GPU presenter drives the panel**: backboardd's plugin GPU-copies every frame into the scanout; 10 min, 0 failures, 0.6% CPU copies ✅ (milestone) |
 | G8b | **KB-1 fixed**: probe (G8b-1), Metal bridge never hands out a nil encoder (G8b-2), "busy" instead of timeout on address-space switches (G8b-3), batching with display-first priority (G8b-4), freeze probes (G8b-5); 0 resprings, no DeviceLost ✅ (milestone) |
 | G8c | **60 Hz vsync from the original sender**: QuartzCore registers for the framebuffer vsync (125 registrations, 60–61 sends/s), 0 resprings; RTC read fix ✅ (milestone) |
-| G8d–G8e | changed-area copy + bandwidth vote + tearing + screen size + 123 key + 30-min acceptance (G8d), 120 Hz (G8e) 🎯 |
+| G8d-2 | bandwidth vote, 895 MHz step, brightness, idle-only shader primer: worst frame 96 ms, peak 62.7 °C ✅ (current daily image) |
+| G8d-3/4 | panel off/on with the power button works (every step rc 0), but colours break after a wake and start-up is slow; a baked shader cache did not help 🅿️ parked |
+| W5c | **WebKit GPU process on the GPU**: narrow sandbox pass (exact path + Apple binary in the static trust cache) for opening the GPU and mapping its memory ✅ (milestone `w5c-webkit-gpu`) |
+| G8e | 60 Hz without skipped frames, then 120 Hz 🎯 |
+| G9 | port [NativeMetal](https://github.com/IOS4Amethyst/NativeMetal) to iPadOS 17 🔜 |
 
 Every hardware stage runs behind its own boot argument, a store guard, bounded waits and a host-side chain test (fault runs + mutants) before it ever touches the phone. Each passing stage is kept as a `milestone/*` tag.
 
@@ -88,26 +95,30 @@ Every hardware stage runs behind its own boot argument, a store guard, bounded w
 | W3 | **ath11k scan**: the Linux ath11k driver (asteroids' module, 102 objects) runs the firmware session itself on its own kernel thread; DMA window + SMMU route; self-test scan found **2 networks, 2.4 + 5 GHz** (names logged only as length + hash); 300 s soak with no firmware fault ✅ (milestone) |
 | W4 / W4b | **WPA2 connected from Settings**: `en0` for iOS, wifid → the control socket → wpa_supplicant 2.12 (built in CI, pinned by CDHash); iPadOS 17's 856-byte join request; connected in 20 s, **held 300 s, 0 drops** (names, addresses and keys never logged) ✅ (milestone) |
 | W5 / W5b | **internet**: DHCP lease in ~1 s, DNS answered, QUIC/TCP 443 connections established, held 300 s, 0 drops; WebKit launch constraints passed for its 3 system processes (Apple binaries from the built-in trust cache only) ✅ (milestone) |
+| W5c | WebKit GPU works; Safari has not loaded a web page yet 🟡 (network-policy logging image ready) |
 
 Reference path: [filipnavara/UniXNU-asteroids](https://github.com/filipnavara/UniXNU-asteroids) (Nothing Phone 3a, SM7635), whose Qualcomm SMEM/SMP2P/QMP/GLINK/QRTR/MDT libraries W1 uses unchanged. Plan: `PLAN-wifi.md`.
 
 ## Roadmap
 
-Next, in order: **G8d** (boot 1: changed-area copy, bandwidth vote, tearing survey; boot 2: screen size fixes incl. the keyboard + 30-minute acceptance run, target Dec 25) → G8e (120 Hz, stretch). Backlog: Safari GPU process, faster Wi-Fi join/scans (interrupts), status-bar Wi-Fi icon, freeze investigation.
+Next, in order: **Safari loads a web page** (target Dec 25) → 123 key and app icons → light persistence (Wi-Fi networks, settings, shader cache) → 60 Hz everywhere → G9 (NativeMetal). Backlog: lock/wake colours, UI freeze, faster Wi-Fi join/scans (interrupts), status-bar Wi-Fi icon, screen width.
 
 | Series | What | Difficulty |
 |---|---|---|
-| G8d–G8e | copy cost + tearing + screen size + acceptance (G8d), 120 Hz stretch (G8e); G8a–G8c done | hard |
-| — | power button lock/wake (iOS user space) | medium |
-| — | Safari GPU process, Wi-Fi interrupts / faster join | medium |
+| W5c | Safari network access | medium-hard |
+| — | 123 key, app icons, automatic Home press | easy-medium |
+| G8e | 60 Hz everywhere, 120 Hz stretch | hard |
+| G9 | NativeMetal on iPadOS 17 | hard |
+| — | power button lock/wake with correct colours | medium-hard |
+| — | Wi-Fi interrupts / faster join | medium |
 | B1–B5 | battery % and charging | partly easy |
 | — | time zone, About serial/model | easy |
 | TTW1–TTW6 | screen sleep/wake and tap to wake | medium |
 | A1–A4 | audio | medium |
 | SEN1–SEN4 | sensors | medium-hard |
-| P1–P6 | persistence (Data volume on flash) | hard |
+| P1–P6 | persistence: light first (Wi-Fi, settings, shader cache), then the full Data volume | hard |
 | — | dual boot without a PC, UniXNU Explorer | medium |
-| C1–C11 | cellular data (research; [UniXNU/QcomBaseband](https://github.com/UniXNU/QcomBaseband) as reference) | hard |
+| C1–C11 | cellular, LTE only (research; [UniXNU/QcomBaseband](https://github.com/UniXNU/QcomBaseband) runs on the same iPadOS build on another SoC) | very hard |
 | — | camera, SMS, calls | research only |
 
 ## Tools
@@ -125,7 +136,7 @@ Next, in order: **G8d** (boot 1: changed-area copy, bandwidth vote, tearing surv
 
 Developed by [TheTechGuy69](https://github.com/TheTechGuy69) with Claude (Anthropic) via Claude Code.
 
-Built on [andr0d1v/UniXNU-amethyst](https://github.com/andr0d1v/UniXNU-amethyst), [IOS4Amethyst](https://github.com/IOS4Amethyst) (NativeAdreno, AdrenoMetal), rootstockos/UniXNU and Project Silicium (Mu-Silicium UEFI). Research references: [filipnavara/UniXNU-asteroids](https://github.com/filipnavara/UniXNU-asteroids), [HakiOS](https://github.com/oosexgang/hakios-xnu-kernel), [UniXNU/QcomBaseband](https://github.com/UniXNU/QcomBaseband). Thanks to everyone who made this possible.
+Built on [andr0d1v/UniXNU-amethyst](https://github.com/andr0d1v/UniXNU-amethyst), [IOS4Amethyst](https://github.com/IOS4Amethyst) (NativeAdreno, AdrenoMetal, NativeMetal), rootstockos/UniXNU and Project Silicium (Mu-Silicium UEFI). Research references: [filipnavara/UniXNU-asteroids](https://github.com/filipnavara/UniXNU-asteroids), [HakiOS](https://github.com/oosexgang/hakios-xnu-kernel), [UniXNU/QcomBaseband](https://github.com/UniXNU/QcomBaseband). Thanks to everyone who made this possible.
 
 ## Disclaimer
 
