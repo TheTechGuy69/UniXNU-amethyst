@@ -446,6 +446,7 @@ int kernel_thread_start(void (*body)(void *, wait_result_t), void *argument, thr
 inline void thread_deallocate(thread_t) {}
 void chain_sleep(unsigned ms);
 inline void IOSleep(unsigned ms) {chain_sleep(ms);}
+inline void *IOMalloc(size_t bytes) {return calloc(1, bytes);}   // W5c A6: the digit guide band (never reached here: no bit 4096)
 inline void absolutetime_to_nanoseconds(uint64_t t, uint64_t *ns) {*ns = t * 1000;}   // the host clock counts microseconds
 uint32_t chain_read32(uintptr_t address);
 void chain_write32(uintptr_t address, uint32_t value);
