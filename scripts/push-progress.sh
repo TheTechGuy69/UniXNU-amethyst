@@ -9,7 +9,7 @@
 # noreply one, Apple and vendor files (by hash of the local copies, by firmware bytes, by extension, any binary file), and files over 5 MB.
 # Not scanned: your real name (not written down anywhere), and anything inside submodules.
 # This file holds no private value: the chip ID and the vendor files are read from ~/unixnu at run time, and if they are missing it stops.
-# PUSH_REPO / PUSH_EXPECT_URL exist for testing against a throwaway copy.
+# PUSH_REPO / PUSH_EXPECT_URL exist for testing against a throwaway copy. PUSH_BRANCH names another branch to push (default log-routea).
 set -euo pipefail
 dry=0
 case "${1:-}" in
@@ -19,7 +19,8 @@ case "${1:-}" in
 esac
 repo=${PUSH_REPO:-$(cd "$(dirname "$0")/.." && pwd)}
 expect=${PUSH_EXPECT_URL:-https://github.com/TheTechGuy69/UniXNU-amethyst.git}
-branch=log-routea
+branch=${PUSH_BRANCH:-log-routea}   # another branch only by name (W5c, owner 2026-12-22: w5c); scan and rules are the same
+case "$branch" in main|master|*[!A-Za-z0-9._-]*) echo "STOP: branch $branch is never pushed by this script" >&2; exit 1;; esac
 cd "$repo"
 url=$(git remote get-url --push fork)
 [ "$url" = "$expect" ] || { echo "STOP: the fork remote pushes to $url, expected $expect" >&2; exit 1; }
@@ -70,6 +71,25 @@ raw = value.to_bytes((len(digits) + 1) // 2, 'big')
 forms = {cid, digits, digits.zfill(16), str(value), raw[::-1].hex(), ', '.join(f'0x{b:02x}' for b in raw), ', '.join(f'0x{b:02x}' for b in raw[::-1])}
 forms = [f.lower().encode() for f in forms if len(f) >= 8]
 private, needles = {}, []
+
+
+def varied(chunk):
+    # A sample of zeros, one repeated byte or nearly so (padding, alignment, empty tables) also matches unrelated text such as the
+    # zero tail of a byte table, a false stop seen 2026-12-22. Every form taken from it must be varied: the 8-byte hex lists use
+    # chunk[:8], the 32-bit words chunk[:12]. At least 4 distinct byte values in the first 8 bytes and 6 in all 16.
+    return len(chunk) == 16 and len(set(chunk[:8])) >= 4 and len(set(chunk)) >= 6
+
+
+def varied_sample(body, at):
+    # The varied 16-byte sample nearest to the planned offset, searched outward in 16-byte steps over the whole file (same file, so
+    # the number of samples per file stays two). None only if the file has no such sample at all.
+    for step in range(0, len(body) // 16 + 1):
+        for cand in (at + 16 * step, at - 16 * step):
+            if 0 <= cand <= len(body) - 16 and varied(body[cand:cand + 16]):
+                return cand
+    return None
+
+
 for folder, label in ((fw_dir, 'GPU firmware'), (addon_dir, 'GPU add-on')):
     for p in folder.rglob('*'):
         if p.is_file():
@@ -77,6 +97,9 @@ for folder, label in ((fw_dir, 'GPU firmware'), (addon_dir, 'GPU add-on')):
             private[hashlib.sha256(body).hexdigest()] = f'{label}: {p.name}'
             if label == 'GPU firmware' and len(body) > 4096:
                 for at in (len(body) // 3, len(body) // 2):
+                    at = varied_sample(body, at)
+                    if at is None:
+                        stop(f'{p.name}: no varied 16-byte sample anywhere, so it cannot be checked for')
                     chunk = body[at:at + 16]
                     needles += [chunk, ', '.join(f'0x{b:02x}' for b in chunk[:8]).encode(), ','.join(f'0x{b:02x}' for b in chunk[:8]).encode(),
                                 ' '.join(f'0x{int.from_bytes(chunk[i:i + 4], "little"):08x},' for i in (0, 4, 8)).encode()]
