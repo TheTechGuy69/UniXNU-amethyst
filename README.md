@@ -68,6 +68,7 @@ Every hardware stage runs behind its own boot argument, a store guard, bounded w
 | Other references | ✅ | [HakiOS](https://github.com/oosexgang/hakios-xnu-kernel) WCN6750 driver; [UniXNU/Ath12kWifi](https://github.com/UniXNU/Ath12kWifi) |
 | Plan | ✅ | `PLAN-wifi.md`: W0 read-only survey → W1 DSP up → W2 handshake → W3 scan → W4 WPA2 connect → W5 internet |
 | Bring-up | 🔜 | after G7f-2 |
+| W5c | 🟡 | WebKit GPU works; Safari has not loaded a web page yet. |
 
 ## Roadmap
 
