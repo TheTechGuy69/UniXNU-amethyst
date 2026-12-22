@@ -163,6 +163,37 @@ static unsigned amethyst_home_touch_gate(void) {
     }
     return (unsigned)cached;
 }
+// W5c A4 (owner 2026-12-23; amethyst-webkit-lc bit 128): the presses stop once the owner has touched the screen. Only contacts that
+// reach iOS after Home press 1 count (ShengHidInput's dispatch hook counts every contact it begins: native_touch_edge_stats[1]), so a
+// touch before the lock screen is up never stops them and the boot still gets past the lock screen by itself; at most
+// amethyst-home-once presses as before. "The lock screen is gone" has no kernel signal, so it is not used. Without the bit, or without
+// the touch hook (the count stays 0), nothing changes.
+extern volatile uint32_t native_touch_edge_stats[4] __attribute__((weak_import));
+static bool amethyst_home_touch_stop_on(void) {
+    static int cached = -1;
+    if (cached < 0) {
+        unsigned value = 0;
+        cached = PE_parse_boot_argn("amethyst-webkit-lc", &value, sizeof(value)) && (value & 128) ? 1 : 0;
+    }
+    return cached == 1;
+}
+// pressed: called right after a press is counted (press 1 takes the baseline). Otherwise: true = a touch came after press 1, stop.
+static bool amethyst_home_touched(bool pressed, unsigned presses, unsigned wanted) {
+    static uint32_t baseline;
+    static bool armed, stopped;
+    if (!amethyst_home_touch_stop_on() || !&native_touch_edge_stats) return false;
+    const uint32_t begun = native_touch_edge_stats[1];
+    if (pressed) {
+        if (presses == 1 && !armed) { armed = true; baseline = begun; printf("amethyst-home: [w5h] touch stop armed at Home press 1 (%u contacts before it)\n", begun); }
+        return false;
+    }
+    if (stopped) return true;
+    if (!armed || begun == baseline) return false;
+    stopped = true;
+    printf("amethyst-home: [w5h] touched after Home press %u (%u contacts since press 1): presses %u..%u skipped\n", presses, begun - baseline,
+        presses + 1, wanted);
+    return true;
+}
 bool native_hid_input_requested(void) {
     static uint64_t widgetMs, nextMs, firstFrameMs;
     const unsigned wanted = amethyst_home_wanted();
@@ -193,6 +224,7 @@ bool native_hid_input_requested(void) {
         else return false;
     }
     if (now < nextMs) return false;
+    if (amethyst_home_touched(false, amethyst_home_presses, wanted)) return false;   // W5c A4 (bit 128): the owner touched after press 1
     // touch stage 2a-1 (amethyst-home-touch-gate=1): the press is the boot's only visible verdict, since sheng-log=0 leaves no log. Home
     // is pressed only once the touch loopback stage published PASS (1); pending (0), a failure (<0) or no touch archive keeps the lock
     // screen. Reads one variable; software only.
@@ -207,6 +239,7 @@ bool native_hid_input_requested(void) {
         if (verdict != 1) return false;
     }
     amethyst_home_presses = amethyst_home_presses + 1;
+    amethyst_home_touched(true, amethyst_home_presses, wanted);
     nextMs = now + 15000;
     printf("amethyst-home: Home press %u of %u requested\n", amethyst_home_presses, wanted);
     return true;

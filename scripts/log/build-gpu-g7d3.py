@@ -129,6 +129,9 @@ IMAGE_DEFINED |= {'_amethyst_threads_dump', '_native_gop_overdue_rows'}
 # G8d boot 2 (PLAN-gpu-G8.md 13.29), weak: the display power state (display archive, slot 229), the panel start and the keyboard lookup
 # watch (touch archive with AMETHYST_G8D2=1).
 IMAGE_DEFINED |= {'_native_legacy_display_power_state', '_amethyst_panel_start_mode', '_amethyst_lookup_watch_on', '_amethyst_lookup_watch_stats'}
+# W5c A4 (owner 2026-12-23), weak: the panel's last brightness level (touch archive, AmethystPanel.cpp native_panel_stats[11]) for the
+# -816/silent rest at the lock fade (amethyst-webkit-lc bit 256).
+IMAGE_DEFINED |= {'_native_panel_stats'}
 
 
 def run(cmd):

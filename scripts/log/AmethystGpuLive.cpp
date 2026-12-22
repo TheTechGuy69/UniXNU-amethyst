@@ -11,6 +11,7 @@
 //  - amethyst_gpu_g7i_diag (G7f-1b, PLAN-gpu-G7f.md section 12): the driver's stall snapshot, ring log, the plugin's report and rows, the open
 //    and client logs, printed when any of them changed since the last call (memory reads only).
 #include <IOKit/IOLib.h>
+#include <pexpert/pexpert.h>   // W5c A4: amethyst-webkit-lc bit 256
 #include <stdint.h>
 #include "NativeAdrenoGpuContext.h"
 #include "NativeAdrenoSubmit.h"
@@ -23,7 +24,20 @@ extern "C" {
 // G8d boot 2 (PLAN-gpu-G8.md section 13.29 B0): iOS's display power request as the display archive's slot-229 override saw it (1 on,
 // 0 off; absent before G8d2 = always on). While the display is off, no offer is expected: the -816 and silent rules rest and start over.
 extern "C" volatile uint32_t native_legacy_display_power_state __attribute__((weak_import));
-static bool displayOff() {return &native_legacy_display_power_state && !native_legacy_display_power_state;}
+// W5c A4 (owner 2026-12-23; amethyst-webkit-lc bit 256): on the G8d2 base iOS's lock never reaches slot 229 (PLAN-gpu-G8 13.31), so the
+// state above stays 1, and a lock followed by a tap on the dark screen gave a false -816 (A3: power at 397 s, powerstate0 at 397.5 s, -816
+// for 398-419 s). iOS fades the brightness to the panel minimum (8) before every lock and raises it from there at the wake (A3 384.9 s and
+// 394.1 s): with the bit that minimum counts as off too, for these judges only (the display and the panel are not touched).
+extern "C" volatile int32_t native_panel_stats[16] __attribute__((weak_import));   // AmethystPanel.cpp: [11] the last level sent
+static bool lockFadeOn() {
+    static int cached = -1;
+    if (cached < 0) {unsigned v = 0; cached = PE_parse_boot_argn("amethyst-webkit-lc", &v, sizeof v) && (v & 256) ? 1 : 0;}
+    return cached == 1;
+}
+static bool displayOff() {
+    if (&native_legacy_display_power_state && !native_legacy_display_power_state) return true;
+    return lockFadeOn() && &native_panel_stats && native_panel_stats[11] > 0 && native_panel_stats[11] <= 8;
+}
 }
 
 // NativeAdrenoGpuContext.cpp's `static NativeAdrenoGpuContext *board_gpu_context`, globalized at archive time under its own (mangled) name.

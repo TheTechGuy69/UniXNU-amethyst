@@ -1,0 +1,131 @@
+From: amethyst W5c A4 (owner 2026-12-23)
+Subject: [PATCH] hid: narrow bottom edge band and bottom-row tap rows (amethyst-webkit-lc bit 64)
+
+The 123/ABC key's taps (y 988-1001 of 1024 pt) started on or inside the 48 px edge band, so their contacts carried the from-edge bit and
+SpringBoard's bottom-edge gestures could claim them; UIKit then cancels the keyboard touch, and a cancel within 0.25 s of the 123 press
+reverts to letters (UIKeyboardLayoutStar touchCancelled:forResting:executionContext:, 21H461). With amethyst-webkit-lc bit 64 the bottom
+band is 16 px and the side bands are 16 px for contacts that start in the bottom 120 pt (both 123 keys clear); the top band and the
+sides above keep 48 px. One row per tap that starts in the bottom 120 pt: position, edge yes/no, largest movement, time down to up
+(first 128, then every 32nd). Without the bit nothing changes. No movement filter: UIKit's own drag threshold (18 pt, 42 pt on iPad
+less 15 pt while a key is held) already ignores small jitter.
+---
+--- a/NativeHidInput.cpp
++++ b/NativeHidInput.cpp
+@@ -15,6 +15,7 @@
+ #include <libkern/c++/OSString.h>
+ #include <libkern/c++/OSIterator.h>
+ #include <pexpert/pexpert.h>
++#include <kern/clock.h>
+ #if __has_feature(ptrauth_calls)
+ #include <ptrauth.h>
+ #endif
+@@ -84,6 +85,22 @@
+ // calls); _children at +24 (IOHIDEvent.h; appendChild stores into it and free releases it). _parent is never set (appendChild only
+ // stores the child, int-163 skipped every finger by comparing it), so each child is an IOHIDEvent by its class instead.
+ namespace edge {
++// amethyst W5c A4 (0004, owner 2026-12-23; amethyst-webkit-lc bit 64): the 123/ABC key sits on the bottom row, and its taps (y 988-1001 of
++// 1024 pt) fell on or inside the 48 px band: an edge contact, which SpringBoard's bottom-edge gestures can claim. UIKit then cancels the
++// keyboard's touch, and a cancel within 0.25 s of the 123 press puts the letters back (UIKeyboardLayoutStar touchCancelled, 21H461).
++// With the bit: the bottom band is 16 px (8 pt), and the side bands are 16 px for contacts that start in the bottom 120 pt, so the whole
++// 123 key (bottom-left and bottom-right) is clear; the top band and the sides above the keyboard rows keep 48 px. Plus one row per tap
++// that starts in the bottom 120 pt. Off (no bit): exactly as before.
++static bool narrowBottom;
++// 48 panel pixels of 3048 x 2032 (the sweet reference uses 48 px), in the driver's normalised IOFixed coordinates.
++static const int32_t kEdgeX=48*65536/3048,kEdgeY=48*65536/2032;
++// 0004: 16 px bands, and the bottom 120 of 1024 pt (the keyboard's bottom row and a margin), in the same IOFixed units.
++static const int32_t kNarrowX=16*65536/3048,kNarrowY=16*65536/2032,kBottomRows=65536*904/1024;
++static bool startsAtEdge(int32_t x,int32_t y) {
++    if(!narrowBottom)return x<kEdgeX || x>65536-kEdgeX || y<kEdgeY || y>65536-kEdgeY;
++    const int32_t side=y>kBottomRows?kNarrowX:kEdgeX;
++    return x<side || x>65536-side || y<kEdgeY || y>65536-kNarrowY;
++}
+ #if defined(NATIVE_HID_SOURCE_API) && NATIVE_HID_SOURCE_API && !__has_feature(ptrauth_calls)
+ // Source-only bring-up without pointer authentication emits ordinary digitizer reports: a copied vtable of another family's ABI is never used.
+ extern "C" {volatile uint32_t native_touch_hid_multi[3];}
+@@ -92,8 +109,6 @@
+ #else
+ enum {kSlots=256,kDispatch=198,kGetType=18,kGetInteger=23,kSetInteger=24,kGetFixed=25,kContacts=256};
+ enum : uint32_t {kDigitizer=11,kX=0xB0000,kY=0xB0001,kIndex=0xB0005,kMask=0xB0007,kTouch=0xB0009,kMaskTouch=2,kFromEdgeTip=0x800};
+-// 48 panel pixels of 3048 x 2032 (the sweet reference uses 48 px), in the driver's normalised IOFixed coordinates.
+-static const int32_t kEdgeX=48*65536/3048,kEdgeY=48*65536/2032;
+ #if __has_feature(ptrauth_calls)
+ static void (*originalDispatch)(IOService *,OSObject *,IOOptionBits);
+ #else
+@@ -133,7 +148,7 @@
+     const bool touch=call<int32_t,uint32_t,IOOptionBits>(child,kGetInteger,kDivGetInteger,kTouch,0)!=0;
+     if((mask&kMaskTouch) && touch) {   // the contact begins: its position now decides
+         const int32_t x=call<int32_t,uint32_t,IOOptionBits>(child,kGetFixed,kDivGetFixed,kX,0),y=call<int32_t,uint32_t,IOOptionBits>(child,kGetFixed,kDivGetFixed,kY,0);
+-        fromEdge[index]=x<kEdgeX || x>65536-kEdgeX || y<kEdgeY || y>65536-kEdgeY;
++        fromEdge[index]=startsAtEdge(x,y);
+         native_touch_edge_stats[1]=native_touch_edge_stats[1]+1;
+         if(fromEdge[index])native_touch_edge_stats[2]=native_touch_edge_stats[2]+1;
+     }
+@@ -318,6 +333,37 @@
+     // Fingers sent as down in the previous report; a vanished identifier gets one explicit tip-up report.
+     int prevIds[TOUCH_FINGERS]={-1,-1,-1,-1,-1,-1,-1,-1,-1,-1};
+     int prevX[TOUCH_FINGERS]={},prevY[TOUCH_FINGERS]={};
++    // 0004 (amethyst-webkit-lc bit 64): taps that start in the bottom 120 pt, by contact identifier: one row at the lift with the start
++    // position (pt of 1366 x 1024), edge yes/no by the band in use, the largest movement from the start, and the time down to up.
++    struct BottomTap {uint64_t downMs;int x0,y0,moved,dx,dy;bool on;};
++    BottomTap taps[256]={};
++    uint32_t tapRows=0;
++    static uint64_t nowMs() {uint64_t ns=0;absolutetime_to_nanoseconds(mach_absolute_time(),&ns);return ns/1000000;}
++    static int toPtX(int v) {return (int)((long long)v*1366/32767);}
++    static int toPtY(int v) {return (int)((long long)v*1024/32767);}
++    void tapSeen(int id,int x,int y,bool isNew) {
++        if(!edge::narrowBottom)return;
++        BottomTap &t=taps[id&0xff];
++        if(isNew) {
++            t.on=toPtY(y)>=1024-120;
++            if(t.on){t.downMs=nowMs();t.x0=x;t.y0=y;t.moved=0;t.dx=0;t.dy=0;}
++            return;
++        }
++        if(!t.on)return;
++        t.dx=toPtX(x)-toPtX(t.x0);t.dy=toPtY(y)-toPtY(t.y0);
++        const int m=(t.dx<0?-t.dx:t.dx)>(t.dy<0?-t.dy:t.dy)?(t.dx<0?-t.dx:t.dx):(t.dy<0?-t.dy:t.dy);
++        if(m>t.moved)t.moved=m;
++    }
++    void tapLifted(int id) {
++        BottomTap &t=taps[id&0xff];
++        if(!edge::narrowBottom || !t.on)return;
++        t.on=false;
++        const uint32_t n=++tapRows;
++        if(n>128 && (n%32))return;   // the first 128, then every 32nd
++        const bool atEdge=edge::startsAtEdge((int32_t)((long long)t.x0*65536/32767),(int32_t)((long long)t.y0*65536/32767));
++        IOLog("amethyst-hid: [w5t] tap %u: down at x %d y %d pt, edge %s, moved max %d pt (at lift dx %d dy %d), down->up %llu ms\n",
++              (unsigned)n,toPtX(t.x0),toPtY(t.y0),atEdge?"yes":"no",t.moved,t.dx,t.dy,(unsigned long long)(nowMs()-t.downMs));
++    }
+     static unsigned transformCoordinate(int value,int maximum) {
+         if(value<0)value=0;if(value>=maximum)value=maximum-1;
+         return (unsigned)((long long)value*32767/(maximum-1));
+@@ -354,6 +400,8 @@
+             unsigned char *f=report+1+slot*6;
+             f[0]=7;f[1]=(unsigned char)(ids[i]&0xff);f[2]=(unsigned char)x;f[3]=(unsigned char)(x>>8);f[4]=(unsigned char)y;f[5]=(unsigned char)(y>>8);   // tip, valid, in range
+             nextIds[slot]=ids[i];nextX[slot]=(int)x;nextY[slot]=(int)y;
++            {bool wasDown=false;for(unsigned j=0;j<TOUCH_FINGERS && !wasDown;++j)wasDown=self->prevIds[j]>=0 && (self->prevIds[j]&0xff)==(ids[i]&0xff);
++             self->tapSeen(ids[i],(int)x,(int)y,!wasDown);}
+         }
+         const unsigned downCount=slot;
+         if(downCount>=2)edge::native_touch_hid_multi[0]=edge::native_touch_hid_multi[0]+1;
+@@ -367,6 +415,7 @@
+             bool kept=false;
+             for(unsigned i=0;i<downCount && !kept;++i)kept=(ids[i]&0xff)==(id&0xff);
+             if(kept || slot>=TOUCH_FINGERS)continue;
++            self->tapLifted(id);
+             unsigned char *f=report+1+slot*6;
+             f[0]=2;f[1]=(unsigned char)(id&0xff);   // tip up, valid, out of range
+             f[2]=(unsigned char)self->prevX[j];f[3]=(unsigned char)(self->prevX[j]>>8);
+@@ -483,6 +532,13 @@
+         // report's fingers as one digitizer collection with a child per finger. Without it a touch screen gets one event per finger,
+         // and backboardd takes each as the whole touch set, so no two fingers are ever down together for UIKit (no pinch, no
+         // multi-finger or system gestures).
++        if(touchOnly||touchEnabled) {   // 0004: amethyst-webkit-lc bit 64 = the narrow bottom band and the bottom-row tap rows
++            unsigned lc=0;
++            if(PE_parse_boot_argn("amethyst-webkit-lc",&lc,sizeof(lc)) && (lc&64) && !edge::narrowBottom) {
++                edge::narrowBottom=true;
++                IOLog("amethyst-hid: [w5t] on: bottom edge band 16 px (sides 16 px in the bottom 120 pt, 48 px elsewhere), a row per tap that starts in the bottom 120 pt\n");
++            }
++        }
+         if(touchOnly||touchEnabled){setProperty("Built-In",true);setProperty("DisplayIntegrated",true);setProperty("DigitizerCollectionDispatch",true);}
+         if(buttonsOnly)setProperty("Built-In",true);
+         if(!IOHIDDevice::start(provider))return false;

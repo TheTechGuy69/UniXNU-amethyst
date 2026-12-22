@@ -15,12 +15,13 @@ program = r'''#include <cassert>
 #include <cstring>
 typedef void *proc_t;
 static uint64_t t_ms; static unsigned frames, widget_pid, wanted_n = 5, delay_s = 10, gate_n = 2, prints;
-static volatile int amethyst_touch_2a_verdict = 1, amethyst_touch_2b_verdict = 1;
+static volatile int amethyst_touch_2a_verdict = 1, amethyst_touch_2b_verdict = 1, amethyst_gpu_read_verdict = 1;   // + G1 gate 3 (was missing)
 static volatile unsigned native_legacy_transfer_calls, amethyst_home_presses, amethyst_home_requests;
 static unsigned amethyst_home_wanted(void) { return wanted_n; }
 static uint64_t amethyst_now_ms(void) { return t_ms; }
 static unsigned amethyst_home_widget_delay(void) { return delay_s; }
 static unsigned amethyst_home_touch_gate(void) { return gate_n; }
+static bool amethyst_home_touched(bool, unsigned, unsigned) { return false; }   // W5c A4 helper: check-home-touch-stop.py tests it
 static int amethyst_widget_callout(proc_t, void *arg) { *static_cast<int *>(arg) = (int)widget_pid; return 0; }
 static void proc_iterate(int, int (*cb)(proc_t, void *), void *arg, void *, void *) { if (widget_pid) cb(nullptr, arg); }
 static int my_printf(const char *, ...) { ++prints; return 0; }
