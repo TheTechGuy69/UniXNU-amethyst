@@ -24,15 +24,15 @@ iPadOS 17.7.11 running on the Xiaomi Redmi Note 14 Pro+ 5G (`amethyst`, SM7635),
 | Touch | ✅ | Goodix, single finger; keyboard, Control Center, Spotlight work; one-argument **touch preset** (G7f-2t) ✅ |
 | KB-1 (keyboard / App Library respring) | ✅ fixed | G8b: GPU address-space switches answer "busy" instead of timing out, so Turnip no longer reports DeviceLost; 0 resprings, retested since (milestone `g8b-kb1-fixed`) |
 | Known issue | 🟡 | performance: usable, with short 100-150 ms hitches. About half the 60 Hz periods are still skipped under load (rendering plus a full-frame 26.5 MB copy per frame), and stalls reach about 1 s when Safari and the UI compete for the GPU |
-| Known issue | 🟡 | rare UI freeze (`-816`): the GPU is idle and healthy, but backboardd stops asking for new frames; cause unknown, needs a reboot |
-| Known issue | 🟡 | the keyboard's 123 and ABC keys do not switch layout. The number layout itself works (fields that open it directly are fine). Likely cause, not proven: both keys sit in the bottom edge-swipe zone, so iOS cancels the touch; a fix is being built. Key flicks and copy/paste do not work either |
+| Known issue | 🟡 | rare UI freeze (`-816`): the GPU is idle and healthy, but backboardd stops asking for new frames; cause unknown. It sometimes recovers by itself, and some reports are false alarms (display locked) |
+| Known issue | 🟡 | the keyboard's 123 and ABC keys do not switch layout. The number layout itself works (fields that open it directly are fine). Likely cause, not proven: both keys sit in the bottom edge-swipe zone, so iOS cancels the touch; a fix is being built. Key flicks and copy/paste did not work in manual tests either |
 | SMP | ✅ | 8/8 cores |
 | Memory | ✅ | 8 GiB usable (was 4.75 GiB), in-memory compressor on |
-| GPU (Adreno 810) | 🟡 in progress | backboardd, SpringBoard, apps and **WebKit** render on the GPU; clock steps 510 → 763 → 895 MHz, thermal guard (70 °C → 510 MHz, back below 65 °C); GPU presenter drives the panel (G8a) |
+| GPU (Adreno 810) | 🟡 in progress | backboardd (which composites every app), SpringBoard, Settings and **WebKit's GPU process** use the GPU directly; clock steps 510 → 763 → 895 MHz, thermal guard (70 °C → 510 MHz, back below 65 °C); GPU presenter drives the panel (G8a) |
 | Date/time | ✅ | set at boot from the PMIC RTC counter + a saved offset (or a PC stamp); refused safely if the counter resets |
 | Time zone | 🟡 | defaults to US/Pacific; local time zone planned |
 | Blur | ✅ off by default | not a renderer bug: the "brown blur" is Reduce Transparency, on in the seed since the CPU-only days; turning it off in Settings renders real blur. It stays on for performance |
-| Icons | 🟡 | apps show the generic placeholder icon. Likely cause found: the Data seed disables `iconservicesagent` (added when there was no GPU). A seed with it enabled is built and verified, not booted yet. The earlier `IONetworkController` theory is ruled out |
+| Icons | 🟡 | apps show the generic placeholder icon. Likely cause found: the Data seed disables `iconservicesagent` (added when there was no GPU). A seed with it enabled is built and verified, not booted yet. The earlier theory (`lsd` waiting for an `IONetworkController`) looks unlikely: icons are still missing with Wi-Fi up |
 | Known issue | 🟡 | Photos → Hidden / Recently Deleted ask for a passcode that can't be set or turned off (software keybag); backlog |
 | Known issue | 🟡 | iPad layouts are wider than the 20:9 screen, so the right edge of the keyboard is cut off |
 | Known issue | 🟡 | the lock screen expects a Home button; a boot helper presses Home automatically a few times after start |
@@ -75,7 +75,7 @@ iPadOS 17.7.11 running on the Xiaomi Redmi Note 14 Pro+ 5G (`amethyst`, SM7635),
 | G8b | **KB-1 fixed**: probe (G8b-1), Metal bridge never hands out a nil encoder (G8b-2), "busy" instead of timeout on address-space switches (G8b-3), batching with display-first priority (G8b-4), freeze probes (G8b-5); 0 resprings, no DeviceLost ✅ (milestone) |
 | G8c | **60 Hz vsync from the original sender**: QuartzCore registers for the framebuffer vsync (125 registrations, 60–61 sends/s), 0 resprings; RTC read fix ✅ (milestone) |
 | G8d-2 | bandwidth vote, 895 MHz step, brightness, idle-only shader primer: worst frame 96 ms, peak 62.7 °C ✅ (current daily image) |
-| G8d-3/4 | panel off/on with the power button works (every step rc 0), but colours break after a wake and start-up is slow; a baked shader cache did not help 🅿️ parked |
+| G8d-3/4 | panel off/on with the power button works (every step rc 0), but colours were seen to break after a wake (GPU or panel, not known yet) and start-up is slow; a baked shader cache (G8d-3 only) did not speed it up 🅿️ parked |
 | W5c | **WebKit GPU process on the GPU**: narrow sandbox pass (exact path + Apple binary in the static trust cache) for opening the GPU and mapping its memory ✅ (milestone `w5c-webkit-gpu`) |
 | G8e | 60 Hz without skipped frames, then 120 Hz 🎯 |
 | G9 | port [NativeMetal](https://github.com/IOS4Amethyst/NativeMetal) to iPadOS 17 🔜 |
@@ -95,7 +95,7 @@ Every hardware stage runs behind its own boot argument, a store guard, bounded w
 | W3 | **ath11k scan**: the Linux ath11k driver (asteroids' module, 102 objects) runs the firmware session itself on its own kernel thread; DMA window + SMMU route; self-test scan found **2 networks, 2.4 + 5 GHz** (names logged only as length + hash); 300 s soak with no firmware fault ✅ (milestone) |
 | W4 / W4b | **WPA2 connected from Settings**: `en0` for iOS, wifid → the control socket → wpa_supplicant 2.12 (built in CI, pinned by CDHash); iPadOS 17's 856-byte join request; connected in 20 s, **held 300 s, 0 drops** (names, addresses and keys never logged) ✅ (milestone) |
 | W5 / W5b | **internet**: DHCP lease in ~1 s, DNS answered, QUIC/TCP 443 connections established, held 300 s, 0 drops; WebKit launch constraints passed for its 3 system processes (Apple binaries from the built-in trust cache only) ✅ (milestone) |
-| W5c | WebKit GPU works; Safari has not loaded a web page yet 🟡 (network-policy logging image ready) |
+| W5c | WebKit GPU works; Safari has not loaded a web page yet 🟡 (network-policy logging works; no Safari run with it yet) |
 
 Reference path: [filipnavara/UniXNU-asteroids](https://github.com/filipnavara/UniXNU-asteroids) (Nothing Phone 3a, SM7635), whose Qualcomm SMEM/SMP2P/QMP/GLINK/QRTR/MDT libraries W1 uses unchanged. Plan: `PLAN-wifi.md`.
 
