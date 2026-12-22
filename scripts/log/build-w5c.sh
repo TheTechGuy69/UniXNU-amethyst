@@ -1,0 +1,173 @@
+#!/bin/bash
+set -uo pipefail
+# W5c (2026-12-22, PLAN-wifi.md 51, owner decisions 2026-12-22): G8d boot 2 exactly (branch w5c from 74a5cf8 = the commit G8d boot 2 was
+# built from: no fb+140 change, no slot 354, no scanout samples, no bake; the same add-on, supplicant and arguments) + amethyst-w5c.patch.
+# The only argument change: amethyst-webkit-lc=1 -> 7 (image A: + the WebKit GPU grant + [w5c] rows) or 15 (image B: + Safari's
+# GPU-process switches in the global preferences file). Image A here, then build-w5c-b.sh (image B from A's kernel, SKIP_KERNEL=1).
+# Proofs after each image: the command line is G8d boot 2's but for that one value; the kernel has the [w5c] strings and none of
+# G8d boot 3/4's display power, sample or bake strings. Below: G8d boot 2's script with its log, image and exit names renamed.
+export AMETHYST_W5C=1
+W5C_IMG=${W5C_IMG:-a}
+case "$W5C_IMG" in a) W5C_MODE=7;; b) W5C_MODE=15; export SKIP_KERNEL=1;; *) echo "w5c exit=1 (W5C_IMG must be a or b)"; exit 1;; esac
+# G8d boot 1 (2026-12-20, PLAN-gpu-G8.md §13.27, owner decisions 2026-12-19): G8c boot 2 + the changed area (damage hint, shadow audits,
+# band copies after 100 clean audits; amethyst-damage=0 would turn it off), the bandwidth vote to row 7 (18.6 GB/s) at 300 s (70/65 C guard kept),
+# the read-only G8d-0 survey [g8z], [g8k] pipeline-cache row, primer at 30 s UI first, cache export at 540 s (the add-on's
+# NativeAdrenoMetal.cacheexport, AMETHYST_CACHE_EXPORT=1). The plugin: the owner's gpu-addon CI run with patches/plugin/g8d-plugin.patch,
+# unpacked into ~/unixnu/gpu-addon-g8d. Stage g8d (boot 1 = perf/tearing + survey), fifo.
+export AMETHYST_G8D=1
+export AMETHYST_G8D2=1
+# H1c (2026-12-19, PLAN-h1.md, owner-approved): H1b + the final unmount pass on the trail (amethyst-halt-final.patch), BootLog cap 48, the
+# power button through a separate built-in Consumer Control device (ShengHidInput 0003, AMETHYST_H1C=1). Stage h1c.
+export AMETHYST_H1C=1
+# H1d (2026-12-19): + amethyst-halt-rootskip.patch, buttons back on report 2 (amethyst-buttons=1). Stage h1d.
+export AMETHYST_H1D=1
+# G8c (2026-12-19, PLAN-gpu-G8.md §13.19, owner-approved): + the original vsync sender / setDisplayRefreshProperties bound (the display builder's
+# proofs; -820 = no image), [g8v] judge, volume-up swipe window [g8s], refresh at 60 Hz, RTC under the SPMI lock. Stage g8c; boot 2 = --present mbox.
+export AMETHYST_G8C=1
+# G8c boot 2 (2026-12-19, PLAN-gpu-G8.md §13.24, owner-approved): + amethyst-ca-env.patch (amethyst-ca-env=1: backboardd gets
+# CA_FORCE_TIMER=1 -> QuartzCore registers for the framebuffer vsync), [g8m] swipe-window tag, amethyst-rtc=1 folded into amethyst-rtc-offset
+# (command line). fifo. Stage g8c2.
+export AMETHYST_G8C2=1
+# H1b (2026-12-19, PLAN-h1.md, owner-approved): H1 + the shutdown trail (amethyst-halt-trail.patch), the shared SPMI lock, error-tolerant
+# button polling, BootLog flush cap 24 (AMETHYST_H1B=1). Stage h1b, screen H1B. Same boot args as H1 otherwise.
+export AMETHYST_H1B=1
+# H1 (2026-12-17, PLAN-h1.md, owner-approved): W5 boot 2's image + amethyst-halt-root.patch (power-off/restart reach PSCI) + the SPMI-polled
+# power/volume buttons (AmethystButtons.cpp, amethyst-buttons=1, AMETHYST_H1=1). amethyst-touch-pos=2 dropped (123 -> G8d), webkit-lc kept for the
+# owner's Safari Feature Flags test. Stage h1, screen H1.
+export AMETHYST_H1=1
+# W5 boot 2 (2026-12-17, PLAN-wifi.md 48, owner-approved W5b-1..4): W5 boot 1 + the WebKit launch-constraint pass (amethyst-webkit-lc=1,
+# patches/xnu/amethyst-webkit-lc.patch: exactly WebContent/Networking/GPU at their system paths, Apple's binary from the static trust cache),
+# the Wi-Fi module's join trace (NW_JOIN_TRACE via AMETHYST_W5B=1), the "w5 internet" line on QUIC too, and the "123" probe
+# (amethyst-touch-pos=2: positions of the first 64 presses, phase rows, kb probe rows + brightness maps). To fit the 1000-byte command line:
+# amethyst-color=1 (M0 probe, done) and amethyst-exc-log=15 (G7f-2k icon diagnostics) dropped. Stage w5b, screen W5B.
+export AMETHYST_W5B=1
+# W5 boot 1 (2026-12-17, PLAN-wifi.md 45-46, owner-approved): the G8b-5 image line unchanged (fifo, KB-1 fix, thread dump) + WifiNet
+# layer log (vendor/asteroids-wifi amethyst-w5, NW_LAYER_LOG via AMETHYST_W5=1): DNS, TCP/QUIC, ICMP, fragments, ARP replies, request
+# results, link events, scan times; "w5 internet" and "w5 joined 300 s" lines. Stage w5 (Wi-Fi scope), screen W5.
+export AMETHYST_W5=1
+cd ~/unixnu/UniXNU-amethyst
+export UNIXNU_UNIQUE_CHIP_ID=$(tr -d ' \n' < ~/unixnu/unique-chip-id.txt)
+D=$PWD
+export EXTRA_OVERLAYS="$D/configs/bootlog.overlay $D/configs/union.overlay $D/configs/display.overlay $D/configs/touch.overlay $D/configs/w4.overlay"
+export SHENG_AKS=1 DATA_RAMDISK=$HOME/unixnu/seed3/out2/seed-skipsetup.packed FD=$HOME/unixnu/backups/uefi-d0/SILICIUM_UEFI.d0.fd
+# G8b-5 (2026-12-17, PLAN-gpu-G8 §13.17, owner-approved, the LAST G8b boot; kernel only, same add-on): G8b-4 + NativeAdreno ba74198 (busy by
+# method + the latest call's method; the snapshot's fence read waits out a held driver lock; AMETHYST_G8B5=1 picks gpu-g8b5-pin.txt) + XNU
+# amethyst-thread-dump.patch (each thread's state, block hint, user pc/lr, 6 frames) at -816, at an overdue swap and when backboardd or
+# SpringBoard goes 5 s silent while the screen is pressed (10 dumps per boot). Stage g8b5, fifo.
+# G8b-4 (2026-12-16, PLAN-gpu-G8 §13.15, owner-approved; kernel only, same add-on): G8b-3b + NativeAdreno b386ddd (turns on the one table:
+# 8 ms quantum, the display's switch first, 50 ms fair bound; switch cost per process; recent submits + turn snapshot; AMETHYST_G8B4=1 picks
+# scripts/log/gpu-g8b4-pin.txt) + the overdue row's own budget with the turn snapshot (also at -816). Stage g8b4, fifo (default until G8c).
+# G8b-3b (2026-12-16, PLAN-gpu-G8 §13.12): NativeAdreno cbebefd (backboardd's submits never yield) + the display's validated-table pruning,
+# refusal rows [g8r] and render-server reset + the overdue busy row. Stage g8b3b, mailbox. G8b-3 boot 2 = -803 (swap 816), Display Zoom freeze.
+# G8b-3 (2026-12-16, PLAN-gpu-G8 §13.11, owner-approved; kernel only, the G8b-2 add-on and supplicant unchanged): G8b-2 + NativeAdreno
+# 1987fd4 (busy instead of a timeout for a table switch that cannot wait = the KB-1 root cause, bounded 2 s without GPU progress / 5 s
+# for one switch, switch reservation, busy per connection; AMETHYST_G8B3=1 picks scripts/log/gpu-g8b3-pin.txt) + the display's present
+# policy (skip instead of wait, amethyst-present=mailbox for that boot, 60 Hz pacing, the expiry drop, [g8p]) + -810 (a lost device) +
+# the -812 smoothness line (logged, outside the pass) + "g8b far" only with an FSR fault bit. Stage g8b3. amethyst-touch-pos dropped
+# (log only; the command line was 1010 > 1000 bytes with amethyst-present; G8b-2's bottom-row taps were all clean).
+# G8b-2 (2026-12-13, PLAN-gpu-G8 §13.8-13.9, owner-approved): G8b-1 + the G8b-2 add-on (one CI run: the KB-1 fix = refusing encoders
+# instead of nil, the freeze probe = the frontend's waiter registry + the render server's watchdog FZ/FW/FB rows, the scanout check after the
+# completion on frame 1, the per-frame timing word, a stale completion that keeps serving; patches/plugin/g8b2-plugin.patch +
+# package/AsteroidsMetalPlugin.mm) merged with the W4 supplicant (make-w4-addon.py, AMETHYST_ADDON_BASE), + NativeAdreno 25a3360 (status rows
+# from the first call: last call time, timeout selector; FAR record FSR/FAR; AMETHYST_G8B2=1 picks scripts/log/gpu-g8b2-pin.txt) + the
+# probe's plugin text lines, the -816 UI-frozen rule and verdict, the [g8t] timing row. Stage g8b2.
+# G8b-1 probe boot (2026-12-13, PLAN-gpu-G8 §13.7, owner-approved): G8a boot 4 (milestone g8a-gpu-presenter) + NativeAdreno 60f96ee (KB-1
+# per-connection status log, b0 FAR buffer lookup; AMETHYST_G8B1=1 picks scripts/log/gpu-g8b1-pin.txt) + the probe's b0 fault row
+# (CBFRSYNRA), [g8q] queue shape on a refused retirement, phase rows with t=, [g8i] frame interval per 60 s, and sheng-vsync=60 (the existing
+# work-loop tick, measured only). Kernel + NativeAdreno only; the W4 add-on unchanged (no CI). Stage g8b1 (own image, log and report).
+# G8a boot 4 (2026-12-12, PLAN-gpu-G8 §13.6): boot 3 (-802: 3 post-warm-up expiries under the swipe, GPU queueing) + an expiry is not a
+# failure (late= when it completes, overdue after 1000 ms = -803, -808 any failure at 600 s), [g8x] rows per expiry with the render backlog,
+# amethyst-touch-pos=2 (=1 + bottom-row phase rows, log only). Kernel only, same add-on. Boot 3's script: build-g8a-boot3.sh.
+# G8a boot 3 (2026-12-12): boot 2 + the -807 coverage judge (sample floor 300 offers, <= 2% CPU copies after the warm-up); args unchanged.
+# Boot 2 = -807 from the old 1000-offer floor on an idle UI (PLAN-gpu-G8 §13.4). Boot 2's script: build-g8a-boot2.sh.
+# G8a boot 2 (2026-12-11): boot 1 (-802: 3 of the first 4 swaps expired while the plugin read the scanout back) + warm-up swaps 1..4
+# (NGS_WARMUP_SWAPS), [g8w] rows, amethyst-stage=g8a (G8A's own status on the screen), quiet G3c..G5f. Boot 1's script: build-g8a-boot1.sh.
+# G8a boot 1 (2026-12-11, PLAN-gpu-G8 §13): W4b + the G8 display archive (XNU_G8_PRESENTER=1: the hand-off presenter + the G8a judge) and
+# sheng-fb-gpu=1 (backboardd's plugin blits each frame into the scanout through the GPU; the CPU copy only as the fallback).
+# W4b (2026-12-11): W4 + WifiNet takes the iPadOS 17 856-byte join (fork), the add-on count 8 for amethyst-wifi=7, and amethyst-touch-pos=1
+# (the touch-position log, log only). Same add-on, owner bundle and supplicant CDHash as W4 (no new CI run).
+# W4 (PLAN-wifi.md 40-42, owner decisions W4-1..6): W3 + amethyst-wifi=7 (touch-build-w4: W3's path to the self-test scan, then en0 = sheng's
+# WifiNet with the device tree's derived address, the control socket org.unixnu.wifi.control, the launch service AppleBCMWLANCoreFirmwareLoader
+# that makes launchd's com.apple.wifiFirmwareLoader job start /usr/libexec/wifiFirmwareLoader = the supplicant from the add-on's wifi-bin;
+# pass = connected 300 s). The kernel carries amethyst-wifi-w4.patch: the launch-constraint pass only for the CDHash in amethyst-wifi-lc, and
+# the wifi-bin overlay. UNIXNU_WLAN_NODE=1: the ADT's wlan node and the derived address (/chosen mac-address-wifi0, /arm-io/wlan
+# local-mac-address). The add-on and owner bundle: M1 + the supplicant (scripts/log/make-w4-addon.py from the owner's CI run), checked here.
+# Everything else as W3 (gpu-w3-build, the W3 command line).
+export UNIXNU_WLAN_NODE=1 XNU_G8_PRESENTER=1
+# G8b-2: the owner's gpu-addon CI run, decrypted and unpacked into ADDON_BASE; then
+#   AMETHYST_G8D2=1 AMETHYST_CACHE_EXPORT=1 AMETHYST_TRUST_BASE=g8d2 AMETHYST_ADDON_BASE=$ADDON_BASE python3 scripts/log/make-w4-addon.py ~/unixnu/w4-supplicant $W4
+ADDON_BASE=$HOME/unixnu/gpu-addon-g8d2
+W4=$HOME/unixnu/gpu-addon-g8d2-w4
+PATCH_SHA=$(sha256sum patches/plugin/g8b2-plugin.patch | cut -d' ' -f1)
+G8D_SHA=$(sha256sum patches/plugin/g8d-plugin.patch | cut -d' ' -f1)
+G8D2_SHA=$(sha256sum patches/plugin/g8d2-plugin.patch | cut -d' ' -f1)
+grep -qx "plugin-patch $G8D2_SHA g8d2-plugin.patch" "$ADDON_BASE/inputs.txt" 2>/dev/null || { echo "w5c exit=1 ($ADDON_BASE/inputs.txt does not record this tree's g8d2-plugin.patch $G8D2_SHA: not the G8d boot 2 CI run)" | tee ~/unixnu/log-m5-w5c-$W5C_IMG-build.log; exit 1; }
+grep -qx "plugin-patch $G8D_SHA g8d-plugin.patch" "$ADDON_BASE/inputs.txt" 2>/dev/null || { echo "w5c exit=1 ($ADDON_BASE/inputs.txt does not record this tree's g8d-plugin.patch $G8D_SHA: not the G8d CI run)" | tee ~/unixnu/log-m5-w5c-$W5C_IMG-build.log; exit 1; }
+grep -qx "plugin-patch $PATCH_SHA g8b2-plugin.patch" "$ADDON_BASE/inputs.txt" 2>/dev/null || { echo "w5c exit=1 ($ADDON_BASE/inputs.txt does not record this tree's g8b2-plugin.patch $PATCH_SHA: not this CI run)" | tee ~/unixnu/log-m5-w5c-$W5C_IMG-build.log; exit 1; }
+grep -qx "unixnu bd4766ae2cc27035a4c0f96360a5dd74a2e5b858" "$ADDON_BASE/inputs.txt" || { echo "w5c exit=1 (the CI run did not use UniXNU bd4766ae)" | tee ~/unixnu/log-m5-w5c-$W5C_IMG-build.log; exit 1; }
+[ -s "$W4/supplicant.cdhash" ] || { echo "w5c exit=1 (no $W4/supplicant.cdhash: run AMETHYST_G8D2=1 AMETHYST_CACHE_EXPORT=1 AMETHYST_TRUST_BASE=g8d2 AMETHYST_ADDON_BASE=$ADDON_BASE scripts/log/make-w4-addon.py ~/unixnu/w4-supplicant $W4 first)" | tee ~/unixnu/log-m5-w5c-$W5C_IMG-build.log; exit 1; }
+WIFI_LC=$(tr -d ' \n' < "$W4/supplicant.cdhash")
+[[ "$WIFI_LC" =~ ^[0-9a-f]{40}$ ]] || { echo "w5c exit=1 (supplicant.cdhash is not 40 hex digits)" | tee ~/unixnu/log-m5-w5c-$W5C_IMG-build.log; exit 1; }
+export GPU_ADDON=$W4/asteroids-metal-w4.addon OWNER_TRUST=$W4/owner-trust-w4.bundle
+BASE="amethyst-ca-env=1 sheng-crash-export=10 amethyst-exit-reason=1 amethyst-corpses=30 offline-mobile-graphics-load=1 offline-legacy=1 offline-legacy-register=1 sheng-gpu-power=22 sheng-aks-nopasscode=1 amethyst-home-once=5 sheng-smp=1 armcpu-spi-ipi=1 armcpu-self-ipi=1 sheng-fb-scan=0 sheng-fb-wc=1 amethyst-home-widget=3 amethyst-touch=1 sheng-touch-hid=1 amethyst-buttons=1 amethyst-stage=g8d2 amethyst-present=fifo amethyst-wifi=7 sheng-fb-gpu=1 sheng-vsync=60 amethyst-wifi-lc=$WIFI_LC amethyst-webkit-lc=$W5C_MODE amethyst-log-preflush=1 amethyst-rt-normal=1 amethyst-gpu-guards=0 sheng-gpu-addon=1 sheng-gpu-irq=0 amethyst-gpu-live=1 amethyst-gpu-level=6 amethyst-gpu-clients=8 amethyst-gpu-hold=300 vm_compressor=2 amethyst-rtc-offset=0000000000-0000000000 amethyst-epoch=0000000000"
+G8D2_BASE=$(grep '^BASE="' ~/unixnu/verify-g8d2/build-g8d2.sh | sed 's/^BASE="//; s/"$//; s/amethyst-webkit-lc=1/amethyst-webkit-lc=$W5C_MODE/')
+G8D2_BASE=${G8D2_BASE//'$WIFI_LC'/$WIFI_LC}; G8D2_BASE=${G8D2_BASE//'$W5C_MODE'/$W5C_MODE}
+[ "$BASE" = "$G8D2_BASE" ] || { echo "w5c exit=1 (the arguments are not G8d boot 2's with amethyst-webkit-lc=$W5C_MODE)" | tee ~/unixnu/log-m5-w5c-$W5C_IMG-build.log; exit 1; }
+[ -f ~/unixnu/boot-m5-w5c-$W5C_IMG.img ] && { echo "w5c exit=1 (boot-m5-w5c-$W5C_IMG.img exists; never overwritten)"; exit 1; }
+case " $BASE " in *" sheng-no-lc"*) echo "w5c exit=1 (sheng-no-lc must not be set: W4-2)"; exit 1;; esac
+# G8b-2: the GPU archive linked must be the one built from NativeAdreno 25a3360 with the G8b-2 probe (status log, FAR record, printer, -816).
+A=~/unixnu/UniXNU-amethyst/scripts/log/gpu-w3-build/libAmethystGpuW3.a
+SYMS=$(llvm-nm -g --defined-only -j "$A") || { echo "w5c exit=1 (cannot read $A)" | tee ~/unixnu/log-m5-w5c-$W5C_IMG-build.log; exit 1; }
+for sym in _native_adreno_status_log _native_adreno_far_buffer _native_adreno_vm_owner _amethyst_g8b_status _amethyst_g8b_frozen _native_adreno_busy _amethyst_g8b_devlost _native_adreno_turn_snapshot _native_adreno_turn_costs; do
+  grep -qx "$sym" <<< "$SYMS" || { echo "w5c exit=1 (GPU archive lacks $sym: build-gpu-g8c.py first)" | tee ~/unixnu/log-m5-w5c-$W5C_IMG-build.log; exit 1; }
+done
+{
+AMETHYST_G8D2=1 AMETHYST_CACHE_EXPORT=1 AMETHYST_TRUST_BASE=g8d2 python3 -I scripts/log/check-owner-trust.py --w4 "$GPU_ADDON" "$OWNER_TRUST" ~/unixnu/UniXNU/build/original-static-system-trust/original-static-system.bundle \
+    "$ADDON_BASE/asteroids-metal.addon" "$ADDON_BASE/owner-trust.bundle" "$WIFI_LC" || { echo "w5c exit=1 (trust check)"; exit 1; }
+AMETHYST_TRUST_BASE=g8d2 python3 -I scripts/log/check-owner-trust.py "$ADDON_BASE/asteroids-metal.addon" "$ADDON_BASE/owner-trust.bundle" \
+    ~/unixnu/UniXNU/build/original-static-system-trust/original-static-system.bundle || { echo "w5c exit=1 (base add-on / AG7H constants)"; exit 1; }
+echo "PASS G8b-3 GPU archive: status log with busy, FAR record, busy counters, g8b printer, -816 and -810 seconds"
+SHENG_LOG=1 EXTRA_KERNEL_ARGS="$BASE" OUT_IMG=$HOME/unixnu/boot-m5-w5c-$W5C_IMG.img scripts/build-routea.sh 2>&1
+echo "w5c exit=$?"
+} > ~/unixnu/log-m5-w5c-$W5C_IMG-build.log 2>&1
+# G8a: the linked display archive must be the G8 one (presenter + judge), built in this run from this tree's sources.
+python3 - >> ~/unixnu/log-m5-w5c-$W5C_IMG-build.log 2>&1 <<'PY' || { echo "w5c exit=1 (display archive is not the G8 one)" >> ~/unixnu/log-m5-w5c-$W5C_IMG-build.log; exit 1; }
+import hashlib, json, pathlib, sys
+t = pathlib.Path.home() / 'unixnu/UniXNU/out/amethyst/ipados-17.7.11-21H461/amethyst/tree'
+r = json.loads((t / 'build/native-legacy-display/build-report.json').read_text())
+a = t / 'build/native-legacy-display/libNativeLegacyDisplay.late.a'
+assert r.get('gop_presenter') is True, 'gop_presenter is not true'
+assert r.get('g8d') is True, 'g8d is not true (AMETHYST_G8D=1 not seen by the display build)'
+assert r.get('g8d2') is True, 'g8d2 is not true (AMETHYST_G8D2=1 not seen by the display build)'
+assert 229 in r['owned_entries'], 'slot 229 not owned'
+assert r['bindings'].get('_native_legacy_vsync_notify') == '0xfffffff005796720' and r['bindings'].get('_native_legacy_set_refresh_properties') == '0xfffffff00579ebb8', 'G8c bindings'
+assert hashlib.sha256(a.read_bytes()).hexdigest() == r['archive_sha256'], 'archive hash'
+dev = pathlib.Path.home() / 'unixnu/UniXNU-amethyst/drivers/NativeMobileDisplay'
+for name in ('NativeGOPPresenter.cpp', 'NativeGOPRow.h', 'NativeGOPSwap.h', 'NativeGOPGate.h', 'NativeGOPWire.h', 'NativeGOPTiming.h', 'NativeGOPPresent.h', 'NativeGOPVsync.h', 'NativeGOPDamage.h', 'NativeLegacyDisplay.cpp', 'NativeLegacyRequest.h'):
+    k = [k for k in r['source_sha256'] if k.endswith('/' + name) or k == name]
+    assert len(k) == 1, f'{name} not in the archive sources'
+    assert r['source_sha256'][k[0]] == hashlib.sha256((dev / name).read_bytes()).hexdigest(), f'{name} differs from the device tree'
+print('PASS G8 display archive: gop_presenter true, g8d true, g8d2 true (slot 229), G8c bindings, archive', r['archive_sha256'][:16])
+PY
+# H1b: the shutdown trail must be in the linked kernel (an attribute once made the platform rows unreachable and dropped them).
+K=$HOME/unixnu/UniXNU/out/amethyst/ipados-17.7.11-21H461/amethyst/tree/build/xnu/ios-obj/DEVELOPMENT_ARM64_BCM2837/mach.development.bcm2837.unstripped
+for s in '[g8l] display power request %llu (%u): original slot 229 %#x' '[g8l] off: 28 rc=%d, 10 rc=%d in %llu us%s' '[g8l] on: 11 rc=%d, 29 rc=%d in %llu us' '[g8l] dsi0 hw %08x ctrl %08x' '[g8l] panel service %s' '[g8n] lookup %s err %d %s+%llu ms since press: %s%s' '[g8n] keyboard lookup watch %s' '[g8y] climb t=%u s voted: 763000 -> 895000 kHz at bw 7' '[g8k] export refused %d' '[g8y] hint %u fb+2a0:' '[g8y] hint %u +%u:' '[g8y] t=%u s damage=%s frames full=%llu' '[g8y] bw t=%u s raised: bw 5 -> 7 at 763000 kHz' '[g8z] t=%u s cpu d%u enable %u' '[g8z] t=%u s dpu intf%u engine %x' '[g8y] hint %u +256:' '[g8v] t=%u s hz=%u client=%u' '[g8m] swipe window 60 s:' 'amethyst-ca-env: %s gets %s rc %d (env %d)' 'g8c verdict=%d at %u s' 'AmethystButtons: volume up = G8c swipe-window mark' '[g8v] refresh properties published at %u Hz: %s' 'amethyst-halt: final unmount of the root %s (%s) skipped: mnt_flag 0x%x rdonly %d' 'amethyst-halt: %s %s (%s) rootfs %d system %d' 'amethyst-halt: final pass busy (%d), one retry in 1 s' 'amethyst-home: buttons device init=%u' 'amethyst-hid: dispatched keyboard %u' 'amethyst-halt: step %s howto 0x%x' 'amethyst-halt: step %s type %u rc %d' 'amethyst-halt: psci version 0x%llx' 'amethyst-halt: slow %s' 'Halt/Restart Timed Out' 'AmethystButtons: polling stopped'; do
+  LC_ALL=C grep -aqF "$s" "$K" || { echo "w5c exit=1 (kernel lacks \"$s\")" | tee -a ~/unixnu/log-m5-w5c-$W5C_IMG-build.log; exit 1; }
+done
+echo "PASS G8d2 kernel strings (33)"
+# W5c proofs on the linked kernel: the [w5c] strings are in, G8d boot 3/4's display power, samples and bake are not.
+for s in '[w5c] gpu grant %u: pid %d AGXAccelerator at %s' '[w5c] gpu grant REFUSED pid %d %s at %s: %s' '[w5c] open pid %d %s %s type %u: %s 0x%x' \
+    '[w5c] exit pid %d %s (%s) after %lld ms' '[w5c] exception pid %d %s: exc %d' '[w5c] jit copy pid %d %s: entry' \
+    '[w5c] prefs %s: was %s, wrote %s' '[w5c] prefs REFUSED' '[w5c] prefs read %u: pid %d %s opened .GlobalPreferences.plist' '[w5c] prefs watch on'; do
+  LC_ALL=C grep -aqF "$s" "$K" || { echo "w5c exit=1 (kernel lacks \"$s\")" | tee -a ~/unixnu/log-m5-w5c-$W5C_IMG-build.log; exit 1; }
+done
+for s in 'display power control on: fb+140' 'through slot 354' '[g8s] scanout' 'AMETHYST BAKE' 'amethyst-panel-sleep' 'lock mode display-only'; do
+  LC_ALL=C grep -aqF "$s" "$K" && { echo "w5c exit=1 (kernel has G8d boot 3/4 code: \"$s\")" | tee -a ~/unixnu/log-m5-w5c-$W5C_IMG-build.log; exit 1; }
+done
+L=$HOME/unixnu/UniXNU/out/amethyst/ipados-17.7.11-21H461/amethyst/tree/build/native-legacy-display/libNativeLegacyDisplay.late.a
+for s in 'fb+140' 'slot 354' '[g8s] scanout'; do
+  LC_ALL=C grep -aqF "$s" "$L" && { echo "w5c exit=1 (display archive has G8d boot 3/4 code: \"$s\")" | tee -a ~/unixnu/log-m5-w5c-$W5C_IMG-build.log; exit 1; }
+done
+echo "PASS W5c kernel strings (10), no G8d boot 3/4 display code, arguments = G8d boot 2's with amethyst-webkit-lc=$W5C_MODE" | tee -a ~/unixnu/log-m5-w5c-$W5C_IMG-build.log
+[ "$W5C_IMG" = a ] && exec env W5C_IMG=b bash ~/unixnu/verify-w5c/build-w5c.sh
+exit 0

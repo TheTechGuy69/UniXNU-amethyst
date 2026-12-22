@@ -24,3 +24,4 @@ amethyst-halt-final.patch
 amethyst-halt-rootskip.patch
 amethyst-ca-env.patch
 amethyst-lookup-watch.patch
+amethyst-w5c.patch

@@ -1,0 +1,758 @@
+amethyst W5c (PLAN-wifi.md section 51, owner decisions 2026-12-22): Safari shows a real web page. One kernel for images A and B; the mode
+is amethyst-webkit-lc, a bit mask from here on (G8d boot 2's command line has 8 of 1000 bytes free; its value 1 keeps W5 boot 2's
+meaning): 1 the WebKit launch-constraint pass (amethyst-webkit-lc.patch), 2 WebKit's GPU process may open the AGXAccelerator (Apple's
+binary at GPUExtension.appex, platform, CDHash in the static trust cache; the open checks only), 4 the [w5c] rows (exit of every WebKit
+process and Safari with lifetime/signal/reason/last exception, exceptions with the map entry of pc and far, JIT copies that lost execute,
+IOKit opens, MIG denials, the first opens of the global preferences file), 8 Safari's GPU-process switches (DOM, canvas, WebGL,
+accelerated drawing = false) in the mobile user's .GlobalPreferences.plist, written before launchd; 4 without 8 restores the seed's
+file. Image A = 7, image B = 15. Applied after amethyst-lookup-watch.patch (G8d boot 2's series).
+
+diff -ruN a/bsd/kern/kern_exec.c b/bsd/kern/kern_exec.c
+--- a/bsd/kern/kern_exec.c
++++ b/bsd/kern/kern_exec.c
+@@ -7236,6 +7236,30 @@
+ }
+ #endif
+ 
++/* amethyst W5c (PLAN-wifi.md section 51): the open watch on the global preferences file, armed by amethyst_w5c_prefs below; outside
++ * the Data-mount build switch because vn_open_auth calls it in every build */
++vnode_t volatile amethyst_w5c_watch_vp;
++static uint32_t amethyst_w5c_watch_vid, amethyst_w5c_watch_rows;
++
++/* amethyst W5c: called by vn_open_auth (bsd/vfs/vfs_vnops.c) for every successful open while the watch is armed */
++void amethyst_w5c_open_watch(vnode_t vp);
++void
++amethyst_w5c_open_watch(vnode_t vp)
++{
++	if (vp != amethyst_w5c_watch_vp || vnode_vid(vp) != amethyst_w5c_watch_vid) {
++		return;
++	}
++	uint32_t n = os_atomic_inc(&amethyst_w5c_watch_rows, relaxed);
++	if (n >= 8) {
++		amethyst_w5c_watch_vp = NULLVP;
++	}
++	if (n <= 8) {
++		proc_t p = current_proc();
++		printf("AMETHYST WIFI: [w5c] prefs read %u: pid %d %s opened .GlobalPreferences.plist\n", n, proc_getpid(p),
++		    proc_best_name(p));
++	}
++}
++
+ #if defined(XNU_OWNER_DATA_MOUNT) && XNU_OWNER_DATA_MOUNT
+ #if !defined(XNU_OWNER_BOOT_MANIFEST) || !XNU_OWNER_BOOT_MANIFEST
+ #error Scratch Data mounting requires the authenticated original OS startup path
+@@ -8116,6 +8140,164 @@
+ 	vnode_put(vp);
+ }
+ 
++/*
++ * amethyst W5c (PLAN-wifi.md section 51, owner decisions W5c-2 and 2026-12-22). amethyst-webkit-lc bit 8 (image B) puts Safari's
++ * GPU-process switches in the mobile user's global preferences file; bit 4 without 8 (image A) keeps or restores the seed's file. Read
++ * from the binaries: Safari (MobileSafariUI) gives WebKit every observed feature whose key is in its user defaults, as
++ * "WebKitExperimental" + key (status Stable and below) or "WebKitInternal" + key (status Unstable, Internal); the four below are
++ * DOM rendering and canvas (Stable), WebGL and accelerated drawing (Internal), all set false. Media (status Embedder) cannot be switched.
++ * The file is the Data seed's own (RAM only, unpacked every boot: 190 bytes, 5 keys); the kernel writes it after /private/var is
++ * mounted and before launchd exists, so before cfprefsd's first read. Exactly two contents are accepted, the seed's and the seed's plus
++ * the four keys (418 bytes, built with plistlib); anything else is left alone with a REFUSED row and the boot goes on. Who opens the file
++ * first is logged ([w5c] prefs read), which shows the order on the device.
++ */
++static const uint8_t amethyst_w5c_seed_prefs[190] = {
++	0x62, 0x70, 0x6c, 0x69, 0x73, 0x74, 0x30, 0x30, 0xd5, 0x01, 0x02, 0x03, 0x04, 0x05, 0x06, 0x08,
++	0x09, 0x09, 0x09, 0x5e, 0x41, 0x70, 0x70, 0x6c, 0x65, 0x4c, 0x61, 0x6e, 0x67, 0x75, 0x61, 0x67,
++	0x65, 0x73, 0x5b, 0x41, 0x70, 0x70, 0x6c, 0x65, 0x4c, 0x6f, 0x63, 0x61, 0x6c, 0x65, 0x5f, 0x10,
++	0x17, 0x43, 0x41, 0x45, 0x6e, 0x61, 0x62, 0x6c, 0x65, 0x44, 0x65, 0x65, 0x70, 0x46, 0x72, 0x61,
++	0x6d, 0x65, 0x62, 0x75, 0x66, 0x66, 0x65, 0x72, 0x5f, 0x10, 0x1e, 0x43, 0x41, 0x45, 0x6e, 0x61,
++	0x62, 0x6c, 0x65, 0x46, 0x72, 0x61, 0x6d, 0x65, 0x62, 0x75, 0x66, 0x66, 0x65, 0x72, 0x43, 0x6f,
++	0x6d, 0x70, 0x72, 0x65, 0x73, 0x73, 0x69, 0x6f, 0x6e, 0x5f, 0x10, 0x1c, 0x43, 0x41, 0x45, 0x6e,
++	0x61, 0x62, 0x6c, 0x65, 0x49, 0x4f, 0x53, 0x75, 0x72, 0x66, 0x61, 0x63, 0x65, 0x43, 0x6f, 0x6d,
++	0x70, 0x72, 0x65, 0x73, 0x73, 0x69, 0x6f, 0x6e, 0xa1, 0x07, 0x52, 0x65, 0x6e, 0x55, 0x65, 0x6e,
++	0x5f, 0x55, 0x53, 0x08, 0x08, 0x13, 0x22, 0x2e, 0x48, 0x69, 0x88, 0x8a, 0x8d, 0x93, 0x00, 0x00,
++	0x00, 0x00, 0x00, 0x00, 0x01, 0x01, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x0a, 0x00, 0x00,
++	0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x94
++};
++static const uint8_t amethyst_w5c_merged_prefs[418] = {
++	0x62, 0x70, 0x6c, 0x69, 0x73, 0x74, 0x30, 0x30, 0xd9, 0x01, 0x02, 0x03, 0x04, 0x05, 0x06, 0x07,
++	0x08, 0x09, 0x0a, 0x0c, 0x0d, 0x0d, 0x0d, 0x0d, 0x0d, 0x0d, 0x0d, 0x5e, 0x41, 0x70, 0x70, 0x6c,
++	0x65, 0x4c, 0x61, 0x6e, 0x67, 0x75, 0x61, 0x67, 0x65, 0x73, 0x5b, 0x41, 0x70, 0x70, 0x6c, 0x65,
++	0x4c, 0x6f, 0x63, 0x61, 0x6c, 0x65, 0x5f, 0x10, 0x17, 0x43, 0x41, 0x45, 0x6e, 0x61, 0x62, 0x6c,
++	0x65, 0x44, 0x65, 0x65, 0x70, 0x46, 0x72, 0x61, 0x6d, 0x65, 0x62, 0x75, 0x66, 0x66, 0x65, 0x72,
++	0x5f, 0x10, 0x1e, 0x43, 0x41, 0x45, 0x6e, 0x61, 0x62, 0x6c, 0x65, 0x46, 0x72, 0x61, 0x6d, 0x65,
++	0x62, 0x75, 0x66, 0x66, 0x65, 0x72, 0x43, 0x6f, 0x6d, 0x70, 0x72, 0x65, 0x73, 0x73, 0x69, 0x6f,
++	0x6e, 0x5f, 0x10, 0x1c, 0x43, 0x41, 0x45, 0x6e, 0x61, 0x62, 0x6c, 0x65, 0x49, 0x4f, 0x53, 0x75,
++	0x72, 0x66, 0x61, 0x63, 0x65, 0x43, 0x6f, 0x6d, 0x70, 0x72, 0x65, 0x73, 0x73, 0x69, 0x6f, 0x6e,
++	0x5f, 0x10, 0x38, 0x57, 0x65, 0x62, 0x4b, 0x69, 0x74, 0x45, 0x78, 0x70, 0x65, 0x72, 0x69, 0x6d,
++	0x65, 0x6e, 0x74, 0x61, 0x6c, 0x55, 0x73, 0x65, 0x47, 0x50, 0x55, 0x50, 0x72, 0x6f, 0x63, 0x65,
++	0x73, 0x73, 0x46, 0x6f, 0x72, 0x43, 0x61, 0x6e, 0x76, 0x61, 0x73, 0x52, 0x65, 0x6e, 0x64, 0x65,
++	0x72, 0x69, 0x6e, 0x67, 0x45, 0x6e, 0x61, 0x62, 0x6c, 0x65, 0x64, 0x5f, 0x10, 0x35, 0x57, 0x65,
++	0x62, 0x4b, 0x69, 0x74, 0x45, 0x78, 0x70, 0x65, 0x72, 0x69, 0x6d, 0x65, 0x6e, 0x74, 0x61, 0x6c,
++	0x55, 0x73, 0x65, 0x47, 0x50, 0x55, 0x50, 0x72, 0x6f, 0x63, 0x65, 0x73, 0x73, 0x46, 0x6f, 0x72,
++	0x44, 0x4f, 0x4d, 0x52, 0x65, 0x6e, 0x64, 0x65, 0x72, 0x69, 0x6e, 0x67, 0x45, 0x6e, 0x61, 0x62,
++	0x6c, 0x65, 0x64, 0x5f, 0x10, 0x27, 0x57, 0x65, 0x62, 0x4b, 0x69, 0x74, 0x49, 0x6e, 0x74, 0x65,
++	0x72, 0x6e, 0x61, 0x6c, 0x41, 0x63, 0x63, 0x65, 0x6c, 0x65, 0x72, 0x61, 0x74, 0x65, 0x64, 0x44,
++	0x72, 0x61, 0x77, 0x69, 0x6e, 0x67, 0x45, 0x6e, 0x61, 0x62, 0x6c, 0x65, 0x64, 0x5f, 0x10, 0x2a,
++	0x57, 0x65, 0x62, 0x4b, 0x69, 0x74, 0x49, 0x6e, 0x74, 0x65, 0x72, 0x6e, 0x61, 0x6c, 0x55, 0x73,
++	0x65, 0x47, 0x50, 0x55, 0x50, 0x72, 0x6f, 0x63, 0x65, 0x73, 0x73, 0x46, 0x6f, 0x72, 0x57, 0x65,
++	0x62, 0x47, 0x4c, 0x45, 0x6e, 0x61, 0x62, 0x6c, 0x65, 0x64, 0xa1, 0x0b, 0x52, 0x65, 0x6e, 0x55,
++	0x65, 0x6e, 0x5f, 0x55, 0x53, 0x08, 0x00, 0x08, 0x00, 0x1b, 0x00, 0x2a, 0x00, 0x36, 0x00, 0x50,
++	0x00, 0x71, 0x00, 0x90, 0x00, 0xcb, 0x01, 0x03, 0x01, 0x2d, 0x01, 0x5a, 0x01, 0x5c, 0x01, 0x5f,
++	0x01, 0x65, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x02, 0x01, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
++	0x00, 0x0e, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
++	0x01, 0x66
++};
++static const char amethyst_w5c_prefs_path[] = "/private/var/mobile/Library/Preferences/.GlobalPreferences.plist";
++extern uint32_t amethyst_w5c_mask(void);
++
++static int
++amethyst_w5c_prefs_read(vfs_context_t ctx, uint8_t *buf, int cap, off_t *size)
++{
++	vnode_t vp = NULLVP;
++	int resid = 0;
++	*size = -1;
++	int error = vnode_open(amethyst_w5c_prefs_path, FREAD | O_NOFOLLOW, 0, 0, &vp, ctx);
++	if (error) {
++		return -error;
++	}
++	if (!vnode_isreg(vp)) {
++		vnode_close(vp, FREAD, ctx);
++		return -EFTYPE;
++	}
++	error = vnode_size(vp, size, ctx);
++	if (!error) {
++		error = vn_rdwr(UIO_READ, vp, (caddr_t)buf, cap, 0, UIO_SYSSPACE, IO_NOAUTH, vfs_context_ucred(ctx), &resid,
++		    vfs_context_proc(ctx));
++	}
++	vnode_close(vp, FREAD, ctx);
++	return error ? -error : cap - resid;
++}
++
++/* 1 the seed's file, 2 the seed's plus the four keys, 0 anything else */
++static int
++amethyst_w5c_prefs_kind(const uint8_t *buf, int got, off_t size)
++{
++	if (got == (int)sizeof(amethyst_w5c_seed_prefs) && size == got && !memcmp(buf, amethyst_w5c_seed_prefs, got)) {
++		return 1;
++	}
++	if (got == (int)sizeof(amethyst_w5c_merged_prefs) && size == got && !memcmp(buf, amethyst_w5c_merged_prefs, got)) {
++		return 2;
++	}
++	return 0;
++}
++
++static void
++amethyst_w5c_prefs(void)
++{
++	const uint32_t mask = amethyst_w5c_mask();
++	if (!(mask & 12)) {
++		return;
++	}
++	const int want = (mask & 8) ? 2 : 1;
++	static const char *const kinds[3] = {"other content", "the seed's 5 keys", "the seed's 5 keys + the 4 WebKit switches"};
++	vfs_context_t ctx = vfs_context_current();
++	uint8_t *buf = kalloc_data(1024, Z_WAITOK | Z_ZERO);
++	if (buf == NULL) {
++		printf("AMETHYST WIFI: [w5c] prefs REFUSED: no buffer; boot goes on unchanged\n");
++		return;
++	}
++	off_t size = -1;
++	int got = amethyst_w5c_prefs_read(ctx, buf, 1024, &size);
++	int kind = got >= 0 ? amethyst_w5c_prefs_kind(buf, got, size) : 0;
++	if (got < 0 || kind == 0) {
++		printf("AMETHYST WIFI: [w5c] prefs REFUSED: .GlobalPreferences.plist is %s (read %d, size %lld), not one of the two known "
++		    "files; left alone, boot goes on unchanged\n", got < 0 ? "unreadable" : kinds[0], got, (long long)size);
++		kfree_data(buf, 1024);
++		return;
++	}
++	if (kind != want) {
++		const uint8_t *bytes = want == 2 ? amethyst_w5c_merged_prefs : amethyst_w5c_seed_prefs;
++		const int length = want == 2 ? (int)sizeof(amethyst_w5c_merged_prefs) : (int)sizeof(amethyst_w5c_seed_prefs);
++		vnode_t vp = NULLVP;
++		int resid = 0;
++		int error = vnode_open(amethyst_w5c_prefs_path, O_TRUNC | FWRITE | O_NOFOLLOW, 0600, 0, &vp, ctx);
++		if (!error) {
++			error = vn_rdwr(UIO_WRITE, vp, (caddr_t)(uintptr_t)bytes, length, 0, UIO_SYSSPACE, IO_NOAUTH | IO_SYNC,
++			    vfs_context_ucred(ctx), &resid, vfs_context_proc(ctx));
++			if (!error && resid) {
++				error = EIO;
++			}
++			struct vnode_attr va;
++			VATTR_INIT(&va);
++			VATTR_SET(&va, va_uid, 501);
++			VATTR_SET(&va, va_gid, 501);
++			VATTR_SET(&va, va_mode, 0600);
++			int own = vnode_setattr(vp, &va, ctx);
++			if (!error) {
++				error = own;
++			}
++			vnode_close(vp, FWRITE, ctx);
++		}
++		got = amethyst_w5c_prefs_read(ctx, buf, 1024, &size);
++		int now = got >= 0 ? amethyst_w5c_prefs_kind(buf, got, size) : 0;
++		printf("AMETHYST WIFI: [w5c] prefs %s: was %s, wrote %s (%d bytes, 501:501 0600) rc=%d, read back %s\n",
++		    want == 2 ? "switches written" : "restored", kinds[kind], kinds[want], length, error,
++		    now == want ? "matches" : "DOES NOT MATCH");
++	} else {
++		printf("AMETHYST WIFI: [w5c] prefs already %s (%d bytes), nothing written\n", kinds[kind], got);
++	}
++	kfree_data(buf, 1024);
++	vnode_t vp = NULLVP;
++	if (vnode_lookup(amethyst_w5c_prefs_path, VNODE_LOOKUP_NOFOLLOW, &vp, ctx) == 0) {
++		amethyst_w5c_watch_vid = vnode_vid(vp);
++		amethyst_w5c_watch_vp = vp;     /* compared, never dereferenced: a recycled vnode has another vid */
++		vnode_put(vp);
++		printf("AMETHYST WIFI: [w5c] prefs watch on: the first 8 opens of the file are logged (launchd not started yet)\n");
++	}
++}
++
+ static int
+ native_owner_data_prepare(proc_t p, user_addr_t scratch)
+ {
+@@ -8176,6 +8358,7 @@
+ 	if (!error) native_owner_data_stage = 4;
+ 	if (!error) native_gpu_addon_prepare(p, scratch);
+ 	if (!error) native_staged_apps_prepare(p, scratch, data_mount);
++	if (!error) amethyst_w5c_prefs();
+ done:
+ 	if (data_root) vnode_put(data_root);
+ 	native_owner_data_status = error;
+diff -ruN a/bsd/kern/kern_exit.c b/bsd/kern/kern_exit.c
+--- a/bsd/kern/kern_exit.c
++++ b/bsd/kern/kern_exit.c
+@@ -1893,6 +1893,42 @@
+ }
+ 
+ void
++/*
++ * amethyst W5c (PLAN-wifi.md section 51, amethyst-webkit-lc bit 4): one row per exit of a WebKit process or Safari (first 96), since
++ * none of them writes a crash report on this board: which one, how long it lived, exit status or signal, the exit reason, and the last
++ * exception the [w5c] exception row saw for that pid (osfmk/vm/bsd_vm.c). Read only.
++ */
++extern uint32_t amethyst_w5c_mask(void);
++extern int amethyst_w5c_kind(proc_t p);
++extern int amethyst_w5c_last_fault(int pid, uint64_t out[4]);
++static uint32_t amethyst_w5c_exits;
++static void
++amethyst_w5c_exit(proc_t p, int rv)
++{
++	if (!(amethyst_w5c_mask() & 4)) {
++		return;
++	}
++	int kind = amethyst_w5c_kind(p);
++	if (kind == 0 || os_atomic_inc(&amethyst_w5c_exits, relaxed) > 96) {
++		return;
++	}
++	static const char *const kinds[6] = {"", "WebContent", "Networking", "GPU", "WebKit-other", "MobileSafari"};
++	struct timeval now;
++	microtime(&now);
++	int64_t ms = ((int64_t)now.tv_sec - (int64_t)p->p_start.tv_sec) * 1000 +
++	    ((int64_t)now.tv_usec - (int64_t)p->p_start.tv_usec) / 1000;
++	os_reason_t r = p->p_exit_reason;
++	char *desc = r != OS_REASON_NULL ? exit_reason_get_string_desc(r) : NULL;
++	uint64_t f[4] = {0, 0, 0, 0};
++	int faults = amethyst_w5c_last_fault(proc_getpid(p), f);
++	printf("AMETHYST WIFI: [w5c] exit pid %d %s (%s) after %lld ms: %s %d; reason %s ns %u code 0x%llx flags 0x%llx \"%s\"; "
++	    "exceptions %d, last exc %llu code 0x%llx addr 0x%llx pc 0x%llx\n",
++	    proc_getpid(p), kinds[kind], proc_best_name(p), ms, WIFSIGNALED(rv) ? "signal" : "exit",
++	    WIFSIGNALED(rv) ? WTERMSIG(rv) : WEXITSTATUS(rv), r != OS_REASON_NULL ? "yes" : "none",
++	    r != OS_REASON_NULL ? r->osr_namespace : 0, r != OS_REASON_NULL ? r->osr_code : 0ULL,
++	    r != OS_REASON_NULL ? r->osr_flags : 0ULL, desc != NULL ? desc : "", faults, f[0], f[1], f[2], f[3]);
++}
++
+ proc_prepareexit(proc_t p, int rv, boolean_t perf_notify)
+ {
+ 	mach_exception_data_type_t code = 0, subcode = 0;
+@@ -1911,6 +1947,7 @@
+ 	boot_progress_exit(proc_getpid(p),p->p_name,rv,
+ 	    p->p_exit_reason ? p->p_exit_reason->osr_namespace : 0,
+ 	    p->p_exit_reason ? p->p_exit_reason->osr_code : 0);
++	amethyst_w5c_exit(p, rv);
+ 
+ 	if (p->p_crash_behavior != 0 || p == initproc) {
+ 		proc_handle_critical_exit(p, rv);
+diff -ruN a/bsd/vfs/vfs_vnops.c b/bsd/vfs/vfs_vnops.c
+--- a/bsd/vfs/vfs_vnops.c
++++ b/bsd/vfs/vfs_vnops.c
+@@ -702,6 +702,14 @@
+ 	}
+ 
+ 	*fmodep = fmode;
++	/* amethyst W5c: who opens the global preferences file first (bsd/kern/kern_exec.c); one pointer test while not armed */
++	{
++		extern vnode_t volatile amethyst_w5c_watch_vp;
++		extern void amethyst_w5c_open_watch(vnode_t);
++		if (amethyst_w5c_watch_vp != NULLVP) {
++			amethyst_w5c_open_watch(vp);
++		}
++	}
+ 	return 0;
+ 
+ bad:
+diff -ruN a/iokit/Kernel/IOUserClient.cpp b/iokit/Kernel/IOUserClient.cpp
+--- a/iokit/Kernel/IOUserClient.cpp
++++ b/iokit/Kernel/IOUserClient.cpp
+@@ -4359,6 +4359,25 @@
+ 	return false;
+ }
+ 
++/*
++ * amethyst W5c (PLAN-wifi.md section 51, security/mac_process.c): at the three open checks only, a service with a grant list also
++ * passes for WebKit's GPU process when amethyst_w5c_gpu_grant says so (amethyst-webkit-lc bit 2, Apple's binary, the AGXAccelerator
++ * only). Setting properties keeps the name list alone.
++ */
++extern "C" int amethyst_w5c_gpu_grant(const char * service_class, int site);
++extern "C" void amethyst_w5c_open_row(const char * service_class, uint32_t type, int result, int stage);
++static bool
++native_sandbox_grant_open(IOService * service, int site)
++{
++	if (native_sandbox_grant(service)) {
++		return true;
++	}
++	if (!OSDynamicCast(OSString, service->getProperty("NativeSandboxGrantProcess"))) {
++		return false;
++	}
++	return amethyst_w5c_gpu_grant(service->getMetaClass()->getClassName(), site) != 0;
++}
++
+ kern_return_t
+ is_io_service_open_extended(
+ 	io_object_t _service,
+@@ -4387,7 +4406,8 @@
+ 	}
+ 
+ #if CONFIG_MACF
+-	if (!native_sandbox_grant(service) && mac_iokit_check_open_service(kauth_cred_get(), service, connect_type) != 0) {
++	if (!native_sandbox_grant_open(service, 0) && mac_iokit_check_open_service(kauth_cred_get(), service, connect_type) != 0) {
++		amethyst_w5c_open_row(service->getMetaClass()->getClassName(), connect_type, kIOReturnNotPermitted, 0);
+ 		return kIOReturnNotPermitted;
+ 	}
+ #endif
+@@ -4547,7 +4567,7 @@
+ 			}
+ #if CONFIG_MACF
+ 			/* The service's grant (native_sandbox_grant) stands in for the sandbox's verdict on the render server's open. */
+-			else if (!native_sandbox_grant(service)
++			else if (!native_sandbox_grant_open(service, 1)
+ 			    && 0 != mac_iokit_check_open(kauth_cred_get(), client, connect_type)) {
+ 				IOLog("IOUC %s failed MACF in process %s\n",
+ 				    client->getMetaClass()->getClassName(), creatorNameCStr);
+@@ -4556,7 +4576,7 @@
+ #endif
+ 
+ 			if ((kIOReturnSuccess == res)
+-			    && !native_sandbox_grant(service)
++			    && !native_sandbox_grant_open(service, 2)
+ 			    && gIOUCFilterCallbacks
+ 			    && gIOUCFilterCallbacks->io_filter_resolver) {
+ 				io_filter_policy_t filterPolicy;
+@@ -4591,6 +4611,7 @@
+ 		}
+ 	}while (false);
+ 
++	amethyst_w5c_open_row(service->getMetaClass()->getClassName(), connect_type, res, 1);
+ 	*connection = client;
+ 	*result = res;
+ 
+diff -ruN a/osfmk/kern/exception.c b/osfmk/kern/exception.c
+--- a/osfmk/kern/exception.c
++++ b/osfmk/kern/exception.c
+@@ -813,6 +813,9 @@
+ 	/* Amethyst diagnostic: memory attributes of a user data abort with boot-arg amethyst-exc-mem=1 (osfmk/vm/bsd_vm.c); read only */
+ 	extern void amethyst_exc_mem(exception_type_t, mach_exception_data_t, mach_msg_type_number_t);
+ 	amethyst_exc_mem(exception, code, codeCnt);
++	/* amethyst W5c: every exception of WebKit's processes and Safari with amethyst-webkit-lc bit 4 (osfmk/vm/bsd_vm.c); read only */
++	extern void amethyst_w5c_exc(exception_type_t, mach_exception_data_t, mach_msg_type_number_t);
++	amethyst_w5c_exc(exception, code, codeCnt);
+ 
+ #if (DEVELOPMENT || DEBUG)
+ #ifdef MACH_BSD
+diff -ruN a/osfmk/kern/ipc_kobject.c b/osfmk/kern/ipc_kobject.c
+--- a/osfmk/kern/ipc_kobject.c
++++ b/osfmk/kern/ipc_kobject.c
+@@ -776,7 +776,11 @@
+ 		kern_return_t kr = mac_task_kobj_msg_evaluate(curproc,
+ 		    request_msgh_id, idx);
+ 		if (kr != KERN_SUCCESS) {
+-			if (amethyst_mig_deny_bits() & 2) {
++			/* amethyst W5c: also for WebKit's processes and Safari with amethyst-webkit-lc bit 4 (W5b's 12 refusals of kobjidx 135) */
++			extern uint32_t amethyst_w5c_mask(void);
++			extern int amethyst_w5c_kind(struct proc *);
++			if ((amethyst_mig_deny_bits() & 2) ||
++			    ((amethyst_w5c_mask() & 4) && amethyst_w5c_kind((struct proc *)curproc) != 0)) {
+ 				amethyst_mig_deny(curtask, curproc, port, request_msgh_id, idx, kr);
+ 			}
+ 			if (amethyst_mig_deny_bits() & 8) {
+diff -ruN a/osfmk/vm/bsd_vm.c b/osfmk/vm/bsd_vm.c
+--- a/osfmk/vm/bsd_vm.c
++++ b/osfmk/vm/bsd_vm.c
+@@ -103,6 +103,174 @@
+ }
+ static const char *const amethyst_exc_mem_kinds[] = {"null", "anon", "device-pager", "pager", "submap"};
+ 
++/*
++ * amethyst W5c (PLAN-wifi.md section 51, amethyst-webkit-lc bit 4), for WebKit's processes and Safari only (security/mac_process.c
++ * amethyst_w5c_kind). Rows, read only; nothing about delivery, protections or mappings changes.
++ * - JIT copy: the map entry XNU copied from a JIT entry and took execute away from (osfmk/vm/vm_map.c
++ *   vm_map_entry_copy_code_signing, the "CODE SIGNING: ... removing execute access" line). Kept per pid (32 ranges).
++ * - Exception: every exception of those processes (first 64 rows): type, codes, pc, far, ESR, and for pc and far the map entry
++ *   (range, protection, max, JIT flag, user tag) and whether the address lies in a JIT copy from above: does JavaScriptCore jump into
++ *   or write the copy it lost execute on?
++ * - The last exception per pid, read and forgotten by the exit row (bsd/kern/kern_exit.c amethyst_w5c_exit).
++ */
++#include <kern/locks.h>
++extern uint32_t amethyst_w5c_mask(void);
++extern int amethyst_w5c_kind(struct proc *);
++static const char *const amethyst_w5c_kinds[6] = {"", "WebContent", "Networking", "GPU", "WebKit-other", "MobileSafari"};
++#define AMETHYST_W5C_SLOTS 32
++static struct {
++	int pid;
++	uint64_t start, end;
++} amethyst_w5c_jit[AMETHYST_W5C_SLOTS];
++static uint32_t amethyst_w5c_jit_next, amethyst_w5c_jit_rows, amethyst_w5c_exc_rows;
++static struct {
++	int pid;
++	int count;
++	uint64_t exc, code, addr, pc;
++} amethyst_w5c_fault[AMETHYST_W5C_SLOTS];
++static LCK_GRP_DECLARE(amethyst_w5c_grp, "amethyst-w5c");
++static LCK_MTX_DECLARE(amethyst_w5c_lock, &amethyst_w5c_grp);
++
++void amethyst_w5c_jit_copy(vm_map_t map, uint64_t start, uint64_t end, uint64_t from_start, uint64_t from_end, unsigned prot,
++    unsigned max_prot);
++void
++amethyst_w5c_jit_copy(vm_map_t map, uint64_t start, uint64_t end, uint64_t from_start, uint64_t from_end, unsigned prot,
++    unsigned max_prot)
++{
++	if (!(amethyst_w5c_mask() & 4)) {
++		return;
++	}
++	task_t task = current_task();
++	struct proc *p = task == kernel_task ? NULL : (struct proc *)get_bsdtask_info(task);
++	int kind = p != NULL ? amethyst_w5c_kind(p) : 0;
++	if (kind == 0) {
++		return;
++	}
++	const int pid = proc_pid(p);
++	lck_mtx_lock(&amethyst_w5c_lock);
++	uint32_t slot = amethyst_w5c_jit_next++ % AMETHYST_W5C_SLOTS;
++	amethyst_w5c_jit[slot].pid = pid;
++	amethyst_w5c_jit[slot].start = start;
++	amethyst_w5c_jit[slot].end = end;
++	uint32_t row = ++amethyst_w5c_jit_rows;
++	lck_mtx_unlock(&amethyst_w5c_lock);
++	if (row <= 32) {
++		printf("AMETHYST WIFI: [w5c] jit copy pid %d %s: entry 0x%llx-0x%llx (%llu KiB) copied from JIT entry 0x%llx-0x%llx, "
++		    "execute removed (prot %x max %x), %s map\n", pid, amethyst_w5c_kinds[kind], start, end, (end - start) >> 10,
++		    from_start, from_end, prot, max_prot, map == task->map ? "own" : "another");
++	}
++}
++
++static void
++amethyst_w5c_entry(vm_map_t map, uint64_t addr, int pid, char *out, size_t outlen)
++{
++	vm_map_entry_t e = VM_MAP_ENTRY_NULL;
++	int in_copy = 0;
++	lck_mtx_lock(&amethyst_w5c_lock);
++	for (int i = 0; i < AMETHYST_W5C_SLOTS; i++) {
++		if (amethyst_w5c_jit[i].pid == pid && addr >= amethyst_w5c_jit[i].start && addr < amethyst_w5c_jit[i].end) {
++			in_copy = 1;
++		}
++	}
++	lck_mtx_unlock(&amethyst_w5c_lock);
++	vm_map_lock_read(map);
++	if (vm_map_lookup_entry(map, addr, &e)) {
++		snprintf(out, outlen, "entry 0x%llx-0x%llx prot %x max %x jit %d tag %u%s", (uint64_t)e->vme_start, (uint64_t)e->vme_end,
++		    e->protection, e->max_protection, e->used_for_jit ? 1 : 0, VME_ALIAS(e), in_copy ? " IN A JIT COPY" : "");
++	} else {
++		snprintf(out, outlen, "unmapped%s", in_copy ? " IN A JIT COPY" : "");
++	}
++	vm_map_unlock_read(map);
++}
++
++void amethyst_w5c_exc(exception_type_t, mach_exception_data_t, mach_msg_type_number_t);
++void
++amethyst_w5c_exc(exception_type_t exception, mach_exception_data_t code, mach_msg_type_number_t codeCnt)
++{
++	if (!(amethyst_w5c_mask() & 4)) {
++		return;
++	}
++	task_t task = current_task();
++	struct proc *p = task == kernel_task ? NULL : (struct proc *)get_bsdtask_info(task);
++	int kind = p != NULL ? amethyst_w5c_kind(p) : 0;
++	if (kind == 0 || task->map == VM_MAP_NULL) {
++		return;
++	}
++	struct arm_saved_state *state = get_user_regs(current_thread());
++	uint64_t top = vm_map_max(task->map), mask = 1;
++	while (mask && mask - 1 < top) {
++		mask <<= 1;
++	}
++	mask = mask ? mask - 1 : ~0ULL;
++	const uint64_t pc = state != NULL ? get_saved_state_pc(state) & mask : 0;
++	const uint64_t far = state != NULL ? get_saved_state_far(state) & mask : 0;
++	const uint64_t esr = state != NULL ? get_saved_state_esr(state) : 0;
++	const uint64_t c0 = codeCnt > 0 ? (uint64_t)code[0] : 0, c1 = codeCnt > 1 ? (uint64_t)code[1] : 0;
++	const int pid = proc_pid(p);
++	lck_mtx_lock(&amethyst_w5c_lock);
++	/* EXC_CRASH and EXC_CORPSE_NOTIFY follow a fault on the way out: the fault before them is the one kept */
++	if (exception != EXC_CRASH && exception != EXC_CORPSE_NOTIFY) {
++		int slot = -1;
++		for (int i = 0; i < AMETHYST_W5C_SLOTS; i++) {
++			if (amethyst_w5c_fault[i].pid == pid) {
++				slot = i;
++				break;
++			}
++			if (slot < 0 && amethyst_w5c_fault[i].pid == 0) {
++				slot = i;
++			}
++		}
++		if (slot >= 0) {
++			amethyst_w5c_fault[slot].pid = pid;
++			amethyst_w5c_fault[slot].count++;
++			amethyst_w5c_fault[slot].exc = (uint64_t)exception;
++			amethyst_w5c_fault[slot].code = c0;
++			amethyst_w5c_fault[slot].addr = exception == EXC_BAD_ACCESS ? c1 & mask : c1;
++			amethyst_w5c_fault[slot].pc = pc;
++		}
++	}
++	uint32_t row = ++amethyst_w5c_exc_rows;
++	lck_mtx_unlock(&amethyst_w5c_lock);
++	if (row > 64) {
++		return;
++	}
++	char *where = kalloc_data(256, Z_WAITOK | Z_ZERO);
++	if (where == NULL) {
++		return;
++	}
++	if (state != NULL) {
++		amethyst_w5c_entry(task->map, pc, pid, where, 128);
++		amethyst_w5c_entry(task->map, far, pid, where + 128, 128);
++	}
++	printf("AMETHYST WIFI: [w5c] exception pid %d %s: exc %d codes 0x%llx 0x%llx esr 0x%llx ec 0x%llx pc 0x%llx (%s) far 0x%llx (%s)\n",
++	    pid, amethyst_w5c_kinds[kind], exception, c0, c1, esr, (esr >> 26) & 0x3f, pc, where, far, where + 128);
++	kfree_data(where, 256);
++}
++
++int amethyst_w5c_last_fault(int pid, uint64_t out[4]);
++int
++amethyst_w5c_last_fault(int pid, uint64_t out[4])
++{
++	int count = 0;
++	lck_mtx_lock(&amethyst_w5c_lock);
++	for (int i = 0; i < AMETHYST_W5C_SLOTS; i++) {
++		if (amethyst_w5c_fault[i].pid == pid) {
++			count = amethyst_w5c_fault[i].count;
++			out[0] = amethyst_w5c_fault[i].exc;
++			out[1] = amethyst_w5c_fault[i].code;
++			out[2] = amethyst_w5c_fault[i].addr;
++			out[3] = amethyst_w5c_fault[i].pc;
++			amethyst_w5c_fault[i].pid = 0;
++			amethyst_w5c_fault[i].count = 0;
++		}
++		if (amethyst_w5c_jit[i].pid == pid) {
++			amethyst_w5c_jit[i].pid = 0;      /* the pid may be reused */
++		}
++	}
++	lck_mtx_unlock(&amethyst_w5c_lock);
++	return count;
++}
++
+ void amethyst_exc_mem(exception_type_t, mach_exception_data_t, mach_msg_type_number_t);
+ void
+ amethyst_exc_mem(exception_type_t exception, mach_exception_data_t code, mach_msg_type_number_t codeCnt)
+diff -ruN a/osfmk/vm/vm_map.c b/osfmk/vm/vm_map.c
+--- a/osfmk/vm/vm_map.c
++++ b/osfmk/vm/vm_map.c
+@@ -485,7 +485,7 @@
+ vm_map_entry_copy_code_signing(
+ 	vm_map_t map,
+ 	vm_map_entry_t new,
+-	vm_map_entry_t old __unused)
++	vm_map_entry_t old)
+ {
+ 	if (VM_MAP_POLICY_ALLOW_JIT_COPY(map)) {
+ 		assert(new->used_for_jit == old->used_for_jit);
+@@ -504,6 +504,10 @@
+ 			    "removing execute access");
+ 			new->protection &= ~VM_PROT_EXECUTE;
+ 			new->max_protection &= ~VM_PROT_EXECUTE;
++			/* amethyst W5c: a row for WebKit's processes and Safari with amethyst-webkit-lc bit 4 (osfmk/vm/bsd_vm.c); read only */
++			extern void amethyst_w5c_jit_copy(vm_map_t, uint64_t, uint64_t, uint64_t, uint64_t, unsigned, unsigned);
++			amethyst_w5c_jit_copy(map, (uint64_t)new->vme_start, (uint64_t)new->vme_end, (uint64_t)old->vme_start,
++			    (uint64_t)old->vme_end, new->protection, new->max_protection);
+ 		}
+ 		new->used_for_jit = FALSE;
+ 	}
+diff -ruN a/security/mac_process.c b/security/mac_process.c
+--- a/security/mac_process.c
++++ b/security/mac_process.c
+@@ -945,11 +945,169 @@
+ 	"/System/Library/ExtensionKit/Extensions/NetworkingExtension.appex/com.apple.WebKit.Networking",
+ 	"/System/Library/ExtensionKit/Extensions/GPUExtension.appex/com.apple.WebKit.GPU",
+ };
++
++/*
++ * amethyst W5c (PLAN-wifi.md section 51): from W5c on amethyst-webkit-lc is a bit mask. It was only ever 1, which keeps its meaning, so
++ * W5 boot 2 and G8d boot 2 behave as before. 1 the launch-constraint pass below; 2 the WebKit GPU process may open the AGXAccelerator
++ * (amethyst_w5c_gpu_grant); 4 the [w5c] rows (exits, exceptions, JIT copies, IOKit opens, MIG denials of WebKit processes and Safari,
++ * who reads the preferences file); 8 Safari's GPU-process switches in the global preferences file (bsd/kern/kern_exec.c). One argument,
++ * because G8d boot 2's command line has 8 of its 1000 bytes free. Image A = 7, image B = 15.
++ */
++uint32_t amethyst_w5c_mask(void);
++uint32_t
++amethyst_w5c_mask(void)
++{
++	static uint32_t cached = UINT32_MAX;
++	uint32_t v = os_atomic_load(&cached, relaxed);
++	if (v == UINT32_MAX) {
++		v = 0;
++		if (!PE_parse_boot_argn("amethyst-webkit-lc", &v, sizeof(v))) {
++			v = 0;
++		}
++		v &= 15;
++		os_atomic_store(&cached, v, relaxed);
++	}
++	return v;
++}
++
++/* By the process's long name (its executable's file name, 32 characters kept): 1 WebContent, 2 Networking, 3 GPU, 4 another WebKit
++ * process (the captive-portal page process, ...), 5 MobileSafari; 0 anything else. A name only chooses rows: the grant also checks the
++ * executable's path and signature. */
++int amethyst_w5c_kind(proc_t p);
++int
++amethyst_w5c_kind(proc_t p)
++{
++	if (p == PROC_NULL) {
++		return 0;
++	}
++	const char *name = proc_best_name(p);
++	if (name == NULL) {
++		return 0;
++	}
++	if (strncmp(name, "MobileSafari", 13) == 0) {
++		return 5;
++	}
++	if (strncmp(name, "com.apple.WebKit", 16) != 0) {
++		return 0;
++	}
++	if (strncmp(name, "com.apple.WebKit.WebContent", 28) == 0) {
++		return 1;
++	}
++	if (strncmp(name, "com.apple.WebKit.Networking", 28) == 0) {
++		return 2;
++	}
++	if (strncmp(name, "com.apple.WebKit.GPU", 21) == 0) {
++		return 3;
++	}
++	return 4;
++}
++
++/* NULL when p runs Apple's WebKit GPU binary: at GPUExtension.appex's system path, a platform binary, its CDHash in the static
++ * (built-in) trust cache. The same three tests as the launch-constraint pass, made on the running process at open time. */
++static const char *
++amethyst_w5c_check_gpu_binary(proc_t p)
++{
++	vnode_t vp = proc_getexecutablevnode(p);
++	if (vp == NULLVP) {
++		return "no executable vnode";
++	}
++	char *path = kalloc_data(MAXPATHLEN, Z_WAITOK | Z_ZERO);
++	int len = MAXPATHLEN;
++	int error = path != NULL ? vn_getpath(vp, path, &len) : ENOMEM;
++	vnode_put(vp);
++	const char *why = NULL;
++	if (error != 0) {
++		why = "no path";
++	} else if (strncmp(path, amethyst_webkit_paths[2], MAXPATHLEN) != 0) {
++		why = "not at GPUExtension.appex/com.apple.WebKit.GPU";
++	}
++	if (path != NULL) {
++		kfree_data(path, MAXPATHLEN);
++	}
++	if (why != NULL) {
++		return why;
++	}
++	struct cs_blob *blob = csproc_get_blob(p);
++	const uint8_t *cd = blob != NULL ? csblob_get_cdhash(blob) : NULL;
++	TrustCacheQueryToken_t token;
++	if (cd == NULL) {
++		return "no code signature";
++	}
++	if (!csblob_get_platform_binary(blob)) {
++		return "not a platform binary";
++	}
++	if (query_trust_cache(kTCQueryTypeStatic, cd, &token) != KERN_SUCCESS) {
++		return "CDHash not in the static trust cache";
++	}
++	return NULL;
++}
++
++/*
++ * W5c-1: the sandbox refuses WebKit's GPU process the AGXAccelerator (W5b: iokit-open-service, 44 times). With bit 2 the open passes
++ * for exactly that process (Apple's binary, amethyst_w5c_check_gpu_binary) and exactly that class; called by
++ * native_sandbox_grant_open (iokit/Kernel/IOUserClient.cpp) only for a service that carries a grant list, and only at the open checks
++ * (open-service, open, the user-client filter), never for setting properties. site 0/1/2 = those three checks.
++ */
++volatile uint32_t amethyst_w5c_grants, amethyst_w5c_refusals;
++int amethyst_w5c_gpu_grant(const char *service_class, int site);
++int
++amethyst_w5c_gpu_grant(const char *service_class, int site)
++{
++	if (!(amethyst_w5c_mask() & 2)) {
++		return 0;
++	}
++	proc_t p = current_proc();
++	if (amethyst_w5c_kind(p) != 3) {
++		return 0;
++	}
++	static const char *const sites[3] = {"open-service", "open", "filter"};
++	const char *site_name = site >= 0 && site < 3 ? sites[site] : "?";
++	const char *why = (service_class == NULL || strcmp(service_class, "AGXAccelerator") != 0) ? "not the AGXAccelerator" :
++	    amethyst_w5c_check_gpu_binary(p);
++	if (why != NULL) {
++		if (os_atomic_inc(&amethyst_w5c_refusals, relaxed) <= 8) {
++			printf("AMETHYST WIFI: [w5c] gpu grant REFUSED pid %d %s at %s: %s\n", proc_getpid(p),
++			    service_class != NULL ? service_class : "?", site_name, why);
++		}
++		return 0;
++	}
++	uint32_t n = os_atomic_inc(&amethyst_w5c_grants, relaxed);
++	if (n <= 12) {
++		printf("AMETHYST WIFI: [w5c] gpu grant %u: pid %d AGXAccelerator at %s (Apple's binary, static trust cache)\n", n,
++		    proc_getpid(p), site_name);
++	}
++	return 1;
++}
++
++/* Bit 4: every IOKit open by a WebKit process or Safari, refused or not (first 64): the class, the connect type and the result. stage 0
++ * = refused by the sandbox at open-service, 1 = the open's own result. A W5c B-image check: whether WebContent opens IOSurfaceRoot and
++ * whether the GPU process opens the AGXAccelerator at all. */
++volatile uint32_t amethyst_w5c_open_rows, amethyst_w5c_gpu_opens;
++void amethyst_w5c_open_row(const char *service_class, uint32_t type, int result, int stage);
++void
++amethyst_w5c_open_row(const char *service_class, uint32_t type, int result, int stage)
++{
++	if (!(amethyst_w5c_mask() & 4)) {
++		return;
++	}
++	proc_t p = current_proc();
++	int kind = amethyst_w5c_kind(p);
++	if (kind == 0) {
++		return;
++	}
++	static const char *const kinds[6] = {"", "WebContent", "Networking", "GPU", "WebKit-other", "MobileSafari"};
++	if (kind == 3 && stage == 1 && result == 0 && service_class != NULL && strcmp(service_class, "AGXAccelerator") == 0) {
++		os_atomic_inc(&amethyst_w5c_gpu_opens, relaxed);
++	}
++	if (os_atomic_inc(&amethyst_w5c_open_rows, relaxed) <= 64) {
++		printf("AMETHYST WIFI: [w5c] open pid %d %s %s type %u: %s 0x%x\n", proc_getpid(p), kinds[kind],
++		    service_class != NULL ? service_class : "?", type, stage == 0 ? "sandbox REFUSED" : "result", (unsigned)result);
++	}
++}
+ static int
+ amethyst_webkit_lc_exempt(struct image_params *imgp)
+ {
+-	uint32_t on = 0;
+-	if (!PE_parse_boot_argn("amethyst-webkit-lc", &on, sizeof(on)) || on != 1 || imgp->ip_vp == NULLVP) {
++	if (!(amethyst_w5c_mask() & 1) || imgp->ip_vp == NULLVP) {
+ 		return 0;
+ 	}
+ 	char path[MAXPATHLEN];

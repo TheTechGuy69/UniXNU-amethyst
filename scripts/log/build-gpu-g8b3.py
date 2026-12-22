@@ -58,6 +58,11 @@ def series_text():
     # The older series-end proofs read the series without G8c boot 2's last patch (which must be last when G8C2 is on), and without
     # G8d boot 2's lookup watch after it (last when G8D2 is on).
     text = (DEV / 'patches/xnu/series').read_text().rstrip()
+    w5c = '\namethyst-w5c.patch'   # W5c (PLAN-wifi.md 51): last, after the lookup watch; the GPU side is G8d boot 2's unchanged
+    if text.endswith(w5c):
+        if os.environ.get('AMETHYST_W5C') != '1': raise SystemExit('source proof failed: amethyst-w5c.patch is in the series without AMETHYST_W5C')
+        text = text[:-len(w5c)]
+    elif os.environ.get('AMETHYST_W5C') == '1': raise SystemExit('source proof failed: amethyst-w5c.patch is not last in the series')
     watch = '\namethyst-lookup-watch.patch'
     if text.endswith(watch):
         if not G8D2: raise SystemExit('source proof failed: amethyst-lookup-watch.patch is in the series without AMETHYST_G8D2')
