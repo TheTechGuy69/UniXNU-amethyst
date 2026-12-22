@@ -1,0 +1,54 @@
+From: amethyst W5c A6 (owner 2026-12-23)
+Subject: [PATCH] hid: digit guide flag for the GPU probe, no volume-up row while digit keys are on, [w5t] rows only on the 123 row
+
+native_hid_digit_guide (exported, weak in the GPU probe) is 1 while digit keys are on (bit 512) and Volume Up is held; the probe draws
+1 2 3 4 5 6 7 8 9 0 over the columns (amethyst-webkit-lc bit 4096). The H1c keyboard row also skips Volume Up while digit keys are on.
+[w5t] rows only for taps that start on the 123 row outside the space bar (y >= 982 pt, x < 460 or > 1000 pt): A5's bottom 120 pt took in
+the z-m letter row, so a tap row could have shown a letter typed into a password field.
+---
+--- a/NativeHidInput.cpp	2026-12-23 01:20:55.581740562 +0800
++++ b/NativeHidInput.cpp	2026-12-23 02:01:40.755881919 +0800
+@@ -171,12 +171,15 @@
+ // kernel for backboardd: usage page, usage, down. Fields of kIOHIDEventTypeKeyboard (3): page 0x30000, usage 0x30001, down 0x30002.
+ enum : uint32_t {kKeyboard=3,kKeyboardPage=0x30000,kKeyboardUsage=0x30001,kKeyboardDown=0x30002,kKeyboardRows=24};
+ extern "C" {volatile uint32_t native_hid_keyboard_rows;}
++// 0006 (W5c A6, amethyst-webkit-lc bit 4096 in the GPU probe): 1 while digit keys are on and volume up is held, else 0. The GPU probe's
++// digit guide reads it (weak); it says nothing about taps.
++extern "C" {volatile uint32_t native_hid_digit_guide;}
+ static void dispatch(IOService *self,OSObject *event,IOOptionBits options) {
+     if(event && native_hid_keyboard_rows<kKeyboardRows && call<uint32_t,IOOptionBits>(event,kGetType,kDivGetType,0)==kKeyboard) {
+         const int32_t page=call<int32_t,uint32_t,IOOptionBits>(event,kGetInteger,kDivGetInteger,kKeyboardPage,0);
+         const int32_t usage=call<int32_t,uint32_t,IOOptionBits>(event,kGetInteger,kDivGetInteger,kKeyboardUsage,0);
+         const int32_t down=call<int32_t,uint32_t,IOOptionBits>(event,kGetInteger,kDivGetInteger,kKeyboardDown,0);
+-        if(!(digitsOn && page==7)) {   // 0005: never a row for a keyboard-page key while digit keys are on
++        if(!(digitsOn && (page==7 || (page==0xc && usage==0xe9)))) {   // 0005: never a row for a keyboard-page key while digit keys are on; 0006: nor volume up
+         native_hid_keyboard_rows=native_hid_keyboard_rows+1;
+         IOLog("amethyst-hid: dispatched keyboard %u page 0x%x usage 0x%x down %d driver %p\n",(unsigned)native_hid_keyboard_rows,
+               (unsigned)page,(unsigned)usage,(int)down,self);
+@@ -360,7 +363,9 @@
+         if(!edge::tapRowsOn)return;
+         BottomTap &t=taps[id&0xff];
+         if(isNew) {
+-            t.on=toPtY(y)>=1024-120;
++            // 0006: only the 123 / globe row outside the space bar (A4: 123 at y 984-999 pt; the letter row above ends at 979), so no row
++            // can show a letter key typed into a password field
++            t.on=toPtY(y)>=982 && (toPtX(x)<460 || toPtX(x)>1000);
+             if(t.on){t.downMs=nowMs();t.x0=x;t.y0=y;t.moved=0;t.dx=0;t.dy=0;}
+             return;
+         }
+@@ -486,6 +491,7 @@
+         const uint8_t was=self->buttons;
+         self->buttons=static_cast<uint8_t>(uintptr_t(mask)&0xe);
+         if(!self->buttonsOnly)edge::volumeUpHeld=(self->buttons&4)!=0;   // 0005 bit 512 (report 2: bit 1 power, 2 volume up, 3 volume down)
++        if(!self->buttonsOnly)native_hid_digit_guide=edge::digitsOn && edge::volumeUpHeld ? 1u : 0u;   // 0006: the guide
+         if(self->homeByVolume && !self->buttonsOnly) {   // 0005 bit 1024
+             const bool downNow=(self->buttons&8)!=0,downBefore=(was&8)!=0;
+             if(downNow && !downBefore){self->volumeDownSince=nowMs();self->volumeDownSpoiled=(self->buttons&6)!=0;}
+@@ -599,6 +605,7 @@
+                     edge::narrowBottom=true;
+                     IOLog("amethyst-hid: [w5t] on: bottom edge band 16 px (sides 16 px in the bottom 120 pt, 48 px elsewhere), a row per tap that starts in the bottom 120 pt\n");
+                 } else IOLog("amethyst-hid: [w5t] on: edge bands 48 px, a row per tap that starts in the bottom 120 pt\n");
++                IOLog("amethyst-hid: [w5t] rows only for the 123 row outside the space bar (y >= 982 pt, x < 460 or > 1000 pt)\n");
+             }
+             if(PE_parse_boot_argn("amethyst-webkit-lc",&lc,sizeof(lc)) && (lc&512) && !edge::digitsOn) {
+                 edge::digitsOn=true;

@@ -46,6 +46,9 @@ static volatile uint32_t native_touch_seq,native_touch_count,native_touch_hid_re
 static volatile int native_touch_xs[12],native_touch_ys[12],native_touch_ids[12];
 static void native_hid_input_observed(unsigned,IOReturn){}
 static volatile uint32_t native_hid_buttons_last;
+static volatile uint32_t native_hid_digit_guide;   // 0006 (A6); unused by A5's source
+static int toPtX(int v){return (int)((long long)v*1366/32767);} static int toPtY(int v){return (int)((long long)v*1024/32767);}
+static bool tapRowFor(int x,int y){bool on=false; TAPRULE return on;}
 static uint64_t gNow;
 namespace edge {static bool digitsOn; static volatile bool volumeUpHeld; static volatile uint32_t native_touch_hid_multi[4];}
 static NativeHidInput *gKeyboardDevice;
@@ -110,6 +113,26 @@ cases = {
  'bit 1024 off: long volume down = nothing; volume up state still tracked':
    'keyDev.homeByVolume=false; press(8,1000); press(0,1800); assert(!keyDev.pendingHome); press(4,2000); assert(edge::volumeUpHeld); press(0,2100); assert(!edge::volumeUpHeld);',
 }
+# 0006 (W5c A6): the guide flag follows volume up only while digit keys are on, and [w5t] rows only start on the 123 row outside the space bar.
+import re
+if 'native_hid_digit_guide=' in src:
+    cases.update({
+     'A6 guide flag: volume up held with digit keys on = 1, release = 0':
+       'edge::digitsOn=true; press(4,100); assert(native_hid_digit_guide==1); press(0,200); assert(native_hid_digit_guide==0);',
+     'A6 guide flag: digit keys off = never 1':
+       'edge::digitsOn=false; press(4,100); assert(native_hid_digit_guide==0); press(0,200);',
+     'A6 guide flag: the buttons-only device never writes it':
+       'edge::digitsOn=true; keyDev.buttonsOnly=true; press(4,100); assert(native_hid_digit_guide==0); keyDev.buttonsOnly=false;',
+     'A6 tap rows: letter rows and space bar never, 123 row corners yes':
+       'auto px=[](int pt){return (int)((long long)pt*32767/1366)+1;}; auto py=[](int pt){return (int)((long long)pt*32767/1024)+1;}; '
+       'assert(!tapRowFor(px(100),py(979))); assert(!tapRowFor(px(700),py(990))); assert(!tapRowFor(px(480),py(1000))); assert(!tapRowFor(px(990),py(1010))); '
+       'assert(tapRowFor(px(60),py(990))); assert(tapRowFor(px(1300),py(995))); assert(!tapRowFor(px(60),py(900))); assert(!tapRowFor(px(60),py(500)));',
+    })
+    m = re.search(r'\n\s*t\.on=(toPtY\(y\)>=982[^;]*);', src)
+    if not m: sys.exit('FAIL check-hid-digits: 0006 tap rule not found')
+    prog = prog.replace('TAPRULE', 'on=' + m.group(1) + ';')
+else:
+    prog = prog.replace('TAPRULE', '')
 scratch = Path(tempfile.mkdtemp(prefix='hid-digits-'))
 fails = 0
 for name, case in cases.items():

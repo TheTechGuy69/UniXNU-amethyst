@@ -397,11 +397,18 @@ HID_W5E = os.environ.get('AMETHYST_W5E') == '1'
 if HID_W5E:
     require(HID_W5D, 'AMETHYST_W5E needs AMETHYST_W5D (0005 applies on top of 0004)')
     HID_PATCHED_SHA256 = '24b2d5dc7bb45555d1c1ca39690cb77e5e6423d80255c3d860892b1ac49f2e1e'
+# W5c A6 (owner overnight 2026-12-23; AMETHYST_W5F=1, W5e builds only): + 0006, the digit guide flag (drawn by the GPU probe on bit 4096), no
+# Volume Up keyboard row while digit keys are on, [w5t] rows only on the 123 row outside the space bar.
+HID_W5F = os.environ.get('AMETHYST_W5F') == '1'
+if HID_W5F:
+    require(HID_W5E, 'AMETHYST_W5F needs AMETHYST_W5E (0006 applies on top of 0005)')
+    HID_PATCHED_SHA256 = 'e0f3616bcc49be0b9f03118fd3dc25d4676860303543a6d69c8e232a3d0f2080'
 hid_patches = sorted(p for p in (DEVICE / 'patches/ShengHidInput').glob('*.patch') if HID_H1C or not p.name.startswith('0003')
                      if HID_W5D or not p.name.startswith('0004')
-                     if HID_W5E or not p.name.startswith('0005'))
-require([p.name[:4] for p in hid_patches] == (['0001', '0002', '0003', '0004', '0005'] if HID_W5E else ['0001', '0002', '0003', '0004'] if HID_W5D else ['0001', '0002', '0003'] if HID_H1C else ['0001', '0002']),
-        f'ShengHidInput patches 0001 and 0002 (H1c: and 0003; W5d: and 0004; W5e: and 0005) only: {[p.name for p in hid_patches]}')
+                     if HID_W5E or not p.name.startswith('0005')
+                     if HID_W5F or not p.name.startswith('0006'))
+require([p.name[:4] for p in hid_patches] == (['0001', '0002', '0003', '0004', '0005', '0006'] if HID_W5F else ['0001', '0002', '0003', '0004', '0005'] if HID_W5E else ['0001', '0002', '0003', '0004'] if HID_W5D else ['0001', '0002', '0003'] if HID_H1C else ['0001', '0002']),
+        f'ShengHidInput patches 0001 and 0002 (H1c: and 0003; W5d: and 0004; W5e: and 0005; W5f: and 0006) only: {[p.name for p in hid_patches]}')
 hid_build = OUT / 'ShengHidInput-patched'
 hid_build.mkdir(exist_ok=True)
 (hid_build / 'NativeHidInput.cpp').write_bytes((hid_source_dir / 'NativeHidInput.cpp').read_bytes())

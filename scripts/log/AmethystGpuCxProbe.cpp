@@ -94,6 +94,7 @@ extern "C" {
 #include "NativeAdrenoMemory.h"
 #include "NativeAdrenoSha256.h"
 #include "AmethystStageScreen.h"
+#include "AmethystDigitGuide.h"   // W5c A6 bit 4096
 
 // G7a: amethyst-gpu-log. 2 = every line and flush as the earlier stages did; 1 (default) = a line per step, no per-store dumps or flushes; 0 = verdicts,
 // failures and the line before each TrustZone call. The level changes what is logged and flushed, never a device access. The screen text is unchanged.
@@ -967,6 +968,7 @@ volatile uint32_t *gFb;
 IOMemoryMap *gFbMap;
 uint64_t gFbRowBytes;
 uint32_t gFbWidth;
+uint32_t gFbHeight;   // W5c A6: the digit guide checks its band fits
 void g5dShow(const char *line1, const char *line2) {
     if (!gFb) return;
     ag5s_draw(gFb, gFbRowBytes, gFbWidth, line1, line2);
@@ -1041,6 +1043,7 @@ bool g5dMapScreen() {
     if (!gFbMap || !gFbMap->getVirtualAddress() || gFbMap->getLength() < bytes) return false;
     gFbRowBytes = v.v_rowBytes;
     gFbWidth = static_cast<uint32_t>(v.v_width);
+    gFbHeight = static_cast<uint32_t>(v.v_height);
     gFb = reinterpret_cast<volatile uint32_t *>(gFbMap->getVirtualAddress());
     IOLog("AMETHYST GPU-CX: g5d screen %ux%u row %llx at %llx\n", gFbWidth, static_cast<unsigned>(v.v_height), static_cast<unsigned long long>(gFbRowBytes),
           static_cast<unsigned long long>(v.v_baseAddr));
@@ -2364,6 +2367,39 @@ extern char gAgStage[];   // amethyst-stage=<name> (defined below)
 // G8d boot 2 (PLAN-gpu-G8.md section 13.29): the display archive's record of iOS's display power request (weak: 1 on, 0 off), and the
 // touch archive's panel service (AmethystPanel.cpp), started on amethyst-stage=g8d2 (no amethyst-panel boot argument: no room).
 extern "C" volatile uint32_t native_legacy_display_power_state __attribute__((weak_import));
+// W5c A6 (owner overnight 2026-12-23, amethyst-webkit-lc bit 4096): the digit guide (AmethystDigitGuide.h). The HID archive (patch 0006) sets
+// native_hid_digit_guide to 1 while digit keys are on (bit 512) and volume up is held, 0 otherwise; nothing about taps. A thread of its own
+// draws the band every 16 ms while it is 1 and the display is lit (iOS's frames go to the same memory), and puts back the pixels that were
+// under it when it goes to 0. One row when it starts; no row per press (presses are when a password may be typed).
+extern "C" volatile uint32_t native_hid_digit_guide __attribute__((weak_import));
+uint32_t *gGuideKeep;
+void guideThread(void *, wait_result_t) {
+    bool shown = false;
+    for (;;) {
+        IOSleep(shown ? 16 : 30);
+        const bool lit = !&native_legacy_display_power_state || native_legacy_display_power_state;
+        if (native_hid_digit_guide && lit) {
+            if (!shown) {adg_save(gFb, gFbRowBytes, gFbWidth, gGuideKeep); shown = true;}
+            adg_draw(gFb, gFbRowBytes, gFbWidth);
+            __asm__ volatile("dsb sy" ::: "memory");
+        } else if (shown) {
+            adg_restore(gFb, gFbRowBytes, gFbWidth, gGuideKeep);
+            __asm__ volatile("dsb sy" ::: "memory");
+            shown = false;
+        }
+    }
+}
+void guideStart() {
+    uint32_t lc = 0;
+    if (!&native_hid_digit_guide || !gFb || !PE_parse_boot_argn("amethyst-webkit-lc", &lc, sizeof lc) || !(lc & 4096u)) return;
+    if (!adg_fits(gFbWidth, gFbHeight, gFbRowBytes)) {IOLog("AMETHYST GPU-CX: [w5g] off: the guide band does not fit %ux%u\n", gFbWidth, gFbHeight); return;}
+    gGuideKeep = static_cast<uint32_t *>(IOMalloc(adg_band_words(gFbWidth) * 4u));
+    thread_t thread = nullptr;
+    if (!gGuideKeep || kernel_thread_start(guideThread, nullptr, &thread) != KERN_SUCCESS) {IOLog("AMETHYST GPU-CX: [w5g] off: no memory or thread\n"); return;}
+    thread_deallocate(thread);
+    IOLog("AMETHYST GPU-CX: [w5g] on: digit guide 1-0 over 10 columns while volume up is held (panel rows %u-%u), never the digit tapped\n", ADG_Y,
+          ADG_Y + ADG_HEIGHT - 1u);
+}
 extern "C" void amethyst_panel_start_mode(unsigned mode) __attribute__((weak_import));
 // G8d boot 2 (13.28 K1): the touch archive's lookup watch (AmethystLookupWatch.c), switched on by the stage; its counts in the 60 s row.
 extern "C" volatile uint32_t amethyst_lookup_watch_on __attribute__((weak_import));
@@ -2744,6 +2780,7 @@ unsigned g7iHold() {
     g7iRow(0);
     if (amethyst_gpu_g7i_diag) amethyst_gpu_g7i_diag(0, 0);
     gG7iLastCompleted = gSubmit7.stats().completed;
+    guideStart();   // W5c A6: the digit guide's own thread (bit 4096 only)
     for (;;) {
         IOSleep(1000);
         ++s.seconds;
