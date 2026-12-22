@@ -1,0 +1,561 @@
+diff --git a/drivers/Ath11kWifi/include/nw_abi.h b/drivers/Ath11kWifi/include/nw_abi.h
+index f8a5749cb73bc18e43e7ed9a8f3360c6f4a41df0..2f15d8c4f067b0356d319016174283516c8d790e 100644
+--- a/drivers/Ath11kWifi/include/nw_abi.h
++++ b/drivers/Ath11kWifi/include/nw_abi.h
+@@ -74,7 +74,7 @@ void nw_wifi_buffer_pool_trim(void);
+ struct nw_bss_info {
+   uint8_t bssid[6]; uint8_t ssid_len; uint8_t ssid[32];
+   uint32_t freq_mhz; int8_t signal_dbm; uint16_t caps, beacon_int; uint32_t age_ms;
+-  uint16_t ie_len; uint8_t ie[384];                  /* the information elements as the access point sent them */
++  uint16_t ie_len; uint8_t ie[1024];                 /* the information elements as the access point sent them (A7: 1024, was 384) */
+ };
+ enum { NW_STA_OFF, NW_STA_IDLE, NW_STA_SCANNING, NW_STA_AUTH, NW_STA_ASSOC, NW_STA_KEYS, NW_STA_UP };
+ enum { NW_RES_OK = 0, NW_RES_NOT_FOUND = 1, NW_RES_TIMEOUT = 2, NW_RES_REJECTED = 3, NW_RES_BAD_KEY = 4, NW_RES_UNSUPPORTED = 5, NW_RES_FAILED = 6 };
+@@ -117,6 +117,13 @@ void nw_wifi_poll(void);                    /* worker poll, including nested fir
+ unsigned nw_wifi_wait_ms(unsigned maximum);
+ void nw_wifi_stop(void);
+ extern struct nw_wifi_stats nw_wifi_stats;
++/* W5c A7 (owner 2026-12-23), set once by the board before the first scan; 0 = exactly as A6.
++ * NW_WIFI_A7_FULL_IES: scan records keep up to 1024 element bytes (A6: 384).
++ * NW_WIFI_A7_TKIP_GROUP: a WPA/WPA2 mixed network may use TKIP as its group (broadcast) cipher; our own traffic stays CCMP
++ * (a TKIP pairwise cipher or pairwise key is refused either way, and so is WPA1: the association is RSN only). */
++#define NW_WIFI_A7_FULL_IES 1u
++#define NW_WIFI_A7_TKIP_GROUP 2u
++extern volatile unsigned nw_wifi_a7;
+ /* What the dispatcher runs now: kind (1 interrupt handler, 2 timer, 3 work, 4 board poll, 0 nothing), the function as an offset from
+  * lx_now_ms, the nesting depth and the millisecond it started. A board can show it when the module stops making progress. */
+ extern volatile uint64_t nw_wifi_where[4];
+diff --git a/drivers/Ath11kWifi/src/nw_cfg80211_control.c b/drivers/Ath11kWifi/src/nw_cfg80211_control.c
+index 57f6c984b71efb4224de5b2b21469f1242133d18..99d0f8e794a66f60e768db2faa311a90d4095e8c 100644
+--- a/drivers/Ath11kWifi/src/nw_cfg80211_control.c
++++ b/drivers/Ath11kWifi/src/nw_cfg80211_control.c
+@@ -8,6 +8,7 @@
+ #include "cfg80211/trace.h"
+ #include "nw_control_endpoint.h"
+ #include "nw_cfg80211_control.h"
++#include "nw_abi.h"   /* W5c A7: nw_wifi_a7 */
+ 
+ static struct net_device *primary;
+ static struct nw_cfg80211_observer observer;
+@@ -56,6 +57,12 @@ static bool cipher_supported(struct wiphy *wiphy, u32 cipher) {
+   for (int i = 0; i < wiphy->n_cipher_suites; i++) if (wiphy->cipher_suites[i] == cipher) return true;
+   return false;
+ }
++/* W5c A7: TKIP only as a group cipher, only with NW_WIFI_A7_TKIP_GROUP; WEP never (the supplicant offers neither). */
++static bool cipher_allowed(struct wiphy *wiphy, u32 cipher, bool pairwise) {
++  if (cipher == WLAN_CIPHER_SUITE_WEP40 || cipher == WLAN_CIPHER_SUITE_WEP104) return false;
++  if (cipher == WLAN_CIPHER_SUITE_TKIP && (pairwise || !(nw_wifi_a7 & NW_WIFI_A7_TKIP_GROUP))) return false;
++  return cipher_supported(wiphy, cipher);
++}
+ static int scan(struct cfg80211_registered_device *rdev, const struct nw_control_view *view) {
+   struct wiphy *wiphy = &rdev->wiphy;
+   size_t ssid_bytes, freq_bytes, ie_bytes;
+@@ -183,8 +190,8 @@ static int associate(struct cfg80211_registered_device *rdev, const struct nw_co
+       nw_control_get_u32(request, NW_CONTROL_ATTR_GROUP_CIPHER, &group) ||
+       nw_control_get_u32(request, NW_CONTROL_ATTR_AKM, &akm) ||
+       nw_control_get_u32(request, NW_CONTROL_ATTR_MFP, &mfp) || mfp > 1) return -EINVAL;
+-  if ((pairwise && !cipher_supported(&rdev->wiphy, pairwise)) ||
+-      (group && !cipher_supported(&rdev->wiphy, group)) ||
++  if ((pairwise && !cipher_allowed(&rdev->wiphy, pairwise, true)) ||
++      (group && !cipher_allowed(&rdev->wiphy, group, false)) ||
+       (akm && akm != WLAN_AKM_SUITE_PSK && akm != WLAN_AKM_SUITE_PSK_SHA256)) return -EOPNOTSUPP;
+   struct cfg80211_assoc_request assoc_request = { .link_id = -1, .use_mfp = mfp };
+   assoc_request.bss = find_bss(rdev, request);
+@@ -222,7 +229,7 @@ static int set_key_request(struct cfg80211_registered_device *rdev, const struct
+   if (pairwise && (!address || !is_valid_ether_addr(address))) return -EINVAL;
+   if (!cfg80211_valid_key_idx(rdev, index, pairwise)) return -EINVAL;
+   if (flags & NW_CONTROL_KEY_DELETE) return rdev->ops->del_key ? rdev_del_key(rdev, primary, -1, index, pairwise, address) : -EOPNOTSUPP;
+-  if (!rdev->ops->add_key || !cipher_supported(&rdev->wiphy, cipher)) return -EOPNOTSUPP;
++  if (!rdev->ops->add_key || !cipher_allowed(&rdev->wiphy, cipher, pairwise)) return -EOPNOTSUPP;
+   size_t key_length, sequence_length;
+   struct key_params key = { .cipher = cipher, .mode = NL80211_KEY_RX_TX };
+   key.key = (void *)nw_control_get(request, NW_CONTROL_ATTR_KEY, &key_length);
+@@ -262,7 +269,10 @@ static int request_locked(struct cfg80211_registered_device *rdev, const struct
+     }
+     u8 ciphers[128]; unsigned count = rdev->wiphy.n_cipher_suites;
+     if (count > sizeof(ciphers) / 4) return NW_CONTROL_UNSUPPORTED;
+-    for (unsigned i = 0; i < count; i++) put_unaligned_le32(rdev->wiphy.cipher_suites[i], ciphers + i * 4);
++    unsigned listed = 0;   /* A7: only ciphers a key may use (no WEP; TKIP only with NW_WIFI_A7_TKIP_GROUP) */
++    for (unsigned i = 0; i < count; i++)
++      if (cipher_allowed(&rdev->wiphy, rdev->wiphy.cipher_suites[i], false)) put_unaligned_le32(rdev->wiphy.cipher_suites[i], ciphers + listed++ * 4);
++    count = listed;
+     if (nw_control_put(reply, NW_CONTROL_ATTR_MAC, primary->dev_addr, ETH_ALEN) ||
+         nw_control_put(reply, NW_CONTROL_ATTR_CIPHERS, ciphers, count * 4) ||
+         nw_control_put_u32(reply, NW_CONTROL_ATTR_MAX_SCAN_SSIDS, rdev->wiphy.max_scan_ssids) ||
+diff --git a/drivers/Ath11kWifi/src/nw_mainline.c b/drivers/Ath11kWifi/src/nw_mainline.c
+index d2aea4a5018f85bf3c6e64bc9db0880489be0d8b..aa5a8f18290bb72b59ea1d16a94234890ca86f46 100644
+--- a/drivers/Ath11kWifi/src/nw_mainline.c
++++ b/drivers/Ath11kWifi/src/nw_mainline.c
+@@ -55,7 +55,8 @@ static void scan_snapshot(struct net_device *dev) {
+     out->signal_dbm = rdev->wiphy.signal_type == CFG80211_SIGNAL_TYPE_MBM ? entry->pub.signal / 100 : entry->pub.signal;
+     out->caps = entry->pub.capability; out->beacon_int = entry->pub.beacon_interval;
+     out->age_ms = jiffies_to_msecs(jiffies - entry->ts);
+-    out->ie_len = min_t(size_t, ies->len, sizeof(out->ie)); memcpy(out->ie, ies->data, out->ie_len);
++    const size_t keep = (nw_wifi_a7 & NW_WIFI_A7_FULL_IES) ? sizeof(out->ie) : 384;   /* A7: A6 kept 384 */
++    out->ie_len = min_t(size_t, ies->len, keep); memcpy(out->ie, ies->data, out->ie_len);
+     const struct element *ssid = cfg80211_find_elem(WLAN_EID_SSID, ies->data, ies->len);
+     if (ssid && ssid->datalen <= 32) { out->ssid_len = ssid->datalen; memcpy(out->ssid, ssid->data, ssid->datalen); }
+   }
+diff --git a/drivers/Ath11kWifi/src/nw_wifi.c b/drivers/Ath11kWifi/src/nw_wifi.c
+index 0cd8d3e1eb0895c719dca520ff7baf64d8e17c48..e9ec670bfa72c09958810cca7caf8f57cb430295 100644
+--- a/drivers/Ath11kWifi/src/nw_wifi.c
++++ b/drivers/Ath11kWifi/src/nw_wifi.c
+@@ -17,6 +17,7 @@ int lx_register_ath11k_ahb_driver(void);
+ void lx_unregister_ath11k_ahb_driver(void);
+ 
+ struct nw_wifi_stats nw_wifi_stats;
++volatile unsigned nw_wifi_a7;   /* W5c A7 (nw_abi.h) */
+ static struct ieee80211_hw *g_hw;
+ void nw_wifi_hw_ready(struct ieee80211_hw *hw) { g_hw = hw; }
+ int lx_init_cfg80211_init(void);
+diff --git a/drivers/Ath11kWifi/tests/cfg80211_control_test.c b/drivers/Ath11kWifi/tests/cfg80211_control_test.c
+index fd039aaabded128d512e5c25c091c6ac5209974b..ecbc984f086cdde1168bb164f8630a0200648584 100644
+--- a/drivers/Ath11kWifi/tests/cfg80211_control_test.c
++++ b/drivers/Ath11kWifi/tests/cfg80211_control_test.c
+@@ -5,6 +5,7 @@
+ #include <stdlib.h>
+ #include "lx_plat.h"
+ #include "../src/nw_cfg80211_control.c"
++volatile unsigned nw_wifi_a7;   /* W5c A7 (defined by nw_wifi.c in the module) */
+ 
+ static u64 ticks;
+ static unsigned allocations, frees, opens, stops, auths, assocs, keys, ports, eapols, observed;
+@@ -83,7 +84,12 @@ int cfg80211_scan(struct cfg80211_registered_device *device) {
+ }
+ static int add_key(struct wiphy *wiphy, struct net_device *dev, int link, u8 index, bool pairwise,
+   const u8 *address, struct key_params *key) {
+-  locked(); assert(wiphy == &rdev->wiphy && dev == primary && link == -1 && index == 0 && pairwise);
++  locked(); assert(wiphy == &rdev->wiphy && dev == primary && link == -1);
++  if (!pairwise) {   /* A7: only a 32-byte TKIP group key (index 1-3) with NW_WIFI_A7_TKIP_GROUP reaches the radio */
++    assert((nw_wifi_a7 & NW_WIFI_A7_TKIP_GROUP) && index >= 1 && index <= 3 && !address);
++    assert(key->cipher == WLAN_CIPHER_SUITE_TKIP && key->key_len == 32); keys++; return 0;
++  }
++  assert(index == 0);
+   assert(ether_addr_equal(address, ap) && key->cipher == WLAN_CIPHER_SUITE_CCMP && key->key_len == 16); keys++; return 0;
+ }
+ static int change_station(struct wiphy *wiphy, struct net_device *dev, const u8 *address, struct station_parameters *parameters) {
+@@ -127,7 +133,7 @@ int main(void) {
+   lx_plat = &platform; lx_root_init();
+   rdev = calloc(1, sizeof(*rdev)); assert(rdev); rdev->ops = &operations;
+   mutex_init(&rdev->wiphy.mtx); INIT_LIST_HEAD(&rdev->bss_list);
+-  static const u32 ciphers[] = {WLAN_CIPHER_SUITE_CCMP, WLAN_CIPHER_SUITE_AES_CMAC};
++  static const u32 ciphers[] = {WLAN_CIPHER_SUITE_CCMP, WLAN_CIPHER_SUITE_AES_CMAC, WLAN_CIPHER_SUITE_TKIP, WLAN_CIPHER_SUITE_WEP40, WLAN_CIPHER_SUITE_WEP104};
+   rdev->wiphy.cipher_suites = ciphers; rdev->wiphy.n_cipher_suites = ARRAY_SIZE(ciphers);
+   rdev->wiphy.max_scan_ssids = 16; rdev->wiphy.max_scan_ie_len = 2048; rdev->wiphy.signal_type = CFG80211_SIGNAL_TYPE_MBM;
+   struct ieee80211_channel channel = { .band = NL80211_BAND_5GHZ, .center_freq = 5180 };
+@@ -150,6 +156,15 @@ int main(void) {
+   nl80211_notify_iface(rdev, &wdev, NL80211_CMD_NEW_INTERFACE);
+   assert(!nw_wifi_control_attach(&socket_owner)); begin(NW_CONTROL_INFO); assert(exchange() == NW_CONTROL_OK && opens == 1);
+   assert(registrations == 1);
++  { /* A7: the listed ciphers are the ones a key may use: no WEP, TKIP only with NW_WIFI_A7_TKIP_GROUP */
++    struct nw_control_view info; size_t n; assert(!nw_control_decode(last_reply, reply_length, &info));
++    const u8 *list = nw_control_get(&info, NW_CONTROL_ATTR_CIPHERS, &n);
++    assert(list && n == 8 && get_unaligned_le32(list) == WLAN_CIPHER_SUITE_CCMP && get_unaligned_le32(list + 4) == WLAN_CIPHER_SUITE_AES_CMAC);
++    nw_wifi_a7 = NW_WIFI_A7_TKIP_GROUP; begin(NW_CONTROL_INFO); assert(exchange() == NW_CONTROL_OK);
++    assert(!nw_control_decode(last_reply, reply_length, &info)); list = nw_control_get(&info, NW_CONTROL_ATTR_CIPHERS, &n);
++    assert(list && n == 12 && get_unaligned_le32(list + 8) == WLAN_CIPHER_SUITE_TKIP);
++    nw_wifi_a7 = 0;
++  }
+   begin(NW_CONTROL_GET_CHANNELS); assert(exchange() == NW_CONTROL_OK);
+   struct nw_control_view channels; size_t channel_length;
+   assert(!nw_control_decode(last_reply, reply_length, &channels));
+@@ -174,6 +189,35 @@ int main(void) {
+   nw_control_put_u32(&request, NW_CONTROL_ATTR_KEY_FLAGS, NW_CONTROL_KEY_PAIRWISE); nw_control_put_u32(&request, NW_CONTROL_ATTR_CIPHER, WLAN_CIPHER_SUITE_CCMP);
+   nw_control_put(&request, NW_CONTROL_ATTR_BSSID, ap, ETH_ALEN); nw_control_put(&request, NW_CONTROL_ATTR_KEY, key, 15);
+   assert(exchange() == NW_CONTROL_INVALID && keys == 1);
++  { /* A7: a TKIP group key only with NW_WIFI_A7_TKIP_GROUP; a TKIP pairwise key and WEP never; a TKIP group association refused when off */
++    u8 tkip[32] = {7};
++    begin(NW_CONTROL_SET_KEY); nw_control_put_u32(&request, NW_CONTROL_ATTR_KEY_INDEX, 1); nw_control_put_u32(&request, NW_CONTROL_ATTR_KEY_FLAGS, 0);
++    nw_control_put_u32(&request, NW_CONTROL_ATTR_CIPHER, WLAN_CIPHER_SUITE_TKIP); nw_control_put(&request, NW_CONTROL_ATTR_KEY, tkip, sizeof(tkip));
++    assert(exchange() != NW_CONTROL_OK && keys == 1);
++    begin(NW_CONTROL_ASSOCIATE); bss_attributes(); nw_control_put_u32(&request, NW_CONTROL_ATTR_PAIRWISE_CIPHER, WLAN_CIPHER_SUITE_CCMP);
++    nw_control_put_u32(&request, NW_CONTROL_ATTR_GROUP_CIPHER, WLAN_CIPHER_SUITE_TKIP); nw_control_put_u32(&request, NW_CONTROL_ATTR_AKM, WLAN_AKM_SUITE_PSK);
++    nw_control_put_u32(&request, NW_CONTROL_ATTR_MFP, 0); assert(exchange() != NW_CONTROL_OK && assocs == 1);
++    nw_wifi_a7 = NW_WIFI_A7_TKIP_GROUP;
++    begin(NW_CONTROL_ASSOCIATE); bss_attributes(); nw_control_put_u32(&request, NW_CONTROL_ATTR_PAIRWISE_CIPHER, WLAN_CIPHER_SUITE_TKIP);
++    nw_control_put_u32(&request, NW_CONTROL_ATTR_GROUP_CIPHER, WLAN_CIPHER_SUITE_TKIP); nw_control_put_u32(&request, NW_CONTROL_ATTR_AKM, WLAN_AKM_SUITE_PSK);
++    nw_control_put_u32(&request, NW_CONTROL_ATTR_MFP, 0); assert(exchange() != NW_CONTROL_OK && assocs == 1);   /* TKIP pairwise: never */
++    begin(NW_CONTROL_SET_KEY); nw_control_put_u32(&request, NW_CONTROL_ATTR_KEY_INDEX, 1); nw_control_put_u32(&request, NW_CONTROL_ATTR_KEY_FLAGS, 0);
++    nw_control_put_u32(&request, NW_CONTROL_ATTR_CIPHER, WLAN_CIPHER_SUITE_TKIP); nw_control_put(&request, NW_CONTROL_ATTR_KEY, tkip, sizeof(tkip));
++    assert(exchange() == NW_CONTROL_OK && keys == 2);   /* group TKIP: allowed */
++    begin(NW_CONTROL_SET_KEY); nw_control_put_u32(&request, NW_CONTROL_ATTR_KEY_INDEX, 2); nw_control_put_u32(&request, NW_CONTROL_ATTR_KEY_FLAGS, 0);
++    nw_control_put_u32(&request, NW_CONTROL_ATTR_CIPHER, WLAN_CIPHER_SUITE_TKIP); nw_control_put(&request, NW_CONTROL_ATTR_KEY, tkip, sizeof(tkip));
++    assert(exchange() == NW_CONTROL_OK && keys == 3);   /* group rekey (next index) */
++    begin(NW_CONTROL_SET_KEY); nw_control_put_u32(&request, NW_CONTROL_ATTR_KEY_INDEX, 0); nw_control_put_u32(&request, NW_CONTROL_ATTR_KEY_FLAGS, NW_CONTROL_KEY_PAIRWISE);
++    nw_control_put_u32(&request, NW_CONTROL_ATTR_CIPHER, WLAN_CIPHER_SUITE_TKIP); nw_control_put(&request, NW_CONTROL_ATTR_BSSID, ap, ETH_ALEN);
++    nw_control_put(&request, NW_CONTROL_ATTR_KEY, tkip, sizeof(tkip)); assert(exchange() != NW_CONTROL_OK && keys == 3);   /* TKIP pairwise key: never */
++    begin(NW_CONTROL_SET_KEY); nw_control_put_u32(&request, NW_CONTROL_ATTR_KEY_INDEX, 1); nw_control_put_u32(&request, NW_CONTROL_ATTR_KEY_FLAGS, 0);
++    nw_control_put_u32(&request, NW_CONTROL_ATTR_CIPHER, WLAN_CIPHER_SUITE_WEP40); nw_control_put(&request, NW_CONTROL_ATTR_KEY, tkip, 5);
++    assert(exchange() != NW_CONTROL_OK && keys == 3);   /* WEP: never */
++    begin(NW_CONTROL_SET_KEY); nw_control_put_u32(&request, NW_CONTROL_ATTR_KEY_INDEX, 1); nw_control_put_u32(&request, NW_CONTROL_ATTR_KEY_FLAGS, 0);
++    nw_control_put_u32(&request, NW_CONTROL_ATTR_CIPHER, WLAN_CIPHER_SUITE_WEP104); nw_control_put(&request, NW_CONTROL_ATTR_KEY, tkip, 13);
++    assert(exchange() != NW_CONTROL_OK && keys == 3);   /* WEP-104: never */
++    nw_wifi_a7 = 0;
++  }
+   begin(NW_CONTROL_SET_PORT); nw_control_put_u32(&request, NW_CONTROL_ATTR_AUTHORIZED, 1); assert(exchange() == NW_CONTROL_OK && ports == 1);
+   begin(NW_CONTROL_TX_EAPOL); nw_control_put(&request, NW_CONTROL_ATTR_BSSID, ap, ETH_ALEN);
+   nw_control_put(&request, NW_CONTROL_ATTR_EAPOL, "\2\3\0\0", 4); nw_control_put_u32(&request, NW_CONTROL_ATTR_ETHERTYPE, ETH_P_PAE);
+diff --git a/drivers/Ath11kWifi/tests/supplicant_test.c b/drivers/Ath11kWifi/tests/supplicant_test.c
+index d0d902d889cc03f47f50d1504e8271b4a3b0f634..ec368575f1edb992eacd030efd59602d66e183a5 100644
+--- a/drivers/Ath11kWifi/tests/supplicant_test.c
++++ b/drivers/Ath11kWifi/tests/supplicant_test.c
+@@ -17,13 +17,20 @@
+ 
+ static const u8 station[6] = {2,1,2,3,4,5}, ap[6] = {2,6,7,8,9,10};
+ static const u8 ssid[] = "offline-wpa";
+-static const u8 rsn[] = {0x30,0x14,1,0,0,0x0f,0xac,4,1,0,0,0x0f,0xac,4,1,0,0,0x0f,0xac,2,0,0};
++static const u8 rsn_wpa2[] = {0x30,0x14,1,0,0,0x0f,0xac,4,1,0,0,0x0f,0xac,4,1,0,0,0x0f,0xac,2,0,0};
++/* W5c A7: a WPA/WPA2 mixed network (RSN group TKIP, pairwise CCMP and TKIP) with its WPA1 element; WPA1 alone; RSN with TKIP pairwise only. */
++static const u8 rsn_mixed[] = {0x30,0x18,1,0,0,0x0f,0xac,2,2,0,0,0x0f,0xac,4,0,0x0f,0xac,2,1,0,0,0x0f,0xac,2,0,0};
++static const u8 rsn_tkip_only[] = {0x30,0x14,1,0,0,0x0f,0xac,2,1,0,0,0x0f,0xac,2,1,0,0,0x0f,0xac,2,0,0};
++static const u8 wpa1_ie[] = {0xdd,0x1a,0,0x50,0xf2,1,1,0,0,0x50,0xf2,2,2,0,0,0x50,0xf2,4,0,0x50,0xf2,2,1,0,0,0x50,0xf2,2};
++static const u8 *rsn = rsn_wpa2; static size_t rsn_length = sizeof(rsn_wpa2);
++static int mixed, wpa1_only, tkip_only; static _Atomic unsigned associations;
++#define REFUSED_MODE (wpa1_only || tkip_only)
+ static const u8 password[] = "offline-passphrase";
+ static int user_fd, kernel_fd, stopping, finished;
+ static _Atomic unsigned ptk_installs, gtk_installs, m2_seen, m4_seen, rekey_seen, authorized, wrong_key_reports;
+ static uint64_t session = 0x123456789abULL, generation = 30;
+ static struct wpa_ptk ptk;
+-static u8 anonce[32], gtk[16], group2[16], message3[512];
++static u8 anonce[32], gtk[32], group2[32], message3[512];
+ static size_t message3_length;
+ static struct wpa_supplicant *supplicant;
+ static int passed, open_network, wrong_password;
+@@ -81,14 +88,16 @@ static void message1(void)
+ }
+ static void message3_send(void)
+ {
+-  u8 plain[48] = {0};
+-  os_memcpy(plain, rsn, sizeof(rsn));
+-  u8 *kde = plain + sizeof(rsn);
+-  kde[0] = 0xdd; kde[1] = 22; kde[2] = 0; kde[3] = 0x0f; kde[4] = 0xac; kde[5] = 1;
+-  kde[6] = 1; os_memcpy(kde + 8, gtk, sizeof(gtk));
+-  plain[46] = 0xdd;
++  u8 plain[80] = {0};
++  const size_t gtk_length = mixed ? 32 : 16;
++  os_memcpy(plain, rsn, rsn_length);
++  u8 *kde = plain + rsn_length;
++  kde[0] = 0xdd; kde[1] = 6 + gtk_length; kde[2] = 0; kde[3] = 0x0f; kde[4] = 0xac; kde[5] = 1;
++  kde[6] = 1; os_memcpy(kde + 8, gtk, gtk_length);
++  size_t used = rsn_length + 8 + gtk_length, padded = (used + 1 + 7) & ~(size_t)7;
++  plain[used] = 0xdd;
+   message3_length = key_message(message3, 2 | WPA_KEY_INFO_KEY_TYPE | WPA_KEY_INFO_ACK |
+-    WPA_KEY_INFO_MIC | WPA_KEY_INFO_INSTALL | WPA_KEY_INFO_SECURE | WPA_KEY_INFO_ENCR_KEY_DATA, 2, plain, sizeof(plain));
++    WPA_KEY_INFO_MIC | WPA_KEY_INFO_INSTALL | WPA_KEY_INFO_SECURE | WPA_KEY_INFO_ENCR_KEY_DATA, 2, plain, padded);
+   /* A corrupt MIC must not install a key or open the port. */
+   u8 corrupt[512]; os_memcpy(corrupt, message3, message3_length); corrupt[81] ^= 1;
+   eapol(corrupt, message3_length);
+@@ -98,10 +107,13 @@ static void message3_send(void)
+ }
+ static void group_rekey(void)
+ {
+-  u8 plain[24] = {0xdd,22,0,0x0f,0xac,1,2,0}, frame[512];
+-  os_memcpy(plain + 8, group2, sizeof(group2));
++  const size_t gtk_length = mixed ? 32 : 16;
++  u8 plain[48] = {0xdd,6 + gtk_length,0,0x0f,0xac,1,2,0}, frame[512];
++  os_memcpy(plain + 8, group2, gtk_length);
++  size_t used = 8 + gtk_length, padded = used % 8 ? (used + 1 + 7) & ~(size_t)7 : used;
++  if (padded != used) plain[used] = 0xdd;
+   size_t length = key_message(frame, 2 | WPA_KEY_INFO_ACK | WPA_KEY_INFO_MIC |
+-    WPA_KEY_INFO_SECURE | WPA_KEY_INFO_ENCR_KEY_DATA, 4, plain, sizeof(plain));
++    WPA_KEY_INFO_SECURE | WPA_KEY_INFO_ENCR_KEY_DATA, 4, plain, padded);
+   eapol(frame, length);
+ }
+ static void transmitted(const struct nw_control_view *request)
+@@ -150,10 +162,17 @@ static void install(const struct nw_control_view *request)
+   assert(!nw_control_get_u32(request, NW_CONTROL_ATTR_CIPHER, &cipher));
+   assert(!nw_control_get_u32(request, NW_CONTROL_ATTR_KEY_INDEX, &index));
+   size_t length; const u8 *key = nw_control_get(request, NW_CONTROL_ATTR_KEY, &length);
+-  assert(cipher == RSN_CIPHER_SUITE_CCMP && key && length == 16);
+   if (flags & NW_CONTROL_KEY_PAIRWISE) {
++    assert(cipher == RSN_CIPHER_SUITE_CCMP && key && length == 16);   /* our own traffic: CCMP in every mode */
+     assert(index == 0 && ++ptk_installs == 1 && !os_memcmp(key, ptk.tk, 16));
++  } else if (mixed) {
++    /* TKIP group key: TK, then the Michael keys swapped for a station (the AP's Tx key is our Rx key). */
++    assert(cipher == RSN_CIPHER_SUITE_TKIP && key && length == 32 && !(flags & NW_CONTROL_KEY_DEFAULT_TX));
++    const u8 *want = ++gtk_installs == 1 ? gtk : group2;
++    assert(index == (gtk_installs == 1 ? 1u : 2u) && gtk_installs <= 2);
++    assert(!os_memcmp(key, want, 16) && !os_memcmp(key + 16, want + 24, 8) && !os_memcmp(key + 24, want + 16, 8));
+   } else {
++    assert(cipher == RSN_CIPHER_SUITE_CCMP && key && length == 16);
+     gtk_installs++;
+     if (index == 1) assert(gtk_installs == 1 && !os_memcmp(key, gtk, 16));
+     else assert(index == 2 && gtk_installs == 2 && !os_memcmp(key, group2, 16));
+@@ -173,10 +192,10 @@ static void *kernel(void *unused)
+     unsigned operation = request.header.operation;
+     switch (operation) {
+     case NW_CONTROL_INFO: {
+-      u8 ciphers[8]; WPA_PUT_LE32(ciphers, RSN_CIPHER_SUITE_CCMP);
+-      WPA_PUT_LE32(ciphers + 4, RSN_CIPHER_SUITE_AES_128_CMAC);
++      u8 ciphers[12]; WPA_PUT_LE32(ciphers, RSN_CIPHER_SUITE_CCMP);
++      WPA_PUT_LE32(ciphers + 4, RSN_CIPHER_SUITE_AES_128_CMAC); WPA_PUT_LE32(ciphers + 8, RSN_CIPHER_SUITE_TKIP);
+       assert(!nw_control_put(&reply, NW_CONTROL_ATTR_MAC, station, sizeof(station)));
+-      assert(!nw_control_put(&reply, NW_CONTROL_ATTR_CIPHERS, ciphers, sizeof(ciphers)));
++      assert(!nw_control_put(&reply, NW_CONTROL_ATTR_CIPHERS, ciphers, mixed || REFUSED_MODE ? 12 : 8));
+       assert(!nw_control_put_u32(&reply, NW_CONTROL_ATTR_MAX_SCAN_SSIDS, 16));
+       break;
+     }
+@@ -184,11 +203,12 @@ static void *kernel(void *unused)
+     case NW_CONTROL_GET_BSS: {
+       uint32_t index; assert(!nw_control_get_u32(&request, NW_CONTROL_ATTR_BSS_INDEX, &index));
+       if (index) { nw_control_reply_state(&reply, generation, NW_CONTROL_NOT_FOUND); break; }
+-      u8 ies[128] = {0, sizeof(ssid) - 1}; size_t count = 2;
++      u8 ies[192] = {0, sizeof(ssid) - 1}; size_t count = 2;
+       os_memcpy(ies + count, ssid, sizeof(ssid) - 1); count += sizeof(ssid) - 1;
+       u8 rates[] = {1,8,0x8c,0x12,0x98,0x24,0xb0,0x48,0x60,0x6c};
+       os_memcpy(ies + count, rates, sizeof(rates)); count += sizeof(rates);
+-      if (!open_network) { os_memcpy(ies + count, rsn, sizeof(rsn)); count += sizeof(rsn); }
++      if (!open_network && !wpa1_only) { os_memcpy(ies + count, rsn, rsn_length); count += rsn_length; }
++      if (mixed || wpa1_only) { os_memcpy(ies + count, wpa1_ie, sizeof(wpa1_ie)); count += sizeof(wpa1_ie); }
+       assert(!nw_control_put(&reply, NW_CONTROL_ATTR_BSSID, ap, sizeof(ap)));
+       assert(!nw_control_put(&reply, NW_CONTROL_ATTR_IE, ies, count));
+       assert(!nw_control_put_u32(&reply, NW_CONTROL_ATTR_FREQUENCY, 5180));
+@@ -198,11 +218,20 @@ static void *kernel(void *unused)
+     }
+     case NW_CONTROL_AUTHENTICATE: break;
+     case NW_CONTROL_ASSOCIATE: {
+-      uint32_t cipher, akm;
++      uint32_t cipher, group, akm;
++      assert(!REFUSED_MODE);   /* WPA1-only and TKIP-pairwise-only networks are never associated */
++      associations++;
+       assert(!nw_control_get_u32(&request, NW_CONTROL_ATTR_PAIRWISE_CIPHER, &cipher));
++      assert(!nw_control_get_u32(&request, NW_CONTROL_ATTR_GROUP_CIPHER, &group));
+       assert(!nw_control_get_u32(&request, NW_CONTROL_ATTR_AKM, &akm));
+       assert(open_network ? (cipher == 0 && akm == 0) :
+-        (cipher == RSN_CIPHER_SUITE_CCMP && akm == RSN_AUTH_KEY_MGMT_PSK_OVER_802_1X)); break;
++        (cipher == RSN_CIPHER_SUITE_CCMP && akm == RSN_AUTH_KEY_MGMT_PSK_OVER_802_1X &&
++         group == (mixed ? RSN_CIPHER_SUITE_TKIP : RSN_CIPHER_SUITE_CCMP)));
++      if (!open_network) {   /* our association element is RSN (never WPA1) */
++        size_t size; const u8 *ie = nw_control_get(&request, NW_CONTROL_ATTR_IE, &size);
++        assert(ie && size >= 2 && ie[0] == 0x30);
++      }
++      break;
+     }
+     case NW_CONTROL_SET_KEY: install(&request); break;
+     case NW_CONTROL_SET_PORT: {
+@@ -252,7 +281,7 @@ static void *kernel(void *unused)
+       assert(!nw_control_put_u32(&b, NW_CONTROL_ATTR_FREQUENCY, 5180));
+       size_t size; const void *ies = nw_control_get(&request, NW_CONTROL_ATTR_IE, &size);
+       assert(!nw_control_put(&b, NW_CONTROL_ATTR_REQUEST_IE, ies, size));
+-      assert(!nw_control_put(&b, NW_CONTROL_ATTR_IE, rsn, open_network ? 0 : sizeof(rsn))); send_packet(&b);
++      assert(!nw_control_put(&b, NW_CONTROL_ATTR_IE, rsn, open_network ? 0 : rsn_length)); send_packet(&b);
+       if (!open_network) message1(); break;
+     }
+     case NW_CONTROL_SET_OPERSTATE: {
+@@ -284,6 +313,11 @@ static void power_waits_for_selection(void)
+ static void check(void *unused, void *unused2)
+ {
+   (void)unused; (void)unused2;
++  static unsigned ticks;
++  if (REFUSED_MODE && ++ticks >= 3000) {   /* ~3 s of scans: still not associated, no keys */
++    assert(!associations && !ptk_installs && !gtk_installs && !m2_seen && supplicant->wpa_state != WPA_COMPLETED);
++    passed = 1; eloop_terminate(); return;
++  }
+   if ((open_network && supplicant->wpa_state == WPA_COMPLETED) || __atomic_load_n(&finished, __ATOMIC_ACQUIRE)) {
+     if (wrong_password) {
+       assert(supplicant->wpa_state != WPA_COMPLETED && wrong_key_reports == 1 && m2_seen == 1);
+@@ -315,11 +349,14 @@ static void timeout(void *unused, void *unused2)
+ int main(int argc, char **argv)
+ {
+   assert(argc == 3); open_network = !strcmp(argv[2], "open"); wrong_password = !strcmp(argv[2], "wrong");
++  mixed = !strcmp(argv[2], "mixed"); wpa1_only = !strcmp(argv[2], "wpa1"); tkip_only = !strcmp(argv[2], "tkiponly");
++  if (mixed) { rsn = rsn_mixed; rsn_length = sizeof(rsn_mixed); }
++  if (tkip_only) { rsn = rsn_tkip_only; rsn_length = sizeof(rsn_tkip_only); }
+   int sockets[2]; assert(!socketpair(AF_UNIX, SOCK_DGRAM, 0, sockets));
+   user_fd = sockets[0]; kernel_fd = sockets[1];
+   int wake_fd = dup(user_fd); assert(wake_fd >= 0);
+   for (unsigned i = 0; i < 32; i++) anonce[i] = i + 1;
+-  for (unsigned i = 0; i < 16; i++) { gtk[i] = i + 40; group2[i] = i + 80; }
++  for (unsigned i = 0; i < 32; i++) { gtk[i] = i + 40; group2[i] = i + 80; }
+   pthread_t thread; assert(!pthread_create(&thread, NULL, kernel, NULL));
+   struct wpa_params params; os_memset(&params, 0, sizeof(params)); params.wpa_debug_level = MSG_WARNING;
+   struct wpa_global *global = wpa_supplicant_init(&params); assert(global);
+@@ -335,7 +372,10 @@ int main(int argc, char **argv)
+   assert(send(wake_fd, "x", 1, 0) == 1);
+   pthread_join(thread, NULL); close(kernel_fd); close(wake_fd);
+   assert(passed);
+-  if (wrong_password) puts("supplicant: actual wrong passphrase produces an invalid M2 MIC; AP rejection reaches upstream WRONG_KEY decision and native failure report; no keys installed or port authorized passed");
++  if (mixed) puts("supplicant: A7 WPA/WPA2 mixed network: RSN association, CCMP pairwise, TKIP group key (32 bytes, Michael keys swapped), TKIP group rekey passed");
++  else if (wpa1_only) puts("supplicant: A7 WPA1-only network never associated, no keys passed");
++  else if (tkip_only) puts("supplicant: A7 RSN network with TKIP pairwise only never associated, no keys passed");
++  else if (wrong_password) puts("supplicant: actual wrong passphrase produces an invalid M2 MIC; AP rejection reaches upstream WRONG_KEY decision and native failure report; no keys installed or port authorized passed");
+   else if (open_network) puts("supplicant: original open-network scan/auth/assoc and authorized port, pinned BSSID, no key/EAPOL installation passed");
+   else puts("supplicant: original scan/auth/assoc, pinned BSSID, passphrase PBKDF2, four-way handshake, PTK/GTK, group rekey, MIC rejection, stale-generation rejection, M3 replay without reinstall, wrong-key notification passed");
+   return 0;
+diff --git a/drivers/Ath11kWifi/tools/test-supplicant.py b/drivers/Ath11kWifi/tools/test-supplicant.py
+index e807c6685ad7baf2d9353f617baf37b20ae99c39..41ab2e42140115a49c17ebc3ba6d7e5b8e930c0b 100644
+--- a/drivers/Ath11kWifi/tools/test-supplicant.py
++++ b/drivers/Ath11kWifi/tools/test-supplicant.py
+@@ -24,7 +24,7 @@ commands = [shlex.split(line) for line in (root / "out/wpa-host/build.log").read
+ if len(commands) != 1: raise SystemExit("missing actual supplicant link command")
+ objects = [item for item in commands[0] if item.endswith(".o") and item not in
+            (str(build / "main.o"), str(build / "src/drivers/nw_control_client.o"))]
+-flags = ["-O1", "-g", "-pthread", "-DCONFIG_CTRL_IFACE", "-DCONFIG_DRIVER_SHENG", "-DCONFIG_SME", "-DCONFIG_NO_TKIP"]
++flags = ["-O1", "-g", "-pthread", "-DCONFIG_CTRL_IFACE", "-DCONFIG_DRIVER_SHENG", "-DCONFIG_SME"]   # A7: TKIP built (group cipher only)
+ for directory in ("out/wpa-src/src", "out/wpa-src/src/utils", "out/wpa-src/wpa_supplicant", "include", "userspace"):
+     flags += ["-I", str(root / directory)]
+ compiler = commands[0][0]
+@@ -36,7 +36,7 @@ subprocess.run([compiler, *flags, str(root / "tests/supplicant_test.c"),
+ config = out / "test.conf"
+ config.write_text("ap_scan=1\n")
+ output = ""
+-for mode in ("wpa2", "open", "wrong"):
++for mode in ("wpa2", "open", "wrong", "mixed", "wpa1", "tkiponly"):   # A7: + mixed (TKIP group), WPA1-only, TKIP-pairwise-only
+     try:
+         result = subprocess.run([str(out / "supplicant-test"), str(config), mode], capture_output=True, text=True, timeout=20)
+     except subprocess.TimeoutExpired as error:
+diff --git a/drivers/Ath11kWifi/userspace/driver_sheng.c b/drivers/Ath11kWifi/userspace/driver_sheng.c
+index ec1598d897b3c8b47f9cd4cfb3dbdc185f3f15db..90f4727b57524f43dafd008465ef8ca1bd583606 100644
+--- a/drivers/Ath11kWifi/userspace/driver_sheng.c
++++ b/drivers/Ath11kWifi/userspace/driver_sheng.c
+@@ -244,6 +244,7 @@ static int sheng_set_key(void *priv, struct wpa_driver_set_key_params *parameter
+   switch (parameters->alg) {
+   case WPA_ALG_NONE: flags |= NW_CONTROL_KEY_DELETE; break;
+   case WPA_ALG_CCMP: cipher = RSN_CIPHER_SUITE_CCMP; break;
++  case WPA_ALG_TKIP: cipher = RSN_CIPHER_SUITE_TKIP; break;   /* A7: group key only (checked below) */
+   case WPA_ALG_GCMP: cipher = RSN_CIPHER_SUITE_GCMP; break;
+   case WPA_ALG_GCMP_256: cipher = RSN_CIPHER_SUITE_GCMP_256; break;
+   case WPA_ALG_CCMP_256: cipher = RSN_CIPHER_SUITE_CCMP_256; break;
+@@ -255,6 +256,7 @@ static int sheng_set_key(void *priv, struct wpa_driver_set_key_params *parameter
+   }
+   if ((parameters->key_flag & KEY_FLAG_PAIRWISE) ||
+       (parameters->addr && !is_broadcast_ether_addr(parameters->addr))) flags |= NW_CONTROL_KEY_PAIRWISE;
++  if (cipher == RSN_CIPHER_SUITE_TKIP && ((flags & NW_CONTROL_KEY_PAIRWISE) || parameters->set_tx || parameters->key_len != 32)) return -1;
+   if (parameters->set_tx) flags |= parameters->key_idx >= 4 ? NW_CONTROL_KEY_DEFAULT_MGMT : NW_CONTROL_KEY_DEFAULT_TX;
+   if (sheng_begin(driver, &b, bytes, sizeof(bytes), NW_CONTROL_SET_KEY)) return -1;
+   if (nw_control_put_u32(&b, NW_CONTROL_ATTR_CIPHER, cipher) ||
+@@ -487,6 +489,7 @@ static void *sheng_init(void *context, const char *ifname)
+   for (size_t i = 0; i < cipher_length; i += 4) {
+     switch (WPA_GET_LE32(ciphers + i)) {
+     case RSN_CIPHER_SUITE_CCMP: driver->capability.enc |= WPA_DRIVER_CAPA_ENC_CCMP; break;
++    case RSN_CIPHER_SUITE_TKIP: driver->capability.enc |= WPA_DRIVER_CAPA_ENC_TKIP; break;   /* A7: listed only when the board allows it */
+     case RSN_CIPHER_SUITE_GCMP: driver->capability.enc |= WPA_DRIVER_CAPA_ENC_GCMP; break;
+     case RSN_CIPHER_SUITE_GCMP_256: driver->capability.enc |= WPA_DRIVER_CAPA_ENC_GCMP_256; break;
+     case RSN_CIPHER_SUITE_CCMP_256: driver->capability.enc |= WPA_DRIVER_CAPA_ENC_CCMP_256; break;
+diff --git a/drivers/Ath11kWifi/userspace/nw_supplicant_frontend.c b/drivers/Ath11kWifi/userspace/nw_supplicant_frontend.c
+index 4c8058a686e721aec6414c3fdf16efae8239fa4f..5f18514bef30db96869ba57c9c6aca5421adf12f 100644
+--- a/drivers/Ath11kWifi/userspace/nw_supplicant_frontend.c
++++ b/drivers/Ath11kWifi/userspace/nw_supplicant_frontend.c
+@@ -81,6 +81,11 @@ static int join(struct wpa_supplicant *supplicant, const struct nw_control_view
+     if (result) goto fail;
+     os_snprintf(text, sizeof(text), "SET_NETWORK %d proto RSN", id);
+     if (command(supplicant, text, 0)) goto fail;
++    /* A7: our own traffic is CCMP only; TKIP only as a mixed network's group cipher (the module refuses it unless allowed). */
++    os_snprintf(text, sizeof(text), "SET_NETWORK %d pairwise CCMP", id);
++    if (command(supplicant, text, 0)) goto fail;
++    os_snprintf(text, sizeof(text), "SET_NETWORK %d group CCMP TKIP", id);
++    if (command(supplicant, text, 0)) goto fail;
+     os_snprintf(text, sizeof(text), "SET_NETWORK %d ieee80211w 1", id);
+     if (command(supplicant, text, 0)) goto fail;
+   }
+diff --git a/drivers/Ath11kWifi/userspace/supplicant.config b/drivers/Ath11kWifi/userspace/supplicant.config
+index b2afdf047ac90be23430b2faa34bcb147d5683b7..9af456f747fc4facda3e5cf9441b807835f2809b 100644
+--- a/drivers/Ath11kWifi/userspace/supplicant.config
++++ b/drivers/Ath11kWifi/userspace/supplicant.config
+@@ -7,7 +7,8 @@ CONFIG_OSX=y
+ CONFIG_BACKEND=file
+ CONFIG_NO_CONFIG_WRITE=y
+ CONFIG_NO_CONFIG_BLOBS=y
+-CONFIG_NO_TKIP=y
++# W5c A7: TKIP is built for one use only, the group cipher of a WPA/WPA2 mixed network (the profile sets pairwise CCMP and proto
++# RSN; the native backend refuses a TKIP pairwise key, and the kernel module refuses TKIP unless the board allows it).
+ CONFIG_TLS=internal
+ CONFIG_CRYPTO=internal
+ CONFIG_INTERNAL_LIBTOMMATH=y
+diff --git a/package/WifiNet.cpp b/package/WifiNet.cpp
+index 776656c202175e38ac227416b600e354532a799e..360e849ad26d217010ff0e13a258314570ccffba 100644
+--- a/package/WifiNet.cpp
++++ b/package/WifiNet.cpp
+@@ -184,6 +184,59 @@ void log(int level, const char *fmt, ...) {
+   native_wifi_logf(level, "%s", line);
+ }
+ 
++#ifdef NW_LOG_HASHED
++// W5c A6 (owner overnight 2026-12-23; amethyst-webkit-lc bit 8192): why wifid never asks to associate with some networks. Once per access
++// point (first 16): its elements as they reach the daemon (bytes kept of the module's 384-byte copy; "cut" = the copy ends inside an element)
++// and its security as numbers: RSN group cipher / pairwise ciphers / key managements (suite types of 00-0F-AC: 2 TKIP, 4 CCMP; AKM 2 PSK,
++// 6 PSK-SHA256, 8 SAE), RSN capabilities (0x80 = management protection capable, 0x40 = required), the WPA1 element the same way, WPS and
++// RSNXE present. Names and addresses only as the hashes the other rows use; no key material exists in a beacon.
++bool gSecurityRows;   // set by sheng_wifi_net_start from the boot argument
++bool security_rows_on() { return gSecurityRows; }
++// "g4 p4,2 a2,8 c0080" from a suite list body (RSN or WPA1 after its version); "-" when absent, "bad" when malformed.
++void suites_text(char *out, size_t size, const uint8_t *p, const uint8_t *end, const uint8_t oui[3]) {
++  size_t n = 0;
++  auto add = [&](const char *text) { while (*text && n + 1 < size) out[n++] = *text++; out[n] = 0; };
++  auto num = [&](unsigned v) { char d[8]; snprintf(d, sizeof d, "%u", v); add(d); };
++  auto suite = [&](const uint8_t *q) -> unsigned { return memcmp(q, oui, 3) ? 0x100u + q[3] : q[3]; };   // another vendor's suite as 256+type
++  out[0] = 0;
++  if (end - p < 4) { add("bad"); return; }
++  add("g"); num(suite(p)); p += 4;
++  for (int list = 0; list < 2; ++list) {
++    add(list ? " a" : " p");
++    if (end - p < 2) { add("?"); return; }
++    const unsigned count = p[0] | p[1] << 8; p += 2;
++    for (unsigned k = 0; k < count; ++k) { if (end - p < 4) { add("?"); return; } if (k) add(","); num(suite(p)); p += 4; }
++  }
++  if (end - p >= 2) { char c[8]; snprintf(c, sizeof c, " c%04x", static_cast<unsigned>(p[0] | p[1] << 8)); add(c); }
++}
++void security_row(const nw_bss_info &b) {
++  if (!security_rows_on()) return;
++  static uint32_t seen[16]; static unsigned count;
++  const uint32_t name = name_hash(b.ssid, b.ssid_len), where = name_hash(b.bssid, 6), key = name ^ (where * 31u);
++  for (unsigned i = 0; i < count; ++i) if (seen[i] == key) return;
++  if (count >= 16) return;
++  seen[count++] = key;
++  static const uint8_t kRsnOui[3] = {0x00, 0x0f, 0xac}, kMsOui[3] = {0x00, 0x50, 0xf2};
++  char rsn[56] = "-", wpa[56] = "-"; unsigned wps = 0, rsnxe = 0, o = 0; bool cut = false;
++  const unsigned len = b.ie_len > sizeof b.ie ? sizeof b.ie : b.ie_len;
++  while (o + 2 <= len) {
++    const unsigned id = b.ie[o], l = b.ie[o + 1];
++    if (o + 2 + l > len) { cut = true; break; }
++    const uint8_t *body = b.ie + o + 2, *end = body + l;
++    if (id == 48 && l >= 2) suites_text(rsn, sizeof rsn, body + 2, end, kRsnOui);
++    else if (id == 221 && l >= 4 && !memcmp(body, kMsOui, 3) && body[3] == 1 && l >= 6) suites_text(wpa, sizeof wpa, body + 6, end, kMsOui);
++    else if (id == 221 && l >= 4 && !memcmp(body, kMsOui, 3) && body[3] == 4) wps = 1;
++    else if (id == 244) rsnxe = 1;
++    o += 2 + l;
++  }
++  if (o < len && !cut) cut = true;   // a lone byte at the end
++  const unsigned limit = (nw_wifi_a7 & NW_WIFI_A7_FULL_IES) ? static_cast<unsigned>(sizeof b.ie) : 384u;   // A7: what the module kept
++  log(6, "wifi-net: [w5s] ap %u: name h=%08x bssid h=%08x %u MHz: elements %u bytes%s%s", count, name, where, b.freq_mhz, len,
++      cut ? ", last element cut" : ", whole elements", len >= limit ? (limit == 384u ? " (at the 384-byte limit)" : " (at the 1024-byte limit)") : "");
++  log(6, "wifi-net: [w5s] ap %u security: rsn %s; wpa1 %s; wps %u rsnxe %u", count, rsn, wpa, wps, rsnxe);
++}
++#endif
++
+ #ifdef NW_LAYER_LOG
+ #ifndef NW_LOG_HASHED
+ #error NW_LAYER_LOG needs NW_LOG_HASHED (public addresses are written as hashes)
+@@ -792,6 +845,7 @@ int apple80211(bool set, apple80211req &rq) {
+   case kCardCaps: {   // a bitmap, bit n in byte n / 8: AES, AES-CCM, power management, short slot and preamble, WPA2, WME, short guard interval at 20 MHz
+     static const uint8_t has[] = { 2, 3, 6, 9, 10, 14, 17, 19 };
+     for (uint8_t b : has) out.raw[b / 8] |= static_cast<uint8_t>(1u << (b % 8));
++    if (nw_wifi_a7 & NW_WIFI_A7_TKIP_GROUP) { out.raw[0] |= 1u << 1; out.raw[1] |= 1u << 4; }   // A7: TKIP (1) and TKIP MIC (12); never WEP or WPA1
+     return answer_bytes(rq, out.raw, 12); }
+   case kPhyMode: w[0] = 1; w[1] = 0x1 | 0x2 | 0x4 | 0x8 | 0x10 | 0x20 | 0x40; w[2] = st.state == NW_STA_UP ? 0x8 : 0; return copy_out(rq, w, 12);
+   case kSsid: if (st.state < NW_STA_ASSOC) return ENOENT; return answer_bytes(rq, st.ssid, st.ssid_len);
+@@ -816,6 +870,7 @@ int apple80211(bool set, apple80211req &rq) {
+     if (gScanCursor >= static_cast<unsigned>(count) || nw_wifi_bss_get(static_cast<int>(gScanCursor), &b)) { gScanCursor = 0; return EIO; }   // after the last record
+     gScanCursor++; fill_result(out.res, b);
+ #ifdef NW_LOG_HASHED
++    security_row(b);
+     if (gResultsShown < 24) { ++gResultsShown; log(6, "wifi-net: scan result %u: %u MHz, %d dBm, ssid len %u h=%08x", gScanCursor, b.freq_mhz, b.signal_dbm, b.ssid_len, name_hash(b.ssid, b.ssid_len)); }
+ #else
+     if (gResultsShown < 24) { ++gResultsShown; log(6, "wifi-net: scan result %u: %u MHz, %d dBm, %.*s", gScanCursor, b.freq_mhz, b.signal_dbm, b.ssid_len, reinterpret_cast<const char *>(b.ssid)); }
+@@ -1152,6 +1207,15 @@ extern "C" unsigned sheng_wifi_request_counts(char *out, unsigned size) {
+ // Called once the module has a station interface and a hardware address.
+ extern "C" void sheng_wifi_net_start(const uint8_t mac[6]) {
+   if (gIf) return;
++#ifdef NW_LOG_HASHED
++  { uint32_t lc = 0; gSecurityRows = PE_parse_boot_argn("amethyst-webkit-lc", &lc, sizeof lc) && (lc & 8192);   // W5c A6 [w5s]
++    if (gSecurityRows) log(6, "wifi-net: [w5s] on: one security row per access point (first 16), numbers and hashes only");
++    // W5c A7: bit 16384 = scan records keep up to 1024 element bytes (A6: 384); bit 32768 = a WPA/WPA2 mixed network may use TKIP as
++    // its group cipher (our traffic stays CCMP; the card capabilities then list TKIP). Both off = A6.
++    nw_wifi_a7 = ((lc & 16384) ? NW_WIFI_A7_FULL_IES : 0u) | ((lc & 32768) ? NW_WIFI_A7_TKIP_GROUP : 0u);
++    if (lc & 16384) log(6, "wifi-net: [w7] scan records: up to 1024 element bytes");
++    if (lc & 32768) log(6, "wifi-net: [w7] mixed WPA/WPA2: TKIP allowed as the group cipher only (pairwise CCMP, RSN only)"); }
++#endif
+ #if SHENG_WIFI_ETHERNET
+   if (gGrp) return;   // the ifnet comes later there
+ #endif
