@@ -2,7 +2,7 @@
 
 iPadOS 17.7.11 running on the Xiaomi Redmi Note 14 Pro+ 5G (`amethyst`, SM7635), booted RAM-only with `fastboot boot` from its own `unixnu` partition. Android stays installed and untouched.
 
-> **Note:** upstream ([IOS4Amethyst/UniXNU-amethyst](https://github.com/IOS4Amethyst/UniXNU-amethyst)) has moved its mainline to **iOS 27**. This fork stays on **iPadOS 17** (the proven path) until the GPU work is finished. An iOS 27 track may follow later.
+> **Note:** upstream ([IOS4Amethyst/UniXNU-amethyst](https://github.com/IOS4Amethyst/UniXNU-amethyst)) has moved its mainline to **iOS 27**. This fork stays on **iPadOS 17**. An iOS 27 track may follow later.
 
 | | |
 |---|---|
@@ -25,23 +25,23 @@ iPadOS 17.7.11 running on the Xiaomi Redmi Note 14 Pro+ 5G (`amethyst`, SM7635),
 | KB-1 (keyboard / App Library respring) | ✅ fixed | G8b: GPU address-space switches answer "busy" instead of timing out, so Turnip no longer reports DeviceLost; 0 resprings, retested since (milestone `g8b-kb1-fixed`) |
 | Known issue | 🟡 | performance: usable, with short 100-150 ms hitches. About half the 60 Hz periods are still skipped under load (rendering plus a full-frame 26.5 MB copy per frame), and stalls reach about 1 s when Safari and the UI compete for the GPU |
 | Known issue | 🟡 | rare UI freeze (`-816`): the GPU is idle and healthy, but backboardd stops asking for new frames; cause unknown. It sometimes recovers by itself, and some reports are false alarms (display locked) |
-| Known issue | 🟡 | the keyboard's 123 and ABC keys do not switch layout. The number layout itself works (fields that open it directly are fine). Likely cause, not proven: both keys sit in the bottom edge-swipe zone, so iOS cancels the touch; a fix is being built. Key flicks and copy/paste did not work in manual tests either |
+| Known issue | 🟡 | the keyboard's 123 key toggles Shift instead of switching to numbers; cause not proven (iPadOS gets a 610 pt wide screen, narrower than any iPad). **Workaround: hold Volume Up and tap the screen**, split into 10 columns for 1-9 and 0, with an on-screen guide. Key flicks and copy/paste did not work in manual tests |
 | SMP | ✅ | 8/8 cores |
 | Memory | ✅ | 8 GiB usable (was 4.75 GiB), in-memory compressor on |
 | GPU (Adreno 810) | 🟡 in progress | backboardd (which composites every app), SpringBoard, Settings and **WebKit's GPU process** use the GPU directly; clock steps 510 → 763 → 895 MHz, thermal guard (70 °C → 510 MHz, back below 65 °C); GPU presenter drives the panel (G8a) |
 | Date/time | ✅ | set at boot from the PMIC RTC counter + a saved offset (or a PC stamp); refused safely if the counter resets |
 | Time zone | 🟡 | defaults to US/Pacific; local time zone planned |
 | Blur | ✅ off by default | not a renderer bug: the "brown blur" is Reduce Transparency, on in the seed since the CPU-only days; turning it off in Settings renders real blur. It stays on for performance |
-| Icons | 🟡 | apps show the generic placeholder icon. Likely cause found: the Data seed disables `iconservicesagent` (added when there was no GPU). A seed with it enabled is built and verified, not booted yet. The earlier theory (`lsd` waiting for an `IONetworkController`) looks unlikely: icons are still missing with Wi-Fi up |
+| Icons | ✅ | home screen and Settings icons are back: the Data seed had `iconservicesagent` disabled since the days without a GPU. Known issue: the artwork looks slightly shifted |
 | Known issue | 🟡 | Photos → Hidden / Recently Deleted ask for a passcode that can't be set or turned off (software keybag); backlog |
 | Known issue | 🟡 | iPad layouts are wider than the 20:9 screen, so the right edge of the keyboard is cut off |
-| Known issue | 🟡 | the lock screen expects a Home button; a boot helper presses Home automatically a few times after start |
+| Known issue | 🟡 | the lock screen expects a Home button: use the Volume Down hold. A boot helper also presses Home a few times after start and stops at the first touch |
 | Shut down / reboot | ✅ | H1: Restart and Shut Down unmount cleanly and reach the firmware (PSCI 1.1) (milestone `h1-power-buttons`). Quirk: Shut Down reboots to Android (the PMIC is left set to reset) |
 | Persistence | ❌ | Data lives in RAM |
-| Wi-Fi | ✅ | WCN6750 with the ath11k driver: **joins a WPA2 network from Settings**, **DHCP, DNS and HTTPS work** (W5, milestone `w5-network`). Known: joining takes ~27 s so Settings first says "Unable to join" (link comes up anyway); no status-bar icon yet; scans are slow (1 ms polling) |
-| Safari | 🟡 | **WebKit renders on the GPU** (W5c): the local pages in Settings → Legal & Regulatory (1.2 MB included) display correctly. **Safari has not loaded a web page yet**: it reports "not connected to the internet" although the link, DHCP and DNS work, and makes no TCP connection; under investigation |
+| Wi-Fi | ✅ | WCN6750 with the ath11k driver: joins WPA2 and mixed WPA/WPA2 networks (home router and phone hotspot) from Settings; DHCP, DNS and a default route, **internet works for apps**. Known: joining takes 20-30 s, so Settings may first say "Unable to join"; no status-bar icon yet; scans are slow (1 ms polling) |
+| Safari | ✅ | **loads web pages from the internet over home Wi-Fi**, drawn by WebKit on the GPU (milestone `w5-safari`). Known issues: a heavy page can hang WebKit's GPU job, which restarts the home screen and leaves the display on the slow CPU path until reboot; text that updates live (search suggestions) can be garbled |
 | Audio | 🔜 planned | same-SoC reference (asteroids speakers) |
-| Buttons | 🟡 | H1: volume reaches iOS from the PMIC (`amethyst-buttons=1`), but the level does not change yet (no audio route); Restart and Shut Down work. Power locks iOS, but the panel stays on and dim. Real panel off/on works in test images (G8d-3/4), which are parked: colours break after a wake and boot is slow |
+| Buttons | 🟡 | volume reaches iOS (no audio route, so the level does not matter yet); Restart and Shut Down work; **holding Volume Down for about 0.6 s = Home**. Power locks iOS, but the panel stays on and dim. Real panel off/on works in test images (G8d-3/4), which are parked: colours were seen to break after a wake |
 | Battery | 🔜 planned | references found (HakiOS) |
 | BT / cellular / camera | ❌ | research only, see roadmap |
 
@@ -95,18 +95,18 @@ Every hardware stage runs behind its own boot argument, a store guard, bounded w
 | W3 | **ath11k scan**: the Linux ath11k driver (asteroids' module, 102 objects) runs the firmware session itself on its own kernel thread; DMA window + SMMU route; self-test scan found **2 networks, 2.4 + 5 GHz** (names logged only as length + hash); 300 s soak with no firmware fault ✅ (milestone) |
 | W4 / W4b | **WPA2 connected from Settings**: `en0` for iOS, wifid → the control socket → wpa_supplicant 2.12 (built in CI, pinned by CDHash); iPadOS 17's 856-byte join request; connected in 20 s, **held 300 s, 0 drops** (names, addresses and keys never logged) ✅ (milestone) |
 | W5 / W5b | **internet**: DHCP lease in ~1 s, DNS answered, QUIC/TCP 443 connections established, held 300 s, 0 drops; WebKit launch constraints passed for its 3 system processes (Apple binaries from the built-in trust cache only) ✅ (milestone) |
-| W5c | WebKit GPU works; Safari has not loaded a web page yet 🟡 (network-policy logging works; no Safari run with it yet) |
+| W5c | **Safari on the internet**: TKIP group key for mixed WPA/WPA2 routers (our own traffic stays AES); frames now reach BPF, so iOS can verify the router and sets the default route by itself (1.6 s instead of a 60 s timeout) ✅ (milestone `w5-safari`) |
 
 Reference path: [filipnavara/UniXNU-asteroids](https://github.com/filipnavara/UniXNU-asteroids) (Nothing Phone 3a, SM7635), whose Qualcomm SMEM/SMP2P/QMP/GLINK/QRTR/MDT libraries W1 uses unchanged. Plan: `PLAN-wifi.md`.
 
 ## Roadmap
 
-Next, in order: **Safari loads a web page** (target Dec 25) → 123 key and app icons → light persistence (Wi-Fi networks, settings, shader cache) → 60 Hz everywhere → G9 (NativeMetal). Backlog: lock/wake colours, UI freeze, faster Wi-Fi join/scans (interrupts), status-bar Wi-Fi icon, screen width.
+Next, in order: **GPU hang recovery** (drop only the client that hung, not the whole UI) → `-816` UI freeze → lock/wake with correct colours → keyboard and screen width → G8e (60 Hz everywhere) → light persistence → 16 KB pages → G9 (NativeMetal). Backlog: faster Wi-Fi join/scans (interrupts), status-bar Wi-Fi icon, battery level, audio.
 
 | Series | What | Difficulty |
 |---|---|---|
-| W5c | Safari network access | medium-hard |
-| — | 123 key, app icons, automatic Home press | easy-medium |
+| — | GPU hang recovery | hard |
+| — | 123 key, screen width, copy/paste, multi-touch | medium |
 | G8e | 60 Hz everywhere, 120 Hz stretch | hard |
 | G9 | NativeMetal on iPadOS 17 | hard |
 | — | power button lock/wake with correct colours | medium-hard |
