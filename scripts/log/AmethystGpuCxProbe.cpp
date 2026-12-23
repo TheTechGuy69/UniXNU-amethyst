@@ -869,9 +869,10 @@ int g5bwRead32(void *, size_t at, uint32_t *v) {return gG7fClosed || gGrDown ? 1
 int g5bwRead64(void *, size_t at, uint64_t *v) {return gG7fClosed || gGrDown ? 1 : gBaseIo5b.read64(gBaseIo5b.cookie, at, v);}
 int g5bwBarrier(void *) {return gBaseIo5b.barrier(gBaseIo5b.cookie);}
 int g5bwWrite32(void *, size_t at, uint32_t v) {
-    if (gG7fClosed || gGrDown) return 1;
-    if (amethyst_gpu_g7e_guard.enabled && !gGrSmmu)   // G7d-2: the driver's SMMU writes, offsets from the closed list only
-        return ag7e_allow(&amethyst_gpu_g7e_guard, AG7E_SMMU, 4, at, v) ? gBaseIo5b.write32(gBaseIo5b.cookie, at, v) : 1;
+    if (gGrDown) return 1;   // GR-1a: nothing while the domain is down
+    if (gG7fClosed) return 1;
+    if (amethyst_gpu_g7e_guard.enabled)   // G7d-2: the driver's SMMU writes, offsets from the closed list only
+        if (!gGrSmmu) return ag7e_allow(&amethyst_gpu_g7e_guard, AG7E_SMMU, 4, at, v) ? gBaseIo5b.write32(gBaseIo5b.cookie, at, v) : 1;
     ag5c_guard &g = amethyst_gpu_g5b_guard;
     const unsigned n = g.stores;
     if (!ag5c_allow(&g, 4, at, v)) return 1;               // never reaches the bus
@@ -2119,7 +2120,8 @@ volatile bool gG7kWptrTwice;
 volatile unsigned gG7kTwice[4];   // [0] doubled stores, [1] read-backs between the two that differed, [2] the last read-back
 __attribute__((noinline)) int g7eStore(uint32_t offset, uint32_t value) {   // the driver's ring writes: the write pointer only
     if (offset == 0x3c45u * 4u) {++gG7jDrainsDeclined; return 1;}   // GBIF_HALT, first: the driver counts a declined drain (native_adreno_snapshot[3])
-    if (gGrDown || gG7fClosed || !gG4dVa[AG4D_WIN_GPU] || (offset & 3u) || offset > kG4dBytes[AG4D_WIN_GPU] - 4u || g5dGate(nullptr)) return 1;
+    if (gGrDown) return 1;   // GR-1a
+    if (gG7fClosed || !gG4dVa[AG4D_WIN_GPU] || (offset & 3u) || offset > kG4dBytes[AG4D_WIN_GPU] - 4u || g5dGate(nullptr)) return 1;
     if (!ag7e_allow(&amethyst_gpu_g7e_guard, AG7E_GPU, 4, offset, value)) return 1;   // never reaches the bus when refused
     const bool sync = gG7kWptrSync && offset == AG5F_WPTR;   // ag7e_allow passes only WPTR in the GPU window; kept as a second fence
     if (sync) __asm__ volatile("dsb sy" ::: "memory");
@@ -2520,8 +2522,9 @@ volatile uint32_t gG7kPower[4][AG7K_POWER_WORDS];   // the latest reading for ea
 volatile unsigned gG7kPowerN[4], gG7kPowerDeaf[4], gG7kPowerRefused;   // readings; those where 0x092a read 0xdeafbead; calls refused
 }
 void g7kPower(unsigned why) {
+    if (gGrDown) {++gG7kPowerRefused; return;}   // GR-1a
     if (why > 3) return;
-    if (gGrDown || gG7fClosed || !gG7jDiagReads || !gG4dVa[AG4D_WIN_GPU] || !gG4dVa[AG4D_WIN_GMU] || g5dGate(nullptr)) {++gG7kPowerRefused; return;}
+    if (gG7fClosed || !gG7jDiagReads || !gG4dVa[AG4D_WIN_GPU] || !gG4dVa[AG4D_WIN_GMU] || g5dGate(nullptr)) {++gG7kPowerRefused; return;}
     for (unsigned i = 0; i < AG7K_POWER_WORDS; ++i) {
         const unsigned w = ag7k_power_regs[i][0] ? AG4D_WIN_GMU : AG4D_WIN_GPU;
         const uint32_t off = ag7k_power_regs[i][1];
@@ -2897,7 +2900,7 @@ IOReturn grRestart(void *, NativeAdrenoRing *ring, uint32_t completed) {
         if (!ag4d_init(&load, sheng_gmu_firmware, sizeof sheng_gmu_firmware, gG4dBlocks, SHENG_GMU_FIRMWARE_BLOCKS, r.hfi_iova, r.log_iova)) {gGrDown = true; GR_FAIL(AGZ_GMU);}
         ag4e_init(&e, &load, gG4dConfig.hfi.cpu, static_cast<uint32_t>(gG4dConfig.hfi.iova));
         ag4f_init(&g, &e);
-        g.level = gAgLevel;
+        amethyst_gpu_g4f_guard.level = gAgLevel;   // the boot's level (as g4fStage)
         ag5_init(&amethyst_gpu_g5_guard, &g);
         d.boot_attempted = 0;
         d.startup = {};
