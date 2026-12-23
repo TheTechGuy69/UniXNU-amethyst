@@ -34,7 +34,7 @@ Checks, all fatal:
     IODeviceMemory::withRange + IOMemoryDescriptor::map (the probe's own GPUCC / SMMU windows and NativeAdrenoMemory's pool wrap);
   * every undefined symbol that is not defined here exists in the kernel the images are linked against (if the kernel file is present).
 The store proof on the probe object (which addresses, which store instructions) is done separately (verify-g4a)."""
-import hashlib, json, re, subprocess
+import hashlib, json, os, re, subprocess
 from pathlib import Path
 
 KIT = Path(__file__).resolve().parent
@@ -135,6 +135,9 @@ IMAGE_DEFINED |= {'_native_panel_stats'}
 # W5c A6 (owner 2026-12-23), weak: Volume Up held with digit keys on (touch archive, ShengHidInput patch 0006) for the digit guide
 # (amethyst-webkit-lc bit 4096); never which digit was tapped.
 IMAGE_DEFINED |= {'_native_hid_digit_guide'}
+# GR-1a (PLAN-gpu-GR.md, AMETHYST_GR1A=1): the presenter's counters the planned reset judges by (NativeGOPPresenter.cpp, weak here).
+if os.environ.get('AMETHYST_GR1A') == '1':
+    IMAGE_DEFINED |= {'_native_gop_gpu_offers', '_native_gop_gpu_completions', '_native_gop_gpu_failures', '_native_gop_gpu_off'}
 
 
 def run(cmd):
