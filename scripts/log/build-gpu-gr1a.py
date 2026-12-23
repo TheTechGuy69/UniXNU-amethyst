@@ -10,9 +10,12 @@ import os, re, shutil, subprocess, sys, tempfile
 from pathlib import Path
 KIT = Path(__file__).resolve().parent
 sys.path.insert(0, str(KIT)); import diskguard; diskguard.preflight('build-gpu-gr1a')
+PIN = (KIT / 'gpu-gr1a-pin.txt').read_text().strip()   # the same pin build-gpu-g8b2/g8b3/g7f2k read with AMETHYST_GR1A=1
+if len(PIN) != 40: raise SystemExit('gpu-gr1a-pin.txt: not a full commit')
+os.environ['AMETHYST_ADRENO_SRC'] = f'NativeAdreno-{PIN[:7]}'
 import importlib.util as iu
 _s = iu.spec_from_file_location('cg', KIT / 'compile-gpu.py'); cg = iu.module_from_spec(_s); _s.loader.exec_module(cg)
-if cg.ADRENO.name != 'NativeAdreno-2f89fed': raise SystemExit(f'build-gpu-gr1a: AMETHYST_ADRENO_SRC must be NativeAdreno-2f89fed (got {cg.ADRENO.name})')
+if cg.ADRENO.name != 'NativeAdreno-2f89fed': raise SystemExit(f'build-gpu-gr1a: the pin must name 2f89fed (got {cg.ADRENO.name})')
 WARN = ['-Wall', '-Wextra', '-Werror', '-Wno-unused-function', '-Wno-unused-parameter', '-Wno-unused-variable', '-Wno-sign-compare']
 SAN = ['-fsanitize=address,undefined', '-fno-sanitize-recover=all', '-g']
 H = 'AmethystGpuGR.h'
@@ -98,4 +101,6 @@ def main():
 if __name__ == '__main__':
     main()
     if os.environ.get('AMETHYST_GR1A_TESTS_ONLY') == '1': sys.exit(0)
-    os.execve(sys.executable, [sys.executable, str(KIT / 'build-gpu-w5c.py')], dict(os.environ, AMETHYST_GR1A='1'))
+    env = dict(os.environ, AMETHYST_GR1A='1')
+    env.pop('AMETHYST_ADRENO_SRC', None)   # the chain takes the tree from gpu-gr1a-pin.txt (build-gpu-g7f2k.py passes it on), as A9 from its pin
+    os.execve(sys.executable, [sys.executable, str(KIT / 'build-gpu-w5c.py')], env)

@@ -82,7 +82,7 @@ W5B = os.environ.get('AMETHYST_W5B') == '1' or H1
 W5 = os.environ.get('AMETHYST_W5') == '1' or W5B
 B4 = os.environ.get('AMETHYST_G8B4') == '1' or B5
 B = os.environ.get('AMETHYST_G8B3B') == '1' or B4
-REV = (KIT / ('gpu-g8b5-pin.txt' if B5 else 'gpu-g8b4-pin.txt' if B4 else 'gpu-g8b3b-pin.txt' if B else 'gpu-g8b3-pin.txt')).read_text().strip()
+REV = (KIT / ('gpu-gr1a-pin.txt' if os.environ.get('AMETHYST_GR1A') == '1' else 'gpu-g8b5-pin.txt' if B5 else 'gpu-g8b4-pin.txt' if B4 else 'gpu-g8b3b-pin.txt' if B else 'gpu-g8b3-pin.txt')).read_text().strip()
 TREE = PROJECT / f'.scratch/gpu-src/NativeAdreno-{REV[:7]}'
 SAN = ['-fsanitize=address,undefined', '-fno-sanitize-recover=all', '-g']
 if len(REV) != 40 or not (TREE / 'NativeAdrenoBusy.h').is_file(): raise SystemExit(f'no pinned tree {TREE}')
