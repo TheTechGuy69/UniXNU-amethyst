@@ -64,16 +64,16 @@ int nw_wifi_connect(const uint8_t *ssid, size_t len, const uint8_t *bssid, const
     gGotPassNull = pass == nullptr; gGotPass = pass ? std::string(pass, plen) : std::string();
     gStatus.state = NW_STA_AUTH; gStatus.ssid_len = (uint8_t)len; memcpy(gStatus.ssid, ssid, len);
 #ifdef NW_WIFI_A7_TKIP_GROUP
-    nw_join_assoc_ms = 0; nw_join_assoc_status = 0; nw_join_start_ms = nw_join_now_ms(); nw_join_seq++;
+    nw_wifi_join_assoc_ms = 0; nw_wifi_join_assoc_status = 0; nw_wifi_join_start_ms = nw_wifi_join_now_ms(); nw_wifi_join_seq++;
 #endif
     return 0;
 }
 void nw_wifi_disconnect(void) {++gDisconnects; gStatus.state = NW_STA_IDLE;}
 #ifdef NW_WIFI_A7_TKIP_GROUP
 // W5c A7 (nw_abi.h): the mode flags and the join-row clock and marks the module keeps; the fake connect starts a join like nw_mainline.c
-volatile unsigned nw_wifi_a7, nw_join_seq, nw_join_start_ms, nw_join_assoc_ms, nw_join_assoc_status;
+volatile unsigned nw_wifi_a7, nw_wifi_join_seq, nw_wifi_join_start_ms, nw_wifi_join_assoc_ms, nw_wifi_join_assoc_status;
 static unsigned gFakeMs = 1000;
-unsigned nw_join_now_ms(void) {return gFakeMs | 1u;}
+unsigned nw_wifi_join_now_ms(void) {return gFakeMs | 1u;}
 #endif
 void nw_wifi_power(int enabled) {gPowered = enabled; gStatus.state = enabled ? NW_STA_IDLE : NW_STA_OFF;}
 int nw_wifi_tx_packet(void *, size_t, nw_packet_reader, void (*)(void *)) {host_unreachable("nw_wifi_tx_packet");}
@@ -253,9 +253,9 @@ static void a7JoinTest(const uint8_t *key, uint32_t keyLen) {
     // 1. accepted, keys, lease
     gStatus.state = NW_STA_IDLE; gFakeMs = 50001;   // odd: the module clock is never 0 (| 1)
     join("Mixed Router 24", key, keyLen, 10, 2, 0, "A7 mixed router");
-    const unsigned seq = nw_join_seq; char want[120];
+    const unsigned seq = nw_wifi_join_seq; char want[120];
     snprintf(want, sizeof want, "wifi-net: [w7j] join %u: iOS request: keyed, handed to the supplicant", seq); CHECK(gLogText.find(want) != std::string::npos);
-    gFakeMs += 40; nw_join_assoc_ms = nw_join_now_ms(); nw_join_assoc_status = 0;
+    gFakeMs += 40; nw_wifi_join_assoc_ms = nw_wifi_join_now_ms(); nw_wifi_join_assoc_status = 0;
     join_row_association(); join_row_association();   // the 1 s tick: once
     snprintf(want, sizeof want, "wifi-net: [w7j] join %u: association at +40 ms: status 0 (accepted)", seq); CHECK(countOf(want) == 1);
     gFakeMs += 300; gStatus.state = NW_STA_UP; on_connect_done(NW_RES_OK);
@@ -267,7 +267,7 @@ static void a7JoinTest(const uint8_t *key, uint32_t keyLen) {
     snprintf(want, sizeof want, "wifi-net: [w7j] join %u: association", seq); CHECK(countOf(want) == 1);
     // 2. the access point refuses the association (status 17)
     gStatus.state = NW_STA_IDLE; join("Mixed Router 24", key, keyLen, 10, 2, 0, "A7 refused");
-    gFakeMs += 24; nw_join_assoc_ms = nw_join_now_ms(); nw_join_assoc_status = 17; on_connect_done(NW_RES_REJECTED);
+    gFakeMs += 24; nw_wifi_join_assoc_ms = nw_wifi_join_now_ms(); nw_wifi_join_assoc_status = 17; on_connect_done(NW_RES_REJECTED);
     snprintf(want, sizeof want, "wifi-net: [w7j] join %u: association at +24 ms: status 17 (refused)", seq + 1); CHECK(gLogText.find(want) != std::string::npos);
     snprintf(want, sizeof want, "wifi-net: [w7j] join %u: handshake at +24 ms: failed (module result %d)", seq + 1, NW_RES_REJECTED); CHECK(gLogText.find(want) != std::string::npos);
     // 3. no answer at all, then a timeout; and a wrong key after an accepted association
@@ -276,7 +276,7 @@ static void a7JoinTest(const uint8_t *key, uint32_t keyLen) {
     snprintf(want, sizeof want, "wifi-net: [w7j] join %u: association: no answer", seq + 2); CHECK(gLogText.find(want) != std::string::npos);
     snprintf(want, sizeof want, "wifi-net: [w7j] join %u: handshake at +30000 ms: failed: timeout", seq + 2); CHECK(gLogText.find(want) != std::string::npos);
     gStatus.state = NW_STA_IDLE; join("Mixed Router 24", key, keyLen, 10, 2, 0, "A7 wrong key");
-    nw_join_assoc_ms = nw_join_now_ms(); on_connect_done(NW_RES_BAD_KEY);
+    nw_wifi_join_assoc_ms = nw_wifi_join_now_ms(); on_connect_done(NW_RES_BAD_KEY);
     snprintf(want, sizeof want, "wifi-net: [w7j] join %u: handshake at +0 ms: failed: key refused", seq + 3); CHECK(gLogText.find(want) != std::string::npos);
     // 4. an open network
     gStatus.state = NW_STA_IDLE; join("Free Open", nullptr, 0, 0, 2, 0, "A7 open");
