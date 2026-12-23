@@ -26,6 +26,7 @@ prog = r'''
 #include <vector>
 #include <cassert>
 static std::vector<std::string> rows; static unsigned gLc; static void net_start();
+static bool gBpfTaps;   // W5c A9 (WifiNet: bit 524288), set by the same start block
 static bool PE_parse_boot_argn(const char *, void *v, int) { *(uint32_t *)v = gLc; return gLc != 0; }
 void log(int, const char *fmt, ...) { char line[160]; va_list ap; va_start(ap, fmt); vsnprintf(line, sizeof line, fmt, ap); va_end(ap); rows.push_back(line); }
 struct nw_bss_info { uint8_t bssid[6]; uint8_t ssid_len; uint8_t ssid[32]; uint32_t freq_mhz; int8_t signal_dbm; uint16_t caps, beacon_int; uint32_t age_ms; uint16_t ie_len; uint8_t ie[IE]; };
@@ -76,6 +77,11 @@ if A7:
        'assert(has("[w7] mixed WPA/WPA2: TKIP allowed as the group cipher only")); assert(has("rsn g2 p4,2 a2 c0000; wpa1 g2 p4,2 a2; wps 0 rsnxe 0"));',
      'A7 bits off (A6 mode 14327): no [w7] row, 384-byte copy': 'gLc = 14327; net_start(); ' + pad.replace('N', '2') + 'security_row(bss("HomeRouter", 10, cat({rsn(4, {4}, {2}, 0), pad}))); '
        'assert(!has("[w7]")); assert(has("elements 384 bytes, last element cut (at the 384-byte limit)"));',
+    })
+if 'gBpfTaps = (lc & 524288) != 0;' in src:
+    cases.update({
+     'A9 bit 524288: taps on, one [w9b] row': 'gLc = 784375; net_start(); assert(gBpfTaps); assert(has("[w9b] bpf taps on"));',
+     'A9 bit off (A8 mode 260087): taps off, no [w9b] row': 'gLc = 260087; net_start(); assert(!gBpfTaps); assert(!has("[w9b]"));',
     })
 d = Path(tempfile.mkdtemp(prefix='w5s-')); fails = 0
 for name, case in cases.items():
