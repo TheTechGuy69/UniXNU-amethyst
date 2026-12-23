@@ -91,6 +91,11 @@ HOST_NEVER(void, mbuf_adj, mbuf_t, int)
 HOST_NEVER(errno_t, mbuf_copydata, mbuf_t, size_t, size_t, void *)
 HOST_NEVER(void, mbuf_freem, mbuf_t)
 HOST_NEVER(errno_t, ifnet_input, ifnet_t, mbuf_t, const struct ifnet_stat_increment_param *)
+#ifndef DLT_EN10MB
+#define DLT_EN10MB 1
+#endif
+HOST_NEVER(void, bpf_tap_in, ifnet_t, uint32_t, mbuf_t, void *, size_t)
+HOST_NEVER(void, bpf_tap_out, ifnet_t, uint32_t, mbuf_t, void *, size_t)
 HOST_NEVER(errno_t, ifnet_stat_increment_out, ifnet_t, uint32_t, uint32_t, uint32_t)
 // ifnet_set_flags is called by post_link: recorded
 errno_t ifnet_set_flags(ifnet_t, uint16_t, uint16_t);
