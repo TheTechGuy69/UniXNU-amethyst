@@ -1787,3 +1787,20 @@ Next steps (one boot each, kernel-side and log-only first):
   launchd/MIG), to see the rank value and its source. Proves suspect 1.
 - R3 (fix, after R1/R2): if wifid sets Never on "no link", make WifiNet report the link the way wifid expects; if router ARP fails,
   fix the BPF input tap on en0. Then drop A8's fallback (keep the rows).
+
+## 52. W5c A8 result and A9 (2026-12-23)
+
+A8 booted stamped (kernel built 17:36). Home Wi-Fi joined, router page loads, public address "not connected".
+- [w5r]: WE added the general default via en0 at lease+20 s, error 0. Nobody deleted or changed it. configd later added only an
+  en0-SCOPED default (about 62 s after the lease) and never tried a general one: en0 never became primary.
+- [w5n]: MobileSafari and WebKit.Networking paths satisfied on en0. WebKit opened TCP to a public :80 (answered, about 0.3 s) and :443
+  (TLS plus a short reply, held open). So answer (a) held: the route and the path are fine. mDNSResponder never queried for WebKit
+  (guess: no primary service = no default resolver, so the redirect's host name fails as -1009).
+- wifid rank (code read, 21H461): Never is set first and Default is restored by WiFiAIRAgent's callback, which finishes at once unless
+  the network is multi-AP AND a realtime app is active. Probably not the cause. SoftAP op-mode bit 4 also sets Never (not our case).
+- Cause (proven in code, effect on primary a guess): WifiNet calls bpf_attach on en0 but never bpf_tap_in/bpf_tap_out, so no BPF
+  reader sees a frame. IPConfiguration's router ARP over BPF times out (60 s each round: A8 bpf0 held 273.1-333.3 s, then configd's
+  scoped route at 333.28 s; A7 same 60 s cycles). Router ARP failure keeps the service off primary.
+- A9 fix: bit 524288 = WifiNet taps every received frame (whole, before the header split) and every sent frame into BPF.
+  amethyst-webkit-lc=784375 (A8 + 524288, same 6 digits). Proof rows already in A8: bpf0 attach/close times (short = ARP answered)
+  and [w5r] rows (a configd general default = en0 primary). No CPU rows in A9; A9-cpu follows after Safari is tested.
