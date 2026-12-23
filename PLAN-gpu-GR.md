@@ -160,3 +160,21 @@ The scope is larger than §2 said: about 1,000-1,500 lines plus host tests, inst
 - **From 350 s:** scroll slowly and keep scrolling until the page dies or 420 s passes.
 
 The injection waits up to 120 s for WebKit's next GPU submit. No WebKit submit by then ends the boot with its own stop code (-846, no target).
+
+## 9. GR-1a design (owner split 2026-12-23: GR-1a planned reset only; GR-1b after 1a passes; budget 4 boots: 1a, 1b, Safari, spare)
+Facts used (PROVEN from logs/code):
+- CX GDSC was **off** at boot and we powered it (A9 L~14: `pre cc cx=0022f801` -> `powered=1`), so no other voter holds it.
+- ag5_slumber (Linux a6xx_gmu_shutdown: idle wait, GBIF halt, PREPARE_SLUMBER, CM3 reset, RSC sleep, GX off) passed on hardware after
+  zap + CP + draws: logs m5-gpu-g5f, g6b, g6c, g6d (`g5 slumber ok step=9`).
+- The whole live session runs inside ag4f_run's held callback (cxThread -> g4fStage -> ag4f_run -> g5aHeld -> g7iHold); ag4f_run releases
+  GX when the callback returns.
+- Driver: recover(restart cb) -> cb(ring, completed) -> table install -> replay; Ring::restart(completed), submitUnfenced, idle();
+  NativeAdrenoCpInit::run(..., fenced=false).
+- Stage guards are re-armed by memset (g4fStage does this); contexts (G3c GMU, G5b GPU) are `new` + table allocation -> need reprogram.
+Sequence (trigger: hold loop t=240 s, bits 1048576|2097152; driver native_adreno_planned_restart under its lock, GPU idle <=500 ms):
+ R1 quiesce (MMIO readers refuse while gGrDown) R2 ag5_slumber R3 CX collapse (GDSCR: RETAIN_FF off + SW_COLLAPSE, poll off <=1.5 ms)
+ R4 agc_power CX on R5 G3c reprogram (existing tables) R6 G4b only if clocks differ from boot R7 cold start (fresh HFI) R8 ag4f_run keep-GX
+ R9 G5b reprogram R10 g5dHwInit quiet R11 SQE base + Ring::restart + SQE_CNTL + CP init unfenced + idle R12 pwrup list reused, secure exit
+ unfenced (no PAS), TRUST_CNTL 0, GMEM_PROTECT R13 recover() table + replay R14 presenter grace, frames again <2 s.
+Stop codes (each: service closed = CPU copy): -850 not idle, -851 slumber, -852 CX not off, -853 CX on, -854 GMU ctx, -855 cold/GX,
+ -856 GPU ctx, -857 hw_init, -858 CP, -859 secure exit (zap lost), -860 replay, -861 no frames <2 s, -862 total >2 s, -863 exits after.
