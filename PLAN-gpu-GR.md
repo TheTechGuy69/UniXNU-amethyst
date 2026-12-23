@@ -107,3 +107,56 @@ If GR-1 fails twice in the reset path itself (-843), 3 boots are not enough. I w
 6. Proven first on the host with the injected-hang model, then GR-1.
 
 Drop (a): it cannot help a job that never ends.
+
+## 8. Owner additions (approved 2026-12-23) and the point-2 answers
+GR-1 has two parts in one boot:
+- (a) ~240 s: a planned reset with the GPU idle.
+- (b) ~120 s after (a), and only if (a) fully passed: the injected WebKit hang.
+- If (a) fails, (b) is skipped and the screen falls back to CPU copy.
+
+Rules for both parts:
+- One row per recovery step, with its time and result.
+- Total recovery time must be under 2 s to pass.
+- Every new behaviour sits behind its own mask bit:
+  - 1048576 = recovery (blame the owner, the hook, the ban, the presenter window);
+  - 2097152 = the planned reset (a);
+  - 4194304 = the injection (b).
+- A9's mask plus all three is 8124407, still 7 digits, so the command line stays at 998 bytes.
+- With all three bits off, the code paths are identical to A9.
+
+**After the CX power-down, how does each piece come back?** Linux = upstream copy, read; ours = scripts/log/AmethystGpuCxProbe.cpp.
+
+| Piece | Linux a8xx | Ours | Verdict |
+|---|---|---|---|
+| Zap / TrustZone PAS | Loaded **once per kernel lifetime**: a6xx_zap_shader_init has `static bool loaded`, so later calls return 0 with no SCM call and no resume call (a6xx_gpu.c:1135-1147, PROVEN). Each hw_init only sends CP_SET_SECURE_MODE 0 on the ring (a8xx_gpu.c:819-826, PROVEN). | g5fZap makes the PAS calls (init image, mem setup, auth_and_reset) and then the secure exit through the ring. The exit expects fence == 4, the first fence of the boot (g5fExit, PROVEN). | **Skip the PAS calls on a second pass, as Linux does.** Repeat only the ring secure exit, at the current fence. That TrustZone keeps the zap through a CX collapse is PROVEN only as upstream's assumption. **Tested by GR-1(a)**: secure exit fence done and TRUST_CNTL 0. |
+| GMU secure init (fuse) | Once (`GMU_STATUS_SECURE_INIT` bit, a6xx_gmu.c:1216+, PROVEN) | Part of the G4 path | Skip on a second pass |
+| GMU firmware | a8xx does not turn on TCM retention (a6xx_gmu_fw_start, PROVEN), so resume is a **cold boot**: firmware copied again from the in-memory copy into ITCM/DTCM by register writes (a6xx_gmu_fw_load), then rpmh start. No PAS. | G4e cold start. **Our own G4d log: HFI_CTRL_STATUS stays set after a GMU reset, so a second load in the same boot is refused** (AmethystGpuG4e.h:4, PROVEN). | A GMU restart **without** a CX collapse is ruled out (PROVEN). After the collapse the register should clear (GUESS). Tested by GR-1(a). |
+| HFI | a6xx_hfi_start on every resume, cold (PROVEN) | Queues in the GMU pool (RAM); the G4e guard checks exact queue content, written once | Re-zero the queues; the guard needs a second-pass mode |
+| SMMU contexts (GMU G3c, GPU bank 0 G5b) | Not in the copy I read; restored by the SMMU driver's runtime resume (GUESS) | Programmed once, by exact-count guarded stores (G3c 17, G5b) | GUESS: lost when CX collapses. **Re-program from the same values.** The tables are in RAM and survive. |
+| Presenter scanout | Not applicable | The scanout is mapped in backboardd's VM tables (RAM). TTBR0 is written on every switch (useVm). | Survives (PROVEN by design). It needs bank 0 back, nothing else. |
+
+**What our bring-up assumes is fresh** (PROVEN, read):
+- Every stage is a **one-shot guarded state machine**: exact write counts, a list index, fence 4, `g.done`/`region_next` counters.
+- It shows progress lines on the framebuffer (g5dShow/g5fShow).
+
+A second pass therefore needs:
+1. A **replay mode per guard**, with the same allowed values, counters reset, and the PAS calls skipped.
+2. Screen lines off.
+3. The fence taken from the ring and not assumed to be 4.
+4. The GMU pool and payload buffers reused, not allocated again.
+
+**CX collapse itself has never been done by us** (we only power CX up, GpuPowerBoard.h mode 3). Linux continues even when "cx gdsc didn't
+collapse" (a8xx_gpu.c, PROVEN). We do not: no collapse means stop, CPU copy.
+
+**Verdict: no hard blocker found, and no CI needed** (all of it is kernel-side). Two facts only GR-1(a) can prove:
+- that we can collapse and restore CX;
+- that the zap survives the collapse.
+
+The scope is larger than §2 said: about 1,000-1,500 lines plus host tests, instead of 400-600.
+
+**Point 3 (what to have on screen):**
+- **By 230 s:** home screen up. Do not touch the phone from 230 to 270 s, so (a) runs idle.
+- **At about 300 s:** open Safari on a long text page (a Wikipedia article) over Wi-Fi.
+- **From 350 s:** scroll slowly and keep scrolling until the page dies or 420 s passes.
+
+The injection waits up to 120 s for WebKit's next GPU submit. No WebKit submit by then ends the boot with its own stop code (-846, no target).
