@@ -2,6 +2,8 @@
 """W5c A6 host test (owner overnight 2026-12-23): WifiNet's [w5s] security rows (amethyst-webkit-lc bit 8192), compiled from WifiNet.cpp.
 Cases: pure WPA2-PSK/CCMP (the hotspot shape), WPA/WPA2 mixed with a TKIP group key, WPA3 transition with management protection, an element
 cut by the 384-byte copy, once per access point, the bit off, and that no name or address byte reaches a row.
+W5c A7 source (NW_WIFI_A7_FULL_IES present): the same cases with the A7 bits off (the module keeps 384 bytes), plus full records up to
+1024 bytes with bit 16384 and the router shape at the A7 mode 63479.
 Usage: check-wifi-security-rows.py <WifiNet.cpp>"""
 import subprocess, sys, tempfile
 from pathlib import Path
@@ -11,6 +13,10 @@ def cut(start, end):
 hashfn = cut('uint32_t name_hash(', '\n#endif')
 code = cut('bool gSecurityRows;', '#endif\n')
 start = cut('  { uint32_t lc = 0; gSecurityRows =', '#endif\n')
+A7 = 'NW_WIFI_A7_FULL_IES' in src
+IE = 1024 if A7 else 384
+A7_DECL = ('static volatile unsigned nw_wifi_a7; enum : unsigned { NW_WIFI_A7_FULL_IES = 1u, NW_WIFI_A7_TKIP_GROUP = 2u };\n'
+           '#define KEEP ((nw_wifi_a7 & NW_WIFI_A7_FULL_IES) ? 1024u : 384u)   // what the module copies (nw_mainline.c)\n') if A7 else '#define KEEP 384u\n'
 prog = r'''
 #include <cstdint>
 #include <cstdio>
@@ -22,12 +28,12 @@ prog = r'''
 static std::vector<std::string> rows; static unsigned gLc; static void net_start();
 static bool PE_parse_boot_argn(const char *, void *v, int) { *(uint32_t *)v = gLc; return gLc != 0; }
 void log(int, const char *fmt, ...) { char line[160]; va_list ap; va_start(ap, fmt); vsnprintf(line, sizeof line, fmt, ap); va_end(ap); rows.push_back(line); }
-struct nw_bss_info { uint8_t bssid[6]; uint8_t ssid_len; uint8_t ssid[32]; uint32_t freq_mhz; int8_t signal_dbm; uint16_t caps, beacon_int; uint32_t age_ms; uint16_t ie_len; uint8_t ie[384]; };
-''' + hashfn + '\n' + code + '\nstatic void net_start() {\n' + start + '}\n' + r'''
+struct nw_bss_info { uint8_t bssid[6]; uint8_t ssid_len; uint8_t ssid[32]; uint32_t freq_mhz; int8_t signal_dbm; uint16_t caps, beacon_int; uint32_t age_ms; uint16_t ie_len; uint8_t ie[IE]; };
+'''.replace('IE]', str(IE) + ']') + A7_DECL + hashfn + '\n' + code + '\nstatic void net_start() {\n' + start + '}\n' + r'''
 static nw_bss_info bss(const char *name, uint8_t last, std::vector<uint8_t> ie) {
   nw_bss_info b{}; b.ssid_len = strlen(name); memcpy(b.ssid, name, b.ssid_len); const uint8_t mac[6] = {0x02, 0xab, 0xcd, 0xef, 0x12, last}; memcpy(b.bssid, mac, 6);
   b.freq_mhz = 2432; std::vector<uint8_t> all = {0, (uint8_t)b.ssid_len}; all.insert(all.end(), name, name + b.ssid_len); all.insert(all.end(), ie.begin(), ie.end());
-  b.ie_len = all.size() > 384 ? 384 : all.size(); memcpy(b.ie, all.data(), b.ie_len); return b; }
+  b.ie_len = all.size() > KEEP ? KEEP : all.size(); memcpy(b.ie, all.data(), b.ie_len); return b; }
 static std::vector<uint8_t> rsn(uint8_t group, std::vector<uint8_t> pw, std::vector<uint8_t> akm, uint16_t caps) {
   std::vector<uint8_t> b = {1, 0, 0, 0x0f, 0xac, group, (uint8_t)pw.size(), 0}; for (auto c : pw) { b.insert(b.end(), {0, 0x0f, 0xac, c}); }
   b.push_back(akm.size()); b.push_back(0); for (auto a : akm) b.insert(b.end(), {0, 0x0f, 0xac, a}); b.push_back(caps & 0xff); b.push_back(caps >> 8);
@@ -59,6 +65,18 @@ cases = {
    'for (int k = 0; k < 30; ++k) security_row(bss("Hotspot", (uint8_t)(10 + k), rsn(4, {4}, {2}, 0))); assert(rows.size() == 1 + 2 * 16);',
  'malformed RSN (short)': 'gLc = 8192; net_start(); security_row(bss("Hotspot", 6, {48, 3, 1, 0, 0})); assert(has("rsn bad"));',
 }
+if A7:
+    pad = 'std::vector<uint8_t> pad; for (int k = 0; k < N; ++k) { pad.push_back(221); pad.push_back(200); pad.insert(pad.end(), 200, 0x11); } '
+    cases.update({
+     'A7 bit 16384: a 450-byte record kept whole': 'gLc = 8192|16384; net_start(); ' + pad.replace('N', '2') + 'security_row(bss("HomeRouter", 7, cat({rsn(4, {4}, {2}, 0), pad}))); '
+       'assert(has("[w7] scan records: up to 1024 element bytes")); assert(has(", whole elements")); assert(!has("cut"));',
+     'A7 bit 16384: cut at the 1024-byte copy': 'gLc = 8192|16384; net_start(); ' + pad.replace('N', '5') + 'security_row(bss("HomeRouter", 8, cat({rsn(4, {4}, {2}, 0), pad}))); '
+       'assert(has("elements 1024 bytes, last element cut (at the 1024-byte limit)"));',
+     'A7 mode 63479: the router shape (mixed, TKIP group)': 'gLc = 63479; net_start(); security_row(bss("HomeRouter", 9, cat({rsn(2, {4, 2}, {2}, 0), wpa1(2, {4, 2})}))); '
+       'assert(has("[w7] mixed WPA/WPA2: TKIP allowed as the group cipher only")); assert(has("rsn g2 p4,2 a2 c0000; wpa1 g2 p4,2 a2; wps 0 rsnxe 0"));',
+     'A7 bits off (A6 mode 14327): no [w7] row, 384-byte copy': 'gLc = 14327; net_start(); ' + pad.replace('N', '2') + 'security_row(bss("HomeRouter", 10, cat({rsn(4, {4}, {2}, 0), pad}))); '
+       'assert(!has("[w7]")); assert(has("elements 384 bytes, last element cut (at the 384-byte limit)"));',
+    })
 d = Path(tempfile.mkdtemp(prefix='w5s-')); fails = 0
 for name, case in cases.items():
     (d / 'c.cpp').write_text(prog.replace('  // CASE\n', '  ' + case + '\n'))

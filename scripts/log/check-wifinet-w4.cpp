@@ -63,9 +63,18 @@ int nw_wifi_connect(const uint8_t *ssid, size_t len, const uint8_t *bssid, const
     ++gConnects; gGotSsid.assign(reinterpret_cast<const char *>(ssid), len); gGotBssid = bssid != nullptr;
     gGotPassNull = pass == nullptr; gGotPass = pass ? std::string(pass, plen) : std::string();
     gStatus.state = NW_STA_AUTH; gStatus.ssid_len = (uint8_t)len; memcpy(gStatus.ssid, ssid, len);
+#ifdef NW_WIFI_A7_TKIP_GROUP
+    nw_join_assoc_ms = 0; nw_join_assoc_status = 0; nw_join_start_ms = nw_join_now_ms(); nw_join_seq++;
+#endif
     return 0;
 }
 void nw_wifi_disconnect(void) {++gDisconnects; gStatus.state = NW_STA_IDLE;}
+#ifdef NW_WIFI_A7_TKIP_GROUP
+// W5c A7 (nw_abi.h): the mode flags and the join-row clock and marks the module keeps; the fake connect starts a join like nw_mainline.c
+volatile unsigned nw_wifi_a7, nw_join_seq, nw_join_start_ms, nw_join_assoc_ms, nw_join_assoc_status;
+static unsigned gFakeMs = 1000;
+unsigned nw_join_now_ms(void) {return gFakeMs | 1u;}
+#endif
 void nw_wifi_power(int enabled) {gPowered = enabled; gStatus.state = enabled ? NW_STA_IDLE : NW_STA_OFF;}
 int nw_wifi_tx_packet(void *, size_t, nw_packet_reader, void (*)(void *)) {host_unreachable("nw_wifi_tx_packet");}
 void nw_wifi_tx_reasons(char *text, int size) {if (size) text[0] = 0;}
@@ -228,6 +237,54 @@ static void layerTest() {
 }
 #endif
 
+#if defined(NW_WIFI_A7_TKIP_GROUP) && defined(NW_LAYER_LOG)
+// ---- W5c A7: one row per join step (iOS request, association, handshake, DHCP), times and results only, and none with the A7 bits off
+static std::vector<uint8_t> dhcpFrame(unsigned type, bool out) {
+    static const uint8_t zero[4] = {0, 0, 0, 0}, all[4] = {255, 255, 255, 255}, server[4] = {10, 20, 30, 1};
+    std::vector<uint8_t> body(240 + 4); body[0] = out ? 1 : 2; body[236] = 99; body[237] = 130; body[238] = 83; body[239] = 99;
+    body[240] = 53; body[241] = 1; body[242] = (uint8_t)type; body[243] = 255;
+    return ip4(out ? zero : server, all, 17, udp(out ? 68 : 67, out ? 67 : 68, body));
+}
+static void a7JoinTest(const uint8_t *key, uint32_t keyLen) {
+    CHECK(gLogText.find("[w7j]") == std::string::npos);   // the A6 path (bits off): no join rows from the joins above
+    frame(dhcpFrame(1, true), true); frame(dhcpFrame(5, false), false);
+    CHECK(gLogText.find("[w7j]") == std::string::npos);
+    nw_wifi_a7 = NW_WIFI_A7_FULL_IES | NW_WIFI_A7_TKIP_GROUP;
+    // 1. accepted, keys, lease
+    gStatus.state = NW_STA_IDLE; gFakeMs = 50001;   // odd: the module clock is never 0 (| 1)
+    join("Mixed Router 24", key, keyLen, 10, 2, 0, "A7 mixed router");
+    const unsigned seq = nw_join_seq; char want[120];
+    snprintf(want, sizeof want, "wifi-net: [w7j] join %u: iOS request: keyed, handed to the supplicant", seq); CHECK(gLogText.find(want) != std::string::npos);
+    gFakeMs += 40; nw_join_assoc_ms = nw_join_now_ms(); nw_join_assoc_status = 0;
+    join_row_association(); join_row_association();   // the 1 s tick: once
+    snprintf(want, sizeof want, "wifi-net: [w7j] join %u: association at +40 ms: status 0 (accepted)", seq); CHECK(countOf(want) == 1);
+    gFakeMs += 300; gStatus.state = NW_STA_UP; on_connect_done(NW_RES_OK);
+    snprintf(want, sizeof want, "wifi-net: [w7j] join %u: handshake at +340 ms: finished, port open (module result 0)", seq); CHECK(gLogText.find(want) != std::string::npos);
+    gFakeMs += 500; frame(dhcpFrame(1, true), true); frame(dhcpFrame(3, true), true);
+    gFakeMs += 20; frame(dhcpFrame(5, false), false); frame(dhcpFrame(5, false), false);
+    snprintf(want, sizeof want, "wifi-net: [w7j] join %u: dhcp first request at +840 ms (type 1)", seq); CHECK(countOf(want) == 1);
+    snprintf(want, sizeof want, "wifi-net: [w7j] join %u: dhcp lease at +860 ms", seq); CHECK(countOf(want) == 1);
+    snprintf(want, sizeof want, "wifi-net: [w7j] join %u: association", seq); CHECK(countOf(want) == 1);
+    // 2. the access point refuses the association (status 17)
+    gStatus.state = NW_STA_IDLE; join("Mixed Router 24", key, keyLen, 10, 2, 0, "A7 refused");
+    gFakeMs += 24; nw_join_assoc_ms = nw_join_now_ms(); nw_join_assoc_status = 17; on_connect_done(NW_RES_REJECTED);
+    snprintf(want, sizeof want, "wifi-net: [w7j] join %u: association at +24 ms: status 17 (refused)", seq + 1); CHECK(gLogText.find(want) != std::string::npos);
+    snprintf(want, sizeof want, "wifi-net: [w7j] join %u: handshake at +24 ms: failed (module result %d)", seq + 1, NW_RES_REJECTED); CHECK(gLogText.find(want) != std::string::npos);
+    // 3. no answer at all, then a timeout; and a wrong key after an accepted association
+    gStatus.state = NW_STA_IDLE; join("Mixed Router 24", key, keyLen, 10, 2, 0, "A7 silent");
+    gFakeMs += 30000; on_connect_done(NW_RES_TIMEOUT);
+    snprintf(want, sizeof want, "wifi-net: [w7j] join %u: association: no answer", seq + 2); CHECK(gLogText.find(want) != std::string::npos);
+    snprintf(want, sizeof want, "wifi-net: [w7j] join %u: handshake at +30000 ms: failed: timeout", seq + 2); CHECK(gLogText.find(want) != std::string::npos);
+    gStatus.state = NW_STA_IDLE; join("Mixed Router 24", key, keyLen, 10, 2, 0, "A7 wrong key");
+    nw_join_assoc_ms = nw_join_now_ms(); on_connect_done(NW_RES_BAD_KEY);
+    snprintf(want, sizeof want, "wifi-net: [w7j] join %u: handshake at +0 ms: failed: key refused", seq + 3); CHECK(gLogText.find(want) != std::string::npos);
+    // 4. an open network
+    gStatus.state = NW_STA_IDLE; join("Free Open", nullptr, 0, 0, 2, 0, "A7 open");
+    snprintf(want, sizeof want, "wifi-net: [w7j] join %u: iOS request: open, handed to the supplicant", seq + 4); CHECK(gLogText.find(want) != std::string::npos);
+    nw_wifi_a7 = 0; gStatus.state = NW_STA_IDLE;
+    CHECK(!logHas("Mixed Router", 12) && !logHas("Free Open", 9));
+}
+#endif
 int main() {
     makeAddressLike();
     static int fakeIf; gIf = reinterpret_cast<ifnet_t>(&fakeIf);   // en0 exists (post_link sets its flags; nothing else dereferences it here)
@@ -369,6 +426,9 @@ int main() {
     // the counts
     CHECK(gRequestCount[kAssociate] >= 10 && gRequestCount[kScanResult] >= 40);
 
+#if defined(NW_WIFI_A7_TKIP_GROUP) && defined(NW_LAYER_LOG)
+    a7JoinTest(cb, cl);   // before the log search: the join rows go through it too
+#endif
     // ---- 4. the log: no canary in any form, no SSID, no BSSID
     const std::string canaryHex = hexOf(cb, cl, false), canaryHexUp = hexOf(cb, cl, true), pmkHex = hexOf(pmk, 32, false);
     CHECK(!logHas(canary, cl));

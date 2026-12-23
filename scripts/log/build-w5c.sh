@@ -20,7 +20,10 @@ W5C_IMG=${W5C_IMG:-a}
 # bit 1024 Home on Volume Down held 0.6-5 s; without bit 2048 the bottom band is 48 px again (bit 64 = [w5t] rows only) = 2039.
 # A6 (owner overnight 2 2026-12-23): A5 + bit 4096 the digit guide (GPU probe draws 1-0 over the columns while Volume Up is held) + bit 8192
 # the [w5s] Wi-Fi security rows (WifiNet, router join proof) + HID 0006 ([w5t] rows only on the 123 row, no Volume Up row) = 14327.
-case "$W5C_IMG" in a|a2) W5C_MODE=7;; b|b2) W5C_MODE=15; export SKIP_KERNEL=1;; a3) W5C_MODE=23;; icn|icn-cc) W5C_MODE=39;; a4) W5C_MODE=503; export AMETHYST_W5D=1;; a5) W5C_MODE=2039; export AMETHYST_W5D=1 AMETHYST_W5E=1;; a6) W5C_MODE=14327; export AMETHYST_W5D=1 AMETHYST_W5E=1 AMETHYST_W5F=1;; *) echo "w5c exit=1 (W5C_IMG must be a, b, a2, b2, a3, a4, a5, a6, icn or icn-cc)"; exit 1;; esac
+# A7 (owner 2026-12-23, after A6's router row = WPA/WPA2 mixed, group TKIP): A6 + bit 16384 scan records up to 1024 element bytes + bit
+# 32768 TKIP as a mixed network's group cipher only (pairwise CCMP, RSN only, never WEP or WPA1) + [w7j] join rows, with the A7 supplicant
+# (CI 51140110026, CDHash 70cef011) in its own add-on dir ~/unixnu/gpu-addon-g8d2-w7 = 63479.
+case "$W5C_IMG" in a|a2) W5C_MODE=7;; b|b2) W5C_MODE=15; export SKIP_KERNEL=1;; a3) W5C_MODE=23;; icn|icn-cc) W5C_MODE=39;; a4) W5C_MODE=503; export AMETHYST_W5D=1;; a5) W5C_MODE=2039; export AMETHYST_W5D=1 AMETHYST_W5E=1;; a6) W5C_MODE=14327; export AMETHYST_W5D=1 AMETHYST_W5E=1 AMETHYST_W5F=1;; a7) W5C_MODE=63479; export AMETHYST_W5D=1 AMETHYST_W5E=1 AMETHYST_W5F=1;; *) echo "w5c exit=1 (W5C_IMG must be a, b, a2, b2, a3, a4, a5, a6, a7, icn or icn-cc)"; exit 1;; esac
 # G8d boot 1 (2026-12-20, PLAN-gpu-G8.md §13.27, owner decisions 2026-12-19): G8c boot 2 + the changed area (damage hint, shadow audits,
 # band copies after 100 clean audits; amethyst-damage=0 would turn it off), the bandwidth vote to row 7 (18.6 GB/s) at 300 s (70/65 C guard kept),
 # the read-only G8d-0 survey [g8z], [g8k] pipeline-cache row, primer at 30 s UI first, cache export at 540 s (the add-on's
@@ -65,10 +68,10 @@ export SHENG_AKS=1 DATA_RAMDISK=$HOME/unixnu/seed3/out2/seed-skipsetup.packed FD
 # Icons (PROBLEMS-gpu.md icons plan, owner 2026-12-22): icn = A2 (7) + the [icn] rows (32) = 39 on the NEW seed seed-icons (iconservicesagent
 # no longer disabled); icn-cc the same on seed-icons-cc (+ CommCenter). The CI run's decrypted folder is ICN_SEED_DIR (default
 # ~/unixnu/seed4/out); its seed-public.json gives the APFS volume UUID (random per run), set here by a last overlay, never assumed.
-if [ "$W5C_IMG" = icn ] || [ "$W5C_IMG" = icn-cc ] || [ "$W5C_IMG" = a4 ] || [ "$W5C_IMG" = a5 ] || [ "$W5C_IMG" = a6 ]; then
+if [ "$W5C_IMG" = icn ] || [ "$W5C_IMG" = icn-cc ] || [ "$W5C_IMG" = a4 ] || [ "$W5C_IMG" = a5 ] || [ "$W5C_IMG" = a6 ] || [ "$W5C_IMG" = a7 ]; then
   ICN_SEED_DIR=${ICN_SEED_DIR:-$HOME/unixnu/seed4/out}
   ICN_SEED=$ICN_SEED_DIR/seed-${W5C_IMG/icn/icons}.packed
-  { [ "$W5C_IMG" = a4 ] || [ "$W5C_IMG" = a5 ] || [ "$W5C_IMG" = a6 ]; } && ICN_SEED=$ICN_SEED_DIR/seed-icons.packed
+  { [ "$W5C_IMG" = a4 ] || [ "$W5C_IMG" = a5 ] || [ "$W5C_IMG" = a6 ] || [ "$W5C_IMG" = a7 ]; } && ICN_SEED=$ICN_SEED_DIR/seed-icons.packed
   ( cd "$ICN_SEED_DIR" && sha256sum -c --quiet SHA256SUMS ) || { echo "w5c exit=1 ($ICN_SEED_DIR/SHA256SUMS does not verify)"; exit 1; }
   ICN_UUID=$(python3 -c "import json,re,sys; u=json.load(open(sys.argv[1]))['volume_uuid']; assert re.fullmatch(r'[0-9A-F]{8}(-[0-9A-F]{4}){3}-[0-9A-F]{12}',u); print(u)" "$ICN_SEED_DIR/seed-public.json") \
     || { echo "w5c exit=1 (no volume UUID in $ICN_SEED_DIR/seed-public.json)"; exit 1; }
@@ -127,6 +130,7 @@ export UNIXNU_WLAN_NODE=1 XNU_G8_PRESENTER=1
 #   AMETHYST_G8D2=1 AMETHYST_CACHE_EXPORT=1 AMETHYST_TRUST_BASE=g8d2 AMETHYST_ADDON_BASE=$ADDON_BASE python3 scripts/log/make-w4-addon.py ~/unixnu/w4-supplicant $W4
 ADDON_BASE=$HOME/unixnu/gpu-addon-g8d2
 W4=$HOME/unixnu/gpu-addon-g8d2-w4
+[ "$W5C_IMG" = a7 ] && W4=$HOME/unixnu/gpu-addon-g8d2-w7   # A7: the A7 supplicant (TKIP group); A2-A6 keep the W4 one
 PATCH_SHA=$(sha256sum patches/plugin/g8b2-plugin.patch | cut -d' ' -f1)
 G8D_SHA=$(sha256sum patches/plugin/g8d-plugin.patch | cut -d' ' -f1)
 G8D2_SHA=$(sha256sum patches/plugin/g8d2-plugin.patch | cut -d' ' -f1)
@@ -137,6 +141,8 @@ grep -qx "unixnu bd4766ae2cc27035a4c0f96360a5dd74a2e5b858" "$ADDON_BASE/inputs.t
 [ -s "$W4/supplicant.cdhash" ] || { echo "w5c exit=1 (no $W4/supplicant.cdhash: run AMETHYST_G8D2=1 AMETHYST_CACHE_EXPORT=1 AMETHYST_TRUST_BASE=g8d2 AMETHYST_ADDON_BASE=$ADDON_BASE scripts/log/make-w4-addon.py ~/unixnu/w4-supplicant $W4 first)" | tee ~/unixnu/log-m5-w5c-$W5C_IMG-build.log; exit 1; }
 WIFI_LC=$(tr -d ' \n' < "$W4/supplicant.cdhash")
 [[ "$WIFI_LC" =~ ^[0-9a-f]{40}$ ]] || { echo "w5c exit=1 (supplicant.cdhash is not 40 hex digits)" | tee ~/unixnu/log-m5-w5c-$W5C_IMG-build.log; exit 1; }
+if [ "$W5C_IMG" = a7 ]; then [ "$WIFI_LC" = 70cef011d852b25c3447e8ae1b3bd4072dbd2f3c ] || { echo "w5c exit=1 (A7 supplicant is not CI 51140110026's 70cef011)" | tee ~/unixnu/log-m5-w5c-$W5C_IMG-build.log; exit 1; }
+else [ "$WIFI_LC" = 0f75763ceb280c4b05e9403e4fbcbd85cd8fc05c ] || { echo "w5c exit=1 (A2-A6 supplicant is not the W4 one 0f75763c)" | tee ~/unixnu/log-m5-w5c-$W5C_IMG-build.log; exit 1; }; fi
 export GPU_ADDON=$W4/asteroids-metal-w4.addon OWNER_TRUST=$W4/owner-trust-w4.bundle
 BASE="amethyst-ca-env=1 sheng-crash-export=10 amethyst-exit-reason=1 amethyst-corpses=30 offline-mobile-graphics-load=1 offline-legacy=1 offline-legacy-register=1 sheng-gpu-power=22 sheng-aks-nopasscode=1 amethyst-home-once=5 sheng-smp=1 armcpu-spi-ipi=1 armcpu-self-ipi=1 sheng-fb-scan=0 sheng-fb-wc=1 amethyst-home-widget=3 amethyst-touch=1 sheng-touch-hid=1 amethyst-buttons=1 amethyst-stage=g8d2 amethyst-present=fifo amethyst-wifi=7 sheng-fb-gpu=1 sheng-vsync=60 amethyst-wifi-lc=$WIFI_LC amethyst-webkit-lc=$W5C_MODE amethyst-log-preflush=1 amethyst-rt-normal=1 amethyst-gpu-guards=0 sheng-gpu-addon=1 sheng-gpu-irq=0 amethyst-gpu-live=1 amethyst-gpu-level=6 amethyst-gpu-clients=8 amethyst-gpu-hold=300 vm_compressor=2 amethyst-rtc-offset=0000000000-0000000000 amethyst-epoch=0000000000"
 G8D2_BASE=$(grep '^BASE="' ~/unixnu/verify-g8d2/build-g8d2.sh | sed 's/^BASE="//; s/"$//; s/amethyst-webkit-lc=1/amethyst-webkit-lc=$W5C_MODE/')
@@ -197,7 +203,7 @@ L=$HOME/unixnu/UniXNU/out/amethyst/ipados-17.7.11-21H461/amethyst/tree/build/nat
 for s in 'fb+140' 'slot 354' '[g8s] scanout'; do
   LC_ALL=C grep -aqF "$s" "$L" && { echo "w5c exit=1 (display archive has G8d boot 3/4 code: \"$s\")" | tee -a ~/unixnu/log-m5-w5c-$W5C_IMG-build.log; exit 1; }
 done
-if [ "$W5C_IMG" = a2 ] || [ "$W5C_IMG" = b2 ] || [ "$W5C_IMG" = a3 ] || [ "$W5C_IMG" = a4 ] || [ "$W5C_IMG" = a5 ] || [ "$W5C_IMG" = a6 ] || [ "$W5C_IMG" = icn ] || [ "$W5C_IMG" = icn-cc ]; then
+if [ "$W5C_IMG" = a2 ] || [ "$W5C_IMG" = b2 ] || [ "$W5C_IMG" = a3 ] || [ "$W5C_IMG" = a4 ] || [ "$W5C_IMG" = a5 ] || [ "$W5C_IMG" = a6 ] || [ "$W5C_IMG" = a7 ] || [ "$W5C_IMG" = icn ] || [ "$W5C_IMG" = icn-cc ]; then
   for s in '[w5c] gpu pass REFUSED pid %d (%s): %s' '[w5c] sysctl pass %u: pid %d hw.pagesize read' '[w5c] %s pass %u: pid %d AGXDeviceUserClient' \
       '[w5c] gpu call FAILED pid %d %s (method %u, sel %u)' '[w5c] gpu call first ok: pid %d %s (sel %u)%s' '[w5c] gpu submit %u: pid %d fence %llu' \
       '[w5c] gpu job finished: pid %d fence %llu' '[w5c] surface %u: pid %d %s IOSurfaceRootUserClient' '; gpu calls %llu submits %u finished waits %llu' \
@@ -206,7 +212,7 @@ if [ "$W5C_IMG" = a2 ] || [ "$W5C_IMG" = b2 ] || [ "$W5C_IMG" = a3 ] || [ "$W5C_
   done
   echo "PASS W5c A2/B2 kernel strings (12)" | tee -a ~/unixnu/log-m5-w5c-$W5C_IMG-build.log
 fi
-if [ "$W5C_IMG" = a3 ] || [ "$W5C_IMG" = a4 ] || [ "$W5C_IMG" = a5 ] || [ "$W5C_IMG" = a6 ]; then
+if [ "$W5C_IMG" = a3 ] || [ "$W5C_IMG" = a4 ] || [ "$W5C_IMG" = a5 ] || [ "$W5C_IMG" = a6 ] || [ "$W5C_IMG" = a7 ]; then
   for s in '[w5n] path %u: pid %d %s%s: %s result %s policy %u' '[w5n] connect%s %u: pid %d %s%s%d %s v%d port %u: error %d%s' \
       '[w5n] udp %u: pid %d %s sends to port %u (v%d)' '[w5n] drop %u: pid %d %s%s%d %s %s port %u: policy %u' \
       '[w5n] sysctl net.necp.%s written by pid %d %s' '[w5n] link %s #%u %s%u: display offers %llu' '[w5n] link %s #%u +%u s: display offers' \
@@ -215,7 +221,7 @@ if [ "$W5C_IMG" = a3 ] || [ "$W5C_IMG" = a4 ] || [ "$W5C_IMG" = a5 ] || [ "$W5C_
   done
   echo "PASS W5c A3 kernel strings (10)" | tee -a ~/unixnu/log-m5-w5c-$W5C_IMG-build.log
 fi
-if [ "$W5C_IMG" = icn ] || [ "$W5C_IMG" = icn-cc ] || [ "$W5C_IMG" = a4 ] || [ "$W5C_IMG" = a5 ] || [ "$W5C_IMG" = a6 ]; then
+if [ "$W5C_IMG" = icn ] || [ "$W5C_IMG" = icn-cc ] || [ "$W5C_IMG" = a4 ] || [ "$W5C_IMG" = a5 ] || [ "$W5C_IMG" = a6 ] || [ "$W5C_IMG" = a7 ]; then
   for s in '[icn] agent start %u: pid %d (%s) uid %d, parent pid %d %s' '[icn] agent exit pid %d after %lld ms' \
       '[icn] ask %u: pid %d %s asked launchd for %s' '[icn] agent pid %d message %u from pid %d %s' '[icn] rows on: the receive hook is live' \
       'com.apple.iconservices' "$ICN_UUID"; do
@@ -223,7 +229,7 @@ if [ "$W5C_IMG" = icn ] || [ "$W5C_IMG" = icn-cc ] || [ "$W5C_IMG" = a4 ] || [ "
   done
   echo "PASS W5c icon kernel strings (7, volume $ICN_UUID)" | tee -a ~/unixnu/log-m5-w5c-$W5C_IMG-build.log
 fi
-if [ "$W5C_IMG" = a4 ] || [ "$W5C_IMG" = a5 ] || [ "$W5C_IMG" = a6 ]; then
+if [ "$W5C_IMG" = a4 ] || [ "$W5C_IMG" = a5 ] || [ "$W5C_IMG" = a6 ] || [ "$W5C_IMG" = a7 ]; then
   for s in 'amethyst-hid: [w5t] tap %u: down at x %d y %d pt, edge %s, moved max %d pt (at lift dx %d dy %d), down->up %llu ms' \
       'amethyst-hid: [w5t] on: bottom edge band 16 px' 'amethyst-home: [w5h] touch stop armed at Home press 1 (%u contacts before it)' \
       'amethyst-home: [w5h] touched after Home press %u (%u contacts since press 1): presses %u..%u skipped'; do
@@ -234,7 +240,7 @@ import json, pathlib, sys
 t = pathlib.Path.home() / 'unixnu/UniXNU/out/amethyst/ipados-17.7.11-21H461/amethyst/tree/build/native-legacy-display'
 import hashlib
 h = hashlib.sha256((t / 'ShengHidInput-patched/NativeHidInput.cpp').read_bytes()).hexdigest()
-if sys.argv[1] == 'a6':
+if sys.argv[1] in ('a6', 'a7'):
     assert h == 'c45024649da596f1a6dcbb90267c0793fd1628265334f9dcdc64ac76cdf85f37', f'patched HID {h[:16]} is not 0001-0006'
     print('PASS A6 HID: ShengHidInput 0001-0006 (c4502464)')
 elif sys.argv[1] == 'a5':
@@ -247,7 +253,7 @@ PY
   llvm-nm -u "$A" | grep -x '_native_panel_stats' >/dev/null || { echo "w5c exit=1 (GPU archive lacks the lock-fade rest: no native_panel_stats import)" | tee -a ~/unixnu/log-m5-w5c-$W5C_IMG-build.log; exit 1; }
   echo "PASS W5c A4 strings (4: [w5t] tap/on, [w5h] armed/touched), HID 0001-0004, GPU -816 lock-fade rest" | tee -a ~/unixnu/log-m5-w5c-$W5C_IMG-build.log
 fi
-if [ "$W5C_IMG" = a5 ] || [ "$W5C_IMG" = a6 ]; then
+if [ "$W5C_IMG" = a5 ] || [ "$W5C_IMG" = a6 ] || [ "$W5C_IMG" = a7 ]; then
   for s in 'amethyst-hid: [w5t] on: edge bands 48 px, a row per tap that starts in the bottom 120 pt' \
       'amethyst-hid: [w5d] on: hold volume up and tap for a digit (10 columns, 1 to 0 left to right), never logged' \
       'amethyst-hid: [w5v] on: hold volume down 0.6 s and let go = Home (not with power or volume up)' \
@@ -258,7 +264,7 @@ if [ "$W5C_IMG" = a5 ] || [ "$W5C_IMG" = a6 ]; then
     >> ~/unixnu/log-m5-w5c-$W5C_IMG-build.log 2>&1 || { echo "w5c exit=1 (check-hid-digits failed on the built HID source)" | tee -a ~/unixnu/log-m5-w5c-$W5C_IMG-build.log; exit 1; }
   echo "PASS W5c A5 strings (4: [w5t] 48 px, [w5d] on, [w5v] on/press), HID 0001-0005, check-hid-digits on the built source" | tee -a ~/unixnu/log-m5-w5c-$W5C_IMG-build.log
 fi
-if [ "$W5C_IMG" = a6 ]; then
+if [ "$W5C_IMG" = a6 ] || [ "$W5C_IMG" = a7 ]; then
   for s in 'AMETHYST GPU-CX: [w5g] on: digit guide 1-0 over 10 columns while volume up is held (panel rows %u-%u), never the digit tapped' \
       'wifi-net: [w5s] on: one security row per access point (first 16), numbers and hashes only' \
       'wifi-net: [w5s] ap %u security: rsn %s; wpa1 %s; wps %u rsnxe %u' \
@@ -271,6 +277,16 @@ if [ "$W5C_IMG" = a6 ]; then
   python3 -I ~/unixnu/UniXNU-amethyst/scripts/log/check-wifi-security-rows.py ~/unixnu/UniXNU-amethyst/vendor/asteroids-wifi/package/WifiNet.cpp >> ~/unixnu/log-m5-w5c-$W5C_IMG-build.log 2>&1 \
     || { echo "w5c exit=1 (check-wifi-security-rows failed)" | tee -a ~/unixnu/log-m5-w5c-$W5C_IMG-build.log; exit 1; }
   echo "PASS W5c A6 strings (4: [w5g] on, [w5s] on/security, [w5t] 123 row), HID 0001-0006, guide flag import, check-digit-guide, check-wifi-security-rows" | tee -a ~/unixnu/log-m5-w5c-$W5C_IMG-build.log
+fi
+if [ "$W5C_IMG" = a7 ]; then
+  for s in 'wifi-net: [w7] scan records: up to 1024 element bytes' \
+      'wifi-net: [w7] mixed WPA/WPA2: TKIP allowed as the group cipher only (pairwise CCMP, RSN only)' \
+      'wifi-net: [w7j] join %u: iOS request: %s, %s' 'wifi-net: [w7j] join %u: association at +%u ms: status %u (%s)' \
+      'wifi-net: [w7j] join %u: association: no answer' 'wifi-net: [w7j] join %u: handshake at +%u ms: %s (module result %d)' \
+      'wifi-net: [w7j] join %u: dhcp first request at +%u ms (type %u)' 'wifi-net: [w7j] join %u: dhcp lease at +%u ms'; do
+    LC_ALL=C grep -aqF "$s" "$K" || { echo "w5c exit=1 (A7 kernel lacks \"$s\")" | tee -a ~/unixnu/log-m5-w5c-$W5C_IMG-build.log; exit 1; }
+  done
+  echo "PASS W5c A7 strings (8: [w7] scan/TKIP group, [w7j] request/association/no answer/handshake/dhcp request/lease), supplicant 70cef011" | tee -a ~/unixnu/log-m5-w5c-$W5C_IMG-build.log
 fi
 echo "PASS W5c kernel strings (10), no G8d boot 3/4 display code, arguments = G8d boot 2's with amethyst-webkit-lc=$W5C_MODE" | tee -a ~/unixnu/log-m5-w5c-$W5C_IMG-build.log
 [ "$W5C_IMG" = a ] && exec env W5C_IMG=b bash ~/unixnu/verify-w5c/build-w5c.sh
