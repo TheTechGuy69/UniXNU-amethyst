@@ -22,7 +22,7 @@ sys.path.insert(0, str(DEV / 'scripts'))
 import plugin_overlay
 NMD = DEV / 'drivers/NativeMobileDisplay'
 # G8b-3 (build-gpu-g8b3.py sets AMETHYST_G8B3=1): the same gate on the G8b-3 NativeAdreno tree (its status log adds a busy count only).
-REV = (KIT / ('gpu-gr1a-pin.txt' if os.environ.get('AMETHYST_GR1A') == '1' else 'gpu-g8b5-pin.txt' if os.environ.get('AMETHYST_G8B5') == '1' else 'gpu-g8b4-pin.txt' if os.environ.get('AMETHYST_G8B4') == '1' else 'gpu-g8b3b-pin.txt' if os.environ.get('AMETHYST_G8B3B') == '1' else 'gpu-g8b3-pin.txt' if os.environ.get('AMETHYST_G8B3') == '1'
+REV = (KIT / ('gpu-gr1a2-pin.txt' if os.environ.get('AMETHYST_GR1A2') == '1' else 'gpu-gr1a-pin.txt' if os.environ.get('AMETHYST_GR1A') == '1' else 'gpu-g8b5-pin.txt' if os.environ.get('AMETHYST_G8B5') == '1' else 'gpu-g8b4-pin.txt' if os.environ.get('AMETHYST_G8B4') == '1' else 'gpu-g8b3b-pin.txt' if os.environ.get('AMETHYST_G8B3B') == '1' else 'gpu-g8b3-pin.txt' if os.environ.get('AMETHYST_G8B3') == '1'
              else 'gpu-g8b2-pin.txt')).read_text().strip()
 TREE = PROJECT / f'.scratch/gpu-src/NativeAdreno-{REV[:7]}'
 UNIXNU = PROJECT / 'UniXNU'

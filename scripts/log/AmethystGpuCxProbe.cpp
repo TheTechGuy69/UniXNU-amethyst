@@ -2793,6 +2793,19 @@ extern volatile uint64_t native_gop_gpu_completions __attribute__((weak));
 extern volatile uint64_t native_gop_gpu_failures __attribute__((weak));
 extern volatile uint32_t native_gop_gpu_off __attribute__((weak));
 extern volatile uint32_t amethyst_g8b_devlost __attribute__((weak));
+// GR-1a2: after a failed reset the driver's sink (NativeAdrenoSink.h), the display's freeze (NativeLegacyDisplay.cpp), the halt path (H1)
+extern volatile uint32_t native_adreno_sink __attribute__((weak));
+extern volatile uint64_t native_adreno_sink_counts[8] __attribute__((weak));
+extern volatile uint32_t native_legacy_frozen __attribute__((weak));
+extern volatile uint64_t native_legacy_frozen_counts[3] __attribute__((weak));
+int reboot_kernel(int, char *) __attribute__((weak));
+}
+int gGrStop;                      // the failed reset's code (the presenter's judge reads it: amethyst_gr_stop_code)
+unsigned gGrRestartAt, gGrRestarted;
+extern "C" int amethyst_gr_stop_code(void) {return gGrStop;}
+extern "C" uint64_t amethyst_gr_fakes(void) {
+    const volatile uint64_t *c = native_adreno_sink_counts;
+    return c ? c[0] + c[1] : 0;   // fake submits + fake waits
 }
 struct gr_row {uint32_t at_us; int rc;};
 struct gr_state {
@@ -2809,6 +2822,9 @@ struct gr_state {
     ag4f_result x;
     ag5e_result hw;
     unsigned cp_status[6];
+    agz_cx_trace tr;   // GR-1a2: the CX cycle, the test registers, the RSC wake
+    agz_regs k;
+    int cx_rc, regs_rc, rsc_rc;
     // the presenter and the clients, before and after
     uint64_t offers0, completions0, failures0, offers_end, completions_end, failures_end, exits_end, frame_us, total_us;
     uint32_t devlost_end, out[4];
@@ -2816,6 +2832,7 @@ struct gr_state {
 };
 gr_state gGr;
 uint32_t gGrBits;
+int gGrImage;   // BE6: either GR bit (agz_be6_skip): no raise, no climb
 uint64_t grNow() {return g4fNow(nullptr);}
 void grRow(unsigned step, int rc) {gGr.row[step] = {static_cast<uint32_t>(grNow() - gGr.t0), rc};}
 int grCcWrite(uint32_t value) {   // GR-1a's two GPUCC stores (the probe's other GPUCC writer, wr(), allows only agc_stores)
@@ -2832,12 +2849,29 @@ int grCpStore(uint32_t offset, uint32_t value) {
     return 0;
 }
 uint32_t grSmmu(uint32_t off) {return AG_MMIO_READ32(static_cast<uintptr_t>(gSmmuFull->getVirtualAddress()) + off);}
+// GR-1a2: GPUCC for agz_cx_cycle (the status read; the two GDSCR stores through grCcWrite's guard), and the test registers / RSC wake
+// (reads agz_regs_read_allowed only, the two RSC stores agz_rsc_allow only)
+int grCcRead(void *, unsigned w, uint32_t off, uint32_t *v) {return w == AGR_WIN_GPUCC && off == AGC_CX_HWCTRL ? rd(nullptr, w, off, v) : 1;}
+int grCcStore(void *, unsigned w, uint32_t off, uint32_t v) {return w == AGR_WIN_GPUCC && off == AGC_CX_GDSCR ? grCcWrite(v) : 1;}
+uint64_t grNowIo(void *) {return grNow();}
+agz_rsc gGrRsc;
+int grRegRead(void *, unsigned w, uint32_t off, uint32_t *v) {
+    if (gGrDown || w > 1u || !gG4dVa[w] || (off & 3u) || off > kG4dBytes[w] - 4u || !agz_regs_read_allowed(w, off)) return 1;
+    *v = AG_MMIO_READ32(gG4dVa[w] + off);
+    return 0;
+}
+int grRscWrite(void *, unsigned w, uint32_t off, uint32_t v) {
+    if (gGrDown || w != 0u || !gG4dVa[0] || (off & 3u) || off > kG4dBytes[0] - 4u || !agz_rsc_allow(&gGrRsc, w, off, v)) return 1;   // never reaches the bus
+    AG_MMIO_WRITE32(gG4dVa[0] + off, v);
+    return 0;
+}
 // The hook. completed: the driver's last completed fence (= the last submitted one).
 IOReturn grRestart(void *, NativeAdrenoRing *ring, uint32_t completed) {
     gr_state &r = gGr;
     static const ag4f_io gmu = {nullptr, g4fSeqRead, g4fSeqWrite, g4dBarrier, delayUs, g4fNow, nullptr};
     r.completed = completed;
 #define GR_FAIL(step) do {r.failed_step = (step); r.rc = agz_step_code[step]; grRow(step, r.rc); goto failed;} while (0)
+#define GR_FAIL_CODE(step, code) do {r.failed_step = (step); r.rc = (code); grRow(step, r.rc); goto failed;} while (0)
     grRow(AGZ_IDLE, 0);
     if (!ring || ring != gRing || !gSmmuFull || !gContext || !gGpuContext || !gVa[AGR_WIN_GPUCC]) GR_FAIL(AGZ_IDLE);
     gGrActive = true;
@@ -2859,27 +2893,27 @@ IOReturn grRestart(void *, NativeAdrenoRing *ring, uint32_t completed) {
     gGrDownGuard.enabled = 0;
     if (r.y.step != 9 || r.y.failed || gGrDownGuard.refused || gGrDownGuard.next != AG5_ENTRIES) GR_FAIL(AGZ_SLUMBER);
     grRow(AGZ_SLUMBER, 0);
-    // 4: CX collapse (RETAIN_FF off). From the store on nothing but GPUCC is reachable.
+    // 4, 5 (GR-1a2): the status before, the collapse (RETAIN_FF off), 1 us settle, polls traced, held off >= 500 us, the power-up request
+    // (gdsc.c:167-189). From the collapse store on nothing but GPUCC is reachable.
     gGrDown = true;
     gGrCc = 0;
-    if (grCcWrite(AGZ_CX_COLLAPSE)) GR_FAIL(AGZ_CX_OFF);
-    for (r.cx_off_tries = 1;; ++r.cx_off_tries) {
-        if (rd(nullptr, AGR_WIN_GPUCC, AGC_CX_HWCTRL, &r.hw_off)) {(void)grCcWrite(AGZ_CX_ON); GR_FAIL(AGZ_CX_OFF);}
-        if (!(r.hw_off & AGZ_PWR_ON)) break;
-        if (r.cx_off_tries >= AGZ_OFF_TRIES) {(void)grCcWrite(AGZ_CX_ON); GR_FAIL(AGZ_CX_OFF);}   // the domain did not power down: the request back, stop
-        IODelay(1);
+    {
+        static const ag4f_io cc = {nullptr, grCcRead, grCcStore, g4dBarrier, delayUs, grNowIo, nullptr};
+        r.cx_rc = agz_cx_cycle(&cc, AGR_WIN_GPUCC, AGC_CX_GDSCR, AGC_CX_HWCTRL, &r.tr);
+        r.cx_off_tries = r.tr.polls_off; r.cx_on_tries = r.tr.polls_on; r.hw_off = r.tr.before; r.hw_on = r.tr.after_on;
+        r.cc_stores = gGrCc;
+        if (r.cx_rc == -853) GR_FAIL(AGZ_CX_UP);
+        if (r.cx_rc) GR_FAIL_CODE(AGZ_CX_OFF, r.cx_rc);   // -852 never off, -864 back on by itself: the power-up request is back, stop
     }
     grRow(AGZ_CX_OFF, 0);
-    // 5: CX on (the boot's power-up request)
-    if (grCcWrite(AGZ_CX_ON)) GR_FAIL(AGZ_CX_UP);
-    for (r.cx_on_tries = 1;; ++r.cx_on_tries) {
-        if (rd(nullptr, AGR_WIN_GPUCC, AGC_CX_HWCTRL, &r.hw_on)) GR_FAIL(AGZ_CX_UP);
-        if (r.hw_on & AGZ_PWR_ON) break;
-        if (r.cx_on_tries >= AGZ_ON_TRIES) GR_FAIL(AGZ_CX_UP);
-        IODelay(1);
-    }
-    r.cc_stores = gGrCc;
     gGrDown = false;
+    // the collapse proven by two CX flops the boot stored (they must read 0); CM3_SYSRESET and RSCC_SEQ_BUSY_DRV0 for the log. Not cleared:
+    // stop here, before any GMU store.
+    {
+        static const ag4f_io regs = {nullptr, grRegRead, grRscWrite, g4dBarrier, delayUs, grNowIo, nullptr};
+        r.regs_rc = agz_regs_check(&regs, &r.k);
+        if (r.regs_rc) {gGrDown = true; GR_FAIL_CODE(AGZ_CX_UP, r.regs_rc);}
+    }
     grRow(AGZ_CX_UP, 0);
     // 6: the SMMU as it is now; fresh: the GMU's bank again through G3c's guard (re-armed), the same table root
     r.view = {grSmmu(0x0), r.boot_scr0, grSmmu(0x48), grSmmu(AG3_SMR), grSmmu(AG3_S2CR), grSmmu(AG3_CB), grSmmu(AG5C_SMR), grSmmu(AG5C_S2CR), grSmmu(AG5C_CB)};
@@ -2891,6 +2925,13 @@ IOReturn grRestart(void *, NativeAdrenoRing *ring, uint32_t completed) {
         if (st || !agz_g3c_again_ok(&amethyst_gpu_g3c_guard, r.g3_ttbr0) || grSmmu(0x48)) {gGrDown = true; GR_FAIL(AGZ_SMMU);}
     }
     grRow(AGZ_SMMU, 0);
+    // 7 (GR-1a2): the RSC woken first, as a6xx_gmu_fw_start -> a6xx_rpmh_start (a6xx_gmu.c:955, 607-635): G5's slumber put it to sleep
+    {
+        static const ag4f_io regs = {nullptr, grRegRead, grRscWrite, g4dBarrier, delayUs, grNowIo, nullptr};
+        gGrRsc = {};
+        r.rsc_rc = agz_rsc_wake(&regs, &r.k);
+        if (r.rsc_rc) {gGrDown = true; GR_FAIL_CODE(AGZ_GMU, r.rsc_rc);}
+    }
     // 7: the GMU again: G4f's cold start (firmware, 4 HFI commands) behind fresh G4d/G4e/G4f guards, then GX requested and kept
     {
         ag4d_guard &load = amethyst_gpu_g4d_guard;
@@ -2991,8 +3032,11 @@ failed:
     gGrActive = false;
     gGrDownGuard.enabled = 0;
     gGrSmmu = false;
+    gGrDown = true;   // GR-1a2: whatever step failed, nothing of the GPU is touched again
+    if (&native_adreno_sink) native_adreno_sink = 1;   // still under the driver's lock: no client call gets past it to the GPU
     return kIOReturnIOError;
 #undef GR_FAIL
+#undef GR_FAIL_CODE
 }
 uint64_t grExits() {
     uint64_t n = 0;
@@ -3006,6 +3050,42 @@ void grPrintRows() {
         if (!reached && !(i == AGZ_TABLE && !r.failed_step && !r.rc)) continue;
         IOLog("AMETHYST GPU-GR: [gr] step %2u %-8s rc %d at %u.%03u ms\n", i, agz_step_name[i], r.row[i].rc, r.row[i].at_us / 1000u, r.row[i].at_us % 1000u);
     }
+}
+// GR-1a2: any failed verdict (agz_after_stop): the sink, the last good frame kept, the service closed with its own reason, the screen,
+// the log flushed, and the halt path 60 s later (the hold's thread: the buttons' thread is not touched).
+void grStop(unsigned seconds, int code) {
+    const agz_stop_plan p = agz_after_stop(code, seconds);
+    if (!p.code) return;
+    gGrStop = p.code;
+    gGrDown = true;
+    if (&native_adreno_sink) native_adreno_sink = p.sink;
+    if (&native_legacy_frozen) native_legacy_frozen = p.freeze;
+    if (p.closed_reset) g7iClose(AG7I_CLOSED_RESET);
+    gGrRestartAt = p.restart_at;
+    IOLog("AMETHYST GPU-GR: [gr] STOP code %d at %u s: GPU stopped (driver sink %s, last good frame kept %s, service closed: GPU reset failed); "
+          "restart through the halt path at %u s\n", p.code, seconds, &native_adreno_sink ? "on" : "ABSENT", &native_legacy_frozen ? "on" : "ABSENT", p.restart_at);
+    char line1[AG5S_COLS + 1], line2[AG5S_COLS + 1];
+    snprintf(line1, sizeof line1, "GPU STOPPED %d,", p.code);
+    snprintf(line2, sizeof line2, "RESTARTING");
+    g5dShow(line1, line2);
+    g5Flush(amethyst_gpu_g5d_result.flushes, amethyst_gpu_g5d_result.flush_failed);
+}
+void grSinkRow(unsigned seconds) {
+    const volatile uint64_t *c = native_adreno_sink_counts;
+    const volatile uint64_t *f = native_legacy_frozen_counts;
+    IOLog("AMETHYST GPU-GR: [gr] sink t=%u s stop %d fake submits %llu waits %llu maps %llu allocs %llu frees %llu kept %llu timestamps %llu queues %llu; "
+          "frozen frames %llu late %llu gpu-failed %llu\n", seconds, gGrStop,
+          c ? (unsigned long long)c[0] : 0ull, c ? (unsigned long long)c[1] : 0ull, c ? (unsigned long long)c[2] : 0ull, c ? (unsigned long long)c[5] : 0ull,
+          c ? (unsigned long long)c[3] : 0ull, c ? (unsigned long long)c[4] : 0ull, c ? (unsigned long long)c[6] : 0ull, c ? (unsigned long long)c[7] : 0ull,
+          f ? (unsigned long long)f[0] : 0ull, f ? (unsigned long long)f[1] : 0ull, f ? (unsigned long long)f[2] : 0ull);
+}
+void grRestartPhone(unsigned seconds) {
+    gGrRestarted = 1;
+    grSinkRow(seconds);
+    IOLog("AMETHYST GPU-GR: [gr] restart at %u s after stop code %d: reboot_kernel(RB_AUTOBOOT) (the H1 halt path)%s\n", seconds, gGrStop,
+          reboot_kernel ? "" : ": ABSENT, no restart");
+    g5Flush(amethyst_gpu_g5d_result.flushes, amethyst_gpu_g5d_result.flush_failed);
+    if (reboot_kernel) (void)reboot_kernel(0, const_cast<char *>("amethyst GR stop"));
 }
 // At 240 s, from the hold (the hold's own thread: nothing else of the probe runs meanwhile).
 void grRun(unsigned seconds) {
@@ -3023,6 +3103,7 @@ void grRun(unsigned seconds) {
     const uint32_t devlost0 = &amethyst_g8b_devlost ? amethyst_g8b_devlost : 0;
     IOLog("AMETHYST GPU-GR: [gr] t=%u s planned reset: idle wait, release, slumber, CX off/on, SMMU, GMU, GPU bank, hw_init, CP, secure exit, GMEM, table\n", seconds);
     g5Flush(amethyst_gpu_g5d_result.flushes, amethyst_gpu_g5d_result.flush_failed);   // what is known so far, before the reset
+    if (&native_legacy_frozen) native_legacy_frozen = 1;   // GR-1a2: the last good frame stays on screen through the reset
     r.t0 = grNow();
     const IOReturn st = native_adreno_planned_restart(grRestart, nullptr, AGZ_IDLE_MS, r.out);
     r.total_us = grNow() - r.t0;
@@ -3030,6 +3111,8 @@ void grRun(unsigned seconds) {
     if (st == kIOReturnBusy) {r.rc = -850; r.failed_step = AGZ_IDLE; r.row[AGZ_IDLE] = {static_cast<uint32_t>(r.total_us), -850};}
     else if (!r.rc && st) {r.rc = -860; r.failed_step = AGZ_TABLE; grRow(AGZ_TABLE, -860);}
     else if (!r.rc) grRow(AGZ_TABLE, 0);
+    if (r.rc) {gGrDown = true; if (&native_adreno_sink) native_adreno_sink = 1;}   // -850 / -860 from the driver too (no hook ran, or after it)
+    else if (&native_legacy_frozen) native_legacy_frozen = 0;   // the GPU is back: frames are presented again
     // 14: the presenter's first completed frame after the start
     if (!r.rc) {
         while (grNow() - r.t0 < AGZ_BUDGET_US) {
@@ -3052,14 +3135,27 @@ void grRun(unsigned seconds) {
     IOLog("AMETHYST GPU-GR: [gr] detail slumber step %u failed %u down next %u refused %u (first %u %05x=%08x) cold %u/%u load phase %u fw %08x gx step %u failed %u gx %08x\n",
           r.y.step, r.y.failed, gGrDownGuard.next, gGrDownGuard.refused, gGrDownGuard.first_refused_window, gGrDownGuard.first_refused_offset,
           gGrDownGuard.first_refused_value, r.cold_status, r.cold_ok, r.cold.load.phase, r.cold.load.firmware_init_result, r.x.step, r.x.failed, r.x.gx_later);
+    IOLog("AMETHYST GPU-GR: [gr] cx rc %d before %08x off at %u us (%u polls) held off %u us back %u us on at %u us (%u polls) after %08x trace %u\n",
+          r.cx_rc, r.tr.before, r.tr.off_at_us, r.tr.polls_off, r.tr.off_us, r.tr.back_at_us, r.tr.on_at_us, r.tr.polls_on, r.tr.after_on, r.tr.n);
+    for (unsigned i = 0; i < r.tr.n; i += 8) {
+        char row[160]; unsigned at = 0;
+        for (unsigned j = i; j < r.tr.n && j < i + 8 && at < sizeof row; ++j) {
+            const int w = snprintf(row + at, sizeof row - at, " %u:%08x", r.tr.e[j].t_us, r.tr.e[j].v);
+            if (w < 0) break;
+            at += static_cast<unsigned>(w);
+        }
+        IOLog("AMETHYST GPU-GR: [gr] cx poll us:status%s\n", row);
+    }
+    IOLog("AMETHYST GPU-GR: [gr] regs rc %d qtbl %08x gen8 %08x (must be 0) cm3_sysreset %08x rscc_seq_busy_drv0 %08x read-failed %u; "
+          "rsc wake rc %d ack %08x (%u polls) seq_busy %08x (%u polls) stores %u refused %u\n",
+          r.regs_rc, r.k.qtbl, r.k.gen8, r.k.sysreset, r.k.seq_busy, r.k.read_failed, r.rsc_rc, r.k.ack, r.k.ack_polls, r.k.seq_busy_after, r.k.busy_polls,
+          gGrRsc.next, gGrRsc.refused);
     IOLog("AMETHYST GPU-GR: [gr] detail hw_init step %u stop %u cp %x %x %x %x %x stores %u/%u refused %u (first %05x=%08x) retries %u scratch %08x zap %s\n",
           r.hw.hw.step, r.hw.stop, r.cp_status[0], r.cp_status[1], r.cp_status[2], r.cp_status[3], r.cp_status[4], gGrCp.next, AGZ_CP_STORES, gGrCp.refused,
           gGrCp.first_refused_offset, gGrCp.first_refused_value, gGrCp.retries, r.scratch,
           r.failed_step && r.failed_step < AGZ_SECURE ? "not reached" : r.scratch == AG5G_SCRATCH_VALUE ? "survived" : "LOST");
     if (r.verdict) {
-        IOLog("AMETHYST GPU-GR: [gr] STOP code %d: the presenter copies with the CPU from here; %s\n", r.verdict,
-              r.rc == -850 ? "the GPU was not touched (not idle)" : gGrDown ? "every GPU, GMU and SMMU access stays refused" : "the service closes");
-        if (r.rc && r.rc != -850) g7iClose(AG7I_CLOSED_FAULT);
+        grStop(seconds, r.verdict);
     } else {
         (void)g5eRead(AG5F_WIN_SMMU, 0x00048, &amethyst_gpu_g7d.gfsr_before);   // the watcher's baseline after the bank was programmed again
     }
@@ -3068,11 +3164,13 @@ void grRun(unsigned seconds) {
     r.devlost_end = &amethyst_g8b_devlost ? amethyst_g8b_devlost : 0;
     r.exits_end = grExits();
     if (devlost0 != r.devlost_end) IOLog("AMETHYST GPU-GR: [gr] a lost device was reported during the reset\n");
-    char line1[AG5S_COLS + 1], line2[AG5S_COLS + 1];
-    snprintf(line1, sizeof line1, "GR1A %s %d", r.verdict ? "STOP" : "RESET OK", r.verdict);
-    snprintf(line2, sizeof line2, "%llu MS", r.total_us / 1000ull);
-    g5dShow(line1, line2);
-    g5Flush(amethyst_gpu_g5d_result.flushes, amethyst_gpu_g5d_result.flush_failed);
+    if (!r.verdict) {
+        char line1[AG5S_COLS + 1], line2[AG5S_COLS + 1];
+        snprintf(line1, sizeof line1, "GR1A2 RESET OK");
+        snprintf(line2, sizeof line2, "%llu MS", r.total_us / 1000ull);
+        g5dShow(line1, line2);
+        g5Flush(amethyst_gpu_g5d_result.flushes, amethyst_gpu_g5d_result.flush_failed);
+    }
 }
 // 15: 300 s after the reset
 void grAfter(unsigned seconds) {
@@ -3084,6 +3182,7 @@ void grAfter(unsigned seconds) {
           r.after == 1 ? 0 : r.after, seconds, static_cast<unsigned long long>(a.failures), static_cast<unsigned long long>(native_gop_gpu_completions - r.completions_end),
           static_cast<unsigned long long>(a.devlost), static_cast<unsigned long long>(a.exits), a.closed, a.presenter_off);
     IOLog("AMETHYST GPU-GR: [gr] GR-1a verdict %d (reset %d, after %d)\n", !r.verdict && r.after == 1 ? 1 : r.verdict ? r.verdict : r.after, r.verdict, r.after);
+    if (r.after != 1) grStop(seconds, r.after);   // GR-1a2: -863 takes the same path
 }
 
 // The live hold (decision 6 of section 5): no end on the phone. Reads only from the probe; the driver keeps serving backboardd meanwhile.
@@ -3116,6 +3215,7 @@ unsigned g7iHold() {
         uint32_t lc = 0;
         const bool gr = PE_parse_boot_argn("amethyst-webkit-lc", &lc, sizeof lc) && (lc & AGZ_BIT_RECOVERY) && (lc & AGZ_BIT_PLANNED);
         gGrBits = gr ? AGZ_BIT_RECOVERY | AGZ_BIT_PLANNED : 0u;
+        gGrImage = agz_be6_skip(lc);
         if (gr) IOLog("AMETHYST GPU-GR: [gr] armed: one planned reset at t=%u s of the hold, the verdict %u s later\n", AGZ_AT_S, AGZ_AFTER_S);
     }
     for (;;) {
@@ -3123,6 +3223,8 @@ unsigned g7iHold() {
         ++s.seconds;
         if (gGrBits && s.seconds == AGZ_AT_S && !l.closed) grRun(s.seconds);   // GR-1a
         if (gGrBits && gGr.ran && !gGr.verdict && s.seconds == AGZ_AT_S + AGZ_AFTER_S) grAfter(s.seconds);
+        if (gGrStop && !(s.seconds % 10u) && !gGrRestarted) grSinkRow(s.seconds);              // GR-1a2: what the sink answered
+        if (gGrRestartAt && !gGrRestarted && s.seconds >= gGrRestartAt) grRestartPhone(s.seconds);
         if (!l.closed) {
             const unsigned e = g5dGate(nullptr);
             if (e) g7iClose(e == AG5E_GX_OFF ? AG7I_CLOSED_GX : e == AG5E_IO ? AG7I_CLOSED_IO : AG7I_CLOSED_FAULT);
@@ -3174,9 +3276,13 @@ unsigned g7iHold() {
                       s.seconds, up / 1000000ull, AGT_TOP_KHZ, amethyst_gpu_g7e_drop[2], amethyst_gpu_g7e_drop[6], amethyst_gpu_g7e_drop[5], gAgLevel->khz);
             }
         }
-        if (g8dStage() && s.seconds == AG8D_RAISE_AT)   // G8d
+        if (g8dStage() && s.seconds == AG8D_RAISE_AT && gGrImage)   // BE6: never the raise in a GR image
+            IOLog("AMETHYST GPU-GR: [gr] t=%u s the g8d raise not voted: GR image (BE6)\n", s.seconds);
+        else if (g8dStage() && s.seconds == AG8D_RAISE_AT)   // G8d
             g8dRaise(s.seconds, !l.closed && heat == AG7D_RUNNING && !s.bad_run && thermal.on && !thermal.throttled && !thermal.limited && gAgLevel == &ag4f_levels[AGT_TOP_LEVEL], a, b);
-        if (ags_stage_is(gAgStage, "g8d2") && s.seconds == AG8D2_CLIMB_AT)   // G8d boot 2
+        if (ags_stage_is(gAgStage, "g8d2") && s.seconds == AG8D2_CLIMB_AT && gGrImage)   // BE6: never the climb in a GR image
+            IOLog("AMETHYST GPU-GR: [gr] t=%u s the g8d2 climb not voted: GR image (BE6)\n", s.seconds);
+        else if (ags_stage_is(gAgStage, "g8d2") && s.seconds == AG8D2_CLIMB_AT)   // G8d boot 2
             g8d2Climb(s.seconds, gG8dRaise == 1 && !l.closed && heat == AG7D_RUNNING && !s.bad_run && thermal.on && !thermal.throttled && !thermal.limited &&
                                  gAgLevel == &ag4f_raised, a, b);
         if (g8dStage() && !(s.seconds % 60u)) {

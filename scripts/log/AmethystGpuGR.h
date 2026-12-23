@@ -7,9 +7,12 @@
 //   2 release   withdraw the live GX request (OOB clear)                                  -851
 //   3 slumber   G5's a6xx_gmu_shutdown (bus halt, PREPARE_SLUMBER, CM3 reset, RSC sleep)  -851
 //   4 cx off    GPUCC CX_GDSCR collapse with RETAIN_FF off, wait for PWR_ON to drop        -852
+//               GR-1a2: 1 us settle first, every poll traced, held off >= 500 us; PWR_ON back by itself in that time  -864
 //   5 cx on     CX_GDSCR power-up request (the boot's second store), wait for PWR_ON      -853
+//               GR-1a2: HFI_QTBL_ADDR and GENERAL_8 (CX flops the boot stored) must read 0, before any GMU store         -865
 //   6 smmu      fresh (both slots reset: program both banks again) or retained (skip)     -854
-//   7 gmu       G4f's cold start (firmware load, 4 HFI commands), the vote, GX on, kept   -855
+//   7 gmu       GR-1a2: the RSC woken first, as Linux's a6xx_rpmh_start (a6xx_gmu.c:607-635)                            -866
+//               G4f's cold start (firmware load, 4 HFI commands), the vote, GX on, kept   -855
 //   8 gpu ctx   the GPU's bank 0 again (fresh only)                                       -856
 //   9 hw_init   G5d's a8xx hw_init, the same 9 steps                                      -857
 //  10 cp        SQE base, the ring again (NativeAdrenoRing::restart), CP_ME_INIT          -858
@@ -31,6 +34,8 @@
 
 #define AGZ_BIT_RECOVERY 1048576u
 #define AGZ_BIT_PLANNED 2097152u
+// BE6 (owner 2026-12-23, HANDOFF-next.md): a GR image (either GR bit) votes neither G8d's 300 s raise nor g8d2's 360 s climb.
+static inline int agz_be6_skip(uint32_t lc) {return (lc & (AGZ_BIT_RECOVERY | AGZ_BIT_PLANNED)) != 0u;}
 #define AGZ_AT_S 240u
 #define AGZ_AFTER_S 300u
 #define AGZ_IDLE_MS 500u
@@ -277,5 +282,140 @@ static inline int agz_verdict_reset(const struct agz_judge *j) {
 struct agz_after {uint64_t failures, devlost, exits; unsigned closed, presenter_off;};
 static inline int agz_verdict_after(const struct agz_after *a) {
     return a->failures || a->devlost || a->exits || a->closed || a->presenter_off ? -863 : 1;
+}
+// ---- GR-1a2 (owner 2026-12-23, after GR-1a's -855). ----
+// GR-1a read CX_GDS_HW_CTRL right after the collapse store and found PWR_ON clear at the first read, put the power-up request back 32 us later,
+// and step 7's cold start then returned Busy. Linux's gdsc.c (torvalds master 2026-12-23, sha256 a5a73fcc890f658b): the status bit is not to be
+// trusted for a few XO cycles after a request (176-187: udelay(1) before the poll), and a VOTABLE GDSC (gpucc-milos.c:456, RETAIN_FF_ENABLE |
+// VOTABLE) enabled right after a disable may be in an unknown state (167-174: udelay(500)). So: settle, poll with a trace, hold it off 500 us,
+// then prove the collapse by CX flops the boot stored (they must read 0) before the GMU is touched.
+// Step 7's Busy: G5's slumber put the GPU RSC to sleep (a6xx_rpmh_stop, a6xx_gmu.c:637-660, PDC_SLEEP set at 660). The RSCC sits on always-on
+// clocks (gpucc-milos.c: RSCC_HUB_AON, RSCC_XO_AON critical), so a CX collapse does not wake it; Linux wakes it before every firmware start
+// (a6xx_gmu_fw_start -> a6xx_rpmh_start, a6xx_gmu.c:955): CONTROL_REQ = BIT(1), CONTROL_ACK bit 1 within 10 ms, RSCC_SEQ_BUSY_DRV0 == 0 within
+// 10 ms, CONTROL_REQ = 0. The kit's phase 1 checks SEQ_BUSY == 0 at once (ShengGmu.c:136): Busy. CM3_SYSRESET needs nothing: the slumber
+// stored 1 (P10) and Linux stores 1 and 0 itself (a6xx_gmu.c:307, 320); the kit's "must be 1" check (ShengGmu.c:129) stays and is logged.
+#define AGZ_CX_SETTLE_US 1u                 // gdsc.c:176-187
+#define AGZ_CX_MIN_OFF_US 500u              // gdsc.c:167-174
+#define AGZ_CX_HOLD_POLL_US 10u
+#define AGZ_TRACE 96u                       // every read up to AGZ_TRACE_ALL, then the changes
+#define AGZ_TRACE_ALL 64u
+#define AGZ_CODE_CX_BACK -864               // PWR_ON came back while the collapse was still requested (another voter)
+#define AGZ_CODE_KEPT -865                  // a test register kept its value over the "collapse"
+#define AGZ_CODE_RSC -866                   // the RSC did not wake
+struct agz_cx_trace {
+    uint32_t before, after_on, n, polls_off, polls_on, off_at_us, off_us, back_at_us, on_at_us;
+    struct {uint32_t t_us, v;} e[AGZ_TRACE];
+};
+// Every read with its time up to AGZ_TRACE_ALL entries, then only changes, up to AGZ_TRACE.
+static inline void agz_trace_note(struct agz_cx_trace *t, uint32_t t_us, uint32_t v, unsigned poll) {
+    (void)poll;
+    if (t->n >= AGZ_TRACE) return;
+    if (t->n < AGZ_TRACE_ALL || t->e[t->n - 1u].v != v) {t->e[t->n].t_us = t_us; t->e[t->n].v = v; ++t->n;}
+}
+// GPUCC access for the cycle: read32/write32 take window AGR_WIN_GPUCC; the write is the GPUCC guard's (agz_cc_allowed).
+// Returns 0, -852 (PWR_ON never dropped), -864 (it came back while held off) or -853 (no power-up). On -852/-864 the power-up request is back.
+static inline int agz_cx_cycle(const struct ag4f_io *io, unsigned gpucc, uint32_t gdscr, uint32_t hwctrl, struct agz_cx_trace *t) {
+    uint32_t v = 0;
+    const uint64_t t0 = io->now_us(io->cookie);
+#define AGZ_T() ((uint32_t)(io->now_us(io->cookie) - t0))
+    if (io->read32(io->cookie, gpucc, hwctrl, &t->before)) return -852;
+    agz_trace_note(t, 0, t->before, 0);
+    if (io->write32(io->cookie, gpucc, gdscr, AGZ_CX_COLLAPSE)) return -852;
+    io->delay_us(io->cookie, AGZ_CX_SETTLE_US);
+    for (t->polls_off = 1;; ++t->polls_off) {
+        if (io->read32(io->cookie, gpucc, hwctrl, &v)) goto back_on;
+        agz_trace_note(t, AGZ_T(), v, t->polls_off);
+        if (!(v & AGZ_PWR_ON)) break;
+        if (t->polls_off >= AGZ_OFF_TRIES) goto back_on;
+        io->delay_us(io->cookie, 1u);
+    }
+    t->off_at_us = AGZ_T();
+    for (unsigned i = 1;; ++i) {   // held off: every 10 us, at least 500 us
+        io->delay_us(io->cookie, AGZ_CX_HOLD_POLL_US);
+        if (io->read32(io->cookie, gpucc, hwctrl, &v)) goto back_on;
+        agz_trace_note(t, AGZ_T(), v, 4u);
+        if (v & AGZ_PWR_ON) {t->back_at_us = AGZ_T(); (void)io->write32(io->cookie, gpucc, gdscr, AGZ_CX_ON); return AGZ_CODE_CX_BACK;}
+        if (AGZ_T() - t->off_at_us >= AGZ_CX_MIN_OFF_US || i > 4u * AGZ_CX_MIN_OFF_US) break;
+    }
+    t->off_us = AGZ_T() - t->off_at_us;
+    if (io->write32(io->cookie, gpucc, gdscr, AGZ_CX_ON)) return -853;
+    io->delay_us(io->cookie, AGZ_CX_SETTLE_US);
+    for (t->polls_on = 1;; ++t->polls_on) {
+        if (io->read32(io->cookie, gpucc, hwctrl, &v)) return -853;
+        agz_trace_note(t, AGZ_T(), v, t->polls_on < 4u ? 0u : 4u);
+        if (v & AGZ_PWR_ON) break;
+        if (t->polls_on >= AGZ_ON_TRIES) return -853;
+        io->delay_us(io->cookie, 1u);
+    }
+    t->on_at_us = AGZ_T(); t->after_on = v;
+    return 0;
+back_on:
+    (void)io->write32(io->cookie, gpucc, gdscr, AGZ_CX_ON);
+    return -852;
+#undef AGZ_T
+}
+// After CX is on again, before any GMU store: two CX flops G4d's boot stored (nonzero) must read their reset value 0; CM3_SYSRESET and
+// RSCC_SEQ_BUSY_DRV0 are read for the log only (the kit checks them itself in phase 1).
+#define AGZ_TEST_QTBL 0x47614u              // GMU_HFI_QTBL_ADDR (G4d store 2 = the HFI iova)
+#define AGZ_TEST_GEN8 0x47720u              // GMU_GENERAL_8 (G4d store 7 = the log iova | 3)
+#define AGZ_RSC_REQ AG5_RSCC_CONTROL_REQ    // 0x57c1c, GMU_RSCC_CONTROL_REQ (a6xx_gmu.xml 0x23b07)
+#define AGZ_RSC_ACK 0x57c20u                // GMU_RSCC_CONTROL_ACK (0x23b08)
+#define AGZ_RSC_BUSY 0x404u                 // RSCC window: RSCC_SEQ_BUSY_DRV0 (0x0101)
+#define AGZ_RSC_POLL_US 100u                // as gmu_poll_timeout(..., 100, 10000)
+#define AGZ_RSC_TRIES 100u                  // 10 ms
+struct agz_regs {uint32_t qtbl, gen8, sysreset, seq_busy, ack, seq_busy_after, ack_polls, busy_polls; unsigned read_failed;};
+static inline int agz_regs_read_allowed(unsigned window, uint32_t offset) {
+    return (window == 0u && (offset == AGZ_TEST_QTBL || offset == AGZ_TEST_GEN8 || offset == AG4D_SYSRESET || offset == AGZ_RSC_ACK)) ||
+           (window == 1u && offset == AGZ_RSC_BUSY);
+}
+// 0, or AGZ_CODE_KEPT (a test register not 0, or unreadable: nothing of the GMU touched).
+static inline int agz_regs_check(const struct ag4f_io *io, struct agz_regs *k) {
+    k->read_failed = io->read32(io->cookie, 0, AGZ_TEST_QTBL, &k->qtbl) | io->read32(io->cookie, 0, AGZ_TEST_GEN8, &k->gen8) |
+                     io->read32(io->cookie, 0, AG4D_SYSRESET, &k->sysreset) | io->read32(io->cookie, 1, AGZ_RSC_BUSY, &k->seq_busy);
+    return k->read_failed || k->qtbl || k->gen8 ? AGZ_CODE_KEPT : 0;
+}
+// The RSC wake's two stores, in order, once each: CONTROL_REQ = 2, then 0.
+struct agz_rsc {unsigned next, refused;};
+static inline int agz_rsc_allow(struct agz_rsc *g, unsigned window, uint32_t offset, uint32_t value) {
+    if (!g->refused && window == 0u && offset == AGZ_RSC_REQ && ((g->next == 0u && value == 2u) || (g->next == 1u && value == 0u))) {++g->next; return 1;}
+    ++g->refused; return 0;
+}
+// a6xx_rpmh_start. write32 must go through agz_rsc_allow. 0 or AGZ_CODE_RSC.
+static inline int agz_rsc_wake(const struct ag4f_io *io, struct agz_regs *k) {
+    if (io->write32(io->cookie, 0, AGZ_RSC_REQ, 2u) || io->barrier(io->cookie)) return AGZ_CODE_RSC;
+    for (k->ack_polls = 1;; ++k->ack_polls) {
+        if (io->read32(io->cookie, 0, AGZ_RSC_ACK, &k->ack)) return AGZ_CODE_RSC;
+        if (k->ack & 2u) break;
+        if (k->ack_polls >= AGZ_RSC_TRIES) return AGZ_CODE_RSC;
+        io->delay_us(io->cookie, AGZ_RSC_POLL_US);
+    }
+    for (k->busy_polls = 1;; ++k->busy_polls) {
+        if (io->read32(io->cookie, 1, AGZ_RSC_BUSY, &k->seq_busy_after)) return AGZ_CODE_RSC;
+        if (!k->seq_busy_after) break;
+        if (k->busy_polls >= AGZ_RSC_TRIES) return AGZ_CODE_RSC;
+        io->delay_us(io->cookie, AGZ_RSC_POLL_US);
+    }
+    return io->write32(io->cookie, 0, AGZ_RSC_REQ, 0u) || io->barrier(io->cookie) ? AGZ_CODE_RSC : 0;
+}
+// ---- after a failed reset (owner 2026-12-23: fake-complete, ONLY after a failed reset) ----
+// The driver answers every client call without the GPU (native_adreno_sink: fences complete at once, no ring write, no SMMU/TLB access, new
+// BOs zeroed, CPU timestamps), the display keeps the last good frame (native_legacy_frozen: frames retired unpresented), the screen says
+// "GPU STOPPED <code>, RESTARTING", the log is flushed, and 60 s later the H1 halt path restarts the phone. The service closes with its own
+// reason (AG7I_CLOSED_RESET), the judge reports the stop code, and fake completions can never be a pass.
+#define AGZ_RESTART_S 60u
+struct agz_stop_plan {int code; unsigned sink, freeze, closed_reset, restart_at, show;};
+// rc: the reset's stop code (any nonzero verdict, -850 included); step: the failed step; now: seconds of the hold. freeze is set from the
+// reset's start (agz_freeze_at_start) and stays.
+static inline struct agz_stop_plan agz_after_stop(int rc, unsigned now) {
+    struct agz_stop_plan p = {0, 0, 0, 0, 0, 0};
+    if (!rc) return p;
+    p.code = rc; p.sink = 1; p.freeze = 1; p.closed_reset = 1; p.show = 1; p.restart_at = now + AGZ_RESTART_S;
+    return p;
+}
+// The verdict a judge may give with fake completions counted: the stop code, else -809 (fakes without a stop), else the judge's own.
+static inline int agz_judge_code(int gr_stop, uint64_t fakes, int judged) {
+    if (gr_stop) return gr_stop;
+    if (fakes) return -809;
+    return judged;
 }
 #endif

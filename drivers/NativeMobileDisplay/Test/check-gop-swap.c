@@ -195,6 +195,17 @@ int main(void) {
          g.pending_ms = 1001; CHECK(ngj_step(&j, 120, &c, &g) == -803);}
         {NgrJudge j = {0}; NgrCounters c = {0}; FAST(c, 50); NgjGpu g = {1, 0, 0}; CHECK(ngj_step(&j, 60, &c, &g) == -804);}
         {NgrJudge j = {0}; NgrCounters c = {0}; FAST(c, 50); NgjGpu g = {0, 1, 0}; CHECK(ngj_step(&j, 60, &c, &g) == -805);}
+        {   // GR-1a2: a failed planned reset's own code, never -804; it replaces an earlier code; fakes alone -809; nothing: no verdict
+            NgrJudge j = {0};
+            CHECK(ngj_gr(&j, 60, 0, 0) == 0 && j.verdict == 0);
+            CHECK(ngj_gr(&j, 240, -855, 500) == -855 && j.verdict == -855 && j.at == 240 && ngj_gr(&j, 300, -855, 900) == 0 && j.verdict == -855);
+            CHECK(ngj_gr(&j, 300, 0, 900) == 0 && j.verdict == -855);                                 // a stop code stays
+            NgrJudge k = {0}; NgrCounters c = {0}; FAST(c, 50); NgjGpu g = {0, 0, 0}; c.off = 1;
+            CHECK(ngj_step(&k, 60, &c, &g) == -802 && ngj_gr(&k, 60, -865, 0) == -865 && k.verdict == -865);   // the stop is the cause
+            NgrJudge f = {0}; CHECK(ngj_gr(&f, 60, 0, 1) == -809 && f.verdict == -809 && ngj_gr(&f, 120, -852, 1) == -852 && f.verdict == -852);
+            CHECK(!strcmp(ngj_reason_all(-809), NGJ_FAKE_TEXT) && !strcmp(ngj_reason_all(-855), NGJ_GR_TEXT) && !strcmp(ngj_reason_all(-866), NGJ_GR_TEXT) &&
+                  !strcmp(ngj_reason_all(-850), NGJ_GR_TEXT) && strcmp(ngj_reason_all(-849), NGJ_GR_TEXT) && strcmp(ngj_reason_all(-867), NGJ_GR_TEXT));
+        }
         {NgrJudge j = {0}; NgrCounters c = {0};   // -806 uses the window, not the totals
          FAST(c, 1000); CHECK(ngj_step(&j, 60, &c, &ok) == 0);
          for (unsigned k = 0; k < 9; ++k) ngr_lat_add(&c, 300);              // 9 slow swaps: below the 10-swap window minimum

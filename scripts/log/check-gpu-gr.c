@@ -7,6 +7,11 @@
 //   4 a GMU that kept its HFI ready bit over the collapse is refused by the cold start (the stale-ready rule), GX that does not come on:
 //     agz_gx_on's clean stop (request withdrawn, CM3 in reset);
 //   5 refusals of the down guard, the GPUCC guard and the CP replay guard; the SMMU classes; the verdicts.
+// GR-1a2 (owner 2026-12-23): the collapse resets only the CX flops (the GMU's CX registers below 0x50000 and the GPU window); the always-on
+// registers (0x57xxx) and the RSCC keep their state, so the RSC G5's slumber put to sleep stays asleep (SEQ_BUSY_DRV0 nonzero) until it is
+// woken (a6xx_rpmh_start): without the wake the cold start is Busy (GR-1a's -855). The GPUCC status lags the request (gdsc.c:176-187).
+// New: CX held on by another voter (-852), CX back on by itself (-864), registers kept over a status that reads off (-865, nothing of the
+// GMU stored), the RSC not waking (-866); and a failure at each step 1-15: the after-stop plan (sink, freeze, own close reason, the code).
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -34,11 +39,13 @@ static uint32_t mem_dummy[0x4000 / 4] __attribute__((aligned(4096)));
 static uint32_t mem_debug[0x7000 / 4] __attribute__((aligned(4096)));
 static uint32_t mem_log[0x4000 / 4] __attribute__((aligned(4096)));
 static uint32_t mem_hfi[0x4000 / 4] __attribute__((aligned(4096)));
-enum crash {C_NONE, C_RETAIN, C_GXOFF, C_SLUMBER_NOREPLY, C_GXLATE};
+enum crash {C_NONE, C_RETAIN, C_GXOFF, C_SLUMBER_NOREPLY, C_GXLATE, C_HELD, C_BACK, C_KEPT, C_RSC_STUCK, C_NO_WAKE};
 static struct sim {
     uint32_t *win[5]; size_t words[5];
     struct ag4d_guard load; struct ag4e_guard g; struct ag4f_guard f;
     struct agz_down down; unsigned down_route;
+    struct agz_rsc rsc; unsigned rsc_route, rsc_asleep, down_all;
+    unsigned cx_req, cx_pwr, cx_flips; uint64_t cx_change_at, cx_off_since; uint32_t cx_target;
     struct logent log[1024]; unsigned nlog;
     enum crash crash; unsigned replaying, released, bad_gpu_reads, cx_off, settles;
     uint64_t clock;
@@ -59,8 +66,8 @@ static void answer(void) {
 }
 static int s_read(void *c, unsigned w, size_t off, uint32_t *v) {
     (void)c;
-    if (s.cx_off) return 1;
-    if (!(s.down_route ? agz_down_read_allowed(&s.down, w, (uint32_t)off) : ag5_read_allowed(&g5, w, (uint32_t)off))) return 1;
+    if (s.cx_off || s.down_all) return 1;
+    if (!(s.rsc_route ? agz_regs_read_allowed(w, (uint32_t)off) : s.down_route ? agz_down_read_allowed(&s.down, w, (uint32_t)off) : ag5_read_allowed(&g5, w, (uint32_t)off))) return 1;
     CHECK(w == 0 || (w == 1 && (off == 0x404 || off == 0x10)) || w == 3);
     if (w == 3 && off != AG5_GBIF_HALT_ACK && (*W(0, AG4F_PWR_CLK_STATUS) & 3)) ++s.bad_gpu_reads;
     *v = *W(w, (uint32_t)off);
@@ -70,8 +77,8 @@ static int s_read(void *c, unsigned w, size_t off, uint32_t *v) {
 }
 static int s_write(void *c, unsigned w, size_t off, uint32_t v) {
     (void)c;
-    if (s.cx_off) return 1;
-    if (!(s.down_route ? agz_down_allow(&s.down, w, (uint32_t)off, v) : ag5_allow(&g5, w, (uint32_t)off, v))) return 1;
+    if (s.cx_off || s.down_all) return 1;
+    if (!(s.rsc_route ? agz_rsc_allow(&s.rsc, w, (uint32_t)off, v) : s.down_route ? agz_down_allow(&s.down, w, (uint32_t)off, v) : ag5_allow(&g5, w, (uint32_t)off, v))) return 1;
     CHECK(s.nlog < 1024);
     s.log[s.nlog++] = (struct logent){w, (uint32_t)off, v};
     if (w == 0 && off == AG4F_INTR_CLR) *W(0, AG4F_INTR_INFO) &= ~v; else *W(w, (uint32_t)off) = v;
@@ -82,7 +89,10 @@ static int s_write(void *c, unsigned w, size_t off, uint32_t v) {
         else if (v == AG4F_OOB_SET) {*W(0, AG4F_INTR_INFO) |= AG4F_OOB_ACK; if (!(s.replaying && s.crash == C_GXOFF)) *W(0, AG4F_PWR_CLK_STATUS) = 0;}
     }
     if (w == 3 && off == AG5_GBIF_HALT) *W(3, AG5_GBIF_HALT_ACK) = v;
-    if (w == 0 && off == AG5_RSCC_CONTROL_REQ && v == 1) {*W(1, AG5_RSC_STATUS0) = AG5_RSC_SLEEP_BIT; *W(0, AG4F_PWR_CLK_STATUS) = 3;}
+    if (w == 0 && off == AG5_RSCC_CONTROL_REQ && v == 1) {*W(1, AG5_RSC_STATUS0) = AG5_RSC_SLEEP_BIT; *W(0, AG4F_PWR_CLK_STATUS) = 3; s.rsc_asleep = 1; *W(1, AGZ_RSC_BUSY) = 1;}
+    if (w == 0 && off == AG5_RSCC_CONTROL_REQ && v == 2 && s.crash != C_RSC_STUCK) {   // a6xx_rpmh_start: the RSC wakes, its sequencer idles
+        s.rsc_asleep = 0; *W(0, AGZ_RSC_ACK) = 2; *W(1, AGZ_RSC_BUSY) = 0; *W(1, AG5_RSC_STATUS0) = 0;
+    }
     return 0;
 }
 static int s_barrier(void *c) {(void)c; return 0;}
@@ -97,25 +107,52 @@ static void io_delay(void *c, unsigned us) {   // C_GXLATE: GX drops during the 
 }
 static uint64_t io_now(void *c) {(void)c; return ++s.clock;}
 
-// the simulated GPUCC: the collapse resets the GMU's windows (the CX flops), unless C_RETAIN keeps the HFI ready bit
+// the simulated GPUCC. A collapse request takes the domain down 3 us later (C_HELD: never; C_BACK: up again 100 us after), and only then
+// are the CX flops reset (C_KEPT: never, while the status reads off; C_RETAIN: the HFI ready bit survives). The power-up comes 5 us after
+// its request. The status is untrusted for 1 us after a request: a read then shows off whatever the domain does.
 static uint32_t gCx = 0x00228800u;
 static unsigned gCcStores;
-static void power_on_values(void) {
+static void power_on_values(void) {   // the whole GPU subsystem from reset (the boot)
     for (unsigned w = 0; w < 5; ++w) memset(s.win[w], 0, s.words[w] * 4);
     *W(0, OFF(REG_GMU_CM3_SYSRESET)) = 1;
     *W(0, OFF(REG_GMU_CM3_CFG)) = 0x4052;
     *W(0, AG4F_PWR_CLK_STATUS) = 3;
 }
+static void cx_flops_reset(void) {   // CX only: the GMU's CX registers and the GPU's; AO (0x57xxx) and the RSCC keep theirs
+    const uint32_t ready = *W(0, OFF(REG_GMU_HFI_CTRL_STATUS));
+    for (uint32_t off = 0; off < 0x50000u && off / 4 < s.words[0]; off += 4) *W(0, off) = 0;
+    memset(s.win[3], 0, s.words[3] * 4);
+    *W(0, OFF(REG_GMU_CM3_SYSRESET)) = 1;
+    *W(0, OFF(REG_GMU_CM3_CFG)) = 0x4052;
+    *W(0, AG4F_PWR_CLK_STATUS) = 3;
+    if (s.crash == C_RETAIN) *W(0, OFF(REG_GMU_HFI_CTRL_STATUS)) = ready;
+    s.released = 0;
+}
+static void cx_advance(void) {
+    if (s.cx_req && s.cx_pwr && s.crash != C_HELD && s.clock >= s.cx_change_at && !(s.crash == C_BACK && s.cx_flips)) {
+        s.cx_pwr = 0; ++s.cx_flips; s.cx_off_since = s.clock;
+        if (s.crash != C_KEPT) cx_flops_reset();
+    }
+    if (s.cx_req && !s.cx_pwr && s.crash == C_BACK && s.clock >= s.cx_off_since + 100u) s.cx_pwr = 1;
+    if (!s.cx_req && !s.cx_pwr && s.clock >= s.cx_change_at) s.cx_pwr = 1;
+}
 static int cc_write(uint32_t off, uint32_t v) {
     if (!agz_cc_allowed(&gCcStores, off, v)) return 1;
     gCx = v;
-    if (v == AGZ_CX_COLLAPSE) {
-        const uint32_t ready = *W(0, OFF(REG_GMU_HFI_CTRL_STATUS));
-        s.cx_off = 1; power_on_values(); s.released = 0;
-        if (s.crash == C_RETAIN) *W(0, OFF(REG_GMU_HFI_CTRL_STATUS)) = ready;
-    } else s.cx_off = 0;
+    if (v == AGZ_CX_COLLAPSE) {s.cx_off = 1; s.cx_req = 1; s.cx_change_at = s.clock + 3u;}
+    else {s.cx_off = 0; s.cx_req = 0; s.cx_change_at = s.clock + 5u; if (s.cx_pwr) s.cx_change_at = s.clock;}
+    s.cx_target = s.clock + 1u;   // the status lags by 1 us
     return 0;
 }
+static uint32_t gCxSeen = AGZ_PWR_ON;
+static int cc_read32(void *c, unsigned w, uint32_t off, uint32_t *v) {
+    (void)c; CHECK(w == AGR_WIN_GPUCC && off == AGC_CX_HWCTRL);
+    cx_advance();
+    if (s.clock < s.cx_target) {*v = 2u; return 0;}   // inside the untrusted window it may read off (GR-1a's first read)
+    gCxSeen = s.cx_pwr ? AGZ_PWR_ON | 2u : 2u;
+    *v = gCxSeen; return 0;
+}
+static int cc_write32(void *c, unsigned w, uint32_t off, uint32_t v) {(void)c; CHECK(w == AGR_WIN_GPUCC); return cc_write(off, v);}
 
 static AdrenoHfiStartupConfig gConfig;
 static ShengGmuDevice d;
@@ -123,13 +160,14 @@ static ShengGmuConfig gC;
 static AdrenoFirmwareBlock gBlocks[32];
 static size_t gCount;
 static const struct ag4f_io kIo = {0, io_read, io_write, s_barrier, io_delay, io_now, 0};
+static const struct ag4f_io kCc = {0, cc_read32, cc_write32, s_barrier, io_delay, io_now, 0};
 static void sim_reset(enum crash crash) {
     for (unsigned w = 0; w < 5; ++w) free(s.win[w]);
     memset(&s, 0, sizeof s);
     for (unsigned w = 0; w < 5; ++w) {s.words[w] = sheng_gmu_window_bytes[w] / 4; s.win[w] = calloc(s.words[w] ? s.words[w] : 1, 4);}
     s.crash = crash;
     power_on_values();
-    gCx = 0x00228800u; gCcStores = 0;
+    gCx = 0x00228800u; gCcStores = 0; s.cx_pwr = 1; gCxSeen = AGZ_PWR_ON | 2u;
 }
 // the cold start the probe runs at boot and again in the replay (fresh guards, the device re-armed); 1 = clean
 static int cold(ShengGmuStatus *st) {
@@ -151,7 +189,7 @@ static int cold(ShengGmuStatus *st) {
     return *st == ShengGmuSuccess && ag4f_cold_ok(&s.g, &v);
 }
 // ---- the planned reset, inside the hold ----
-struct gr_out {unsigned boot_stores, down_stores, slumber_ok, cold, kept, cx_off_reached; ShengGmuStatus st; struct ag5_result y; struct ag4f_result x; struct ag4f_guard f_boot, f_end; unsigned end_stores; uint32_t gx_end, reset_end;};
+struct gr_out {unsigned boot_stores, down_stores, slumber_ok, cold, kept, cx_off_reached, cx_stores, regs_stores; int cx_rc, regs_rc, rsc_rc; struct agz_cx_trace tr; struct agz_regs k; ShengGmuStatus st; struct ag5_result y; struct ag4f_result x; struct ag4f_guard f_boot, f_end; unsigned end_stores; uint32_t gx_end, reset_end;};
 static struct gr_out gO;
 static unsigned held(void *c) {
     (void)c;
@@ -166,11 +204,21 @@ static unsigned held(void *c) {
     gO.down_stores = s.nlog - gO.boot_stores;
     gO.slumber_ok = gO.y.step == 9 && !gO.y.failed && !s.down.refused && s.down.next == AG5_ENTRIES;
     if (!gO.slumber_ok) return AG4F_FAULT;
-    // 2 CX
-    CHECK(!cc_write(AGC_CX_GDSCR, AGZ_CX_COLLAPSE));
-    gO.cx_off_reached = s.cx_off;
-    uint32_t v = 0; CHECK(s_read(0, 0, 0, &v) == 1);   // nothing reachable while CX is off
-    CHECK(!cc_write(AGC_CX_GDSCR, AGZ_CX_ON));
+    // 2 CX: settle, poll, held off 500 us, on (GR-1a2)
+    const unsigned before_cx = s.nlog;
+    s.cx_off = 0;
+    gO.cx_rc = agz_cx_cycle(&kCc, AGR_WIN_GPUCC, AGC_CX_GDSCR, AGC_CX_HWCTRL, &gO.tr);
+    gO.cx_stores = s.nlog - before_cx;
+    gO.cx_off_reached = gO.tr.off_at_us != 0;
+    if (gO.cx_rc) {gO.end_stores = s.nlog; return AG4F_FAULT;}
+    // the test registers, then the RSC wake, through their own guards only
+    s.rsc_route = 1; s.rsc = (struct agz_rsc){0, 0};
+    gO.regs_rc = agz_regs_check(&kIo, &gO.k);
+    gO.regs_stores = s.nlog - before_cx;
+    if (gO.regs_rc) {s.rsc_route = 0; gO.end_stores = s.nlog; return AG4F_FAULT;}
+    if (s.crash != C_NO_WAKE) gO.rsc_rc = agz_rsc_wake(&kIo, &gO.k);
+    s.rsc_route = 0;
+    if (gO.rsc_rc) {gO.end_stores = s.nlog; return AG4F_FAULT;}
     // 3 replay
     s.replaying = 1;
     gO.cold = cold(&gO.st);
@@ -220,8 +268,16 @@ int main(void) {
     CHECK(gO.slumber_ok && gO.down_stores == 13u && gO.cx_off_reached && gO.cold && gO.kept && gO.x.step == 8 && !gO.x.failed && gCcStores == 2u);
     CHECK(s.log[172].w == 0 && s.log[172].off == AG4E_DOORBELL && s.log[172].value == AG4F_OOB_CLEAR);
     for (unsigned i = 0; i < AG5_ENTRIES; ++i) CHECK(s.log[173 + i].w == ag5_plan[i].window && s.log[173 + i].off == ag5_plan[i].offset && s.log[173 + i].value == ag5_plan[i].value);
-    CHECK(gO.end_stores == 185u + 172u);
-    for (unsigned i = 0; i < 172; ++i) CHECK(s.log[185 + i].w == s.log[i].w && s.log[185 + i].off == s.log[i].off && s.log[185 + i].value == s.log[i].value);
+    CHECK(gO.end_stores == 187u + 172u);
+    CHECK(s.log[185].w == 0 && s.log[185].off == AGZ_RSC_REQ && s.log[185].value == 2u && s.log[186].w == 0 && s.log[186].off == AGZ_RSC_REQ && s.log[186].value == 0u);
+    for (unsigned i = 0; i < 172; ++i) CHECK(s.log[187 + i].w == s.log[i].w && s.log[187 + i].off == s.log[i].off && s.log[187 + i].value == s.log[i].value);
+    // the CX cycle: the status before, the trace, held off >= 500 us, the test registers cleared, the RSC woken
+    CHECK(!gO.cx_rc && (gO.tr.before & AGZ_PWR_ON) && gO.tr.polls_off >= 2u && gO.tr.off_us >= AGZ_CX_MIN_OFF_US && (gO.tr.after_on & AGZ_PWR_ON));
+    CHECK(gO.tr.n >= 3u && (gO.tr.e[0].v & AGZ_PWR_ON) && gO.tr.e[0].t_us == 0 && (gO.tr.e[1].v & AGZ_PWR_ON));   // the first poll after the settle: still on
+    {unsigned saw_off = 0; for (unsigned i = 0; i < gO.tr.n; ++i) saw_off |= !(gO.tr.e[i].v & AGZ_PWR_ON); CHECK(saw_off);}
+    CHECK(!gO.regs_rc && gO.k.qtbl == 0 && gO.k.gen8 == 0 && gO.k.sysreset == 1u && gO.k.seq_busy == 1u && !gO.k.read_failed);   // the RSC still asleep
+    CHECK(!gO.rsc_rc && gO.k.ack == 2u && gO.k.seq_busy_after == 0 && s.rsc.next == 2u && !s.rsc.refused && !s.rsc_asleep);
+    CHECK(*W(0, AGZ_TEST_QTBL) != 0 && *W(0, AGZ_TEST_GEN8) != 0);   // the replay stored them again
     CHECK(gO.f_end.oob_requested && gO.f_end.ack_seen && gO.f_end.gx_on_seen && !gO.f_end.released && gO.gx_end == 0 && gO.reset_end == 0);
     CHECK(s.bad_gpu_reads == 0 && s.load.refused == 0 && s.settles == 1u);
     // the kept state is exactly that: each part required
@@ -233,7 +289,22 @@ int main(void) {
      x = gO.x; x.fw_error = 1; CHECK(!agz_gx_kept(&f, &x)); x = gO.x; x.wire_header ^= 1u << 20; CHECK(!agz_gx_kept(&f, &x));}
     // ---- 4: the GMU kept its ready bit over the collapse: the cold start refuses (nothing of the load stored); GX does not come on ----
     boot(C_RETAIN);
-    CHECK(gO.slumber_ok && !gO.cold && gO.st == ShengGmuStateMismatch && gO.end_stores == 185u);
+    CHECK(gO.slumber_ok && !gO.cold && gO.st == ShengGmuStateMismatch && gO.end_stores == 187u);
+    // ---- GR-1a2: GR-1a's failure reproduced: no RSC wake, the kit's phase 1 finds SEQ_BUSY_DRV0 set: Busy, nothing of the load stored ----
+    boot(C_NO_WAKE);
+    CHECK(gO.slumber_ok && !gO.cx_rc && !gO.regs_rc && !gO.cold && gO.st == ShengGmuBusy && gO.end_stores == 185u && s.rsc_asleep);
+    // CX held on by another voter: -852 after the 5 ms poll, the power-up request back, nothing of the GMU touched
+    boot(C_HELD);
+    CHECK(gO.cx_rc == -852 && gO.tr.polls_off == AGZ_OFF_TRIES && gO.cx_stores == 0 && gO.end_stores == 185u && gCx == AGZ_CX_ON && gCcStores == 2u && !gO.cold);
+    // CX off, then on again by itself while the collapse is still requested: -864
+    boot(C_BACK);
+    CHECK(gO.cx_rc == AGZ_CODE_CX_BACK && gO.tr.back_at_us > gO.tr.off_at_us && gO.tr.back_at_us - gO.tr.off_at_us < AGZ_CX_MIN_OFF_US && gCx == AGZ_CX_ON && gO.end_stores == 185u && !gO.cold);
+    // the status reads off but the flops kept their values (registers kept): -865 before any GMU store, the RSC not woken
+    boot(C_KEPT);
+    CHECK(!gO.cx_rc && gO.regs_rc == AGZ_CODE_KEPT && gO.k.qtbl == 0x60008000u && gO.regs_stores == 0 && gO.end_stores == 185u && s.rsc.next == 0 && !gO.cold);
+    // the RSC does not wake: -866 after 10 ms, the cold start never runs
+    boot(C_RSC_STUCK);
+    CHECK(!gO.cx_rc && !gO.regs_rc && gO.rsc_rc == AGZ_CODE_RSC && gO.k.ack_polls == AGZ_RSC_TRIES && gO.end_stores == 186u && !gO.cold);
     boot(C_GXOFF);
     CHECK(gO.cold && !gO.kept && gO.x.failed == AG4F_GX_NOT_ON && gO.x.step == 5 && gO.f_end.released && gO.x.reset_verified && gO.reset_end == 1);
     CHECK(s.bad_gpu_reads == 0);
@@ -309,8 +380,47 @@ int main(void) {
      CHECK(!agz_cc_allowed(&n, AGC_CX_GDSCR, AGZ_CX_ON) && !agz_cc_allowed(&n, AGC_CX_GDSCR, AGZ_CX_COLLAPSE)); refusals += 2;}
     check_cp();
     check_smmu_and_verdicts();
+    // ---- GR-1a2: a failure at each step 1-15 (and the three new codes): the after-stop plan ----
+    {
+        int codes[AGZ_STEPS + 3]; unsigned n = 0;
+        for (unsigned st = 1; st < AGZ_STEPS; ++st) codes[n++] = agz_step_code[st];
+        codes[n++] = AGZ_CODE_CX_BACK; codes[n++] = AGZ_CODE_KEPT; codes[n++] = AGZ_CODE_RSC;
+        CHECK(n == 18u && AGZ_STEPS == 16u);
+        for (unsigned i = 0; i < n; ++i) {
+            const struct agz_stop_plan p = agz_after_stop(codes[i], AGZ_AT_S);
+            CHECK(p.code == codes[i] && p.sink && p.freeze && p.closed_reset && p.show && p.restart_at == AGZ_AT_S + AGZ_RESTART_S);
+            CHECK(agz_judge_code(codes[i], 0, 0) == codes[i] && agz_judge_code(codes[i], 1000, -804) == codes[i]);   // the real code, never -804
+        }
+        const struct agz_stop_plan none = agz_after_stop(0, AGZ_AT_S);
+        CHECK(!none.code && !none.sink && !none.freeze && !none.closed_reset && !none.show && !none.restart_at);
+        CHECK(agz_judge_code(0, 1, 0) == -809 && agz_judge_code(0, 1, -805) == -809 && agz_judge_code(0, 0, -805) == -805 && agz_judge_code(0, 0, 0) == 0);
+        CHECK(AGZ_RESTART_S == 60u && AGZ_CX_MIN_OFF_US == 500u && AGZ_CX_SETTLE_US == 1u && AGZ_RSC_TRIES * AGZ_RSC_POLL_US == 10000u);
+        // after each simulated failure every GMU, GPU and RSCC access stays refused (the probe's gGrDown), nothing more is stored
+        static const enum crash fails[] = {C_SLUMBER_NOREPLY, C_HELD, C_BACK, C_KEPT, C_RSC_STUCK, C_NO_WAKE, C_RETAIN, C_GXOFF, C_GXLATE};
+        for (unsigned i = 0; i < sizeof fails / sizeof *fails; ++i) {
+            boot(fails[i]);
+            s.down_all = 1;
+            const unsigned before = s.nlog; uint32_t v = 0;
+            CHECK(s_read(0, 0, OFF(REG_GMU_CM3_SYSRESET), &v) == 1 && s_read(0, 3, 0, &v) == 1 && s_read(0, 1, AGZ_RSC_BUSY, &v) == 1);
+            CHECK(s_write(0, 0, AG4E_DOORBELL, 1u) == 1 && s_write(0, 3, AG5_GBIF_HALT, 1u) == 1 && s_write(0, 0, AGZ_RSC_REQ, 2u) == 1 && s.nlog == before);
+        }
+    }
+    // the new guards' refusals
+    {struct agz_rsc g = {0, 0};
+     CHECK(!agz_rsc_allow(&g, 0, AGZ_RSC_REQ, 0u) && g.refused == 1); ++refusals;           // 0 before 2
+     g = (struct agz_rsc){0, 0}; CHECK(!agz_rsc_allow(&g, 0, AGZ_RSC_REQ, 1u)); ++refusals;  // the sleep request
+     g = (struct agz_rsc){0, 0}; CHECK(!agz_rsc_allow(&g, 1, AGZ_RSC_REQ, 2u)); ++refusals;
+     g = (struct agz_rsc){0, 0}; CHECK(!agz_rsc_allow(&g, 0, AGZ_RSC_ACK, 2u)); ++refusals;
+     g = (struct agz_rsc){0, 0}; CHECK(agz_rsc_allow(&g, 0, AGZ_RSC_REQ, 2u) && !agz_rsc_allow(&g, 0, AGZ_RSC_REQ, 2u)); ++refusals;   // twice
+     g = (struct agz_rsc){0, 0}; CHECK(agz_rsc_allow(&g, 0, AGZ_RSC_REQ, 2u) && agz_rsc_allow(&g, 0, AGZ_RSC_REQ, 0u) && !agz_rsc_allow(&g, 0, AGZ_RSC_REQ, 0u)); ++refusals;
+     g = (struct agz_rsc){0, 0}; CHECK(!agz_rsc_allow(&g, 0, AGZ_RSC_REQ, 0u) && !agz_rsc_allow(&g, 0, AGZ_RSC_REQ, 2u)); ++refusals;  // once refused, nothing
+     CHECK(agz_regs_read_allowed(0, AGZ_TEST_QTBL) && agz_regs_read_allowed(0, AGZ_TEST_GEN8) && agz_regs_read_allowed(0, AG4D_SYSRESET) && agz_regs_read_allowed(0, AGZ_RSC_ACK) && agz_regs_read_allowed(1, AGZ_RSC_BUSY));
+     CHECK(!agz_regs_read_allowed(0, AGZ_RSC_BUSY) && !agz_regs_read_allowed(1, AGZ_TEST_QTBL) && !agz_regs_read_allowed(0, AGZ_RSC_REQ) && !agz_regs_read_allowed(3, 0) && !agz_regs_read_allowed(1, AG5_RSC_STATUS0)); refusals += 5;}
+    // BE6: A9 (784375) votes raise and climb; either GR bit alone, or both (3929527), votes neither
+    CHECK(!agz_be6_skip(0u) && !agz_be6_skip(784375u) && agz_be6_skip(3929527u) && agz_be6_skip(784375u | AGZ_BIT_RECOVERY) && agz_be6_skip(784375u | AGZ_BIT_PLANNED));
     printf("PASS check-gpu-gr: planned reset = the release + G5's 12 slumber stores, CX collapse/power-up, the replay's 172 stores identical to the boot's, GX kept; "
-           "stale ready and GX-off refused; %u refusals\n", refusals);
+           "stale ready and GX-off refused; GR-1a2: CX settle/trace/500 us, registers kept -865, RSC wake (no wake = Busy), -852/-864/-866, "
+           "steps 1-15 stop plan, BE6 no raise/climb; %u refusals\n", refusals);
     return 0;
 }
 

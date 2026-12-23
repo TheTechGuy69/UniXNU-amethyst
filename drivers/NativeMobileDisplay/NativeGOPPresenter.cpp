@@ -424,6 +424,8 @@ extern "C" {extern volatile uint32_t amethyst_g8b_frozen __attribute__((weak));}
 // G8b-3: the GPU watcher's -810 second (weak: 0 without the GPU archive), and the display's present policy (NativeLegacyDisplay.cpp).
 extern "C" {extern volatile uint32_t amethyst_g8b_devlost __attribute__((weak));}
 extern "C" {extern NgqState native_legacy_present;extern volatile int native_legacy_present_on;}
+extern "C" int amethyst_gr_stop_code(void) __attribute__((weak));   // GR-1a2 (AmethystGpuCxProbe.cpp): 0, or the failed reset's code
+extern "C" uint64_t amethyst_gr_fakes(void) __attribute__((weak));     // GR-1a2: the driver sink's fake submits + waits
 void NativeGOPPresenter::logRow(unsigned seconds,uint32_t gpuFaults,uint32_t gpuStuck) {
     NgrCounters c;
     NgjGpu g={gpuFaults,gpuStuck,0};
@@ -498,6 +500,10 @@ void NativeGOPPresenter::logRow(unsigned seconds,uint32_t gpuFaults,uint32_t gpu
     int failed=ngj_step(&judge,seconds,&c,&g);
     if(!failed)failed=ngj_frozen(&judge,seconds,&amethyst_g8b_frozen?amethyst_g8b_frozen:0u);   // G8b-2: -816 (the GPU watcher's freeze rule)
     if(!failed)failed=ngj_devlost(&judge,seconds,&amethyst_g8b_devlost?amethyst_g8b_devlost:0u);   // G8b-3: -810 (a lost device)
+    {   // GR-1a2: a failed planned reset's own code; fake completions never pass (the probe, weak)
+        const int gr=ngj_gr(&judge,seconds,amethyst_gr_stop_code?amethyst_gr_stop_code():0,amethyst_gr_fakes?amethyst_gr_fakes():0);
+        if(gr)failed=gr;
+    }
     if(failed)IOLog("AMETHYST G8: g8a fail %d at %u s: %s (window p95 %u ms, pending %llu ms, gpu faults %u stuck %u)\n",failed,seconds,ngj_reason_all(failed),
                     judge.window_p95,(unsigned long long)g.pending_ms,gpuFaults,gpuStuck);
     if(seconds>=NGJ_VERDICT_S && !judge.final) {

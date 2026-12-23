@@ -398,8 +398,9 @@ static inline unsigned ag7i_self_judge(uint32_t status, uint64_t kernel_ttbr0, u
 }
 // The live hold: GX on until reboot (decision 6 of section 5); a row every AG7G_ROW_EVERY s; the verdict once at hold seconds; 70.0 C, an SMMU
 // fault, lost GX or a failed read closes the service (every driver access refused) and the watch goes on, no power-down.
-enum {AG7I_LIVE, AG7I_CLOSED_HOT, AG7I_CLOSED_FAULT, AG7I_CLOSED_GX, AG7I_CLOSED_IO};
-static const char *const ag7i_close_text[] = {"open", "closed: 70.0 C", "closed: SMMU fault", "closed: GX lost", "closed: read failed"};
+// GR-1a2: AG7I_CLOSED_RESET, a failed planned GPU reset (its own reason: no SMMU fault is counted for it; the verdict -231).
+enum {AG7I_LIVE, AG7I_CLOSED_HOT, AG7I_CLOSED_FAULT, AG7I_CLOSED_GX, AG7I_CLOSED_IO, AG7I_CLOSED_RESET};
+static const char *const ag7i_close_text[] = {"open", "closed: 70.0 C", "closed: SMMU fault", "closed: GX lost", "closed: read failed", "closed: GPU reset failed"};
 struct ag7i_live {
     unsigned ran, handed, mode, forward, closed, closed_at, served, forwarded, forward_refused, refused, switches_cpu, live_vms, faults, hangs, poisoned,
              stalls, stall3, verdict_at,
@@ -414,6 +415,7 @@ struct ag7i_live {
 // -228 an SMMU fault, hang or poisoned job; -229 the service closed before the verdict (heat, GX, read); -230 (G7f-1b) a stuck job: submitted >
 // completed with no completion for AG7I_STUCK_S seconds (G7f-1 passed one stuck from ~120 s; decision 2 of section 13); -233 (G7f-1c-a) the
 // driver's ring or submit object poisoned: every later wait fails (G7f-1/G7f-1b: a refused snapshot read did this; PLAN-gpu-G7f.md section 15);
+// -231 (GR-1a2) the service closed by a failed planned GPU reset;
 // -234 (G7f-1d) a dead client's connection still live AG7I_LEAK_S after its close (the teardown retries did not finish it; section 22).
 #define AG7I_STUCK_S 10u
 #define AG7I_LEAK_S 10u
@@ -433,7 +435,7 @@ static inline int ag7i_verdict(const struct ag7i_live *l, unsigned refused) {
     if (!l->ran) return -220;
     if (!l->handed || l->switching || l->mode != 1) return -221;
     if (l->self_verdict != 1) return l->self_verdict;
-    if (l->closed) return l->closed == AG7I_CLOSED_FAULT ? -228 : -229;
+    if (l->closed) return l->closed == AG7I_CLOSED_FAULT ? -228 : l->closed == AG7I_CLOSED_RESET ? -231 : -229;
     if (l->ring_dead) return -233;
     if (refused) return -227;
     if (l->faults || l->hangs || l->poisoned) return -228;

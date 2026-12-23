@@ -32,6 +32,10 @@ extern "C" __attribute__((noreturn)) void native_legacy_backend_guard(unsigned,v
 #if AMETHYST_G8D2
 extern "C" void amethyst_panel_display(int on) __attribute__((weak_import));   // touch archive (AmethystPanel.cpp)
 extern "C" {volatile uint32_t native_legacy_display_power_state=1,native_legacy_display_power_requests;}   // read by the GPU archive (weak)
+// GR-1a2 (PLAN-gpu-GR.md): set by the GPU probe (weak) from the planned reset's start, and for good after it failed: the scanout keeps the last
+// good frame; every surface frame is retired unpresented (never copied, never offered: the GPU may never have drawn it). [0] frames retired so,
+// [1] late frames dropped, [2] GPU copies that failed while frozen. Cleared only by a reset that succeeded.
+extern "C" {volatile uint32_t native_legacy_frozen;volatile uint64_t native_legacy_frozen_counts[3];}
 #endif
 extern "C" IOService *native_legacy_display_allocate(void);
 extern "C" bool native_legacy_gop_mapping_observed(IOService *,IOMemoryMap *,uint32_t,uint32_t);
@@ -324,6 +328,7 @@ protected:
         if(known){native_legacy_lat_resolve(&latency,retired,ns/1000);publishLatency();}
         const int step=native_legacy_late_step(&late,known,submitted,retired,copiesDone,pending!=nullptr,pendingSurface,ns/1000,250000);
         if(step==NATIVE_LEGACY_LATE_WAIT){fenceTimer->setTimeoutUS(1000);return;}
+        if(native_legacy_frozen) {native_legacy_frozen_counts[1]=native_legacy_frozen_counts[1]+1;dropLate(12);return;}   // GR-1a2
         if(step==NATIVE_LEGACY_LATE_PRESENT) {
             if(lateCopy(const_cast<OSObject *>(static_cast<const OSObject *>(late.surface)))){++copiesDone;G8D_WHOLE();dropLate(11);}
             else dropLate(13);
@@ -555,6 +560,10 @@ public:
             return;
         }
         if(!surface->metaCast("IOSurface"))return;
+        if(native_legacy_frozen) {   // GR-1a2: keep the last good frame
+            native_legacy_frozen_counts[0]=native_legacy_frozen_counts[0]+1;
+            transferred=true;finishTransfer(request);return;
+        }
         // G7f-1h: the copy reads what the GPU writes: wait for the swap's fence before anything else, so a poll costs one fence read (no
         // validation, no scanout claim). The amethyst display-only build has no GPU offer, so every surface frame takes the CPU copy.
         // G8b-3 (NativeGOPPresent.h): with amethyst-present, the policy decides first (not for the CPU copy after a failed GPU copy).
@@ -704,6 +713,7 @@ public:
             const void *newer=nullptr;memcpy(&newer,reinterpret_cast<const unsigned char *>(request)+2960,sizeof(newer));
             if(ngq_expired(&presentQueue,status,newer!=nullptr)) {publishPresent();finishTransfer(request,true);return;}
         }
+        if(native_legacy_frozen) {native_legacy_frozen_counts[2]=native_legacy_frozen_counts[2]+1;finishTransfer(request,true);return;}   // GR-1a2: no CPU copy
         native_legacy_gpu_fallback_observed(status);
         transferred=false;gpuBypass=true;kickSwapQueue();
     }

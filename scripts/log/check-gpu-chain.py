@@ -208,7 +208,7 @@ MUTANTS = [
     ('G7f-1: a fence refusal passes', 'AmethystGpuG7d.h', '    if (refused) return -227;\n', ''),
     ('G7f-1: no served open passes', 'AmethystGpuG7d.h', '    if (!l->served) return -225;\n', ''),
     ('G7f-1: no table switch passes', 'AmethystGpuG7d.h', '    return l->switches_cpu ? 1 : -226;', '    return 1;'),
-    ('G7f-1: a closed service passes', 'AmethystGpuG7d.h', '    if (l->closed) return l->closed == AG7I_CLOSED_FAULT ? -228 : -229;\n', ''),
+    ('G7f-1: a closed service passes', 'AmethystGpuG7d.h', '    if (l->closed) return l->closed == AG7I_CLOSED_FAULT ? -228 : l->closed == AG7I_CLOSED_RESET ? -231 : -229;\n', ''),   # GR-1a2: -231 added
     ('G7f-1: live with any value', 'AmethystGpuCxProbe.cpp', 'gG7iLive = live == 1 && gG7dHold && amethyst_gpu_g7i_board;', 'gG7iLive = gG7dHold && amethyst_gpu_g7i_board;'),
     # G7f-1b: the stuck job and the diagnostics (PLAN-gpu-G7f.md sections 12-13)
     ('G7f-1b: a stuck job passes', 'AmethystGpuG7d.h', '    if (l->stuck) return -230;\n', ''),

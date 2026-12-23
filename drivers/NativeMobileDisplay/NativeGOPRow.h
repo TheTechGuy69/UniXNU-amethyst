@@ -160,7 +160,21 @@ static inline int ngj_devlost(NgrJudge *j, unsigned seconds, unsigned lost_at) {
     j->verdict = -810; j->at = seconds;
     return -810;
 }
-static inline const char *ngj_reason_all(int code) {return code == -816 ? NGJ_FROZEN_TEXT : code == -810 ? NGJ_LOST_TEXT : ngj_reason(code);}
+// GR-1a2 (PLAN-gpu-GR.md, owner 2026-12-23): a failed planned GPU reset is the verdict with its own stop code (-850..-866: the probe's
+// amethyst_gr_stop_code), never the -804 its closing once caused, and it replaces an earlier code (the stop is the cause). GPU work the
+// driver answered without the GPU (its sink's fake completions) without such a stop is -809. Either way never a pass.
+#define NGJ_FAKE_TEXT "GPU work answered without the GPU (fake completions)"
+#define NGJ_GR_TEXT "the planned GPU reset failed (its stop code)"
+static inline int ngj_gr(NgrJudge *j, unsigned seconds, int gr_stop, uint64_t fakes) {
+    const int code = gr_stop ? gr_stop : fakes ? -809 : 0;
+    if (!code || j->verdict == code) return 0;
+    if (j->verdict && j->verdict <= -850 && j->verdict >= -866) return 0;   // a stop code stays
+    j->verdict = code; j->at = seconds;
+    return code;
+}
+static inline const char *ngj_reason_all(int code) {
+    return code == -816 ? NGJ_FROZEN_TEXT : code == -810 ? NGJ_LOST_TEXT : code == -809 ? NGJ_FAKE_TEXT : code <= -850 && code >= -866 ? NGJ_GR_TEXT : ngj_reason(code);
+}
 // G8b-3: smoothness, its own line and verdict (outside the G8a verdict: the owner's pass for G8b-3 is G8a's rules + -816 + no DeviceLost +
 // 0 resprings). At NGJ_VERDICT_S: -812 when the skipped 60 Hz periods are >= NGJ_SKIP_PCT % of all periods since boot (intervals +
 // skipped; idle gaps excluded), else 1; 0 (not judged) below NGJ_SMOOTH_MIN periods. Once.
