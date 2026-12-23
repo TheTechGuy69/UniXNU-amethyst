@@ -1737,3 +1737,53 @@ Report ~/unixnu/REPORT-boot-m5-w5b.md. Check PASS (Wi-Fi scope), 0 resprings, mi
 - **123 (to G8d):** the surface = the panel (1220 x 2712, 1:1), touch is linear, and the keyboard rows line up vertically. iOS lays
   the keyboard out wider than the screen (left margin about 16-22 %, right end cut), and a tap inside the drawn 123 key (x 0.20)
   did nothing. Not a scale/offset: no H1 fix. G8d (iPad layout on a 20:9 panel) takes the probe data.
+
+## 51. W5c A8 (2026-12-23): default-route rows + fallback, and the plan for the real fix (why en0 is never primary)
+
+### 51.1 A8 (built, owner-approved): what went in
+- Kernel (amethyst-w5c.patch, bsd/net/rtsock.c + one call in kern_event.c), own mask bits in amethyst-webkit-lc:
+  65536 = `[w5r]` rows: one row per default route add/change/delete on the routing socket (pid, process, v4/v6, general or tied to
+  one interface, gateway kind, error; never an address). 131072 = fallback: 20 s after our DHCP lease, if there is still no general
+  default v4, the kernel adds one via en0 to the lease's router and logs that WE added it. Never over one iOS made; if a process adds
+  its own general default, ours is deleted first; ours is removed on link down, NAK, lease end without renewal and a lease with
+  another router; added again 20 s after the next lease.
+- WifiNet (Wi-Fi pin df7bf1c): our own DHCP ACK (router, lease time) or NAK goes to the kernel through `sheng_wifi_dhcp_hook`.
+- Image a8 = A7 + both bits = webkit-lc 260087.
+
+### 51.2 Answers checked before the build
+- (a) NECP (xnu-10063 necp.c): with no remote address the path check looks up 0.0.0.0 through `rtalloc1_scoped` with the client's
+  bound interface (none for Safari) and takes the route's interface. A general default route satisfies it. Adding a general default
+  also sets the kernel's primary interface (route.c `set_primary_ifscope`). PROVEN from source; not proven on the phone.
+- (b) DNS: configd's DNS configuration takes its default resolver from the primary service. With no primary there are only scoped
+  resolvers, so Safari will likely go from -1009 "not connected" to -1003 "server can't be found". GUESS (from configd design; the
+  21H461 binary was not disassembled). No small safe kernel fix: DNS is configd's state, not the kernel's. The fix is the real one below.
+- (c) configd/IPMonitor deletes only the routes it installed itself (it keeps its own list). It should leave ours alone. GUESS; A8
+  logs any delete/change of ours with the process that did it.
+
+### 51.3 Real fix: why en0 is never primary (plan only; 21H461 files read: configd, IPConfiguration, wifid, captiveagent)
+Findings (strings and imports only, from the root image):
+1. **wifid holds the rank.** wifid imports `SCNetworkInterfaceSetPrimaryRank` and logs: "no link on interface. Setting primary to
+   never.", "setting interface rank %s for network %@", "setting interface rank %s : reason %s", "joining from UI. Setting interface
+   rank kSCNetworkServicePrimaryRankDefault", plus `isInterfaceRankingInProgress`, `AdaptiveInterfaceRanking` and a symptoms "cellular
+   outrank" path. configd (IPMonitorControl, built-in IPMonitor) logs `%s[%d] SetInterfaceRank(%s) = %s (%u)` and
+   `rank = 0x%x (source=%s)`. LEADING SUSPECT (GUESS): wifid set en0 to Never (link state it reads from IO80211, or ranking in
+   progress) and never set it back to Default. Rank Never = scoped routes only = exactly A7's picture.
+2. **IPConfiguration checks the router by ARP** after the lease on Wi-Fi (`RouterARPVerified`/`RouterARPTimedOut`,
+   `service_resolve_router ... started`, "ARP router %d.%d.%d.%d: no response"), using its own ARP session (BPF). If our en0's BPF
+   does not see the ARP reply, it publishes `RouterARPFailure`, which IPMonitor handles (rank effect not read). SECOND SUSPECT (GUESS).
+   Kernel ARP itself works (A7 QUIC through the router).
+3. **captiveagent** is only the HTTP prober (captive.apple.com, WISPr), started on demand by Mach lookup. The policy lives in the
+   CaptiveNetworkSupport configd plugin (bundle Enabled, Requires IPConfiguration + PreferencesMonitor; its code is in the dyld cache,
+   not read, disk) and in wifid (`_kCNS...` properties, `CaptiveBypass`). captiveagent never starting = nobody asked for a probe,
+   which fits "the evaluation never started" more than a launch constraint. Not a disabled job (A7: none of the 37 disabled jobs is
+   a network job). GUESS.
+4. **No `com.apple.captive.control` preference** appears in configd, wifid, captiveagent or IPConfiguration. It could be in the
+   CaptiveNetworkSupport code in the dyld cache (not read). wifid has a per-network `CaptiveBypass` property instead. Unknown.
+
+Next steps (one boot each, kernel-side and log-only first):
+- R1 (log-only): `[w5p]` rows: BPF opens on en0 and ARP frames out/in on en0 with sender/target kind only (router / us / other), to
+  prove or rule out suspect 2. Also the IO80211 link state wifid reads (our WifiNet link/power properties at each wifid query).
+- R2: route wifid's and configd's os_log for "rank"/"SetInterfaceRank"/"ARP" to msgbuf (the exc-log style hook already used for
+  launchd/MIG), to see the rank value and its source. Proves suspect 1.
+- R3 (fix, after R1/R2): if wifid sets Never on "no link", make WifiNet report the link the way wifid expects; if router ARP fails,
+  fix the BPF input tap on en0. Then drop A8's fallback (keep the rows).
