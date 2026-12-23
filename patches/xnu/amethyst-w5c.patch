@@ -19,6 +19,13 @@ cache. No address or DNS name is printed. Image A3 = 23.
 Icons (PROBLEMS-gpu.md icons plan, owner 2026-12-22): bit 32 adds the [icn] rows, rows only: iconservicesagent's start (exec, uid,
 parent) and exit (status, reason, lifetime), who sends the agent messages (receive path, sender pid from the trailer), and who asks
 launchd for a name starting with com.apple.iconservices (seen even while the job is disabled). Icon image = 39 (A2's 7 + 32).
+A8 (section 51.15, owner approval 2026-12-23): A7 joined the home router and got a DHCP lease, but no general IPv4 default route ever
+existed, so every process that binds to no interface (Safari, WebKit Networking, the App Store) was "not connected". Bit 65536: [w5r]
+rows, every default route add/change/delete written to the routing socket (process, general or tied to one interface, gateway kind:
+the lease router / another address / link / none, error; no address printed). Bit 131072: the fallback, 20 s after a DHCP lease
+(WifiNet hands the router and lease time through sheng_wifi_dhcp_hook, installed at the first en link event) with no general default
+v4, our own one via en0 to the lease router; never when iOS made one, deleted first when a process adds its own, removed on link
+down, NAK, lease end or another router, added again after the next lease. bsd/net/rtsock.c; the link call in kern_event.c.
 diff -ruN a/bsd/kern/kern_event.c b/bsd/kern/kern_event.c
 --- a/bsd/kern/kern_event.c
 +++ b/bsd/kern/kern_event.c
@@ -31,7 +38,7 @@ diff -ruN a/bsd/kern/kern_event.c b/bsd/kern/kern_event.c
  #include <sys/malloc.h>
  #include <sys/sys_domain.h>
  #include <sys/syslog.h>
-@@ -8506,6 +8508,18 @@
+@@ -8506,6 +8508,20 @@
  	u_int32_t total_size;
  	int i;
  
@@ -45,6 +52,8 @@ diff -ruN a/bsd/kern/kern_event.c b/bsd/kern/kern_event.c
 +		char ifname[IFNAMSIZ];
 +		strlcpy(ifname, ned->if_name, sizeof(ifname));
 +		amethyst_w5n_link_event(event_msg->event_code == KEV_DL_LINK_ON, ifname, ned->if_unit);
++		extern void amethyst_w5r_link(int up, const char *ifname, uint32_t unit);   /* A8: the [w5r] fallback (bsd/net/rtsock.c) */
++		amethyst_w5r_link(event_msg->event_code == KEV_DL_LINK_ON, ifname, ned->if_unit);
 +	}
 +
  #if SKYWALK && defined(XNU_TARGET_OS_OSX)
@@ -705,6 +714,401 @@ diff -ruN a/bsd/net/necp_client.c b/bsd/net/necp_client.c
  
  	bool updated = FALSE;
  	u_int8_t *cursor = client->result;
+diff -ruN a/bsd/net/rtsock.c b/bsd/net/rtsock.c
+--- a/bsd/net/rtsock.c
++++ b/bsd/net/rtsock.c
+@@ -307,6 +307,360 @@
+ 	.pru_soreceive =        soreceive,
+ };
+ 
++/*
++ * amethyst W5c A8 (PLAN-wifi.md 51.15, owner approval 2026-12-23). A7 joined the home router, DHCP gave an address, a router and a
++ * name server, yet no process that binds to no interface ever had a path: no general (non-scoped) IPv4 default route existed at any
++ * time (71 [w5n] rows "unscoped default v4 NONE"), so NECP said "not connected". Two parts, each behind its own amethyst-webkit-lc bit:
++ *   65536  [w5r] rows: every default route add/change/delete written to the routing socket, by whom, general or tied to one interface,
++ *          what its gateway is (the lease router, another address, a link address, none; never the address itself) and the error;
++ *   131072 the fallback: 20 s after a DHCP lease (WifiNet hands the lease's router and lease time through sheng_wifi_dhcp_hook), when
++ *          there is still no general IPv4 default route, WE add one through en0 to the lease router (RTF_STATIC) and say so. Never
++ *          when iOS made one; when a process asks to add its own general default, ours is deleted first so iOS's always goes in. Ours
++ *          is removed on link down, a DHCP NAK, the lease running out and a lease with another router; a later lease adds it again.
++ * All the state below is under rnh_lock except the hand-over fields (atomics) written by the hook and the link event.
++ */
++#include <kern/thread_call.h>
++#include <pexpert/pexpert.h>
++
++#define AMETHYST_W5R_ROWS     65536u
++#define AMETHYST_W5R_FALLBACK 131072u
++
++extern void (*sheng_wifi_dhcp_hook)(unsigned msg, uint32_t router_be, uint32_t lease_s) __attribute__((weak));
++
++static rtentry_ref_t amethyst_w5r_ours;            /* our general default v4 (one reference held), NULL when none */
++static uint32_t amethyst_w5r_ours_router;          /* its gateway, network order */
++static uint32_t amethyst_w5r_router;               /* the current lease's router, network order; 0 = no lease */
++static uint32_t amethyst_w5r_unit = UINT32_MAX;    /* the Wi-Fi interface en<unit>, from its first link event */
++static uint32_t amethyst_w5r_lease_seen;
++static uint32_t amethyst_w5r_lease_seq, amethyst_w5r_new_router, amethyst_w5r_new_secs, amethyst_w5r_nak, amethyst_w5r_down,
++    amethyst_w5r_link_up, amethyst_w5r_ready, amethyst_w5r_rows, amethyst_w5r_unlogged, amethyst_w5r_leases;
++static thread_call_t amethyst_w5r_event_call, amethyst_w5r_check_call, amethyst_w5r_expiry_call;
++
++static uint32_t
++amethyst_w5r_mask(void)
++{
++	static uint32_t cached = UINT32_MAX;
++	uint32_t v = os_atomic_load(&cached, relaxed);
++	if (v == UINT32_MAX) {
++		v = 0;
++		if (!PE_parse_boot_argn("amethyst-webkit-lc", &v, sizeof(v))) {
++			v = 0;
++		}
++		v &= (AMETHYST_W5R_ROWS | AMETHYST_W5R_FALLBACK);
++		os_atomic_store(&cached, v, relaxed);
++	}
++	return v;
++}
++
++static void
++amethyst_w5r_v4_default(struct sockaddr_in *sin)
++{
++	bzero(sin, sizeof(*sin));
++	sin->sin_len = sizeof(*sin);
++	sin->sin_family = AF_INET;
++}
++
++/* Remove our general default, only if it is still the general default (never one that iOS made). Caller holds rnh_lock. */
++static void
++amethyst_w5r_remove_locked(const char *why)
++{
++	LCK_MTX_ASSERT(rnh_lock, LCK_MTX_ASSERT_OWNED);
++	rtentry_ref_t ours = amethyst_w5r_ours;
++	if (ours == NULL) {
++		return;
++	}
++	amethyst_w5r_ours = NULL;
++	amethyst_w5r_ours_router = 0;
++	struct sockaddr_in dst, mask;
++	amethyst_w5r_v4_default(&dst);
++	amethyst_w5r_v4_default(&mask);
++	rtentry_ref_t now = rtalloc1_scoped_locked(SA(&dst), 0, 0, IFSCOPE_NONE);
++	int error = -1;
++	if (now == ours) {
++		error = rtrequest_locked(RTM_DELETE, SA(&dst), ours->rt_gateway, SA(&mask), ours->rt_flags, NULL);
++	}
++	if (now != NULL) {
++		rtfree_locked(now);
++	}
++	if (error < 0) {
++		printf("AMETHYST WIFI: [w5r] ours removed (%s): it was no longer the general default, nothing deleted\n", why);
++	} else {
++		printf("AMETHYST WIFI: [w5r] ours removed (%s): delete error %d\n", why, error);
++	}
++	rtfree_locked(ours);
++}
++
++/* 20 s after a lease: is there a general default v4? If not (and the fallback bit is on), add ours via en0 to the lease router. */
++static void
++amethyst_w5r_check(__unused thread_call_param_t p0, __unused thread_call_param_t p1)
++{
++	lck_mtx_lock(rnh_lock);
++	const uint32_t router = amethyst_w5r_router;
++	if (router == 0 || amethyst_w5r_ours != NULL) {
++		lck_mtx_unlock(rnh_lock);
++		return;
++	}
++	if (!os_atomic_load(&amethyst_w5r_link_up, relaxed)) {
++		printf("AMETHYST WIFI: [w5r] check 20 s after the lease: the link is down, nothing added\n");
++		lck_mtx_unlock(rnh_lock);
++		return;
++	}
++	struct sockaddr_in dst, mask, gw;
++	amethyst_w5r_v4_default(&dst);
++	amethyst_w5r_v4_default(&mask);
++	amethyst_w5r_v4_default(&gw);
++	gw.sin_addr.s_addr = router;
++	rtentry_ref_t rt = rtalloc1_scoped_locked(SA(&dst), 0, 0, IFSCOPE_NONE);
++	if (rt != NULL && rt->rt_ifp != NULL) {
++		printf("AMETHYST WIFI: [w5r] check 20 s after the lease: iOS made a general default v4 (if %u %s), nothing added\n",
++		    rt->rt_ifp->if_index, rt->rt_ifp->if_xname);
++		rtfree_locked(rt);
++		lck_mtx_unlock(rnh_lock);
++		return;
++	}
++	if (rt != NULL) {
++		rtfree_locked(rt);
++	}
++	if (!(amethyst_w5r_mask() & AMETHYST_W5R_FALLBACK)) {
++		printf("AMETHYST WIFI: [w5r] check 20 s after the lease: no general default v4; fallback off, nothing added\n");
++		lck_mtx_unlock(rnh_lock);
++		return;
++	}
++	rtentry_ref_t nrt = NULL;
++	int error = rtrequest_locked(RTM_ADD, SA(&dst), SA(&gw), SA(&mask), RTF_UP | RTF_GATEWAY | RTF_STATIC, &nrt);
++	if (error != 0 || nrt == NULL) {
++		printf("AMETHYST WIFI: [w5r] check 20 s after the lease: no general default v4; WE could not add one: error %d\n", error);
++		if (nrt != NULL) {
++			rtfree_locked(nrt);
++		}
++		lck_mtx_unlock(rnh_lock);
++		return;
++	}
++	struct ifnet *ifp = nrt->rt_ifp;
++	if (ifp == NULL || strcmp(ifp->if_name, "en") != 0 || ifp->if_unit != amethyst_w5r_unit) {
++		printf("AMETHYST WIFI: [w5r] check 20 s after the lease: WE added a general default v4 but it went to %s, not en%u: deleted "
++		    "again (error %d)\n", ifp != NULL ? ifp->if_xname : "no interface", amethyst_w5r_unit,
++		    rtrequest_locked(RTM_DELETE, SA(&dst), SA(&gw), SA(&mask), nrt->rt_flags, NULL));
++		rtfree_locked(nrt);
++		lck_mtx_unlock(rnh_lock);
++		return;
++	}
++	amethyst_w5r_ours = nrt;   /* rtrequest's reference is ours to keep */
++	amethyst_w5r_ours_router = router;
++	printf("AMETHYST WIFI: [w5r] check 20 s after the lease: no general default v4; WE added one via %s to the lease router (error 0)\n",
++	    ifp->if_xname);
++	lck_mtx_unlock(rnh_lock);
++}
++
++static void
++amethyst_w5r_expired(__unused thread_call_param_t p0, __unused thread_call_param_t p1)
++{
++	lck_mtx_lock(rnh_lock);
++	if (amethyst_w5r_router != 0) {
++		amethyst_w5r_router = 0;
++		thread_call_cancel(amethyst_w5r_check_call);
++		printf("AMETHYST WIFI: [w5r] the lease ran out without a renewal\n");
++		amethyst_w5r_remove_locked("the lease ran out");
++	}
++	lck_mtx_unlock(rnh_lock);
++}
++
++/* What the hook and the link event handed over, in order: link down, NAK, then a new lease. */
++static void
++amethyst_w5r_event(__unused thread_call_param_t p0, __unused thread_call_param_t p1)
++{
++	lck_mtx_lock(rnh_lock);
++	if (os_atomic_xchg(&amethyst_w5r_down, 0, relaxed)) {
++		thread_call_cancel(amethyst_w5r_check_call);
++		thread_call_cancel(amethyst_w5r_expiry_call);
++		amethyst_w5r_router = 0;
++		amethyst_w5r_remove_locked("link down");
++	}
++	if (os_atomic_xchg(&amethyst_w5r_nak, 0, relaxed)) {
++		thread_call_cancel(amethyst_w5r_check_call);
++		thread_call_cancel(amethyst_w5r_expiry_call);
++		amethyst_w5r_router = 0;
++		printf("AMETHYST WIFI: [w5r] lease refused (NAK)\n");
++		amethyst_w5r_remove_locked("lease refused (NAK)");
++	}
++	const uint32_t seq = os_atomic_load(&amethyst_w5r_lease_seq, acquire);
++	if (seq != amethyst_w5r_lease_seen) {
++		amethyst_w5r_lease_seen = seq;
++		const uint32_t router = os_atomic_load(&amethyst_w5r_new_router, relaxed);
++		const uint32_t secs = os_atomic_load(&amethyst_w5r_new_secs, relaxed);
++		const uint32_t n = ++amethyst_w5r_leases;
++		if (router == 0) {
++			printf("AMETHYST WIFI: [w5r] lease %u: no router given, nothing to check\n", n);
++		} else {
++			if (amethyst_w5r_ours != NULL && amethyst_w5r_ours_router != router) {
++				amethyst_w5r_remove_locked("a lease with another router");
++			}
++			amethyst_w5r_router = router;
++			if (secs != 0) {
++				uint64_t deadline;
++				thread_call_cancel(amethyst_w5r_expiry_call);
++				clock_interval_to_deadline(secs, NSEC_PER_SEC, &deadline);
++				thread_call_enter_delayed(amethyst_w5r_expiry_call, deadline);
++			}
++			if (amethyst_w5r_ours != NULL) {
++				printf("AMETHYST WIFI: [w5r] lease %u (%u s): same router, ours kept\n", n, secs);
++			} else {
++				uint64_t deadline;
++				thread_call_cancel(amethyst_w5r_check_call);
++				clock_interval_to_deadline(20, NSEC_PER_SEC, &deadline);
++				thread_call_enter_delayed(amethyst_w5r_check_call, deadline);
++				printf("AMETHYST WIFI: [w5r] lease %u (%u s), router given: general default check in 20 s (fallback %s)\n", n, secs,
++				    (amethyst_w5r_mask() & AMETHYST_W5R_FALLBACK) ? "on" : "off");
++			}
++		}
++	}
++	lck_mtx_unlock(rnh_lock);
++}
++
++/* WifiNet's receive path: a DHCP ACK (5) with its router and lease time, or a NAK (6). Only hands over. */
++static void
++amethyst_w5r_dhcp(unsigned msg, uint32_t router_be, uint32_t lease_s)
++{
++	if (msg == 5) {
++		os_atomic_store(&amethyst_w5r_new_router, router_be, relaxed);
++		os_atomic_store(&amethyst_w5r_new_secs, lease_s, relaxed);
++		os_atomic_inc(&amethyst_w5r_lease_seq, release);
++	} else if (msg == 6) {
++		os_atomic_store(&amethyst_w5r_nak, 1, relaxed);
++	} else {
++		return;
++	}
++	thread_call_enter(amethyst_w5r_event_call);
++}
++
++/* bsd/kern/kern_event.c: each en* link on/off. The first one sets up the calls and installs the hook. */
++void amethyst_w5r_link(int up, const char *ifname, uint32_t unit);
++void
++amethyst_w5r_link(int up, const char *ifname, uint32_t unit)
++{
++	if (amethyst_w5r_mask() == 0 || ifname == NULL || strcmp(ifname, "en") != 0) {
++		return;
++	}
++	if (os_atomic_load(&amethyst_w5r_ready, acquire) != 2) {
++		if (!os_atomic_cmpxchg(&amethyst_w5r_ready, 0, 1, acq_rel)) {
++			return;   /* another link event is setting up */
++		}
++		amethyst_w5r_event_call = thread_call_allocate(amethyst_w5r_event, NULL);
++		amethyst_w5r_check_call = thread_call_allocate(amethyst_w5r_check, NULL);
++		amethyst_w5r_expiry_call = thread_call_allocate(amethyst_w5r_expired, NULL);
++		if (amethyst_w5r_event_call == NULL || amethyst_w5r_check_call == NULL || amethyst_w5r_expiry_call == NULL) {
++			printf("AMETHYST WIFI: [w5r] setup failed: no thread calls\n");
++			return;   /* stays at 1: nothing more is tried */
++		}
++		amethyst_w5r_unit = unit;
++		os_atomic_store(&amethyst_w5r_ready, 2, release);
++		const bool hook = &sheng_wifi_dhcp_hook != NULL;
++		if (hook) {
++			sheng_wifi_dhcp_hook = amethyst_w5r_dhcp;
++		}
++		printf("AMETHYST WIFI: [w5r] ready on en%u: rows %s, fallback %s, WifiNet lease hook %s\n", unit,
++		    (amethyst_w5r_mask() & AMETHYST_W5R_ROWS) ? "on" : "off", (amethyst_w5r_mask() & AMETHYST_W5R_FALLBACK) ? "on" : "off",
++		    hook ? "installed" : "absent");
++	}
++	if (unit != amethyst_w5r_unit) {
++		return;
++	}
++	os_atomic_store(&amethyst_w5r_link_up, up ? 1 : 0, relaxed);
++	if (!up) {
++		os_atomic_store(&amethyst_w5r_down, 1, relaxed);
++		thread_call_enter(amethyst_w5r_event_call);
++	}
++}
++
++/* route_output: which default route a message is about (its type), 0 when it is not about one. */
++static int
++amethyst_w5r_default_type(int type, const struct sockaddr *dst, const struct sockaddr *netmask, int flags)
++{
++	if (amethyst_w5r_mask() == 0 || (type != RTM_ADD && type != RTM_DELETE && type != RTM_CHANGE) || dst == NULL ||
++	    (flags & RTF_HOST)) {
++		return 0;
++	}
++	if (dst->sa_family == AF_INET) {
++		if (SIN(dst)->sin_addr.s_addr != INADDR_ANY) {
++			return 0;
++		}
++		if (netmask != NULL && netmask->sa_len >= offsetof(struct sockaddr_in, sin_zero) && SIN(netmask)->sin_addr.s_addr != 0) {
++			return 0;
++		}
++		return type;
++	}
++	if (dst->sa_family == AF_INET6) {
++		if (!IN6_IS_ADDR_UNSPECIFIED(&SIN6(dst)->sin6_addr)) {
++			return 0;
++		}
++		if (netmask != NULL && netmask->sa_len >= sizeof(struct sockaddr_in6) && !IN6_IS_ADDR_UNSPECIFIED(&SIN6(netmask)->sin6_addr)) {
++			return 0;
++		}
++		return type;
++	}
++	return 0;
++}
++
++/* route_output, before the request: a process adds its own general default v4 -> ours goes first (iOS's always goes in). */
++static void
++amethyst_w5r_yield_locked(void)
++{
++	if (amethyst_w5r_ours == NULL) {
++		return;
++	}
++	char why[64];
++	snprintf(why, sizeof(why), "pid %d %s adds its own general default", proc_selfpid(), proc_best_name(current_proc()));
++	amethyst_w5r_remove_locked(why);
++}
++
++/* route_output, after the request (rnh_lock held): the [w5r] route row; and whether a process deleted or changed ours. */
++static void
++amethyst_w5r_route_row_locked(int type, unsigned int ifscope, const struct sockaddr *dst, const struct sockaddr *gw, int error,
++    rtentry_ref_t rt)
++{
++	const int pid = proc_selfpid();
++	const char *name = proc_best_name(current_proc());
++	if (amethyst_w5r_ours != NULL && rt == amethyst_w5r_ours && error == 0 && (type == RTM_DELETE || type == RTM_CHANGE)) {
++		printf("AMETHYST WIFI: [w5r] ours %s by pid %d %s: no longer ours\n", type == RTM_DELETE ? "deleted" : "changed", pid, name);
++		amethyst_w5r_ours = NULL;
++		amethyst_w5r_ours_router = 0;
++		rtfree_locked(rt);   /* our own reference; route_output still holds its own */
++	}
++	if (!(amethyst_w5r_mask() & AMETHYST_W5R_ROWS)) {
++		return;
++	}
++	const uint32_t n = os_atomic_inc(&amethyst_w5r_rows, relaxed);
++	if (n > 64) {
++		os_atomic_inc(&amethyst_w5r_unlogged, relaxed);
++		return;
++	}
++	const char *gateway = "none";
++	if (gw != NULL) {
++		if (gw->sa_family == AF_LINK) {
++			gateway = "a link address";
++		} else if (gw->sa_family == AF_INET) {
++			gateway = (amethyst_w5r_router != 0 && SIN(gw)->sin_addr.s_addr == amethyst_w5r_router) ? "the lease router" :
++			    "another address";
++		} else if (gw->sa_family == AF_INET6) {
++			gateway = "a v6 address";
++		} else {
++			gateway = "another kind";
++		}
++	}
++	char scope[40] = "general";
++	if (ifscope != IFSCOPE_NONE) {
++		struct ifnet *ifp = NULL;
++		ifnet_head_lock_shared();
++		if (ifscope <= (unsigned int)if_index) {
++			ifp = ifindex2ifnet[ifscope];
++		}
++		snprintf(scope, sizeof(scope), "tied to if %u (%s)", ifscope, ifp != NULL ? ifp->if_xname : "?");
++		ifnet_head_done();
++	}
++	printf("AMETHYST WIFI: [w5r] route %u: pid %d %s: %s default v%d, %s, gateway %s, error %d\n", n, pid, name,
++	    type == RTM_ADD ? "add" : (type == RTM_DELETE ? "delete" : "change"), dst->sa_family == AF_INET6 ? 6 : 4, scope, gateway, error);
++}
++
+ /*ARGSUSED*/
+ static int
+ route_output(struct mbuf *m, struct socket *so)
+@@ -325,6 +679,7 @@
+ 	unsigned int ifscope = IFSCOPE_NONE;
+ 	struct rawcb *rp = NULL;
+ 	boolean_t is_router = FALSE;
++	int amethyst_w5r_def = 0;   /* amethyst W5c A8: the default-route type of this message, 0 = none */
+ #define senderr(e) { error = (e); goto flush; }
+ 	if (m == NULL || ((m->m_len < sizeof(intptr_t)) &&
+ 	    (m = m_pullup(m, sizeof(intptr_t))) == NULL)) {
+@@ -518,6 +873,12 @@
+ 		SIN6(info.rti_info[RTAX_DST])->sin6_addr.s6_addr16[1] = 0;
+ 	}
+ 
++	/* amethyst W5c A8: a default route message (rows 65536); a process's own general default v4 goes in after ours is deleted. */
++	amethyst_w5r_def = amethyst_w5r_default_type(rtm->rtm_type, info.rti_info[RTAX_DST], info.rti_info[RTAX_NETMASK], rtm->rtm_flags);
++	if (amethyst_w5r_def == RTM_ADD && ifscope == IFSCOPE_NONE && info.rti_info[RTAX_DST]->sa_family == AF_INET) {
++		amethyst_w5r_yield_locked();
++	}
++
+ 	switch (rtm->rtm_type) {
+ 	case RTM_ADD:
+ 		if (info.rti_info[RTAX_GATEWAY] == NULL) {
+@@ -749,6 +1110,9 @@
+ 		senderr(EOPNOTSUPP);
+ 	}
+ flush:
++	if (amethyst_w5r_def != 0) {
++		amethyst_w5r_route_row_locked(amethyst_w5r_def, ifscope, info.rti_info[RTAX_DST], info.rti_info[RTAX_GATEWAY], error, rt);
++	}
+ 	if (rtm != NULL) {
+ 		if (error) {
+ 			rtm->rtm_errno = error;
 diff -ruN a/bsd/netinet/udp_usrreq.c b/bsd/netinet/udp_usrreq.c
 --- a/bsd/netinet/udp_usrreq.c
 +++ b/bsd/netinet/udp_usrreq.c

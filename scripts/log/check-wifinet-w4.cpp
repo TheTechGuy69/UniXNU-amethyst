@@ -245,6 +245,40 @@ static std::vector<uint8_t> dhcpFrame(unsigned type, bool out) {
     body[240] = 53; body[241] = 1; body[242] = (uint8_t)type; body[243] = 255;
     return ip4(out ? zero : server, all, 17, udp(out ? 68 : 67, out ? 67 : 68, body));
 }
+// ---- W5c A8: the DHCP hand-over to the kernel's [w5r] fallback hook: our own ACK (router in network order + lease time), our NAK,
+// nothing for another client's ACK, nothing without the hook, and no log row of its own
+static struct { unsigned calls, msg; uint32_t router, lease; } gHook;
+static void fakeHook(unsigned msg, uint32_t router, uint32_t lease) { gHook.calls++; gHook.msg = msg; gHook.router = router; gHook.lease = lease; }
+static std::vector<uint8_t> dhcpLease(unsigned type, const uint8_t chaddr[6], bool withRouter) {
+    static const uint8_t all[4] = {255, 255, 255, 255}, server[4] = {10, 20, 30, 1};
+    std::vector<uint8_t> body(240); body[0] = 2; memcpy(&body[28], chaddr, 6);
+    body[236] = 99; body[237] = 130; body[238] = 83; body[239] = 99;
+    const uint8_t opts[] = {53, 1, (uint8_t)type, 0, 1, 4, 255, 255, 255, 0, 3, 8, 10, 20, 30, 1, 10, 20, 30, 2, 51, 4, 0, 1, 81, 128, 6, 4, 10, 20, 30, 1, 255};
+    const uint8_t noRouter[] = {53, 1, (uint8_t)type, 51, 4, 0, 0, 14, 16, 255};
+    if (withRouter) body.insert(body.end(), opts, opts + sizeof opts); else body.insert(body.end(), noRouter, noRouter + sizeof noRouter);
+    return ip4(server, all, 17, udp(67, 68, body));
+}
+static void a8LeaseHookTest() {
+    const size_t logBefore = gLogText.size();
+    uint8_t other[6]; memcpy(other, gMac, 6); other[5] ^= 0x5a;
+    sheng_wifi_dhcp_hook = nullptr; gHook = {};
+    frame(dhcpLease(5, gMac, true), false); CHECK(gHook.calls == 0);                 // no hook installed: nothing
+    sheng_wifi_dhcp_hook = fakeHook;
+    frame(dhcpLease(5, other, true), false); CHECK(gHook.calls == 0);                // another client's lease: nothing
+    frame(dhcpLease(2, gMac, true), false); CHECK(gHook.calls == 0);                 // an offer is not a lease
+    frame(dhcpLease(5, gMac, true), true); CHECK(gHook.calls == 0);                  // our own outgoing frame: nothing
+    frame(dhcpLease(5, gMac, true), false);
+    const uint8_t want[4] = {10, 20, 30, 1}; uint32_t wantBe; memcpy(&wantBe, want, 4);
+    CHECK(gHook.calls == 1 && gHook.msg == 5 && gHook.router == wantBe && gHook.lease == 86400);   // the FIRST router, network order
+    frame(dhcpLease(5, gMac, false), false); CHECK(gHook.calls == 2 && gHook.router == 0 && gHook.lease == 3600);
+    frame(dhcpLease(6, gMac, true), false); CHECK(gHook.calls == 3 && gHook.msg == 6 && gHook.router == 0 && gHook.lease == 0);   // a NAK: type only
+    frame(dhcpLease(6, other, false), false); CHECK(gHook.calls == 3);               // another client's NAK: nothing
+    std::vector<uint8_t> cut = dhcpLease(5, gMac, true); frame(cut, false, cut.size() - 20); CHECK(gHook.calls == 4 && gHook.router == 0);   // cut options: no router
+    sheng_wifi_dhcp_hook = nullptr;
+    CHECK(gLogText.find("[w5r]") == std::string::npos && gLogText.find("hook", logBefore) == std::string::npos);
+    printf("PASS check-wifinet A8 lease hook: own ACK (first router, network order, lease), own NAK; nothing for another client, an offer, "
+           "an outgoing frame or no hook; a cut frame gives no router; no row of its own\n");
+}
 static void a7JoinTest(const uint8_t *key, uint32_t keyLen) {
     CHECK(gLogText.find("[w7j]") == std::string::npos);   // the A6 path (bits off): no join rows from the joins above
     frame(dhcpFrame(1, true), true); frame(dhcpFrame(5, false), false);
@@ -428,6 +462,7 @@ int main() {
 
 #if defined(NW_WIFI_A7_TKIP_GROUP) && defined(NW_LAYER_LOG)
     a7JoinTest(cb, cl);   // before the log search: the join rows go through it too
+    a8LeaseHookTest();
 #endif
     // ---- 4. the log: no canary in any form, no SSID, no BSSID
     const std::string canaryHex = hexOf(cb, cl, false), canaryHexUp = hexOf(cb, cl, true), pmkHex = hexOf(pmk, 32, false);
