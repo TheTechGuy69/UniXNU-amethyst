@@ -128,6 +128,10 @@ if B5:   # the busy branch now also counts by method
         ('NativeAdrenoStatusLog.h', 'the latest call method not kept', '    r->last_call_selector = selector;\n', ''),
         ('NativeAdrenoStatusLog.h', 'a replaced method keeps the old count', 'r->busy_selector[k] = selector; r->busy_count[k] = 0;}', 'r->busy_selector[k] = selector;}'),
     ]
+if os.environ.get('AMETHYST_GR1B') == '1':   # GR-1b: the bound is an argument (10 s while hang recovery is on); the same mutation
+    BUSY_MUTANTS = [m for m in BUSY_MUTANTS if m[1] != 'hang timed from the streak start'] + [
+        ('NativeAdrenoBusy.h', 'hang timed from the streak start', '    if (now_us - b->progress_us < bound_us) return NATIVE_ADRENO_BUSY;',
+         '    if (now_us - b->since_us < bound_us) return NATIVE_ADRENO_BUSY;')]
 QUEUE_MUTANTS = [
     # W5 boot 2: the "123" probe's brightness map
     ('NativeLegacyRequest.h', 'luma ramp scaled to 9', 'ramp[count?(unsigned)(sum/count)*10u/256u:0]', 'ramp[count?(unsigned)(sum/count)*9u/256u:0]'),
