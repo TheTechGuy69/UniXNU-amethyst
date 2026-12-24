@@ -440,6 +440,7 @@ int PE_current_console(PE_Video *video);
 using thread_t = void *;
 using wait_result_t = int;
 constexpr int KERN_SUCCESS = 0;
+constexpr IOReturn kIOReturnAborted = 0x2eb;   // GR-1b: the driver fixture has none (a value of its own)
 void IOLog(const char *format, ...) __attribute__((format(printf, 1, 2)));
 int PE_parse_boot_argn(const char *name, void *out, int bytes);
 int kernel_thread_start(void (*body)(void *, wait_result_t), void *argument, thread_t *thread);

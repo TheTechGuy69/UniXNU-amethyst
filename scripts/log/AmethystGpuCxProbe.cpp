@@ -3130,6 +3130,9 @@ void grStep(const char *what) {
     g5Flush(amethyst_gpu_g5d_result.flushes, amethyst_gpu_g5d_result.flush_failed);
 }
 [[noreturn]] void grDirectReset() {   // PSCI SYSTEM_RESET, the call ArmDTPlatform::haltRestart makes at the end of the clean path
+#if SHENG_GMU_HOST_TEST   // the host test never takes the phone down
+    __builtin_trap();
+#else
     __asm__ volatile("dsb sy" ::: "memory");
     for (;;) {
         register uint64_t x0 __asm__("x0") = 0x84000009u;
@@ -3139,6 +3142,7 @@ void grStep(const char *what) {
         __asm__ volatile("smc #0" : "+r"(x0), "+r"(x1), "+r"(x2), "+r"(x3) : : "x4", "x5", "x6", "x7", "x8", "x9", "x10", "x11", "x12", "x13", "x14", "x15", "x16", "x17", "memory");
         delayUs(nullptr, 1000);
     }
+#endif
 }
 void grWatchFlush(void *, wait_result_t) {
     while (agz_watch((grNow() - gGrWatchFrom) / 1000u, 0) == AGZ_WATCH_WAIT) IOSleep(100);

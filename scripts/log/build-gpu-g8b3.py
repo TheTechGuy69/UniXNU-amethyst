@@ -276,6 +276,9 @@ script = (Path.home() / ('unixnu/verify-g8d2/build-g8d2.sh' if G8D2 else 'unixnu
 base = [l for l in script.splitlines() if l.startswith('BASE="')]
 if len(base) != 1: raise SystemExit('build-g8b3.sh: not exactly one BASE= line')
 base = ' ' + base[0][6:-1] + ' '
+# GR-1b: the bound is 10 s only while hang recovery is on (native_adreno_recovery_on, 0 without the GR bits); else the 2 s of every earlier image
+BUSY_CALL = ('native_adreno_busy_step_for(&busy_,ring_->currentFence(),now,native_adreno_recovery_on?NAH_BUSY_US:NATIVE_ADRENO_BUSY_HANG_US)==NATIVE_ADRENO_BUSY'
+             if os.environ.get('AMETHYST_GR1B') == '1' else 'native_adreno_busy_step(&busy_,ring_->currentFence(),now)==NATIVE_ADRENO_BUSY')
 PROOFS = [
     ('submit goes through admit (the replay keeps useVm)', 'status=admit(vm,clock);' in submit_fn and 'useVm(' not in submit_fn
                                                            and 'status=useVm(vm,clock);' in sub.split('IOReturn NativeAdrenoSubmit::recover(', 1)[1].split('\n}\n', 1)[0]),
@@ -286,7 +289,7 @@ PROOFS = [
     ('admit: a done switch ends its reservation', 'if(!status) {native_adreno_switch_done(&busy_,vm);return kIOReturnSuccess;}' in admit_fn),
     ('useVm itself unchanged (2 s wait, Timeout out)', 'IOReturn status=waitAll(clock,2000000);\n    if(status)return status;' in use_fn),
     ('a full ring is busy through the bound', 'return status==kIOReturnNoResources?busy(clock,1):status;' in submit_fn),
-    ('busy: bounded by GPU progress, real error logged', 'native_adreno_busy_step(&busy_,ring_->currentFence(),now)==NATIVE_ADRENO_BUSY' in busy_fn
+    ('busy: bounded by GPU progress, real error logged', BUSY_CALL in busy_fn
                                                          and 'return kIOReturnTimeout;   /* no GPU progress for the bound: a real hang, a real error */' in busy_fn
                                                          and 'b[3]=b[3]+1;' in busy_fn),
     ('a successful submit ends the streak', 'native_adreno_busy_end(&busy_,clock->now_us(clock->cookie));' in submit_fn
@@ -362,7 +365,7 @@ if B4:
          and 'if(turn==NAT_WAIT)return busy(clock,12);' in admit_fn and 'if(turn==NAT_FULL)return busy(clock,15);' in admit_fn
          and admit_fn.index('if(turn==NAT_FULL)') < admit_fn.index('const IOReturn status=useVm(vm,clock);')),
         ('driver: the display flag from the process name, the tag passed', 'status=admit(vm,clock,tag,!strncmp(who,"backboardd",sizeof who));' in submit_fn),
-        ('driver: the 2 s hang bound still on every busy answer', 'native_adreno_busy_step(&busy_,ring_->currentFence(),now)==NATIVE_ADRENO_BUSY' in busy_fn
+        ('driver: the 2 s hang bound still on every busy answer', BUSY_CALL in busy_fn
                                                                   and 'if(kind<3 || (kind>=12 && kind<16))b[kind]=b[kind]+1;' in busy_fn),
         ('driver: the drain marked while it runs', admit_fn.index('native_adreno_drain[1]=now/1000;native_adreno_drain[0]=tag;') < admit_fn.index('const IOReturn status=useVm(vm,clock);')
                                                     < admit_fn.index('native_adreno_drain[0]=0;')),

@@ -146,7 +146,7 @@ for what, ok in [
     ('presenter runs the judge at each row', 'int failed=ngj_step(&judge,seconds,&c,&g);' in pres),   # G8b-2: not const (-816 after it)
     ('presenter logs the fail line once per code', 'IOLog("AMETHYST G8: g8a fail %d at %u s: %s' in pres),
     ('presenter logs the verdict once at 600 s', 'if(seconds>=NGJ_VERDICT_S && !judge.final) {' in pres and 'AMETHYST G8: g8a verdict=%d at %u s' in pres),
-    ('pending age for any live swap, expired too (boot 4)', 'if(st.swap.offered){const uint64_t now=ngsNowMs();g.pending_ms=' in pres),
+    ('pending age for any live swap, expired too (boot 4)', 'if(st.swap.offered && !st.window){const uint64_t now=ngsNowMs();g.pending_ms=' in pres),
     ('watcher passes fault and stuck flags', 'amethyst_gpu_g8_row(s.seconds, l.faults + (l.closed == AG7I_CLOSED_FAULT ? 1u : 0u), l.stuck);' in probe),
     ('weak declaration matches', 'extern "C" void amethyst_gpu_g8_row(unsigned, uint32_t, uint32_t) __attribute__((weak));' in probe),
     ('presenter definition matches', 'extern "C" void amethyst_gpu_g8_row(unsigned seconds,uint32_t gpuFaults,uint32_t gpuStuck)' in pres),
@@ -160,7 +160,7 @@ for what, ok in [
     ('completion and abandon pass the clock', 'ngs_complete_at(&st,sequence,status,ngsNowMs(),&a);' in pres and 'ngs_abandon_at(&st,ngsNowMs(),&a);' in pres),
     ('[g8x] rows logged from the action', 'if(a.x_row){char line[200];if(ngr_x_row(line,sizeof line,&a.x)>0)IOLog("AMETHYST G8: %s\\n",line);}' in pres),
     ('offer keeps the backlog', 'st.swap.depth=native_legacy_backlog;' in pres),
-    ('row counters copied', 'c.late=st.late;c.late_bad=st.late_bad;c.overdue=st.overdue;c.dead=st.dead;c.presenter_failures=st.failures;' in pres),
+    ('row counters copied', 'c.late=st.late;c.late_bad=st.late_bad;c.overdue=st.window?st.window_overdue:st.overdue;c.dead=st.dead;c.presenter_failures=st.failures;' in pres),
     ('row buffer 448', 'char row[448];' in pres),
     ('display publishes the backlog per swap', 'if(newSwap)native_legacy_backlog=known?(int32_t)(submitted-retired):-1;' in (NMD / 'NativeLegacyDisplay.cpp').read_text()),
     ('touch =2 turns the phase rows on (=1 unchanged)', 'touchPos.on=hidEnabled && PE_parse_boot_argn("amethyst-touch-pos",&pos,sizeof pos) && (pos==1 || pos==2);touchPos.phase=touchPos.on && pos==2;'
