@@ -178,3 +178,17 @@ Sequence (trigger: hold loop t=240 s, bits 1048576|2097152; driver native_adreno
  unfenced (no PAS), TRUST_CNTL 0, GMEM_PROTECT R13 recover() table + replay R14 presenter grace, frames again <2 s.
 Stop codes (each: service closed = CPU copy): -850 not idle, -851 slumber, -852 CX not off, -853 CX on, -854 GMU ctx, -855 cold/GX,
  -856 GPU ctx, -857 hw_init, -858 CP, -859 secure exit (zap lost), -860 replay, -861 no frames <2 s, -862 total >2 s, -863 exits after.
+
+## 10. GR-1b (owner 2026-12-24; one image, no separate GR-1a3)
+**GR-1a2 result: reset proven (215 ms, registers cleared), frame check flawed (still screen, offers 0), verdict FAIL, no milestone.** The automatic
+restart is untested, not broken (the owner forced it with Volume Up + Power).
+
+Bits: A9 784375 + 1048576 recovery + 2097152 planned + 4194304 injection = 8124407. All off = A9 (native_adreno_recovery_on stays 0).
+Plan (AmethystGpuGR.h agy_*, polled every 100 ms by the hold thread; host test check-gpu-gr1b.c):
+ WAIT -240 s-> reset + own GPU job -> FRAME (tap prompt, 60 s; a sent frame gets 2 s) -> GAP 60 s -> ARMED (WebKit, 120 s) -> HUNG (found in 2.5-3 s)
+ -> bus halt + the same reset + own job + replay -> FRAME -> AFTER 120 s -> verdict.
+Driver (NativeAdreno 0e9fadc, branch amethyst-gr1b): NativeAdrenoHang.h, native_adreno_hang_restart, native_adreno_injection.
+Bugs found while building it: the CP init object was one-shot (a boot's second reset would have failed, -858); the replay in table mode 1 waited for
+jobs not submitted yet (any hang with a job queued behind it would have failed, -860); the GX bus-halt register is 0x0a/0x0b on A8xx.
+Stops (GPU stopped, restart): -842 -849 -851..-861 -864..-867. Verdict only (GPU runs on): -840 -841 -843..-848 -850 -862 -863.
+Restart: flushed row before each step, clean halt path, after 20 s log flush, then PSCI SYSTEM_RESET (22 s at the latest).
