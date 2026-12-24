@@ -145,6 +145,29 @@ def stamp_path(image):
     return os.path.join(checks_dir(), os.path.basename(image) + ".check")
 
 
+def archived_sha(image):
+    """The sha256 of an image deleted on purpose (scripts/archived-images.txt: "<sha256>  <file name>"; its commit, stage and result are in
+    BE4-images.md), or None. Only asked when the file is gone: an image on disk is always judged by its own bytes."""
+    p = os.environ.get("UNIXNU_ARCHIVED") or os.path.join(HERE, "archived-images.txt")
+    try:
+        with open(p, encoding="utf-8") as f:
+            for ln in f:
+                w = ln.split()
+                if len(w) == 2 and not ln.startswith("#") and re.fullmatch(r"[0-9a-f]{64}", w[0]) and w[1] == os.path.basename(image):
+                    return w[0]
+    except OSError:
+        pass
+    return None
+
+
+def refuse_archived(name, image):
+    """Booting, milestones and pushes need the file itself: say it was archived, not that something broke."""
+    sha = archived_sha(image)
+    if sha and not os.path.isfile(image):
+        sys.exit(f"ARCHIVED: the image of {name} was deleted on purpose: {tilde(image)} (sha256 {sha[:16]}..). Its history is in BE4-images.md; "
+                 "rebuild it from its commit to use it again.")
+
+
 def utcnow():
     return datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
 
@@ -184,6 +207,7 @@ def read_stamp(image):
 def gate(name, st):
     """Refuse (exit 1) unless the image's stamp says PASS for exactly this image. Returns (sha, stamp)."""
     image = xp(st["image"])
+    refuse_archived(name, image)
     if not os.path.isfile(image):
         sys.exit(f"REFUSED: the image of {name} is missing: {tilde(image)}")
     stamp = read_stamp(image)
@@ -245,6 +269,7 @@ def cmd_build(a):
 # ---------------------------------------------------------------- boot-cmd
 def cmd_boot(a):
     cfg, st = stage_of(a.stage)
+    refuse_archived(a.stage, xp(st["image"]))
     chain_gate(a, cfg, st)
     image = tilde(xp(st["image"]))
     tool = f"python3 ~/unixnu/UniXNU-amethyst/scripts/log/boot-stamped.py {image}"
@@ -288,7 +313,10 @@ def msg_fill(run_dir):
 def cmd_check(a):
     _, st = stage_of(a.stage)
     image = xp(st["image"])
-    if not os.path.isfile(image):
+    archived = None if os.path.isfile(image) else archived_sha(image)
+    if archived:
+        print(f"ARCHIVED: the image of {a.stage} was deleted on purpose (sha256 {archived[:16]}..); the log is judged, the image's stamp stays as it is.")
+    elif not os.path.isfile(image):
         print(f"The image of {a.stage} is missing ({tilde(image)}); check needs its sha256. Nothing checked.")
         return 2
     msgbuf = find_msgbuf(a.log)
@@ -344,12 +372,13 @@ def cmd_check(a):
     if verdict == "WRAPPED":
         print(f"  {lost} expected rows not judged: the msgbuf wrapped ({fill[0]} of {fill[1]} bytes), the early boot is lost; not a FAIL, "
               "not a PASS (no milestone)")
-    sha = sha256_file(image)
-    os.makedirs(checks_dir(), exist_ok=True)
-    sp = stamp_path(image)
-    with open(sp, "w", encoding="utf-8") as f:
-        f.write(f"{sha} {verdict} {a.stage} {os.path.abspath(msgbuf)} {utcnow()}\n")
-    print(f"stamp: {tilde(sp)}")
+    if not archived:
+        sha = sha256_file(image)
+        os.makedirs(checks_dir(), exist_ok=True)
+        sp = stamp_path(image)
+        with open(sp, "w", encoding="utf-8") as f:
+            f.write(f"{sha} {verdict} {a.stage} {os.path.abspath(msgbuf)} {utcnow()}\n")
+        print(f"stamp: {tilde(sp)}")
     sys.stdout.flush()
     if os.path.isfile(os.path.join(REPLAY, "ingest.py")) and not os.environ.get("UNIXNU_NO_INGEST"):   # a pulled log feeds the replay corpus; never fatal
         try:

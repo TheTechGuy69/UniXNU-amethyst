@@ -314,6 +314,33 @@ forbid = []
         self.assertEqual(r.returncode, 2)
         self.assertIn("missing", r.stdout)
 
+    def test_archived_image(self):
+        # an image deleted on purpose (archived-images.txt): check judges the log, says ARCHIVED and leaves the old stamp alone;
+        # boot-cmd, milestone and push refuse with ARCHIVED; an unlisted missing image is still "missing"
+        sha = "ab" * 32
+        lst = os.path.join(self.w, "archived-images.txt")
+        open(lst, "w").write(f"# comment\n{sha}  boot-fk.img\n")
+        self.env["UNIXNU_ARCHIVED"] = lst
+        r = self.c("check", "fk", self.logdir)          # still on disk: judged by its own bytes, not archived
+        self.assertNotIn("ARCHIVED", r.stdout)
+        before = open(self.stamp_file()).read()
+        self.assertNotIn(sha, before)
+        os.chmod(self.image, 0o644)
+        os.remove(self.image)
+        r = self.c("check", "fk", self.logdir)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertIn("ARCHIVED", r.stdout)
+        self.assertIn("PASS", r.stdout)
+        self.assertEqual(open(self.stamp_file()).read(), before)
+        for cmd in (("boot-cmd", "fk"), ("milestone", "fk", "x"), ("push", "--stage", "fk")):
+            r = self.c(*cmd)
+            self.assertEqual(r.returncode, 1, cmd)
+            self.assertIn("ARCHIVED", r.stdout + r.stderr, cmd)
+            self.assertNotIn("Traceback", r.stderr)
+        r = self.c("check", "noimg", self.logdir)
+        self.assertEqual(r.returncode, 2)
+        self.assertIn("missing", r.stdout)
+
     def test_check_wrapped_msgbuf(self):
         # W2c: an expect row missing while the msgbuf wrapped (msg_bytes fills msg_blocks) is LOST, not judged: verdict WRAPPED, exit 3
         mb = os.path.join(self.untag, "msgbuf.txt")
