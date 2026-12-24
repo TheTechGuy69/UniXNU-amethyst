@@ -11,7 +11,8 @@
 # models no names; re-read 2026-12-13.
 mount = "e02715f0f45f91d761775c8b2e165bcb31ad31cff448c83456ed02f08dd190f6"
 client_close = "b23d77229e2fed1695b11991cb6b6680c1270b4fe793c29f81134401995fd713"
-hangcheck = "cecec5f8fd91fe994d106fb23bf6dde50ec5ee377e623b784dc649344d1aeabe"
+# GR-1b (0e9fadc): one line more, the completed fence recorded at a hang (the stand-in records it too); re-read 2026-12-24.
+hangcheck = "66801af81c562fe29f9593400eee3de28afe8ba4e86a9885efa524e30b7b73a0"
 # G7f-2b (be9fc24): only the telemetry marker rows changed (48 -> 64); the stand-in models no markers, re-read 2026-12-05.
 new_user_client = "3733c54b6d9daf635de1e155d510a6b13b13d68b2e8b92a7914608a2dc8379ac"
 # G7f-2j (fe5f340): the teardown (resumes after done steps) and its retry, pinned from now on; the stand-in re-read 2026-12-05.

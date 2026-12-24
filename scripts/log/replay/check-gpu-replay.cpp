@@ -301,10 +301,12 @@ static unsigned reap() {   // nativeAdrenoReap, with the lock held; the finished
 }
 // one hangcheck tick (after its IOSleep(500)): the body of nativeAdrenoHangcheck's loop without the restart branch (g.restart is null: no board hook on
 // the phone's service before G7f-1c). Returns the hang flag; the counters it would raise are the caller's.
+static volatile uint32_t hang_fence;   // GR-1b: native_adreno_hang_fence, the last completed fence at the last hang (only the GR board reads it)
 static IOReturn hangTick(bool *hung) {
     lockLock();
     *hung = false;
     IOReturn r = g.submit ? g.submit->hangCheck(hung) : kIOReturnNotReady;
+    if (!r && *hung && g.ring) hang_fence = g.ring->currentFence();
     (void)reap();   // G7f-1d: nativeAdrenoReapUnlock (failed teardowns tried again), before the unlock
     lockUnlock();
     return r;
