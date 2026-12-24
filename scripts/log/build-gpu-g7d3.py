@@ -138,6 +138,11 @@ IMAGE_DEFINED |= {'_native_hid_digit_guide'}
 # GR-1a (PLAN-gpu-GR.md, AMETHYST_GR1A=1): the presenter's counters the planned reset judges by (NativeGOPPresenter.cpp, weak here).
 if os.environ.get('AMETHYST_GR1A') == '1':
     IMAGE_DEFINED |= {'_native_gop_gpu_offers', '_native_gop_gpu_completions', '_native_gop_gpu_failures', '_native_gop_gpu_off'}
+# GR-1a2 (AMETHYST_GR1A2=1), weak: the display's freeze (NativeLegacyDisplay.cpp, display archive) and XNU's reboot_kernel (kern_shutdown.c,
+# the H1 halt path) for the restart 60 s after a failed reset. The image script checks all of them in the final kernel.
+if os.environ.get('AMETHYST_GR1A2') == '1':
+    IMAGE_DEFINED |= {'_native_legacy_frozen', '_native_legacy_frozen_counts'}
+    IMPORTS |= {'_reboot_kernel'}
 
 
 def run(cmd):

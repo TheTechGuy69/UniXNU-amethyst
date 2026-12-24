@@ -31,9 +31,9 @@ if os.environ.get('AMETHYST_G8B3') == '1':
     EXPECTED_DIFF = {'NativeAdrenoBusy.h', 'NativeAdrenoDiag.h', 'NativeAdrenoRing.cpp', 'NativeAdrenoRing.h', 'NativeAdrenoStatusLog.h', 'NativeAdrenoSubmit.cpp',
                      'NativeAdrenoSubmit.h'} | ({'NativeAdrenoTurn.h'} if os.environ.get('AMETHYST_G8B4') == '1' else set()) \
         | ({'NativeAdrenoGmuContext.h', 'NativeAdrenoGpuContext.h', 'NativeAdrenoPublish.cpp', 'NativeAdrenoSmmuContext.cpp', 'NativeAdrenoSmmuContext.h'}
-           if os.environ.get('AMETHYST_GR1A') == '1' else set())   # GR-1a: NativeAdreno 2f89fed = ba74198 + the planned restart, the SMMU reprogram
+           if os.environ.get('AMETHYST_GR1A') == '1' else set()) \
         | ({'NativeAdrenoSink.h', 'NativeAdrenoUserClient.cpp', 'NativeAdrenoUserClient.h', 'tests/test_sink.cpp', 'tests/sink_stubs.cpp', 'tests/sink_host.h'}
-           if os.environ.get('AMETHYST_GR1A2') == '1' else set())   # GR-1a2: NativeAdreno 243d3f5 = 2f89fed + the sink after a failed reset
+           if os.environ.get('AMETHYST_GR1A2') == '1' else set())   # GR-1a: NativeAdreno 2f89fed = ba74198 + the planned restart, the SMMU reprogram; GR-1a2: 243d3f5 = 2f89fed + the sink after a failed reset
 elif os.environ.get('AMETHYST_G8B2') == '1':
     PIN = KIT / 'gpu-g8b2-pin.txt'
     OLD = PROJECT / '.scratch/gpu-src/NativeAdreno-60f96ee'

@@ -189,7 +189,7 @@ PRESENT_MUTANTS = [
     ('NativeGOPPresent.h', 'a longer word taken for mailbox', '    if (!m[i] && !value[i]) return NGQ_MAILBOX;', '    if (!m[i]) return NGQ_MAILBOX;'),
     ('NativeGOPPresent.h', 'an unknown mode marked valid', '    *valid = 0;\n    return NGQ_FIFO;', '    return NGQ_FIFO;'),
     ('NativeGOPRow.h', '-810 over an earlier failure', '    if (!lost_at || j->verdict) return 0;\n    j->verdict = -810;', '    if (!lost_at) return 0;\n    j->verdict = -810;'),
-    ('NativeGOPRow.h', '-810 reason missing', 'code == -810 ? NGJ_LOST_TEXT : ngj_reason(code)', 'ngj_reason(code)'),
+    ('NativeGOPRow.h', '-810 reason missing', 'code == -810 ? NGJ_LOST_TEXT : code == -809', 'code == -809'),   # GR-1a2: -809 and -850..-866 follow
     ('NativeGOPRow.h', 'interval total not kept', '    ++v->total_n;\n', '\n'),
     ('NativeGOPRow.h', 'skipped total not kept', '{v->skipped += periods - 1u; v->total_skipped += periods - 1u;}', '{v->skipped += periods - 1u;}'),
     ('NativeGOPRow.h', 'smoothness limit 4%', '#define NGJ_SKIP_PCT 5u', '#define NGJ_SKIP_PCT 4u'),
