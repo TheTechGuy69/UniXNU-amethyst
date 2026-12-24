@@ -48,6 +48,7 @@ volatile uint64_t native_gop_gpu_offers,native_gop_gpu_completions,native_gop_gp
 // otherwise (no waiting client / one pending), stale completions; native_gop_gpu_off = 1 once 3 failures switched the presenter off.
 volatile uint64_t native_gop_gpu_expired,native_gop_gpu_refused_off,native_gop_gpu_refused,native_gop_gpu_stale;
 volatile uint32_t native_gop_gpu_off;
+volatile uint64_t native_gop_gpu_last_done,native_gop_gpu_counted_failures;   // GR-1b: the newest finished swap's number (late ones too); the failures the 3-failure limit counts
 volatile uint64_t native_gop_handoff_refused;   // G8a: hand-off calls from a process other than backboardd
 /* waitSwap: [0] calls, [1] timeouts, [2] the requested timeout of the last call (ms), [3] time the last timed-out call really waited (ns), [4] the shortest
  * and [5] the longest such wait (ns), [6] total ns waited in timed-out calls. A timed wait that returns long before its deadline shows here. */
@@ -97,6 +98,7 @@ public:
     uint64_t framesSeen();   // G8b-2: frames the display brought (offered or refused), for the -816 rule
     static IOReturn handoffCall(uint32_t op,task_t task,const void *in,size_t inSize,void *out,size_t outSize);
     static IOMemoryDescriptor *handoffMemory();
+    static void hangWindow(int open,int failed);   // GR-1b
     static IOLock *damageGate() {return gHandoff?gHandoff->gate:nullptr;}   // G8d: the display's changed-area calls
     bool offer(void *display,IOMemoryDescriptor *,uint64_t stride,uint32_t width,uint32_t height);
 private:
@@ -225,6 +227,7 @@ void NativeGOPPresenter::publish() {
     native_gop_gpu_offers=st.offers;native_gop_gpu_completions=st.completions;native_gop_gpu_abandoned=st.abandoned;
     native_gop_gpu_expired=st.expired;native_gop_gpu_refused_off=st.refused_off;native_gop_gpu_refused=st.refused;native_gop_gpu_stale=st.stale;
     native_gop_gpu_off=st.disabled?1:0;
+    native_gop_gpu_last_done=st.last_done;native_gop_gpu_counted_failures=st.failures;
 }
 // A transition's consequences, outside gate: release the frame's mapping and descriptor, tell the display (0 = retire the swap, else it takes
 // the CPU copy), and log the switch-off once.
@@ -422,19 +425,31 @@ extern "C" {extern volatile uint32_t amethyst_accel_handoff_refused __attribute_
 // G8b-2: the GPU watcher's -816 second (AmethystGpuLive.cpp; weak: 0 without the GPU archive), and the offer count it watches.
 extern "C" {extern volatile uint32_t amethyst_g8b_frozen __attribute__((weak));}
 // G8b-3: the GPU watcher's -810 second (weak: 0 without the GPU archive), and the display's present policy (NativeLegacyDisplay.cpp).
+// GR-1b (NativeGOPSwap.h ngs_window): the GPU probe brackets a hang and its recovery.
+void NativeGOPPresenter::hangWindow(int open,int failed) {
+    NativeGOPPresenter *p=gHandoff;NgsAction a;
+    if(!p || !p->gate)return;
+    IOLockLock(p->gate);
+    ngs_window(&p->st,open,failed,&a);
+    p->publish();
+    IOLockUnlock(p->gate);
+    p->act(a);
+}
+extern "C" void native_gop_gpu_window(int open,int failed) {NativeGOPPresenter::hangWindow(open,failed);}
 extern "C" {extern volatile uint32_t amethyst_g8b_devlost __attribute__((weak));}
 extern "C" {extern NgqState native_legacy_present;extern volatile int native_legacy_present_on;}
 extern "C" int amethyst_gr_stop_code(void) __attribute__((weak));   // GR-1a2 (AmethystGpuCxProbe.cpp): 0, or the failed reset's code
+extern "C" int amethyst_gr_soft_code(void) __attribute__((weak));   // GR-1b: 0, or a code that only fails the test
 extern "C" uint64_t amethyst_gr_fakes(void) __attribute__((weak));     // GR-1a2: the driver sink's fake submits + waits
 void NativeGOPPresenter::logRow(unsigned seconds,uint32_t gpuFaults,uint32_t gpuStuck) {
     NgrCounters c;
     NgjGpu g={gpuFaults,gpuStuck,0};
     IOLockLock(gate);
     c=lat;
-    if(st.swap.offered){const uint64_t now=ngsNowMs();g.pending_ms=now>st.swap.offered_at_ms?now-st.swap.offered_at_ms:0;}   // G8a boot 4: expired too
+    if(st.swap.offered && !st.window){const uint64_t now=ngsNowMs();g.pending_ms=now>st.swap.offered_at_ms?now-st.swap.offered_at_ms:0;}   // G8a boot 4: expired too
     c.offers=st.offers;c.completions=st.completions;c.failures=st.failed;c.abandoned=st.abandoned;c.expired=st.expired;
     c.refused=st.refused;c.refused_off=st.refused_off;c.stale=st.stale;c.warm=st.warm;c.off=st.disabled?1:0;
-    c.late=st.late;c.late_bad=st.late_bad;c.overdue=st.overdue;c.dead=st.dead;c.presenter_failures=st.failures;
+    c.late=st.late;c.late_bad=st.late_bad;c.overdue=st.window?st.window_overdue:st.overdue;c.dead=st.dead;c.presenter_failures=st.failures;
     char irow[200];
     const int iok=ngi_row(irow,sizeof irow,seconds,&interval,ngr_cpu(&c));   // G8b-1
     char trow[200];
@@ -503,6 +518,7 @@ void NativeGOPPresenter::logRow(unsigned seconds,uint32_t gpuFaults,uint32_t gpu
     {   // GR-1a2: a failed planned reset's own code; fake completions never pass (the probe, weak)
         const int gr=ngj_gr(&judge,seconds,amethyst_gr_stop_code?amethyst_gr_stop_code():0,amethyst_gr_fakes?amethyst_gr_fakes():0);
         if(gr)failed=gr;
+        else if(!failed)failed=ngj_gr_soft(&judge,seconds,amethyst_gr_soft_code?amethyst_gr_soft_code():0);
     }
     if(failed)IOLog("AMETHYST G8: g8a fail %d at %u s: %s (window p95 %u ms, pending %llu ms, gpu faults %u stuck %u)\n",failed,seconds,ngj_reason_all(failed),
                     judge.window_p95,(unsigned long long)g.pending_ms,gpuFaults,gpuStuck);

@@ -139,7 +139,7 @@ static inline uint64_t ngj_frames(const NgrCounters *c) {return c->offers + c->r
 static inline uint64_t ngj_cpu_after_warmup(const NgrCounters *c) {const uint64_t cpu = ngr_cpu(c); return cpu > c->warm ? cpu - c->warm : 0;}
 static inline int ngj_coverage_ok(const NgrCounters *c) {return ngj_cpu_after_warmup(c) * 100u <= ngj_frames(c) * NGJ_CPU_PCT;}
 typedef struct {uint32_t gpu_faults, gpu_stuck; uint64_t pending_ms;} NgjGpu;   // pending_ms: age of a live swap, expired or not (0 = none)
-typedef struct {int verdict, final; unsigned at; uint32_t prev[NGR_BUCKETS], prev_count; uint32_t window_p95;} NgrJudge;
+typedef struct {int verdict, final; unsigned at; uint32_t prev[NGR_BUCKETS], prev_count; uint32_t window_p95; int stopped;} NgrJudge;   // stopped: verdict is a GPU stop code (ngj_gr)
 static const char *const ngj_text[] = {"no completed GPU swap by 180 s", "presenter off after 3 failures", "an offered swap neither done nor expired after 1000 ms",
                                        "GPU SMMU fault", "stuck GPU job (no completion for 10 s)", "swap p95 > 100 ms over 60 s", "fewer than 300 offers or more than 2% CPU copies by 600 s",
                                        "a presenter failure (GPU error, client death or no completion in 1000 ms) by 600 s"};
@@ -160,20 +160,30 @@ static inline int ngj_devlost(NgrJudge *j, unsigned seconds, unsigned lost_at) {
     j->verdict = -810; j->at = seconds;
     return -810;
 }
-// GR-1a2 (PLAN-gpu-GR.md, owner 2026-12-23): a failed planned GPU reset is the verdict with its own stop code (-850..-866: the probe's
+// GR-1a2 (PLAN-gpu-GR.md, owner 2026-12-23): a failed planned GPU reset is the verdict with its own stop code (-850..-867, GR-1b -842 and -849: the probe's
 // amethyst_gr_stop_code), never the -804 its closing once caused, and it replaces an earlier code (the stop is the cause). GPU work the
 // driver answered without the GPU (its sink's fake completions) without such a stop is -809. Either way never a pass.
 #define NGJ_FAKE_TEXT "GPU work answered without the GPU (fake completions)"
-#define NGJ_GR_TEXT "the planned GPU reset failed (its stop code)"
+#define NGJ_GR_TEXT "the GPU reset failed (its stop code)"
 static inline int ngj_gr(NgrJudge *j, unsigned seconds, int gr_stop, uint64_t fakes) {
     const int code = gr_stop ? gr_stop : fakes ? -809 : 0;
     if (!code || j->verdict == code) return 0;
-    if (j->verdict && j->verdict <= -850 && j->verdict >= -866) return 0;   // a stop code stays
+    if (j->verdict && j->stopped) return 0;   // a stop code stays
+    if (gr_stop) j->stopped = 1;
     j->verdict = code; j->at = seconds;
     return code;
 }
+// GR-1b: a code that only fails the reset test (the GPU runs on): the verdict unless something else failed first.
+#define NGJ_GR_SOFT_TEXT "the GPU reset test did not pass (its code; the GPU runs on)"
+static inline int ngj_gr_soft(NgrJudge *j, unsigned seconds, int code) {
+    if (!code || j->verdict) return 0;
+    j->verdict = code; j->at = seconds;
+    return code;
+}
+static inline int ngj_gr_is_soft(int code) {return (code <= -840 && code >= -848 && code != -842) || code == -850 || code == -862 || code == -863;}
 static inline const char *ngj_reason_all(int code) {
-    return code == -816 ? NGJ_FROZEN_TEXT : code == -810 ? NGJ_LOST_TEXT : code == -809 ? NGJ_FAKE_TEXT : code <= -850 && code >= -866 ? NGJ_GR_TEXT : ngj_reason(code);
+    return code == -816 ? NGJ_FROZEN_TEXT : code == -810 ? NGJ_LOST_TEXT : code == -809 ? NGJ_FAKE_TEXT : ngj_gr_is_soft(code) ? NGJ_GR_SOFT_TEXT :
+           (code <= -850 && code >= -867) || code == -842 || code == -849 ? NGJ_GR_TEXT : ngj_reason(code);
 }
 // G8b-3: smoothness, its own line and verdict (outside the G8a verdict: the owner's pass for G8b-3 is G8a's rules + -816 + no DeviceLost +
 // 0 resprings). At NGJ_VERDICT_S: -812 when the skipped 60 Hz periods are >= NGJ_SKIP_PCT % of all periods since boot (intervals +

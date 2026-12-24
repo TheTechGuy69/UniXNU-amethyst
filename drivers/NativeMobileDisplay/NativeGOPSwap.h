@@ -67,6 +67,11 @@ typedef struct {
     uint64_t warmup_swaps;               // swaps 1..warmup_swaps are warm-up (the presenter sets NGS_WARMUP_SWAPS at start)
     uint64_t done_offered_ms;            // the last successful swap's offer time (the [g8] latency)
     NgsWarmFrame warm_frame[NGS_WARMUP_SWAPS];   // swap 1..NGS_WARMUP_SWAPS timing ([g8w] rows)
+    // GR-1b: while the GPU probe recovers a hang (window), failures and overdue swaps are kept apart: forgiven when the recovery worked,
+    // counted when it did not. last_done: the newest swap that finished without an error, late ones too (sequence = the offer's number).
+    int window;
+    unsigned window_failures;
+    uint64_t window_overdue, forgiven, last_done;   // window_overdue: s->overdue when the window opened
 } NgsState;
 
 // The warm-up record of swap `sequence`, or 0 when it is not a warm-up swap (sequences count per boot from 1 and never restart).
@@ -93,7 +98,18 @@ enum {NGS_OK = 0, NGS_BAD = -1, NGS_NONE = -2};
 #define NGS_STATUS_TIMEOUT ((int)0xe00002d6)   /* kIOReturnTimeout */
 
 static inline void ngs_fail(NgsState *s, NgsAction *a) {
+    if (s->window) {++s->window_failures; return;}
     if (++s->failures >= NGS_FAILURE_LIMIT && !s->disabled) {s->disabled = 1; a->switched_off = 1;}
+}
+// GR-1b: open = 1 starts the window; 0 ends it, failed: the recovery did not work, so what happened in it counts.
+static inline void ngs_window(NgsState *s, int open, int failed, NgsAction *a) {
+    ngs_action_clear(a);
+    if (open) {if (!s->window) s->window_overdue = s->overdue; s->window = 1; return;}
+    if (!s->window) return;
+    const unsigned failures = s->window_failures;
+    s->window = 0; s->window_failures = 0;
+    if (!failed) {s->forgiven += failures; s->overdue = s->window_overdue; return;}
+    for (unsigned i = 0; i < failures; ++i) ngs_fail(s, a);
 }
 static inline int ngs_warmup(const NgsState *s, uint64_t sequence) {return sequence <= s->warmup_swaps;}
 // The [g8x] row of an expired post-warm-up swap that resolves now (at most NGS_X_ROWS per boot).
@@ -148,6 +164,7 @@ static inline int ngs_complete_at(NgsState *s, uint64_t sequence, int status, ui
     if (!s->swap.offered || !s->swap.delivered || s->swap.sequence != sequence) {++s->stale; return NGS_BAD;}
     const NgsSwap done = s->swap;
     ngs_swap_clear(&s->swap);
+    if (!status) s->last_done = done.sequence;
     a->release = 1; a->memory = done.memory; a->map = done.map;
     if (done.expired) {
         if (status) {++s->late_bad; if (!done.overdue) ngs_fail(s, a);}

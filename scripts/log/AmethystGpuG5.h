@@ -53,6 +53,7 @@ struct ag5_guard {
     struct ag4f_guard *f;
     unsigned enabled;       // set by the probe only for mode 12, and only after G4f's sequence passed
     unsigned next;          // slumber entries stored
+    unsigned hung;          // GR-1b: the GPU hangs (its bus halted first): CX busy is noted, not fatal, as Linux (a6xx_gmu_shutdown only logs it)
     unsigned bad_message;   // why the slumber ring was refused: 1 queue header, 2 write index, 3 packet
     unsigned revote_armed;  // G7f-2e: the probe arms exactly one doorbell for the level-1 vote at 70 C (cleared by that ring)
     unsigned revote_rung;   // G7f-2e: level-1 votes rung
@@ -196,7 +197,10 @@ static inline void ag5_slumber(const struct ag4f_io *io, struct ag5_guard *g, Ad
     r->step = 4;
     AG5_TRY(ag5_store(io, g, AG4D_WIN_GMU, AG5_AHB_FENCE_CTRL, 0u));
     AG5_TRY(ag5_store(io, g, AG4D_WIN_GMU, AG5_FALNEXT, 1u));
-    AG5_TRY(ag5_poll(io, AG4D_WIN_GMU, AG5_CX_BUSY, AG5_CX_BUSY_BIT, 0u, 100, &r->cx_busy, AG5_CX_BUSY_STUCK));
+    {
+        const unsigned busy = ag5_poll(io, AG4D_WIN_GMU, AG5_CX_BUSY, AG5_CX_BUSY_BIT, 0u, 100, &r->cx_busy, AG5_CX_BUSY_STUCK);
+        if (!(busy == AG5_CX_BUSY_STUCK && g->hung)) AG5_TRY(busy);
+    }
     r->step = 5;
     AG5_TRY(ag5_store(io, g, AG4D_WIN_GMU, AG5_AO_MASK, 0xffffffffu));
     AG5_TRY(ag5_store(io, g, AG4D_WIN_GMU, AG4F_INTR_MASK, 0xffffffffu));

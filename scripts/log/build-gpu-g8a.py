@@ -85,6 +85,11 @@ SWAP_MUTANTS = [
     ('x rows unlimited', 'if (ngs_warmup(s, w->sequence) || s->x_rows >= NGS_X_ROWS) return;', 'if (ngs_warmup(s, w->sequence)) return;'),
     ('x rows for warm-up swaps', 'if (ngs_warmup(s, w->sequence) || s->x_rows >= NGS_X_ROWS) return;', 'if (s->x_rows >= NGS_X_ROWS) return;'),
     ('x row depth not kept', 'a->x.delivered = w->delivered; a->x.outcome = outcome; a->x.status = status; a->x.depth = w->depth;', 'a->x.delivered = w->delivered; a->x.outcome = outcome; a->x.status = status; a->x.depth = -1;'),
+    # GR-1b (owner 2026-12-24): the hang window and the finished-frame number
+    ('hang window: failures count at once', '    if (s->window) {++s->window_failures; return;}\n', ''),
+    ('hang window: never counted', '    for (unsigned i = 0; i < failures; ++i) ngs_fail(s, a);\n', ''),
+    ('hang window: overdue stays', 's->forgiven += failures; s->overdue = s->window_overdue; return;', 's->forgiven += failures; return;'),
+    ('an error counts as a finished frame', '    if (!status) s->last_done = done.sequence;', '    s->last_done = done.sequence;'),
     ('delivery time not kept', '    if (rc == NGS_OK) s->swap.delivered_at_ms = now_ms;\n', '\n'),
 ]
 

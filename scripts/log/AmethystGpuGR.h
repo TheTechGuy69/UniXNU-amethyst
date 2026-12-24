@@ -19,8 +19,16 @@
 //  11 secure    CP_SET_SECURE_MODE 0 + the scratch write: the zap must have survived      -859
 //  12 gmem      GMEM_PROTECT through the BR aperture                                      -858
 //  13 table     the driver installs the kernel table (recover(), after the hook)          -860
-//  14 frames    the presenter's first completed frame after the reset start, < 2 s        -861; the whole reset > 2 s: -862
-//  15 after     300 s later: no new presenter failure, no lost device, no exit, open       -863
+//     alive     GR-1b: our own GPU job right after 13, before any client's job (fence AND result)  -867
+//  14 frames    GR-1b: after "TAP THE SCREEN" an iOS frame that was SENT finishes within 2 s     -861; none in 60 s: not judged (-848)
+//               the whole reset > 2 s: -862
+//  15 after     GR-1b: 120 s after the last check: no new presenter failure, open                -863
+// GR-1b (owner 2026-12-24, PLAN-gpu-GR.md section 10; bit 4194304): a hang in WebKit's own work, recovered by the same steps (agy_* below):
+//     -840 another client got a real error while the hang was recovered        -841 the injected job did not hang (or could not be armed)
+//     -842 the hung GPU's bus did not halt (nothing was powered off)           -843 a real hang came before the injection: recovered, injection skipped
+//     -844 an innocent client lost its device, backboardd or SpringBoard exited -845 the presenter switched itself off
+//     -846 WebKit had no GPU work in 120 s: nothing injected                   -847 the wrong process was blamed
+//     -848 not judged: no iOS frame was sent                                   -849 a fourth hang
 // Every device store goes through the guards below (or the boot's own guards, re-armed): nothing reaches the bus that the boot did not store,
 // except the CX collapse value and the OOB release. While CX is off every GPU, GMU and SMMU access is refused before the bus (the probe's gGrDown).
 // Host-tested by check-gpu-gr.c (with mutants).
@@ -35,9 +43,9 @@
 #define AGZ_BIT_RECOVERY 1048576u
 #define AGZ_BIT_PLANNED 2097152u
 // BE6 (owner 2026-12-23, HANDOFF-next.md): a GR image (either GR bit) votes neither G8d's 300 s raise nor g8d2's 360 s climb.
-static inline int agz_be6_skip(uint32_t lc) {return (lc & (AGZ_BIT_RECOVERY | AGZ_BIT_PLANNED)) != 0u;}
+#define AGZ_BIT_INJECT 4194304u              // GR-1b: the injected hang, only with both others
+static inline int agz_be6_skip(uint32_t lc) {return (lc & (AGZ_BIT_RECOVERY | AGZ_BIT_PLANNED | AGZ_BIT_INJECT)) != 0u;}
 #define AGZ_AT_S 240u
-#define AGZ_AFTER_S 300u
 #define AGZ_IDLE_MS 500u
 #define AGZ_BUDGET_US 2000000u
 // GPUCC (window AGR_WIN_GPUCC): the collapse (SW_COLLAPSE 1, RETAIN_FF 0: the CX flops reset, the GMU's HFI ready bit with them) and the
@@ -264,25 +272,6 @@ static inline int agz_cp_allow(struct agz_cp *g, uint32_t offset, uint32_t value
     return 2;
 }
 
-// ---- 14, 15: the verdict. reset_rc: the restart's own code (0 = every step passed). Times in us from the reset's start (the driver call).
-struct agz_judge {
-    int reset_rc;
-    uint64_t total_us;        // the driver call's return
-    uint64_t frame_us;        // the first presenter completion after the start, 0 = none within the budget
-    uint64_t offers;          // offers within the budget (0: nothing was drawn: say so)
-    unsigned presenter_off;   // the presenter switched itself off (3 failures)
-};
-static inline int agz_verdict_reset(const struct agz_judge *j) {
-    if (j->reset_rc) return j->reset_rc;
-    if (j->presenter_off || !j->frame_us || j->frame_us >= AGZ_BUDGET_US) return -861;
-    if (j->total_us >= AGZ_BUDGET_US) return -862;
-    return 0;
-}
-// 300 s after: counts since the reset's end.
-struct agz_after {uint64_t failures, devlost, exits; unsigned closed, presenter_off;};
-static inline int agz_verdict_after(const struct agz_after *a) {
-    return a->failures || a->devlost || a->exits || a->closed || a->presenter_off ? -863 : 1;
-}
 // ---- GR-1a2 (owner 2026-12-23, after GR-1a's -855). ----
 // GR-1a read CX_GDS_HW_CTRL right after the collapse store and found PWR_ON clear at the first read, put the power-up request back 32 us later,
 // and step 7's cold start then returned Busy. Linux's gdsc.c (torvalds master 2026-12-23, sha256 a5a73fcc890f658b): the status bit is not to be
@@ -418,4 +407,170 @@ static inline int agz_judge_code(int gr_stop, uint64_t fakes, int judged) {
     if (fakes) return -809;
     return judged;
 }
+// ---- GR-1b: the hung GPU's bus halt, before the GX request is withdrawn (Linux a8xx_recover: SQE_CNTL = 3; then a6xx_gmu_shutdown ->
+// a8xx_bus_clear_pending_transactions(gx_off = true): RBBM_GBIF_HALT = 1, wait for its ACK). A8xx offsets (a6xx.xml: index 0x0a / 0x0b).
+#define AGZ_RBBM_HALT 0x28u
+#define AGZ_RBBM_HALT_ACK 0x2cu
+#define AGZ_HALT_TRIES 100u                 // 100 us apart: 10 ms
+#define AGZ_CODE_HALT -842
+struct agz_halt {unsigned next, refused; uint32_t ack, polls;};
+static inline int agz_halt_allow(struct agz_halt *g, unsigned window, uint32_t offset, uint32_t value) {
+    if (!g->refused && window == AG4D_WIN_GPU && ((g->next == 0u && offset == AG5F_SQE_CNTL && value == 3u) || (g->next == 1u && offset == AGZ_RBBM_HALT && value == 1u)))
+        {++g->next; return 1;}
+    ++g->refused; return 0;
+}
+// write32 must go through agz_halt_allow. 0 or -842 (nothing was powered off).
+static inline int agz_halt_bus(const struct ag4f_io *io, struct agz_halt *g) {
+    if (io->write32(io->cookie, AG4D_WIN_GPU, AG5F_SQE_CNTL, 3u) || io->write32(io->cookie, AG4D_WIN_GPU, AGZ_RBBM_HALT, 1u) || io->barrier(io->cookie)) return AGZ_CODE_HALT;
+    for (g->polls = 1;; ++g->polls) {
+        if (io->read32(io->cookie, AG4D_WIN_GPU, AGZ_RBBM_HALT_ACK, &g->ack)) return AGZ_CODE_HALT;
+        if (g->ack & 1u) return 0;
+        if (g->polls >= AGZ_HALT_TRIES) return AGZ_CODE_HALT;
+        io->delay_us(io->cookie, 100u);
+    }
+}
+
+// ---- GR-1b: what happens when (the hold polls it every 100 ms; host-tested whole by check-gpu-gr1b.c). ----
+// WAIT -240 s-> reset -> FRAME -> GAP 60 s -> ARMED (at most 120 s) -> HUNG -> recovery -> FRAME -> AFTER 120 s -> DONE.
+// The owner's rules (2026-12-24): our own job decides "GPU alive" (inside the reset: -867); an iOS frame that was sent and does not finish in
+// 2 s is a real -861; no frame in 60 s is "not judged", never a stop, never a full pass, and no injection; the injection needs both.
+// A hang nobody injected is recovered the same way at any time; it takes the injection's place.
+#define AGY_FRAME_MS 60000u
+#define AGY_FRAME_DONE_MS 2000u
+#define AGY_GAP_MS 60000u
+#define AGY_ARM_MS 120000u
+#define AGY_DETECT_MS 10000u
+#define AGY_AFTER_MS 120000u
+#define AGY_RETRY_MS 5000u
+#define AGY_RESET_TRIES 3u
+#define AGY_HANGS_MAX 3u
+enum {AGY_WAIT, AGY_FRAME, AGY_GAP, AGY_ARMED, AGY_HUNG, AGY_AFTER, AGY_DONE, AGY_STOPPED};
+static const char *const agy_state_name[] = {"wait", "frame", "gap", "armed", "hung", "after", "done", "STOPPED"};
+enum {AGY_NONE, AGY_DO_RESET, AGY_DO_ARM, AGY_DO_DISARM, AGY_DO_RELEASE, AGY_DO_RECOVER, AGY_DO_STOP, AGY_DO_VERDICT};
+enum {AGY_SKIP_NO, AGY_SKIP_OFF, AGY_SKIP_FRAME, AGY_SKIP_BUSY, AGY_SKIP_HANG, AGY_SKIP_WEBKIT, AGY_SKIP_ARM};
+static const char *const agy_skip_text[] = {"not skipped", "its bit is off", "no iOS frame after the reset (not judged)", "the planned reset never found the GPU idle",
+                                            "a real hang came first", "WebKit had no GPU work for 120 s", "the driver refused to arm it"};
+struct agy_in {
+    uint64_t ms;                              // of the hold
+    uint64_t offers, done, failures, errors, exits;   // offers = the last sent frame's number; done = the last finished one's; counts since boot
+    unsigned hangs, injected, devlost, presenter_off, closed;
+};
+struct agy {
+    unsigned state, next, inject, skip, tries, resets, recoveries, hangs_seen, frames_ok, frames_none, injected_done, was_injected;
+    int stop, soft;                           // the stop's code; the first code that only fails the verdict
+    uint64_t since, sent_at, reset_at, offers0;
+    struct agy_in base;
+};
+static inline void agy_init(struct agy *m, int inject, const struct agy_in *in) {
+    *m = (struct agy){0};
+    m->inject = inject ? 1u : 0u; m->reset_at = AGZ_AT_S * 1000u; m->hangs_seen = in->hangs; m->base = *in;
+}
+static inline void agy_soft(struct agy *m, int code) {if (!m->soft) m->soft = code;}
+static inline int agy_stop(struct agy *m, int code) {m->stop = code; m->state = AGY_STOPPED; return AGY_DO_STOP;}
+static inline void agy_go(struct agy *m, const struct agy_in *in, unsigned state) {m->state = state; m->since = in->ms;}
+static inline void agy_frame(struct agy *m, const struct agy_in *in, unsigned next) {m->next = next; m->offers0 = in->offers; m->sent_at = 0; agy_go(m, in, AGY_FRAME);}
+static inline int agy_step(struct agy *m, const struct agy_in *in) {
+    if (m->state == AGY_STOPPED) return AGY_NONE;
+    if (in->presenter_off && !m->base.presenter_off && m->state != AGY_DONE) agy_soft(m, -845);
+    if (in->closed && m->state < AGY_AFTER) {   // the service closed (heat, a fault): nothing more is tried on this GPU, as on A9
+        agy_soft(m, -863); m->state = AGY_DONE;
+        return AGY_DO_VERDICT;
+    }
+    if (in->hangs != m->hangs_seen && !in->closed) {
+        m->hangs_seen = in->hangs;
+        if (m->recoveries >= AGY_HANGS_MAX) return agy_stop(m, -849);
+        m->was_injected = in->injected;
+        return AGY_DO_RECOVER;
+    }
+    switch (m->state) {
+    case AGY_WAIT:
+        return in->ms >= m->reset_at ? AGY_DO_RESET : AGY_NONE;
+    case AGY_FRAME:
+        if (in->done > m->offers0) {++m->frames_ok; agy_go(m, in, m->next); return AGY_NONE;}
+        if (in->offers > m->offers0 && !m->sent_at) m->sent_at = in->ms;
+        if (m->sent_at) return in->ms - m->sent_at >= AGY_FRAME_DONE_MS ? agy_stop(m, -861) : AGY_NONE;
+        if (in->ms - m->since >= AGY_FRAME_MS) {
+            ++m->frames_none;
+            if (m->next == AGY_GAP) {m->next = AGY_AFTER; m->skip = AGY_SKIP_FRAME;}
+            agy_go(m, in, m->next);
+        }
+        return AGY_NONE;
+    case AGY_GAP:
+        return in->ms - m->since >= AGY_GAP_MS ? AGY_DO_ARM : AGY_NONE;
+    case AGY_ARMED:
+        if (in->injected) {agy_go(m, in, AGY_HUNG); return AGY_NONE;}
+        return in->ms - m->since >= AGY_ARM_MS ? AGY_DO_DISARM : AGY_NONE;
+    case AGY_HUNG:
+        if (in->ms - m->since < AGY_DETECT_MS) return AGY_NONE;
+        agy_soft(m, -841);
+        agy_go(m, in, AGY_AFTER);
+        return AGY_DO_RELEASE;
+    case AGY_AFTER:
+        if (in->ms - m->since < AGY_AFTER_MS) return AGY_NONE;
+        if (in->devlost != m->base.devlost || in->exits != m->base.exits) agy_soft(m, -844);
+        if (in->errors != m->base.errors) agy_soft(m, -840);
+        if (in->failures != m->base.failures || in->closed) agy_soft(m, -863);
+        m->state = AGY_DONE;
+        return AGY_DO_VERDICT;
+    default: return AGY_NONE;
+    }
+}
+// The results of the actions. rc 0 = done; AGZ -850 = the GPU was not idle, nothing was touched; any other code = a failed step.
+static inline int agy_reset_result(struct agy *m, const struct agy_in *in, int rc, uint64_t total_us) {
+    if (rc == -850) {
+        if (++m->tries < AGY_RESET_TRIES) {m->reset_at = in->ms + AGY_RETRY_MS; return AGY_NONE;}
+        agy_soft(m, -850); m->skip = AGY_SKIP_BUSY; agy_go(m, in, AGY_AFTER);
+        return AGY_NONE;
+    }
+    if (rc) return agy_stop(m, rc);
+    ++m->resets;
+    if (total_us >= AGZ_BUDGET_US) agy_soft(m, -862);
+    if (!m->skip && !m->inject) m->skip = AGY_SKIP_OFF;
+    agy_frame(m, in, m->skip ? AGY_AFTER : AGY_GAP);
+    return AGY_NONE;
+}
+static inline void agy_armed(struct agy *m, const struct agy_in *in, int ok) {
+    if (ok) {agy_go(m, in, AGY_ARMED); return;}
+    m->skip = AGY_SKIP_ARM; agy_soft(m, -841); agy_go(m, in, AGY_AFTER);
+}
+// injected: WebKit submitted just before the disarm.
+static inline void agy_disarmed(struct agy *m, const struct agy_in *in, int injected) {
+    if (injected) {agy_go(m, in, AGY_HUNG); return;}
+    m->skip = AGY_SKIP_WEBKIT; agy_soft(m, -846); agy_go(m, in, AGY_AFTER);
+}
+// aborted: the job finished by itself before anything was touched (then the state goes on as it was). blamed: the right process was.
+static inline int agy_recovered(struct agy *m, const struct agy_in *in, int rc, int aborted, int blamed, uint64_t total_us) {
+    if (aborted) return AGY_NONE;
+    if (rc) return agy_stop(m, rc);
+    ++m->recoveries;
+    if (total_us >= AGZ_BUDGET_US) agy_soft(m, -862);
+    if (m->was_injected) {m->injected_done = 1; if (!blamed) agy_soft(m, -847); agy_frame(m, in, AGY_AFTER); return AGY_NONE;}
+    if (!m->injected_done && !m->skip) m->skip = AGY_SKIP_HANG;
+    agy_frame(m, in, m->state == AGY_DONE ? (unsigned)AGY_DONE : m->resets || m->tries >= AGY_RESET_TRIES ? AGY_AFTER : AGY_WAIT);
+    return AGY_NONE;
+}
+// 1 = everything the owner asked for was seen: planned reset, a frame, WebKit's hang, its recovery, a frame, 120 s without trouble.
+static inline int agy_verdict(const struct agy *m) {
+    if (m->stop) return m->stop;
+    if (m->soft) return m->soft;
+    if (m->frames_none) return -848;
+    if (m->skip == AGY_SKIP_HANG) return -843;
+    return m->resets && m->frames_ok && (m->injected_done || m->skip == AGY_SKIP_OFF) ? 1 : -848;
+}
+// The lost device of the banned process is what a ban means; any other process's is -810 (its text line: the first 15 characters compared).
+static inline int agz_lost_expected(const char *banned, const char *who) {
+    if (!banned || !banned[0] || !who) return 0;
+    for (unsigned i = 0; i < 15u; ++i) {if (banned[i] != who[i]) return 0; if (!banned[i]) return 1;}
+    return 1;
+}
+// ---- GR-1b: the restart's way out. ms since the clean restart began; flushed: the log flush at 20 s returned. ----
+#define AGZ_WATCH_MS 20000u
+#define AGZ_WATCH_FLUSH_MS 2000u
+enum {AGZ_WATCH_WAIT, AGZ_WATCH_FLUSH, AGZ_WATCH_RESET};
+static inline int agz_watch(uint64_t ms, int flushed) {
+    if (ms < AGZ_WATCH_MS) return AGZ_WATCH_WAIT;
+    return flushed || ms >= AGZ_WATCH_MS + AGZ_WATCH_FLUSH_MS ? AGZ_WATCH_RESET : AGZ_WATCH_FLUSH;
+}
+// Seconds left on the stop screen.
+static inline unsigned agz_countdown(unsigned now, unsigned restart_at) {return now >= restart_at ? 0u : restart_at - now;}
 #endif

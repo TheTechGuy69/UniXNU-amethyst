@@ -308,8 +308,13 @@ static void g8bBusyMethods(const NativeAdrenoStatusRow &r, char *out, size_t siz
 extern "C" {extern struct NativeAdrenoTurnCost native_adreno_turn_costs[NAT_COSTS];}
 // G8b-3: the second a printed text line first reported a lost device (-810, the judge reads it; 0 none).
 extern "C" {volatile uint32_t amethyst_g8b_devlost;}
+extern "C" int amethyst_gr_lost_expected(const char *) __attribute__((weak));   // AmethystGpuCxProbe.cpp
 static void g8bLost(unsigned t, const char *who, const char *line) {
     if (amethyst_g8b_devlost || !g8b_text_lost(line)) return;
+    if (amethyst_gr_lost_expected && amethyst_gr_lost_expected(who)) {   // GR-1b: the process whose hung job cost it its device: that is what a ban does
+        IOLog("AMETHYST G8: g8b expected lost device at %u s: %s (banned after its hang)\n", t, who);
+        return;
+    }
     amethyst_g8b_devlost = t ? t : 1u;
     IOLog("AMETHYST G8: g8b fail -810 at %u s: %s reports a lost device: %s\n", t, who, line);
 }

@@ -204,7 +204,13 @@ int main(void) {
             CHECK(ngj_step(&k, 60, &c, &g) == -802 && ngj_gr(&k, 60, -865, 0) == -865 && k.verdict == -865);   // the stop is the cause
             NgrJudge f = {0}; CHECK(ngj_gr(&f, 60, 0, 1) == -809 && f.verdict == -809 && ngj_gr(&f, 120, -852, 1) == -852 && f.verdict == -852);
             CHECK(!strcmp(ngj_reason_all(-809), NGJ_FAKE_TEXT) && !strcmp(ngj_reason_all(-855), NGJ_GR_TEXT) && !strcmp(ngj_reason_all(-866), NGJ_GR_TEXT) &&
-                  !strcmp(ngj_reason_all(-850), NGJ_GR_TEXT) && strcmp(ngj_reason_all(-849), NGJ_GR_TEXT) && strcmp(ngj_reason_all(-867), NGJ_GR_TEXT));
+                  !strcmp(ngj_reason_all(-867), NGJ_GR_TEXT) && !strcmp(ngj_reason_all(-849), NGJ_GR_TEXT) && !strcmp(ngj_reason_all(-842), NGJ_GR_TEXT) &&
+                  strcmp(ngj_reason_all(-868), NGJ_GR_TEXT) && !strcmp(ngj_reason_all(-846), NGJ_GR_SOFT_TEXT) && !strcmp(ngj_reason_all(-850), NGJ_GR_SOFT_TEXT) &&
+                  !strcmp(ngj_reason_all(-863), NGJ_GR_SOFT_TEXT) && !strcmp(ngj_reason_all(-803), ngj_text[2]));
+            // GR-1b: a soft code is the verdict only when nothing else failed; a later stop replaces it; a stop never changes
+            NgrJudge w = {0}; CHECK(ngj_gr_soft(&w, 60, 0) == 0 && ngj_gr_soft(&w, 60, -846) == -846 && ngj_gr_soft(&w, 120, -841) == 0 && w.verdict == -846);
+            CHECK(ngj_gr(&w, 180, -861, 0) == -861 && w.verdict == -861 && ngj_gr(&w, 240, -849, 0) == 0 && w.verdict == -861);
+            NgrJudge x = {0}; x.verdict = -802; CHECK(ngj_gr_soft(&x, 60, -846) == 0 && x.verdict == -802);
         }
         {NgrJudge j = {0}; NgrCounters c = {0};   // -806 uses the window, not the totals
          FAST(c, 1000); CHECK(ngj_step(&j, 60, &c, &ok) == 0);
@@ -272,6 +278,29 @@ int main(void) {
         t += NGI_IDLE_US - 1; ngi_offer(&v, t); CHECK(v.n == 1 && v.hist[NGI_BINS - 1] == 1 && v.skipped == 5);
         t += NGI_IDLE_US; ngi_offer(&v, t); CHECK(v.n == 1 && v.idle == 1);
         CHECK(ngi_row(row, 20, 240, &v, 9) == -1);                   // does not fit: -1
+    }
+    {   // GR-1b: the hang window. Three swaps go overdue / fail while the GPU is recovered: forgiven when it worked, counted when it did not
+        for (int failed = 0; failed < 2; ++failed) {
+            NgsState w = fresh(); w.gpu_client = 1;
+            CHECK(ngs_offer(&w, &disp, &mem1, 4096, 1220, 2712, 1000) && ngs_deliver(&w, &seq) == NGS_OK && ngs_complete_at(&w, 1, 0, 1010, &a) == NGS_OK && w.last_done == 1);
+            ngs_window(&w, 1, 0, &a); CHECK(!a.release && !a.notify && !a.switched_off);
+            CHECK(ngs_offer(&w, &disp, &mem1, 4096, 1220, 2712, 2000) && ngs_deliver(&w, &seq) == NGS_OK);
+            CHECK(ngs_expire(&w, 2, 2100, &a) == NGS_OK && a.notify && ngs_overdue(&w, 2, 3000, &a) == NGS_OK && w.overdue == 1 && !w.window_overdue && !w.failures);
+            CHECK(ngs_complete_at(&w, 2, 5, 3300, &a) == NGS_OK && w.last_done == 1);                        // an error is not "finished"
+            for (uint64_t q = 3; q < 5; ++q) {
+                CHECK(ngs_ready(&w) == 0 && ngs_offer(&w, &disp, &mem1, 4096, 1220, 2712, 1000 * q + 1000) && ngs_deliver(&w, &seq) == NGS_OK);
+                CHECK(ngs_complete_at(&w, q, 5, 1000 * q + 1010, &a) == NGS_OK && !a.switched_off && !w.disabled);
+            }
+            CHECK(w.window_failures == 3 && !w.failures);
+            ngs_window(&w, 0, failed, &a);
+            CHECK(!w.window && !w.window_failures && w.disabled == failed && a.switched_off == failed && w.failures == (failed ? 3u : 0u) && w.overdue == (failed ? 1u : 0u) && w.forgiven == (failed ? 0u : 3u));
+            ngs_window(&w, 0, 1, &a); CHECK(w.failures == (failed ? 3u : 0u));                               // no window: nothing
+            if (!failed) {   // a late completion counts as finished; after the window failures count again
+                CHECK(ngs_ready(&w) == 0 && ngs_offer(&w, &disp, &mem1, 4096, 1220, 2712, 9000) && ngs_deliver(&w, &seq) == NGS_OK && w.offers == 5);
+                CHECK(ngs_expire(&w, 5, 9100, &a) == NGS_OK && ngs_complete_at(&w, 5, 0, 9400, &a) == NGS_OK && w.last_done == w.offers && w.completions == 1 && w.late == 1);
+                CHECK(ngs_ready(&w) == 0 && ngs_offer(&w, &disp, &mem1, 4096, 1220, 2712, 9500) && ngs_deliver(&w, &seq) == NGS_OK && ngs_complete_at(&w, 6, 5, 9510, &a) == NGS_OK && w.failures == 1);
+            }
+        }
     }
     if (fails) {printf("check-gop-swap: %d failures\n", fails); return 1;}
     printf("PASS check-gop-swap: offer/deliver/complete, double offer, stale+duplicate completion, GPU failure, expiry + late completion, "

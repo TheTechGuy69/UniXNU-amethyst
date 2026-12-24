@@ -2792,6 +2792,7 @@ extern volatile uint64_t native_gop_gpu_offers __attribute__((weak));
 extern volatile uint64_t native_gop_gpu_completions __attribute__((weak));
 extern volatile uint64_t native_gop_gpu_failures __attribute__((weak));
 extern volatile uint32_t native_gop_gpu_off __attribute__((weak));
+extern volatile uint64_t native_gop_gpu_refused __attribute__((weak));
 extern volatile uint32_t amethyst_g8b_devlost __attribute__((weak));
 // GR-1a2: after a failed reset the driver's sink (NativeAdrenoSink.h), the display's freeze (NativeLegacyDisplay.cpp), the halt path (H1)
 extern volatile uint32_t native_adreno_sink __attribute__((weak));
@@ -2799,10 +2800,26 @@ extern volatile uint64_t native_adreno_sink_counts[8] __attribute__((weak));
 extern volatile uint32_t native_legacy_frozen __attribute__((weak));
 extern volatile uint64_t native_legacy_frozen_counts[3] __attribute__((weak));
 int reboot_kernel(int, char *) __attribute__((weak));
+// GR-1b: the driver's hang recovery (NativeAdrenoPublish.cpp, NativeAdrenoHang.h), the presenter's finished frames and hang window
+IOReturn native_adreno_hang_restart(NativeAdrenoRestart, void *, uint32_t[4], char *) __attribute__((weak));
+int native_adreno_injection(unsigned, uint32_t *) __attribute__((weak));
+extern volatile uint32_t native_adreno_recovery_on __attribute__((weak));
+extern volatile uint32_t native_adreno_recovery[8] __attribute__((weak));
+extern volatile uint32_t native_adreno_alive[7] __attribute__((weak));
+extern volatile uint32_t native_adreno_bans[3] __attribute__((weak));
+extern volatile uint64_t native_adreno_busy[16] __attribute__((weak));
+extern volatile uint64_t native_gop_gpu_last_done __attribute__((weak));
+extern volatile uint64_t native_gop_gpu_counted_failures __attribute__((weak));
+void native_gop_gpu_window(int, int) __attribute__((weak));
 }
 int gGrStop;                      // the failed reset's code (the presenter's judge reads it: amethyst_gr_stop_code)
 unsigned gGrRestartAt, gGrRestarted;
 extern "C" int amethyst_gr_stop_code(void) {return gGrStop;}
+int gGrSoft;                      // GR-1b: a code that only fails the test
+char gGrBanned[20];               // GR-1b: the process whose hung job lost it its device
+bool gGrHung;                     // GR-1b: grRestart resets a hung GPU (its bus halted first)
+extern "C" int amethyst_gr_soft_code(void) {return gGrSoft;}
+extern "C" int amethyst_gr_lost_expected(const char *who) {return agz_lost_expected(gGrBanned, who);}   // AmethystGpuLive.cpp: no -810 for it
 extern "C" uint64_t amethyst_gr_fakes(void) {
     const volatile uint64_t *c = native_adreno_sink_counts;
     return c ? c[0] + c[1] : 0;   // fake submits + fake waits
@@ -2824,11 +2841,10 @@ struct gr_state {
     unsigned cp_status[6];
     agz_cx_trace tr;   // GR-1a2: the CX cycle, the test registers, the RSC wake
     agz_regs k;
-    int cx_rc, regs_rc, rsc_rc;
-    // the presenter and the clients, before and after
-    uint64_t offers0, completions0, failures0, offers_end, completions_end, failures_end, exits_end, frame_us, total_us;
-    uint32_t devlost_end, out[4];
-    int verdict, after;
+    int cx_rc, regs_rc, rsc_rc, halt_rc;
+    agz_halt halt;   // GR-1b
+    uint64_t total_us;
+    uint32_t out[4];
 };
 gr_state gGr;
 uint32_t gGrBits;
@@ -2865,6 +2881,19 @@ int grRscWrite(void *, unsigned w, uint32_t off, uint32_t v) {
     AG_MMIO_WRITE32(gG4dVa[0] + off, v);
     return 0;
 }
+// GR-1b: the hung GPU's bus halt, two stores through agz_halt_allow only, while GX is still requested
+agz_halt gGrHalt;
+int grHaltRead(void *, unsigned w, uint32_t off, uint32_t *v) {
+    if (gGrDown || w != AG4D_WIN_GPU || off != AGZ_RBBM_HALT_ACK || !gG4dVa[w] || g5dGate(nullptr)) return 1;
+    *v = AG_MMIO_READ32(gG4dVa[w] + off);
+    return 0;
+}
+int grHaltWrite(void *, unsigned w, uint32_t off, uint32_t v) {
+    if (gGrDown || w != AG4D_WIN_GPU || !gG4dVa[w] || g5dGate(nullptr) || !agz_halt_allow(&gGrHalt, w, off, v)) return 1;   // never reaches the bus
+    AG_MMIO_WRITE32(gG4dVa[w] + off, v);
+    __asm__ volatile("dsb sy" ::: "memory");
+    return 0;
+}
 // The hook. completed: the driver's last completed fence (= the last submitted one).
 IOReturn grRestart(void *, NativeAdrenoRing *ring, uint32_t completed) {
     gr_state &r = gGr;
@@ -2880,6 +2909,13 @@ IOReturn grRestart(void *, NativeAdrenoRing *ring, uint32_t completed) {
     r.g5_ttbr0 = amethyst_gpu_g5b_guard.ttbr0;
     r.hfi_iova = amethyst_gpu_g4d_guard.hfi_iova;
     r.log_iova = amethyst_gpu_g4d_guard.log_iova;
+    if (gGrHung) {   // GR-1b, a8xx_recover: stop the SQE, halt the bus (RBBM_GBIF_HALT); no ACK: stop here, nothing is powered off
+        static const ag4f_io halt = {nullptr, grHaltRead, grHaltWrite, g4dBarrier, delayUs, grNowIo, nullptr};
+        gGrHalt = {};
+        r.halt_rc = agz_halt_bus(&halt, &gGrHalt);
+        r.halt = gGrHalt;
+        if (r.halt_rc) GR_FAIL_CODE(AGZ_RELEASE, r.halt_rc);
+    }
     // 2, 3: the GX request withdrawn, then G5's power-down (bus halt, PREPARE_SLUMBER, CM3 reset, RSC sleep), through the GR down guard only
     agz_down_init(&gGrDownGuard, &amethyst_gpu_g4f_guard);
     gGrDownGuard.enabled = 1;
@@ -2888,6 +2924,7 @@ IOReturn grRestart(void *, NativeAdrenoRing *ring, uint32_t completed) {
     {
         ag5_guard down;
         ag5_init(&down, &amethyst_gpu_g4f_guard);
+        down.hung = gGrHung;
         ag5_slumber(&gmu, &down, &gG4dDevice.hfi, &r.y);
     }
     gGrDownGuard.enabled = 0;
@@ -2992,7 +3029,8 @@ IOReturn grRestart(void *, NativeAdrenoRing *ring, uint32_t completed) {
     grRow(AGZ_HWINIT, 0);
     // 10: the CP: SQE base, the ring programmed again (NativeAdrenoRing::restart: empty, the completed fence kept), BV shadow, SQE_CNTL, CP_ME_INIT
     {
-        static NativeAdrenoCpInit *cp;
+        // GR-1b: a fresh object each reset: its run() is one-shot, so a boot's second reset failed here (-858)
+        NativeAdrenoCpInit cp;
         gGrCp = {};
         gGrCp.ring = static_cast<const volatile uint32_t *>(gGpuContext->buffer(1).mapping());
         gGrCp.pwrup = static_cast<const volatile uint32_t *>(gGpuContext->buffer(3).mapping());
@@ -3000,14 +3038,13 @@ IOReturn grRestart(void *, NativeAdrenoRing *ring, uint32_t completed) {
         gGrCp.enabled = 1;
         const NativeAdrenoRingIo rio = {nullptr, g5eRingWrite, g5eRingRead, g5eBarrier, nullptr, g5eFenceStatus};
         const NativeAdrenoRingClock clock = {nullptr, g5eNow, g5eIdle};
-        if (!cp) cp = new NativeAdrenoCpInit;
-        if (!cp || cp->setRegisters(NativeAdrenoRegisterTable::gen8()) || g5eStore(ag5f_store[0][0], ag5f_store[0][1]) || g5eStore(ag5f_store[1][0], ag5f_store[1][1]))
+        if (cp.setRegisters(NativeAdrenoRegisterTable::gen8()) || g5eStore(ag5f_store[0][0], ag5f_store[0][1]) || g5eStore(ag5f_store[1][0], ag5f_store[1][1]))
             {gGrCp.enabled = 0; gGrDown = true; GR_FAIL(AGZ_CP);}
         r.cp_status[0] = static_cast<unsigned>(ring->restart(completed));
         if (r.cp_status[0] || g5eStore(0x2020, 0x00300008u) || g5eStore(0x2024, 0) || g5eStore(AG5F_SQE_CNTL, 1)) {gGrCp.enabled = 0; gGrDown = true; GR_FAIL(AGZ_CP);}
         const NativeAdrenoCpInitConfig config = {GpuSqeIova, GpuPwrupIova, 1};   // the SQE base read back and compared
         uint32_t fence = 0;
-        r.cp_status[1] = static_cast<unsigned>(cp->run(&rio, ring, &config, &fence, false));
+        r.cp_status[1] = static_cast<unsigned>(cp.run(&rio, ring, &config, &fence, false));
         if (!r.cp_status[1]) r.cp_status[2] = static_cast<unsigned>(ring->idle(&clock, AG5F_IDLE_US));
         if (r.cp_status[1] || r.cp_status[2] || gGrCp.refused) {gGrCp.enabled = 0; gGrDown = true; GR_FAIL(AGZ_CP);}
         grRow(AGZ_CP, 0);
@@ -3051,6 +3088,13 @@ void grPrintRows() {
         IOLog("AMETHYST GPU-GR: [gr] step %2u %-8s rc %d at %u.%03u ms\n", i, agz_step_name[i], r.row[i].rc, r.row[i].at_us / 1000u, r.row[i].at_us % 1000u);
     }
 }
+// GR-1b: the stop screen, drawn again every second (iOS's last frame stays under it)
+void grCountdown(unsigned seconds) {
+    char line1[AG5S_COLS + 1], line2[AG5S_COLS + 1];
+    snprintf(line1, sizeof line1, "GPU STOPPED %d", gGrStop);
+    snprintf(line2, sizeof line2, "RESTARTING IN %u", agz_countdown(seconds, gGrRestartAt));
+    g5dShow(line1, line2);
+}
 // GR-1a2: any failed verdict (agz_after_stop): the sink, the last good frame kept, the service closed with its own reason, the screen,
 // the log flushed, and the halt path 60 s later (the hold's thread: the buttons' thread is not touched).
 void grStop(unsigned seconds, int code) {
@@ -3064,10 +3108,7 @@ void grStop(unsigned seconds, int code) {
     gGrRestartAt = p.restart_at;
     IOLog("AMETHYST GPU-GR: [gr] STOP code %d at %u s: GPU stopped (driver sink %s, last good frame kept %s, service closed: GPU reset failed); "
           "restart through the halt path at %u s\n", p.code, seconds, &native_adreno_sink ? "on" : "ABSENT", &native_legacy_frozen ? "on" : "ABSENT", p.restart_at);
-    char line1[AG5S_COLS + 1], line2[AG5S_COLS + 1];
-    snprintf(line1, sizeof line1, "GPU STOPPED %d,", p.code);
-    snprintf(line2, sizeof line2, "RESTARTING");
-    g5dShow(line1, line2);
+    grCountdown(seconds);
     g5Flush(amethyst_gpu_g5d_result.flushes, amethyst_gpu_g5d_result.flush_failed);
 }
 void grSinkRow(unsigned seconds) {
@@ -3079,59 +3120,87 @@ void grSinkRow(unsigned seconds) {
           c ? (unsigned long long)c[3] : 0ull, c ? (unsigned long long)c[4] : 0ull, c ? (unsigned long long)c[6] : 0ull, c ? (unsigned long long)c[7] : 0ull,
           f ? (unsigned long long)f[0] : 0ull, f ? (unsigned long long)f[1] : 0ull, f ? (unsigned long long)f[2] : 0ull);
 }
+// GR-1b (owner 2026-12-24): one row, flushed, before each step of the restart (XNU's halt path writes and flushes its own before each of its
+// steps: patches/xnu/amethyst-halt-trail.patch), and a hard limit: not down 20 s after the clean restart began, the log is flushed and the
+// phone reset directly. Two threads, so that a flush that never returns cannot stop the reset (at 22 s then).
+volatile uint32_t gGrWatchFlushed;
+uint64_t gGrWatchFrom;
+void grStep(const char *what) {
+    IOLog("AMETHYST GPU-GR: [gr] restart: %s\n", what);
+    g5Flush(amethyst_gpu_g5d_result.flushes, amethyst_gpu_g5d_result.flush_failed);
+}
+[[noreturn]] void grDirectReset() {   // PSCI SYSTEM_RESET, the call ArmDTPlatform::haltRestart makes at the end of the clean path
+    __asm__ volatile("dsb sy" ::: "memory");
+    for (;;) {
+        register uint64_t x0 __asm__("x0") = 0x84000009u;
+        register uint64_t x1 __asm__("x1") = 0;
+        register uint64_t x2 __asm__("x2") = 0;
+        register uint64_t x3 __asm__("x3") = 0;
+        __asm__ volatile("smc #0" : "+r"(x0), "+r"(x1), "+r"(x2), "+r"(x3) : : "x4", "x5", "x6", "x7", "x8", "x9", "x10", "x11", "x12", "x13", "x14", "x15", "x16", "x17", "memory");
+        delayUs(nullptr, 1000);
+    }
+}
+void grWatchFlush(void *, wait_result_t) {
+    while (agz_watch((grNow() - gGrWatchFrom) / 1000u, 0) == AGZ_WATCH_WAIT) IOSleep(100);
+    grStep("not down after 20 s: the direct reset is next");
+    __atomic_store_n(&gGrWatchFlushed, 1u, __ATOMIC_RELEASE);
+    for (;;) IOSleep(1000);
+}
+void grWatchReset(void *, wait_result_t) {
+    while (agz_watch((grNow() - gGrWatchFrom) / 1000u, static_cast<int>(__atomic_load_n(&gGrWatchFlushed, __ATOMIC_ACQUIRE))) != AGZ_WATCH_RESET) IOSleep(100);
+    grDirectReset();
+}
 void grRestartPhone(unsigned seconds) {
     gGrRestarted = 1;
     grSinkRow(seconds);
-    IOLog("AMETHYST GPU-GR: [gr] restart at %u s after stop code %d: reboot_kernel(RB_AUTOBOOT) (the H1 halt path)%s\n", seconds, gGrStop,
-          reboot_kernel ? "" : ": ABSENT, no restart");
-    g5Flush(amethyst_gpu_g5d_result.flushes, amethyst_gpu_g5d_result.flush_failed);
-    if (reboot_kernel) (void)reboot_kernel(0, const_cast<char *>("amethyst GR stop"));
+    IOLog("AMETHYST GPU-GR: [gr] restart at %u s after stop code %d\n", seconds, gGrStop);
+    grStep("1 of 3: start the 20 s limit (then the log is flushed and the phone reset directly)");
+    gGrWatchFrom = grNow();
+    thread_t a = nullptr, b = nullptr;
+    const bool reset = kernel_thread_start(grWatchReset, nullptr, &a) == KERN_SUCCESS, flush = kernel_thread_start(grWatchFlush, nullptr, &b) == KERN_SUCCESS;
+    if (reset) thread_deallocate(a);
+    if (flush) thread_deallocate(b);
+    grStep(reset && flush ? "2 of 3: the 20 s limit runs" : reset ? "2 of 3: the 20 s limit runs WITHOUT its flush thread" : "2 of 3: NO 20 s limit (no thread)");
+    if (reboot_kernel) {
+        grStep("3 of 3: reboot_kernel(RB_AUTOBOOT), the clean halt path; its own rows follow");
+        const int rc = reboot_kernel(0, const_cast<char *>("amethyst GR stop"));
+        IOLog("AMETHYST GPU-GR: [gr] restart: reboot_kernel came back with %d\n", rc);
+        grStep("direct reset now");
+    } else grStep("3 of 3: no reboot_kernel in this image: direct reset now");
+    grDirectReset();
 }
-// At 240 s, from the hold (the hold's own thread: nothing else of the probe runs meanwhile).
-void grRun(unsigned seconds) {
-    gr_state &r = gGr;
-    r = {};
-    r.ran = 1;
-    if (!native_adreno_planned_restart || !&native_gop_gpu_completions || !&native_gop_gpu_failures) {
-        r.verdict = -860;
-        IOLog("AMETHYST GPU-GR: [gr] t=%u s not run: the driver's planned restart or the presenter's counters are absent\n", seconds);
-        return;
-    }
-    r.offers0 = &native_gop_gpu_offers ? native_gop_gpu_offers : 0;
-    r.completions0 = native_gop_gpu_completions;
-    r.failures0 = native_gop_gpu_failures;
-    const uint32_t devlost0 = &amethyst_g8b_devlost ? amethyst_g8b_devlost : 0;
-    IOLog("AMETHYST GPU-GR: [gr] t=%u s planned reset: idle wait, release, slumber, CX off/on, SMMU, GMU, GPU bank, hw_init, CP, secure exit, GMEM, table\n", seconds);
-    g5Flush(amethyst_gpu_g5d_result.flushes, amethyst_gpu_g5d_result.flush_failed);   // what is known so far, before the reset
-    if (&native_legacy_frozen) native_legacy_frozen = 1;   // GR-1a2: the last good frame stays on screen through the reset
-    r.t0 = grNow();
-    const IOReturn st = native_adreno_planned_restart(grRestart, nullptr, AGZ_IDLE_MS, r.out);
-    r.total_us = grNow() - r.t0;
-    gGrActive = false;
-    if (st == kIOReturnBusy) {r.rc = -850; r.failed_step = AGZ_IDLE; r.row[AGZ_IDLE] = {static_cast<uint32_t>(r.total_us), -850};}
-    else if (!r.rc && st) {r.rc = -860; r.failed_step = AGZ_TABLE; grRow(AGZ_TABLE, -860);}
-    else if (!r.rc) grRow(AGZ_TABLE, 0);
-    if (r.rc) {gGrDown = true; if (&native_adreno_sink) native_adreno_sink = 1;}   // -850 / -860 from the driver too (no hook ran, or after it)
-    else if (&native_legacy_frozen) native_legacy_frozen = 0;   // the GPU is back: frames are presented again
-    // 14: the presenter's first completed frame after the start
-    if (!r.rc) {
-        while (grNow() - r.t0 < AGZ_BUDGET_US) {
-            if (native_gop_gpu_completions != r.completions0) {r.frame_us = grNow() - r.t0; break;}
-            IOSleep(1);
-        }
-    }
-    r.offers_end = &native_gop_gpu_offers ? native_gop_gpu_offers : 0;
-    const agz_judge j = {r.rc, r.total_us, r.frame_us, r.offers_end - r.offers0, &native_gop_gpu_off ? native_gop_gpu_off : 0u};
-    r.verdict = agz_verdict_reset(&j);
+// ---- GR-1b: the boot's plan (AmethystGpuGR.h agy_*), polled every 100 ms by the hold's own thread: nothing else of the probe runs meanwhile. ----
+agy gGrPlan;
+agy_in gGrIn;
+uint64_t gGrHoldFrom;
+unsigned gGrPromptAt;   // the second the prompt was drawn last, +1
+uint32_t gGrInjectedFence;
+agy_in grSample() {
+    agy_in in = {};
+    in.ms = (grNow() - gGrHoldFrom) / 1000u;
+    in.offers = native_gop_gpu_offers;
+    in.done = native_gop_gpu_last_done;
+    in.failures = native_gop_gpu_counted_failures;
+    in.errors = &native_adreno_busy ? native_adreno_busy[3] + native_adreno_busy[4] : 0;
+    in.exits = grExits();
+    in.hangs = native_adreno_recovery[0];
+    in.injected = (gGrPlan.state == AGY_ARMED || gGrPlan.state == AGY_HUNG) && native_adreno_injection(3, &gGrInjectedFence) == NAH_INJECTED;   // takes the driver's lock
+    in.devlost = &amethyst_g8b_devlost ? amethyst_g8b_devlost : 0;
+    in.presenter_off = &native_gop_gpu_off ? native_gop_gpu_off : 0;
+    in.closed = amethyst_gpu_g7i.closed;
+    return in;
+}
+void grFreeze(bool on) {if (&native_legacy_frozen) native_legacy_frozen = on ? 1u : 0u;}
+void grFlushRow() {g5Flush(amethyst_gpu_g5d_result.flushes, amethyst_gpu_g5d_result.flush_failed);}
+void grDetailRows() {
+    const gr_state &r = gGr;
     grPrintRows();
-    if (!r.rc) IOLog("AMETHYST GPU-GR: [gr] step 14 frames   rc %d first completion at %llu.%03llu ms (offers %llu since the start)\n", r.verdict == -861 ? -861 : 0,
-                     r.frame_us / 1000ull, r.frame_us % 1000ull, static_cast<unsigned long long>(j.offers));
-    IOLog("AMETHYST GPU-GR: [gr] reset %s rc %d total %llu.%03llu ms (budget 2000 ms) idle-wait %u ms fence %u completed %u smmu %s cx tries off %u on %u gdscr-stores %u\n",
-          r.verdict ? "FAILED" : "done", r.verdict, r.total_us / 1000ull, r.total_us % 1000ull, r.out[0], r.out[1], r.completed,
+    IOLog("AMETHYST GPU-GR: [gr] detail scr0 %08x>%08x gfsr %08x gmu smr %08x s2cr %08x sctlr %08x gpu smr %08x s2cr %08x sctlr %08x hw %08x>%08x smmu %s cx tries off %u on %u gdscr-stores %u\n",
+          r.boot_scr0, r.view.scr0, r.view.gfsr, r.view.gmu_smr, r.view.gmu_s2cr, r.view.gmu_sctlr, r.view.gpu_smr, r.view.gpu_s2cr, r.view.gpu_sctlr, r.hw_off, r.hw_on,
           r.smmu_class == AGZ_SMMU_FRESH ? "fresh" : r.smmu_class == AGZ_SMMU_RETAINED ? "retained" : r.smmu_class ? "MIXED" : "-", r.cx_off_tries, r.cx_on_tries,
           r.cc_stores ? r.cc_stores : gGrCc);
-    IOLog("AMETHYST GPU-GR: [gr] detail scr0 %08x>%08x gfsr %08x gmu smr %08x s2cr %08x sctlr %08x gpu smr %08x s2cr %08x sctlr %08x hw %08x>%08x\n",
-          r.boot_scr0, r.view.scr0, r.view.gfsr, r.view.gmu_smr, r.view.gmu_s2cr, r.view.gmu_sctlr, r.view.gpu_smr, r.view.gpu_s2cr, r.view.gpu_sctlr, r.hw_off, r.hw_on);
+    if (gGrHung) IOLog("AMETHYST GPU-GR: [gr] detail bus halt rc %d stores %u refused %u ack %08x (%u polls); cx busy %08x%s\n", r.halt_rc, r.halt.next, r.halt.refused, r.halt.ack, r.halt.polls,
+                       r.y.cx_busy, r.y.cx_busy & AG5_CX_BUSY_BIT ? " (still busy: noted, as Linux)" : "");
     IOLog("AMETHYST GPU-GR: [gr] detail slumber step %u failed %u down next %u refused %u (first %u %05x=%08x) cold %u/%u load phase %u fw %08x gx step %u failed %u gx %08x\n",
           r.y.step, r.y.failed, gGrDownGuard.next, gGrDownGuard.refused, gGrDownGuard.first_refused_window, gGrDownGuard.first_refused_offset,
           gGrDownGuard.first_refused_value, r.cold_status, r.cold_ok, r.cold.load.phase, r.cold.load.firmware_init_result, r.x.step, r.x.failed, r.x.gx_later);
@@ -3154,35 +3223,147 @@ void grRun(unsigned seconds) {
           r.hw.hw.step, r.hw.stop, r.cp_status[0], r.cp_status[1], r.cp_status[2], r.cp_status[3], r.cp_status[4], gGrCp.next, AGZ_CP_STORES, gGrCp.refused,
           gGrCp.first_refused_offset, gGrCp.first_refused_value, gGrCp.retries, r.scratch,
           r.failed_step && r.failed_step < AGZ_SECURE ? "not reached" : r.scratch == AG5G_SCRATCH_VALUE ? "survived" : "LOST");
-    if (r.verdict) {
-        grStop(seconds, r.verdict);
-    } else {
-        (void)g5eRead(AG5F_WIN_SMMU, 0x00048, &amethyst_gpu_g7d.gfsr_before);   // the watcher's baseline after the bank was programmed again
-    }
-    r.failures_end = native_gop_gpu_failures;
-    r.completions_end = native_gop_gpu_completions;
-    r.devlost_end = &amethyst_g8b_devlost ? amethyst_g8b_devlost : 0;
-    r.exits_end = grExits();
-    if (devlost0 != r.devlost_end) IOLog("AMETHYST GPU-GR: [gr] a lost device was reported during the reset\n");
-    if (!r.verdict) {
-        char line1[AG5S_COLS + 1], line2[AG5S_COLS + 1];
-        snprintf(line1, sizeof line1, "GR1A2 RESET OK");
-        snprintf(line2, sizeof line2, "%llu MS", r.total_us / 1000ull);
-        g5dShow(line1, line2);
-        g5Flush(amethyst_gpu_g5d_result.flushes, amethyst_gpu_g5d_result.flush_failed);
-    }
 }
-// 15: 300 s after the reset
-void grAfter(unsigned seconds) {
+// One reset: planned (the GPU idle) or of a hung GPU. Returns 0, -850 (planned: not idle within 500 ms, nothing touched), 1 (hung: the job
+// finished by itself, nothing touched) or the failed step's code. The driver holds its lock from the idle check to the end of our own job.
+int grReset(bool hung, unsigned t) {
     gr_state &r = gGr;
-    const agz_after a = {native_gop_gpu_failures - r.failures_end, (&amethyst_g8b_devlost ? amethyst_g8b_devlost : 0) != r.devlost_end ? 1ull : 0ull, grExits() - r.exits_end,
-                         amethyst_gpu_g7i.closed, &native_gop_gpu_off ? native_gop_gpu_off : 0u};
-    r.after = agz_verdict_after(&a);
-    IOLog("AMETHYST GPU-GR: [gr] step 15 after    rc %d t=%u s: presenter failures +%llu completions +%llu lost device %llu exits +%llu closed %u presenter off %u\n",
-          r.after == 1 ? 0 : r.after, seconds, static_cast<unsigned long long>(a.failures), static_cast<unsigned long long>(native_gop_gpu_completions - r.completions_end),
-          static_cast<unsigned long long>(a.devlost), static_cast<unsigned long long>(a.exits), a.closed, a.presenter_off);
-    IOLog("AMETHYST GPU-GR: [gr] GR-1a verdict %d (reset %d, after %d)\n", !r.verdict && r.after == 1 ? 1 : r.verdict ? r.verdict : r.after, r.verdict, r.after);
-    if (r.after != 1) grStop(seconds, r.after);   // GR-1a2: -863 takes the same path
+    r = {};
+    r.ran = 1;
+    gGrHung = hung;
+    const uint32_t runs = native_adreno_alive[0], passes = native_adreno_alive[1], bans = native_adreno_bans[0], spared = native_adreno_bans[1];
+    char owner[20] = {};
+    IOLog("AMETHYST GPU-GR: [gr] t=%u s %s: %srelease, slumber, CX off/on, SMMU, GMU, GPU bank, hw_init, CP, secure exit, GMEM, table, our own job\n", t,
+          hung ? "hang recovery" : "planned reset", hung ? "bus halt, " : "idle wait, ");
+    grFlushRow();   // what is known so far, before the reset
+    grFreeze(true);
+    r.t0 = grNow();
+    const IOReturn st = hung ? native_adreno_hang_restart(grRestart, nullptr, r.out, owner) : native_adreno_planned_restart(grRestart, nullptr, AGZ_IDLE_MS, r.out);
+    r.total_us = grNow() - r.t0;
+    gGrActive = false;
+    const bool alive_ran = native_adreno_alive[0] != runs, alive = native_adreno_alive[1] != passes;
+    int rc = r.rc;
+    if (!rc && st) rc = !hung && st == kIOReturnBusy ? -850 : hung && st == kIOReturnAborted ? 1 : alive_ran && !alive ? -867 : -860;
+    if (!rc && !alive) rc = -867;
+    if (rc < 0 && rc != -850) {gGrDown = true; if (&native_adreno_sink) native_adreno_sink = 1;}
+    else grFreeze(false);   // the GPU is back (or was never touched): frames are presented again
+    if (rc == -850) {IOLog("AMETHYST GPU-GR: [gr] the GPU was not idle for %u ms (completed fence %u): nothing touched, rc -850\n", r.out[0], r.out[1]); return rc;}
+    if (rc == 1) {IOLog("AMETHYST GPU-GR: [gr] the stuck job finished by itself: nothing touched\n"); return rc;}
+    if (!r.rc) grRow(AGZ_TABLE, rc == -860 ? rc : 0);
+    if (rc == -860) r.failed_step = AGZ_TABLE;
+    grDetailRows();
+    if (alive_ran) {
+        const volatile uint32_t *a = native_adreno_alive;
+        IOLog("AMETHYST GPU-GR: [gr] our own job rc %d: value %08x wrote %08x copied %08x fence %08x in %u us\n", alive ? 0 : -867, a[2], a[3], a[4], a[5], a[6]);
+    }
+    IOLog("AMETHYST GPU-GR: [gr] reset %s rc %d total %llu.%03llu ms (budget 2000 ms)\n", rc ? "FAILED" : "done", rc, r.total_us / 1000ull, r.total_us % 1000ull);
+    if (hung) {
+        const bool banned = native_adreno_bans[0] != bans;
+        if (banned) strlcpy(gGrBanned, owner, sizeof gGrBanned);
+        IOLog("AMETHYST GPU-GR: [gr] blamed %.19s for fence %u (%s), %s; jobs of others run again %u; fsr %08x\n", owner[0] ? owner : "nobody", r.out[0],
+              r.out[3] ? "the injected one" : "not injected", banned ? "its device is lost" : native_adreno_bans[1] != spared ? "NOT banned (system process or unknown)" : "nobody banned", r.out[1], r.out[2]);
+    }
+    if (!rc) (void)g5eRead(AG5F_WIN_SMMU, 0x00048, &amethyst_gpu_g7d.gfsr_before);   // the watcher's baseline after the bank was programmed again
+    grFlushRow();
+    return rc;
+}
+void grVerdictRow(unsigned t) {
+    const agy &m = gGrPlan;
+    const int v = agy_verdict(&m);
+    if (v != 1) gGrSoft = v;
+    IOLog("AMETHYST GPU-GR: [gr] GR-1b verdict %d at t=%u s: resets %u, hangs recovered %u, iOS frames ok %u not judged %u; injected hang %s; "
+          "failures +%llu errors +%llu exits +%llu lost %u busy-instead-of-error %u\n", v, t, m.resets, m.recoveries, m.frames_ok, m.frames_none,
+          m.injected_done ? "recovered" : agy_skip_text[m.skip], (unsigned long long)(gGrIn.failures - m.base.failures), (unsigned long long)(gGrIn.errors - m.base.errors),
+          (unsigned long long)(gGrIn.exits - m.base.exits), gGrIn.devlost, native_adreno_bans[2]);
+    char line1[AG5S_COLS + 1], line2[AG5S_COLS + 1];
+    snprintf(line1, sizeof line1, "GR1B %s", v == 1 ? "PASS" : v == -848 ? "NOT JUDGED" : "FAIL");
+    snprintf(line2, sizeof line2, "CODE %d", v);
+    g5dShow(line1, line2);
+    grFlushRow();
+}
+void grArm() {   // at the start of the hold, all three weak parts present
+    if (!native_adreno_planned_restart || !native_adreno_hang_restart || !native_adreno_injection || !&native_adreno_recovery_on || !&native_adreno_recovery ||
+        !&native_adreno_alive || !&native_adreno_bans || !&native_gop_gpu_offers || !&native_gop_gpu_last_done || !&native_gop_gpu_counted_failures || !native_gop_gpu_window) {
+        gGrBits = 0;
+        IOLog("AMETHYST GPU-GR: [gr] off: the driver's recovery or the presenter's counters are absent\n");
+        return;
+    }
+    native_adreno_recovery_on = 1;
+    gGrHoldFrom = grNow();
+    gGrIn = grSample();
+    agy_init(&gGrPlan, (gGrBits & AGZ_BIT_INJECT) != 0, &gGrIn);
+    IOLog("AMETHYST GPU-GR: [gr] armed: hang recovery on; a planned reset at t=%u s of the hold, an iOS frame within %u s, the injected hang %s\n", AGZ_AT_S, AGY_FRAME_MS / 1000u,
+          gGrBits & AGZ_BIT_INJECT ? "60 s after that frame, in WebKit's next GPU work" : "OFF");
+}
+void grPoll() {
+    static bool window;
+    agy &m = gGrPlan;
+    const agy_in in = gGrIn = grSample();
+    const unsigned t = static_cast<unsigned>(in.ms / 1000u), state = m.state, none = m.frames_none;
+    const int act = agy_step(&m, &in);
+    if (state == AGY_FRAME && m.state != AGY_FRAME && m.state != AGY_STOPPED)
+        IOLog("AMETHYST GPU-GR: [gr] step 14 frames   %s at t=%u s (frames sent since %llu, refused in the boot %llu)\n", m.frames_none != none ? "NOT JUDGED: no iOS frame in 60 s" : "rc 0: a new iOS frame finished", t,
+              (unsigned long long)(in.offers - m.offers0), (unsigned long long)(&native_gop_gpu_refused ? native_gop_gpu_refused : 0));
+    if (state == AGY_FRAME && m.state != AGY_FRAME && m.frames_none != none && m.skip == AGY_SKIP_FRAME && !m.recoveries)
+        IOLog("AMETHYST GPU-GR: [gr] injected hang skipped: %s\n", agy_skip_text[m.skip]);
+    if (state == AGY_ARMED && m.state == AGY_HUNG) {   // the picture stays, the presenter's trouble from here is the hang's
+        grFreeze(true); native_gop_gpu_window(1, 0); window = true;
+        IOLog("AMETHYST GPU-GR: [gr] t=%u s hang injected into WebKit's GPU work, fence %u\n", t, gGrInjectedFence);
+    }
+    switch (act) {
+    case AGY_DO_RESET: {
+        const int rc = grReset(false, t);
+        gGrIn = grSample();
+        (void)agy_reset_result(&m, &gGrIn, rc, gGr.total_us);
+        if (m.skip && !m.recoveries) IOLog("AMETHYST GPU-GR: [gr] injected hang skipped: %s\n", agy_skip_text[m.skip]);
+        break;
+    }
+    case AGY_DO_ARM: {
+        const int s = native_adreno_injection(1, nullptr);
+        IOLog("AMETHYST GPU-GR: [gr] t=%u s injection %s: WebKit's next GPU work within %u s\n", t, s == NAH_ARMED ? "armed" : "REFUSED", AGY_ARM_MS / 1000u);
+        agy_armed(&m, &in, s == NAH_ARMED);
+        grFlushRow();
+        break;
+    }
+    case AGY_DO_DISARM: {
+        const int s = native_adreno_injection(0, &gGrInjectedFence);
+        agy_disarmed(&m, &in, s == NAH_INJECTED);
+        if (s == NAH_INJECTED) {grFreeze(true); native_gop_gpu_window(1, 0); window = true;}
+        else IOLog("AMETHYST GPU-GR: [gr] injected hang skipped: %s, code -846\n", agy_skip_text[m.skip]);
+        break;
+    }
+    case AGY_DO_RELEASE:
+        IOLog("AMETHYST GPU-GR: [gr] t=%u s the hang was not detected in %u s: the CPU ended it (rc %d), code -841\n", t, AGY_DETECT_MS / 1000u, native_adreno_injection(2, nullptr));
+        grFreeze(false);
+        break;
+    case AGY_DO_RECOVER: {
+        if (!in.injected) (void)native_adreno_injection(0, nullptr);   // a real hang: nothing is injected any more
+        if (!window) {native_gop_gpu_window(1, 0); window = true;}
+        IOLog("AMETHYST GPU-GR: [gr] t=%u s hang detected (%s), hang %u of the boot\n", t, in.injected ? "the injected one" : "a real one", in.hangs);
+        const int rc = grReset(true, t);
+        native_gop_gpu_window(0, rc < 0); window = false;
+        gGrIn = grSample();
+        (void)agy_recovered(&m, &gGrIn, rc < 0 ? rc : 0, rc == 1, gGr.out[3] && nah_target(gGrBanned), gGr.total_us);
+        if (!m.injected_done && m.skip == AGY_SKIP_HANG) IOLog("AMETHYST GPU-GR: [gr] injected hang skipped: %s\n", agy_skip_text[m.skip]);
+        break;
+    }
+    case AGY_DO_VERDICT:
+        (void)native_adreno_injection(0, nullptr); (void)native_adreno_injection(2, nullptr);   // nothing armed or waiting stays behind (the service closed early)
+        if (window) grFreeze(false);
+        grVerdictRow(t);
+        break;
+    default: break;
+    }
+    if (window && m.state != AGY_HUNG) {native_gop_gpu_window(0, m.stop != 0); window = false;}
+    if (m.stop && !gGrStop) {
+        if (m.stop == -861) IOLog("AMETHYST GPU-GR: [gr] step 14 frames   rc -861: a new iOS frame was sent and not finished in %u ms\n", AGY_FRAME_DONE_MS);
+        grStop(amethyst_gpu_g7d.seconds, m.stop);
+    }
+    if (m.state == AGY_FRAME && gGrPromptAt != t + 1u) {
+        if (state != AGY_FRAME) IOLog("AMETHYST GPU-GR: [gr] t=%u s RESET DONE, TAP THE SCREEN (up to %u s)\n", t, AGY_FRAME_MS / 1000u);
+        gGrPromptAt = t + 1u;
+        g5dShow("RESET DONE", "TAP THE SCREEN");
+    }
 }
 
 // The live hold (decision 6 of section 5): no end on the phone. Reads only from the probe; the driver keeps serving backboardd meanwhile.
@@ -3211,18 +3392,18 @@ unsigned g7iHold() {
     if (amethyst_gpu_g7i_diag) amethyst_gpu_g7i_diag(0, 0);
     gG7iLastCompleted = gSubmit7.stats().completed;
     guideStart();   // W5c A6: the digit guide's own thread (bit 4096 only)
-    {   // GR-1a: both bits, read once (all off: A9)
+    {   // GR-1a: recovery + planned reset, read once (all off: A9); GR-1b's injection only with both
         uint32_t lc = 0;
         const bool gr = PE_parse_boot_argn("amethyst-webkit-lc", &lc, sizeof lc) && (lc & AGZ_BIT_RECOVERY) && (lc & AGZ_BIT_PLANNED);
-        gGrBits = gr ? AGZ_BIT_RECOVERY | AGZ_BIT_PLANNED : 0u;
+        gGrBits = gr ? AGZ_BIT_RECOVERY | AGZ_BIT_PLANNED | (lc & AGZ_BIT_INJECT) : 0u;
         gGrImage = agz_be6_skip(lc);
-        if (gr) IOLog("AMETHYST GPU-GR: [gr] armed: one planned reset at t=%u s of the hold, the verdict %u s later\n", AGZ_AT_S, AGZ_AFTER_S);
+        if (gr) grArm();
     }
     for (;;) {
-        IOSleep(1000);
+        if (gGrBits && !gGrStop) for (unsigned i = 0; i < 10 && !gGrStop; ++i) {IOSleep(100); if (!l.closed || gGrPlan.state > AGY_WAIT) grPoll();}   // GR-1b
+        else IOSleep(1000);
         ++s.seconds;
-        if (gGrBits && s.seconds == AGZ_AT_S && !l.closed) grRun(s.seconds);   // GR-1a
-        if (gGrBits && gGr.ran && !gGr.verdict && s.seconds == AGZ_AT_S + AGZ_AFTER_S) grAfter(s.seconds);
+        if (gGrStop && !gGrRestarted) grCountdown(s.seconds);
         if (gGrStop && !(s.seconds % 10u) && !gGrRestarted) grSinkRow(s.seconds);              // GR-1a2: what the sink answered
         if (gGrRestartAt && !gGrRestarted && s.seconds >= gGrRestartAt) grRestartPhone(s.seconds);
         if (!l.closed) {
@@ -3332,7 +3513,7 @@ unsigned g7iHold() {
         else if (dbg && !(s.seconds % AG7G_ROW_EVERY)) {if (amethyst_gpu_g7g.registered) g7gRows(s.seconds); g7iRow(s.seconds);}   // W3 diet: logdbg only
         // G8d boot 2 (section 13.29 B0): no status lines while iOS has the display off (boot 1: the timer stayed on the black screen)
         const bool displayLit = !&native_legacy_display_power_state || native_legacy_display_power_state;
-        if (!(s.seconds % AG7D_SCREEN_EVERY) && s.seconds != s.hold && displayLit) {
+        if (!(s.seconds % AG7D_SCREEN_EVERY) && s.seconds != s.hold && displayLit && !gGrStop && !(gGrBits && gGrPlan.state == AGY_FRAME)) {
             char line1[AG5S_COLS + 1], line2[AG5S_COLS + 1];
             if (gAgStage[0]) {   // G8a boot 2: the stage's own status (g7f1's code stays in the log)
                 int on = 0, verdict = 0; uint64_t cpu = 0;

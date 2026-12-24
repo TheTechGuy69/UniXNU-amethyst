@@ -143,6 +143,9 @@ if os.environ.get('AMETHYST_GR1A') == '1':
 if os.environ.get('AMETHYST_GR1A2') == '1':
     IMAGE_DEFINED |= {'_native_legacy_frozen', '_native_legacy_frozen_counts'}
     IMPORTS |= {'_reboot_kernel'}
+# GR-1b (AMETHYST_GR1B=1), weak: the presenter's finished frames, counted failures and hang window (NativeGOPPresenter.cpp, display archive).
+if os.environ.get('AMETHYST_GR1B') == '1':
+    IMAGE_DEFINED |= {'_native_gop_gpu_last_done', '_native_gop_gpu_counted_failures', '_native_gop_gpu_window'}
 
 
 def run(cmd):

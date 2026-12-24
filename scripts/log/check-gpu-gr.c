@@ -39,7 +39,7 @@ static uint32_t mem_dummy[0x4000 / 4] __attribute__((aligned(4096)));
 static uint32_t mem_debug[0x7000 / 4] __attribute__((aligned(4096)));
 static uint32_t mem_log[0x4000 / 4] __attribute__((aligned(4096)));
 static uint32_t mem_hfi[0x4000 / 4] __attribute__((aligned(4096)));
-enum crash {C_NONE, C_RETAIN, C_GXOFF, C_SLUMBER_NOREPLY, C_GXLATE, C_HELD, C_BACK, C_KEPT, C_RSC_STUCK, C_NO_WAKE};
+enum crash {C_NONE, C_RETAIN, C_GXOFF, C_SLUMBER_NOREPLY, C_GXLATE, C_HELD, C_BACK, C_KEPT, C_RSC_STUCK, C_NO_WAKE, C_CX_BUSY};
 static struct sim {
     uint32_t *win[5]; size_t words[5];
     struct ag4d_guard load; struct ag4e_guard g; struct ag4f_guard f;
@@ -71,6 +71,7 @@ static int s_read(void *c, unsigned w, size_t off, uint32_t *v) {
     CHECK(w == 0 || (w == 1 && (off == 0x404 || off == 0x10)) || w == 3);
     if (w == 3 && off != AG5_GBIF_HALT_ACK && (*W(0, AG4F_PWR_CLK_STATUS) & 3)) ++s.bad_gpu_reads;
     *v = *W(w, (uint32_t)off);
+    if (w == 0 && off == AG5_CX_BUSY && s.crash == C_CX_BUSY) *v |= AG5_CX_BUSY_BIT;
     if (w == 0 && off == OFF(REG_GMU_CM3_FW_INIT_RESULT) && s.released) *v = 0x100;
     ag4f_note_read(&s.f, w, (uint32_t)off, *v);
     return 0;
@@ -191,6 +192,7 @@ static int cold(ShengGmuStatus *st) {
 // ---- the planned reset, inside the hold ----
 struct gr_out {unsigned boot_stores, down_stores, slumber_ok, cold, kept, cx_off_reached, cx_stores, regs_stores; int cx_rc, regs_rc, rsc_rc; struct agz_cx_trace tr; struct agz_regs k; ShengGmuStatus st; struct ag5_result y; struct ag4f_result x; struct ag4f_guard f_boot, f_end; unsigned end_stores; uint32_t gx_end, reset_end;};
 static struct gr_out gO;
+static unsigned gHung;   // GR-1b: the reset of a hung GPU
 static unsigned held(void *c) {
     (void)c;
     gO.boot_stores = s.nlog;
@@ -198,7 +200,7 @@ static unsigned held(void *c) {
     // 1 down
     agz_down_init(&s.down, &s.f); s.down.enabled = 1; s.down_route = 1;
     if (ag4f_store(&kIo, &s.f, AG4E_DOORBELL, AG4F_OOB_CLEAR)) return AG4F_REFUSED;
-    struct ag5_guard tmp; ag5_init(&tmp, &s.f);
+    struct ag5_guard tmp; ag5_init(&tmp, &s.f); tmp.hung = gHung;
     ag5_slumber(&kIo, &tmp, &d.hfi, &gO.y);
     s.down.enabled = 0; s.down_route = 0;
     gO.down_stores = s.nlog - gO.boot_stores;
@@ -260,7 +262,7 @@ int main(void) {
     gC.hfi = (ShengGmuMemory){mem_hfi, sizeof mem_hfi, 0x60008000};
     const AdrenoFirmwareRegion regions[] = {{0, 0x4000, 1}, {0x4000, 0xffc000, 2}, {0x10004000, 0x4000, 3}};
     CHECK(AdrenoFirmwarePlanGmu(sheng_gmu_firmware, sizeof sheng_gmu_firmware, regions, 3, gBlocks, 32, &gCount) == AdrenoFirmwareSuccess);
-    CHECK(AGZ_CX_COLLAPSE == 0x00228001u && AGZ_CX_ON == 0x00228800u && AGZ_BUDGET_US == 2000000u && AGZ_AFTER_S == 300u && AGZ_AT_S == 240u && AGZ_BIT_RECOVERY == 1048576u && AGZ_BIT_PLANNED == 2097152u);
+    CHECK(AGZ_CX_COLLAPSE == 0x00228001u && AGZ_CX_ON == 0x00228800u && AGZ_BUDGET_US == 2000000u && AGZ_AT_S == 240u && AGZ_BIT_RECOVERY == 1048576u && AGZ_BIT_PLANNED == 2097152u && AGZ_BIT_INJECT == 4194304u);
     CHECK(agz_step_code[AGZ_SECURE] == -859 && agz_step_code[AGZ_CX_OFF] == -852 && agz_step_code[AGZ_IDLE] == -850 && agz_step_code[AGZ_AFTER] == -863);
 
     // ---- 1-3: the pass ----
@@ -305,6 +307,13 @@ int main(void) {
     // the RSC does not wake: -866 after 10 ms, the cold start never runs
     boot(C_RSC_STUCK);
     CHECK(!gO.cx_rc && !gO.regs_rc && gO.rsc_rc == AGZ_CODE_RSC && gO.k.ack_polls == AGZ_RSC_TRIES && gO.end_stores == 186u && !gO.cold);
+    // GR-1b: CX busy stays set (a hung GPU's bus): the planned reset stops there, the hung one goes on to the same clean state
+    boot(C_CX_BUSY);
+    CHECK(!gO.slumber_ok && gO.y.failed == AG5_CX_BUSY_STUCK && gCcStores == 0 && s.down.recovery_reset);
+    gHung = 1; boot(C_CX_BUSY);
+    CHECK(gO.slumber_ok && gO.down_stores == 13u && !gO.cx_rc && gO.cold && gO.kept && gO.end_stores == 187u + 172u && (gO.y.cx_busy & AG5_CX_BUSY_BIT));
+    boot(C_SLUMBER_NOREPLY); CHECK(!gO.slumber_ok && gO.y.failed == AG5_REPLY_TIMEOUT && gCcStores == 0);   // nothing else is forgiven
+    gHung = 0;
     boot(C_GXOFF);
     CHECK(gO.cold && !gO.kept && gO.x.failed == AG4F_GX_NOT_ON && gO.x.step == 5 && gO.f_end.released && gO.x.reset_verified && gO.reset_end == 1);
     CHECK(s.bad_gpu_reads == 0);
@@ -417,7 +426,7 @@ int main(void) {
      CHECK(agz_regs_read_allowed(0, AGZ_TEST_QTBL) && agz_regs_read_allowed(0, AGZ_TEST_GEN8) && agz_regs_read_allowed(0, AG4D_SYSRESET) && agz_regs_read_allowed(0, AGZ_RSC_ACK) && agz_regs_read_allowed(1, AGZ_RSC_BUSY));
      CHECK(!agz_regs_read_allowed(0, AGZ_RSC_BUSY) && !agz_regs_read_allowed(1, AGZ_TEST_QTBL) && !agz_regs_read_allowed(0, AGZ_RSC_REQ) && !agz_regs_read_allowed(3, 0) && !agz_regs_read_allowed(1, AG5_RSC_STATUS0)); refusals += 5;}
     // BE6: A9 (784375) votes raise and climb; either GR bit alone, or both (3929527), votes neither
-    CHECK(!agz_be6_skip(0u) && !agz_be6_skip(784375u) && agz_be6_skip(3929527u) && agz_be6_skip(784375u | AGZ_BIT_RECOVERY) && agz_be6_skip(784375u | AGZ_BIT_PLANNED));
+    CHECK(!agz_be6_skip(0u) && !agz_be6_skip(784375u) && agz_be6_skip(3929527u) && agz_be6_skip(784375u | AGZ_BIT_RECOVERY) && agz_be6_skip(784375u | AGZ_BIT_PLANNED) && agz_be6_skip(784375u | AGZ_BIT_INJECT) && agz_be6_skip(8124407u));
     printf("PASS check-gpu-gr: planned reset = the release + G5's 12 slumber stores, CX collapse/power-up, the replay's 172 stores identical to the boot's, GX kept; "
            "stale ready and GX-off refused; GR-1a2: CX settle/trace/500 us, registers kept -865, RSC wake (no wake = Busy), -852/-864/-866, "
            "steps 1-15 stop plan, BE6 no raise/climb; %u refusals\n", refusals);
@@ -506,23 +515,4 @@ static void check_smmu_and_verdicts(void) {
      CHECK(agz_g5b_again_ok(&g, 0x2234000u) && !agz_g5b_again_ok(&g, 0x2235000u));
      g.refused = 1; CHECK(!agz_g5b_again_ok(&g, 0x2234000u)); g.refused = 0; g.recovering = 1; CHECK(!agz_g5b_again_ok(&g, 0x2234000u)); g.recovering = 0;
      g.next = AG5C_PREFIX - 1; CHECK(!agz_g5b_again_ok(&g, 0x2234000u));}
-    // the verdicts
-    const struct agz_judge pass = {0, 1500000u, 800000u, 3, 0};
-    CHECK(agz_verdict_reset(&pass) == 0);
-    struct agz_judge j;
-    j = pass; j.reset_rc = -859; CHECK(agz_verdict_reset(&j) == -859);
-    j = pass; j.frame_us = 0; CHECK(agz_verdict_reset(&j) == -861);
-    j = pass; j.frame_us = AGZ_BUDGET_US; CHECK(agz_verdict_reset(&j) == -861);
-    j = pass; j.frame_us = AGZ_BUDGET_US - 1u; j.total_us = 1000; CHECK(agz_verdict_reset(&j) == 0);
-    j = pass; j.presenter_off = 1; CHECK(agz_verdict_reset(&j) == -861);
-    j = pass; j.total_us = AGZ_BUDGET_US; CHECK(agz_verdict_reset(&j) == -862);
-    j = pass; j.total_us = AGZ_BUDGET_US - 1u; CHECK(agz_verdict_reset(&j) == 0);
-    const struct agz_after a0 = {0, 0, 0, 0, 0};
-    CHECK(agz_verdict_after(&a0) == 1);
-    struct agz_after a;
-    a = a0; a.failures = 1; CHECK(agz_verdict_after(&a) == -863);
-    a = a0; a.devlost = 1; CHECK(agz_verdict_after(&a) == -863);
-    a = a0; a.exits = 1; CHECK(agz_verdict_after(&a) == -863);
-    a = a0; a.closed = 1; CHECK(agz_verdict_after(&a) == -863);
-    a = a0; a.presenter_off = 1; CHECK(agz_verdict_after(&a) == -863);
 }
