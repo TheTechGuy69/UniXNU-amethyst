@@ -565,4 +565,5 @@ Limits in Linux's tree for this chip (`milos.dtsi`, see dec26/RESEARCH-thermal.m
 | A9's hang is the same | guess | status word only |
 
 ### Milestone
-Recommended: yes. Both things asked for are there: the captured command (three times) and the 8 channels. Not made; waits for the owner. The hang itself is still open and must be named in it.
+Made on the owner's word (2026-12-25): milestone 68, `gr2b-hang-commands`, "35 mbps (with more lag)", local only. 8 channels fixed icons, text and logo system-wide; three real hangs recovered and
+captured; **the cause is still open**. The boot's check says FAIL only because the boot ended at minute 17 on purpose (seven patterns ask for rows from t=1200 s); the milestone says so openly.
