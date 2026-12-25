@@ -69,18 +69,18 @@ The only source. New error = next free number, always counting up. Never reuse, 
 | -865 | old values kept | GR | 5 | GPU registers kept old values, so power was never really off | GPU has stopped. Wait up to 22 s for the restart (else Volume Up + Power), pull the log | failure | w5c-gr1a2 |
 | -866 | rsc asleep | GR | 7 | The GPU power sequencer did not wake | GPU has stopped. Wait up to 22 s for the restart (else Volume Up + Power), pull the log | failure | w5c-gr1a2 |
 | -867 | own job failed | GR | 13 | Our own small GPU job failed after the reset | GPU has stopped. Wait up to 22 s for the restart (else Volume Up + Power), pull the log | failure | w5c-gr1b |
-| -868 | release | GR | 2 | The GPU power request could not be withdrawn (was -851) | GPU has stopped. Wait up to 22 s for the restart (else Volume Up + Power), pull the log | planned | next GR image (gr2) |
-| -869 | slumber | GR | 3 | The GPU power controller did not go to sleep (was -851) | GPU has stopped. Wait up to 22 s for the restart (else Volume Up + Power), pull the log | planned | next GR image (gr2) |
-| -870 | cp start | GR | 10 | The GPU command processor did not start (was -858) | GPU has stopped. Wait up to 22 s for the restart (else Volume Up + Power), pull the log | planned | next GR image (gr2) |
-| -871 | gmem protect | GR | 12 | GPU on-chip memory protection could not be set (was -858) | GPU has stopped. Wait up to 22 s for the restart (else Volume Up + Power), pull the log | planned | next GR image (gr2) |
-| -872 | service closed | GR | any | The GPU service closed during the test: heat or a fault (was -863) | Finish the run, restart, pull the log | planned | next GR image (gr2) |
-| -873 | late presenter fail | GR | 15 | A new presenter failure in the 120 s after the reset (was -863) | Finish the run, restart, pull the log | planned | next GR image (gr2) |
-| -874 | capture missing | GR | - | A hang was recovered but the capture of the stuck job was not made | Finish the run, restart, pull the log | failure | next image (boot 1) |
-| -875 | capture registers | GR | - | 20 looks at a job that was still running, none inside its buffers: the capture reads the wrong registers | Finish the run, restart, pull the log. Do not trust the place in a capture | failure | next image (boot 1) |
-| -876 | pipe choice left | GR | - | The capture could not put the register pipe choice back to 0 | Restart, pull the log. Next boot without the capture switch | failure | next image (boot 1) |
-| -877 | copied twice | G8 | - | f0 switch on and the display still took a frame again while the GPU copied it | Finish the run, restart, pull the log | failure | next image (boot 1) |
-| -878 | slow, not hung | GR | - | The new hang rule (log only) called a job hung that then finished by itself | Finish the run, restart, pull the log. The new rule must not be switched on as it is | warning | next image (boot 1) |
-| -879 | job count | GR | - | Jobs sent are not finished + killed + running | Finish the run, restart, pull the log | failure | next image (boot 1) |
+| -868 | release | GR | 2 | The GPU power request could not be withdrawn (was -851) | GPU has stopped. Wait up to 22 s for the restart (else Volume Up + Power), pull the log | planned | a later GR image (not gr2) |
+| -869 | slumber | GR | 3 | The GPU power controller did not go to sleep (was -851) | GPU has stopped. Wait up to 22 s for the restart (else Volume Up + Power), pull the log | planned | a later GR image (not gr2) |
+| -870 | cp start | GR | 10 | The GPU command processor did not start (was -858) | GPU has stopped. Wait up to 22 s for the restart (else Volume Up + Power), pull the log | planned | a later GR image (not gr2) |
+| -871 | gmem protect | GR | 12 | GPU on-chip memory protection could not be set (was -858) | GPU has stopped. Wait up to 22 s for the restart (else Volume Up + Power), pull the log | planned | a later GR image (not gr2) |
+| -872 | service closed | GR | any | The GPU service closed during the test: heat or a fault (was -863) | Finish the run, restart, pull the log | planned | a later GR image (not gr2) |
+| -873 | late presenter fail | GR | 15 | A new presenter failure in the 120 s after the reset (was -863) | Finish the run, restart, pull the log | planned | a later GR image (not gr2) |
+| -874 | capture missing | GR | - | A hang was recovered but the capture of the stuck job was not made | Finish the run, restart, pull the log | failure | gr2 |
+| -875 | capture registers | GR | - | The one look at a healthy running job (t=1080 s) was not inside its buffers: the capture reads the wrong registers | Finish the run, restart, pull the log. Do not trust the place in a capture | failure | gr2 |
+| -876 | pipe choice left | GR | - | The capture could not put the register pipe choice back to its old value | Restart, pull the log. Next boot without the capture switch | failure | gr2 |
+| -877 | copied twice | G8 | - | f0 switch on and the display still took a frame again while the GPU copied it | Finish the run, restart, pull the log | failure | gr2 |
+| -878 | slow, not hung | GR | - | The new hang rule (log only) called a job hung that then finished by itself | Finish the run, restart, pull the log. The new rule must not be switched on as it is | warning | gr2 |
+| -879 | job count | GR | - | Jobs sent are not finished + killed + running | Finish the run, restart, pull the log | failure | gr2 |
 
 ## Planned on other branches
 

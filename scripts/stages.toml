@@ -14708,3 +14708,123 @@ forbid = [
   "crash reason",
   "[w7j] join 1: association: no answer",
 ]
+
+[gr2]
+# Owner 2026-12-25 (PLAN-min-boots.md boot 1): record the real Safari GPU hang; all six switches on (530315255). PASS = every part worked; a hang is not needed for PASS.
+builder = "scripts/log/build-gpu-gr2.py"
+adreno_src = "NativeAdreno-4982747"
+script = "~/unixnu/verify-gr2/build-gr2.sh"
+archive_log = "~/unixnu/verify-gr2/archive-build.log"
+build_log = "~/unixnu/log-m5-gr2-build.log"
+image = "~/unixnu/boot-m5-gr2.img"
+logdir = "~/unixnu/logs/m5-gr2"
+boot = "stamped"
+report = "~/unixnu/REPORT-boot-m5-gr2.md"
+milestone_name = "gr2-hang-capture"
+not_tested = [
+  "a fix for the hang: this boot only records it",
+  "the new hang rule as a switch: log only",
+  "120 Hz, camera, sound",
+]
+known_issues = [
+  ["[gr2] capture t=", "a real GPU hang was recorded: the result this boot is for. No hang = not a failure, but nothing to learn about it"],
+  ["s hang detected (a real one)", "a real GPU hang; the recovery must follow"],
+  ["called hung by the new rule but finished", "a row a minute; a verdict -878 there: the new rule must not be switched on as it is"],
+  ["not needed any more", "a slow job ended before we looked: no register was written"],
+  ["g8b fail -803", "a frame was lost: tell Claude"],
+  ["g8b fail -810", "a process lost its GPU: expected for the page whose job hung, not for others"],
+]
+expect = [
+  "AMETHYST GPU-GR: [gr] armed: hang recovery on, watch only: no planned reset, no injected hang",
+  "AMETHYST GPU-GR: [boot1] switches: f0 1, f0-816 1, killed count 1, capture 1, retirement 1, new hang rule (log only) 1",
+  "AMETHYST WIFI: w3 done verdict=1 step=pass ",
+]
+expect_re = [
+  "\\[gr2w\\] t=[0-9]+ s BEFORE selector writes \\(81c, 8f8\\): the one healthy sample",
+  "\\[gr2w\\] t=[0-9]+ s AFTER: the one healthy sample, looked, [0-9]+ writes, old value [0-9a-f]{8} put back",
+  "\\[gr2\\] healthy sample t=[0-9]+ s: RIGHT;",
+  "\\[f0\\] t=1[2-9][0-9]{2} s switch=on ",
+  "\\[f0r\\] t=1[2-9][0-9]{2} s switch=on ",
+  "\\[f816\\] t=1[2-9][0-9]{2} s switch=on ",
+  "\\[gr2k\\] t=1[2-9][0-9]{2} s jobs sent [0-9]+ = finished [0-9]+ \\+ killed [0-9]+ \\+ running [0-9]+: verdict [01]\\n",
+  "\\[gr2\\] t=1[2-9][0-9]{2} s hangs recovered [0-9]+ captured [0-9]+; buffer events [0-9]+; verdict 1\\n",
+]
+forbid = [
+  "panic(",
+  "AMETHYST GPU-GR: [gr] STOP code",
+  "AMETHYST GPU-GR: [gr] off: ",
+  "AMETHYST GPU-GR: [gr] planned reset",
+  "s hang injected into WebKit",
+  "this driver has no gr2 parts",
+  "code -874",
+  "code -875",
+  "code -876",
+  "verdict -874",
+  "verdict -875",
+  "verdict -876",
+  "verdict=-877",
+  "verdict -879",
+  "g8b fail -816",
+  "g8b fail -804",
+  "crash reason",
+]
+
+[gr2-nof0]
+# The fallback of gr2, the same kernel with f0 and f0r off (387708919): only when gr2 breaks the display. builder empty: gr2's archive and kernel.
+builder = ""
+adreno_src = "NativeAdreno-4982747"
+script = "~/unixnu/verify-gr2/build-gr2-nof0.sh"
+build_log = "~/unixnu/log-m5-gr2-nof0-build.log"
+image = "~/unixnu/boot-m5-gr2-nof0.img"
+logdir = "~/unixnu/logs/m5-gr2-nof0"
+boot = "stamped"
+report = "~/unixnu/REPORT-boot-m5-gr2-nof0.md"
+milestone_name = "gr2-nof0-hang-capture"
+not_tested = [
+  "a fix for the hang: this boot only records it",
+  "the new hang rule as a switch: log only",
+  "120 Hz, camera, sound",
+]
+known_issues = [
+  ["[gr2] capture t=", "a real GPU hang was recorded: the result this boot is for. No hang = not a failure, but nothing to learn about it"],
+  ["s hang detected (a real one)", "a real GPU hang; the recovery must follow"],
+  ["called hung by the new rule but finished", "a row a minute; a verdict -878 there: the new rule must not be switched on as it is"],
+  ["not needed any more", "a slow job ended before we looked: no register was written"],
+  ["g8b fail -803", "a frame was lost: tell Claude"],
+  ["g8b fail -810", "a process lost its GPU: expected for the page whose job hung, not for others"],
+  ["kicks-while-gpu-copies", "the old behaviour is on: a count above 0 is expected here"],
+]
+expect = [
+  "AMETHYST GPU-GR: [gr] armed: hang recovery on, watch only: no planned reset, no injected hang",
+  "AMETHYST GPU-GR: [boot1] switches: f0 0, f0-816 1, killed count 1, capture 1, retirement 0, new hang rule (log only) 1",
+  "AMETHYST WIFI: w3 done verdict=1 step=pass ",
+]
+expect_re = [
+  "\\[gr2w\\] t=[0-9]+ s BEFORE selector writes \\(81c, 8f8\\): the one healthy sample",
+  "\\[gr2w\\] t=[0-9]+ s AFTER: the one healthy sample, looked, [0-9]+ writes, old value [0-9a-f]{8} put back",
+  "\\[gr2\\] healthy sample t=[0-9]+ s: RIGHT;",
+  "\\[f0\\] t=1[2-9][0-9]{2} s switch=off ",
+  "\\[f0r\\] t=1[2-9][0-9]{2} s switch=off ",
+  "\\[f816\\] t=1[2-9][0-9]{2} s switch=on ",
+  "\\[gr2k\\] t=1[2-9][0-9]{2} s jobs sent [0-9]+ = finished [0-9]+ \\+ killed [0-9]+ \\+ running [0-9]+: verdict [01]\\n",
+  "\\[gr2\\] t=1[2-9][0-9]{2} s hangs recovered [0-9]+ captured [0-9]+; buffer events [0-9]+; verdict 1\\n",
+]
+forbid = [
+  "panic(",
+  "AMETHYST GPU-GR: [gr] STOP code",
+  "AMETHYST GPU-GR: [gr] off: ",
+  "AMETHYST GPU-GR: [gr] planned reset",
+  "s hang injected into WebKit",
+  "this driver has no gr2 parts",
+  "code -874",
+  "code -875",
+  "code -876",
+  "verdict -874",
+  "verdict -875",
+  "verdict -876",
+  "verdict=-877",
+  "verdict -879",
+  "g8b fail -816",
+  "g8b fail -804",
+  "crash reason",
+]

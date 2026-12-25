@@ -98,8 +98,8 @@ so the CPU copies the same frame too. PROVEN in code. "Retirement refused, check
 Whether this makes the garbled letters is a GUESS. Fix: also check `gpuRequest`, plus the ready `retire-fix`.
 
 **f0-816:** the rule arms on refused frames too (`framesSeen`, NativeGOPPresenter.cpp). Now it arms on the first finished frame.
-This explains -816 with 0 finished frames (g8d2, GR-1b, g8d3, g8d4). It does **not** explain -816 after hundreds of finished frames
-(g8b3b, g8b4, g8d, A2, A3): those can come back.
+This explains -816 before the first finished frame: g8d2 and GR-1b only. Corrected 2026-12-25 by the log replay: g8d3 and g8d4 had 3 finished frames
+before their first alarm, so those stay, like g8b3b, g8b4, g8d, A2 and A3.
 
 ### Boot 1's switches (added to `amethyst-webkit-lc`)
 | Bit | What | Log row | Codes |
@@ -115,7 +115,7 @@ All six: 1832951 + 528482304 = **530315255**. Without them the same image behave
 A hang-free boot is no proof of a fix: f0 may change the timing.
 
 ## 5. Boot table
-Codes: next free is -874. The numbers below are reserved only when built, in this order.
+Codes: next free is -880. The numbers below are reserved only when built, in this order.
 
 | Boot | Image | Changes and switches | Pass | Fail codes | What we learn |
 |---|---|---|---|---|---|
@@ -180,7 +180,7 @@ A stage's own check (boot 3: the app tour) comes after minute 20, before the res
 | Merged, hang captured | 5 |
 | Merged, no hang seen | 4 |
 
-q0-args gets no boot yet. Corrected 2026-12-25: the command line is 998 bytes, not 966 (the tool counted `$WIFI_LC` as 8 characters instead of 40). Boot 1 makes it exactly 1000, the limit: **the next argument or a longer number needs room first.** Failed tries are not included.
+q0-args gets no boot yet. Corrected 2026-12-25: the command line is 998 bytes, not 966 (the tool counted `$WIFI_LC` as 8 characters instead of 40). Boot 1 makes it exactly 1000, the limit: **0 bytes free: q0-args goes into the next image, before any new argument or longer number (section 11).** Failed tries are not included.
 The two clean boots of section 6 are boots from this table, not extra ones.
 
 ## 9. What I corrected in the agents' work
@@ -199,5 +199,22 @@ Not checked by me: the Turnip source lines behind cause 1a, and the letter-uploa
 ## 10. Owner's answers (2026-12-25)
 1. A9 froze on Google while typing a search, as the suggestions appeared. No other page was open. w6-fast did the same (then GitHub) without a freeze.
 2. Pages: Wikipedia IPad, Commons Cat, WebGL aquarium last. All three answered from the PC on 2026-12-25 (not tried on the phone).
-3. q0-args = boot arguments built into the kernel. Left out until a switch does not fit.
+3. q0-args = boot arguments built into the kernel. Owner 2026-12-25: in the next image, before any new argument.
 4. f0 and the capture share boot 1.
+
+## 11. Before boot 1's image (owner's checks, 2026-12-25)
+- **Command line:** 1000 bytes before and after the real `boot-stamped.py` (stamp and offset); only the clock value changes, the last argument is still there.
+- **Selector registers (81c, 8f8):** never written by the 0.5 s hang check. Written once for one healthy job, first new job from t=1080 s; after that only for a
+  job at least 0.5 s old, and at a hang. A row on storage before and after; the old value goes back and is read back. A sleeping selector is never written.
+- **f0-816 on the old logs** (`check-f0-816-logs.py`): 2 of 13 alarms go away (g8d2 at 51 s, gr1b at 52 s: no finished frame yet). 11 stay.
+- **Fallback:** `boot-m5-gr2-nof0.img`, same kernel, 387708919 (f0 and f0r off). Only if the display breaks.
+
+### q0-args: plan only, no code yet
+Goal: room for new arguments. The line is full (1000 of 1000); XNU's own limit is 1024 with the end mark, so raising the loader's limit gives 23 bytes at most.
+1. The image keeps only what must change per boot or per image on the line: `amethyst-epoch` or `amethyst-rtc-offset`, `amethyst-webkit-lc`, `-v`, and what the loader reads itself.
+2. All fixed arguments go into one table in the kernel, made at build time from the same BASE line.
+3. `PE_parse_boot_argn` looks at the line first, then at the table: the line always wins, so one value can still be changed without a new kernel.
+4. To check first in the code: who reads the line before that function works (loader, early start-up), and who reads the raw text instead (launchd, `kern.bootargs`). Those arguments stay on the line.
+5. PC test: every argument of today's line gives the same value through the new way; unknown names give nothing; a name on both gives the line's value.
+6. The log prints the number of arguments from each place, no values of private ones. Off switch: an empty table = today's behaviour.
+Risk: an argument read too early is silently missing. So the first image moves only arguments that step 4 proved safe.

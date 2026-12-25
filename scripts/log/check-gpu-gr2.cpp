@@ -48,12 +48,21 @@ int main(int argc, char **argv) {
     for (uint32_t r = 0; r < 0x40000; ++r) {
         reads += agc2_read_ok(r);
         for (uint32_t v : {0u, 1u, 0x1000u, 0x2000u, 0x3000u, 0x7004u, 0x7005u, 0x7010u, 0x7011u, 0xffffffffu}) {
-            const bool ok = (r == 0x81c && (v == 0 || v == 0x1000 || v == 0x2000)) || (r == 0x8f8 && (v == 0 || v == 0x7005 || v == 0x7010));
-            CHECK(agc2_write_ok(r, v) == ok);
+            agc2_guard shut = {0, 0x3000, 1, 0x41, 1, 0}, blind = {1, 0, 0, 0, 0, 0}, g = {1, 0x3000, 1, 0x41, 1, 0};
+            CHECK(!agc2_write_ok(&shut, r, v) && !agc2_write_ok(&blind, r, v));   // outside a look, or the old value not read: nothing
+            CHECK(agc2_write_ok(&g, r, v) == ((r == 0x81c && (v == 0x3000 || v == 0x1000 || v == 0x2000)) || (r == 0x8f8 && (v == 0x7005 || v == 0x7010))));
         }
     }
-    CHECK(reads == NAC_GLOBALS + NAC_PIPES + 4);
-    CHECK(agc2_gate_at(false, 0x12, 0) && agc2_gate_at(false, NAC_INT0, 0) && agc2_gate_at(true, 0x81c, 0x1000) && !agc2_gate_at(true, 0x81c, 0) && !agc2_gate_at(false, 0x900, 0) && !agc2_gate_at(true, 0x8f8, 0x7005));
+    CHECK(reads == NAC_GLOBALS + NAC_PIPES + 5);
+    {   // the first read of a look is the old value; another pipe has its own debug choice
+        agc2_guard g = {1, 0, 0, 0, 0, 0};
+        agc2_note_read(&g, 0x81c, 7); agc2_note_read(&g, 0x81c, 8); CHECK(agc2_write_ok(&g, 0x81c, 7) && !agc2_write_ok(&g, 0x81c, 8));
+        agc2_note_read(&g, 0x8f8, 5); CHECK(agc2_write_ok(&g, 0x8f8, 5)); CHECK(agc2_write_ok(&g, 0x81c, 0x2000) && !agc2_write_ok(&g, 0x8f8, 5) && !agc2_write_ok(&g, 0x8f8, 0x7005));
+    }
+    // when: the sample from its fixed second on, until done or 100 calls; slow looks 400 ms apart, 240 in a boot, each with its own switch
+    CHECK(!agc2_sample_due(AMS_ALL, AGC2_SAMPLE_AT - 1, 0, 0) && agc2_sample_due(AMS_CAPTURE, AGC2_SAMPLE_AT, 0, 0) && !agc2_sample_due(AMS_ALL, AGC2_SAMPLE_AT, 0, 1) && !agc2_sample_due(AMS_ALL, AGC2_SAMPLE_AT, 100, 0) && !agc2_sample_due(AMS_SHADOW, AGC2_SAMPLE_AT, 0, 0));
+    CHECK(!agc2_look_due(AMS_ALL, 0, 9000, 0, 0) && agc2_look_due(AMS_SHADOW, 5, 9000, 0, 0) && !agc2_look_due(AMS_SHADOW, 5, 9000, 8601, 0) && agc2_look_due(AMS_SHADOW, 5, 9000, 8600, 0) && !agc2_look_due(AMS_ALL, 5, 9000, 0, 240) && !agc2_look_due(AMS_CAPTURE, 5, 9000, 0, 0));
+    CHECK(agc2_gate_at(false, 0x12, 0) && agc2_gate_at(false, NAC_INT0, 0) && !agc2_gate_at(true, 0x81c, 0x1000) && !agc2_gate_at(true, 0x81c, 0) && !agc2_gate_at(false, 0x900, 0) && !agc2_gate_at(true, 0x8f8, 0x7005));
     // each switch turns on its own part only
     CHECK(!agc2_watch(AMS_ALL & ~(AMS_CAPTURE | AMS_SHADOW)) && agc2_watch(AMS_CAPTURE) == NAC_WATCH_CAPTURE && agc2_watch(AMS_SHADOW) == NAC_WATCH_SHADOW);
     // verdicts
@@ -61,7 +70,7 @@ int main(int argc, char **argv) {
     CHECK(agc2_capture_verdict(AMS_ALL & ~AMS_CAPTURE, 5, 0, 1, &s) == 0 && agc2_capture_verdict(AMS_CAPTURE, 0, 0, 0, &s) == 0 && agc2_capture_verdict(AMS_CAPTURE, 1, 0, 0, &s) == -874);
     CHECK(agc2_capture_verdict(AMS_CAPTURE, 1, 1, 0, &s) == 1 && agc2_capture_verdict(AMS_CAPTURE, 0, 0, 1, &s) == -876);
     s.done = 2; CHECK(agc2_capture_verdict(AMS_CAPTURE, 1, 1, 0, &s) == -875); s.done = 1; CHECK(agc2_capture_verdict(AMS_CAPTURE, 0, 0, 0, &s) == 1);
-    s.aperture_bad = 1; CHECK(agc2_capture_verdict(AMS_CAPTURE, 0, 0, 0, &s) == -876);
+    s.left = 1; CHECK(agc2_capture_verdict(AMS_CAPTURE, 0, 0, 0, &s) == -876);
     const uint32_t good[4] = {10, 7, 1, 2}, none[4] = {10, 8, 0, 2}, bad[4] = {10, 7, 0, 2};
     CHECK(agc2_killed_verdict(AMS_KILLED, good) == 1 && !agc2_killed_verdict(AMS_KILLED, none) && agc2_killed_verdict(AMS_KILLED, bad) == -879 && !agc2_killed_verdict(AMS_CAPTURE, bad));
     CHECK(!agc2_shadow_verdict(AMS_SHADOW, &w)); w.slow_count = 1; CHECK(agc2_shadow_verdict(AMS_SHADOW, &w) == 1); w.wrong = 1; CHECK(agc2_shadow_verdict(AMS_SHADOW, &w) == -878 && !agc2_shadow_verdict(AMS_CAPTURE, &w));

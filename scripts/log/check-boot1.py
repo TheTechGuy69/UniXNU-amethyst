@@ -135,10 +135,10 @@ def board_build(tmp, name, edit=None, inc=None):
                        capture_output=True, text=True)
     need(not p.returncode, f'board {name}: {p.stderr[-2500:]}'); return d / 't'
 def ran(exe, *args): return subprocess.run([exe, *args], capture_output=True, text=True, env=dict(os.environ, ASAN_OPTIONS='detect_leaks=0'))
-BOARD_MUTANTS = [('AmethystGpuCapture.h', 'reg == NAC_APERTURE) return !v ||', 'reg == NAC_APERTURE) return v < 0x4000 ||'), ('AmethystGpuCapture.h', '(!v || (v >= NAC_DBG_FIRST && v <= NAC_DBG_LAST))', 'v <= NAC_DBG_LAST'),
+BOARD_MUTANTS = [('AmethystGpuCapture.h', 'if (!g->open) return false;', ''), ('AmethystGpuCapture.h', 'if (!g->aperture_have || !(', 'if (!('), ('AmethystGpuCapture.h', '        g->dbg_have = 0; ', '        '), ('AmethystGpuCapture.h', 't >= AGC2_SAMPLE_AT', 't'), ('AmethystGpuCapture.h', '(v >= NAC_DBG_FIRST && v <= NAC_DBG_LAST)', 'v <= NAC_DBG_LAST'), ('AmethystGpuCapture.h', '&& !g->aperture_have) {', ') {'),
     ('AmethystGpuCapture.h', 'if (reg == nac_pipe_regs[i]) return true;', 'if (reg <= nac_pipe_regs[i]) return true;'), ('AmethystGpuCapture.h', 'if (hangs > captures) return -874;', 'if (hangs > captures + 99) return -874;'),
     ('AmethystGpuCapture.h', 'if (s->done == 2) return -875;', ''), ('AmethystGpuCapture.h', 'c[1] + c[2] + c[3]', 'c[1] + c[3]'), ('AmethystGpuCapture.h', 'w->wrong ? -878 : ', ''),
-    ('AmethystGpuCapture.h', '*shown != n; ++*shown', '*shown != n; *shown = n'), ('AmethystGpuCapture.h', 'reg == NAC_APERTURE && v :', 'reg == NAC_APERTURE && v + 1 :'),
+    ('AmethystGpuCapture.h', '*shown != n; ++*shown', '*shown != n; *shown = n'), ('AmethystGpuCapture.h', '|| reg == NAC_INT0);}', ');}'),
     ('track.inc', 'l.completed = g2Ended(st);', 'l.completed = st.completed;'), ('track.inc', 'agc2_ended(gG2Lc,', 'agc2_ended(AMS_KILLED,')]
 def board(tmp):
     exe = board_build(tmp, 'new'); r = ran(exe); need(not r.returncode, 'board: ' + r.stdout + r.stderr[-1500:])
@@ -177,7 +177,9 @@ def driver_run(tmp, name, test, objs, edit=None, rev=None, extra=None):
     (w / 'tests/hang_stubs.cpp').write_text('\n'.join(l for l in (w / 'tests/sink_stubs.cpp').read_text().splitlines() if 'proc_selfname' not in l) + '\n')
     for h in ('IOKit/IOTypes.h', 'IOKit/IOLib.h', 'IOKit/IOBufferMemoryDescriptor.h', 'IOKit/IODeviceMemory.h', 'kern/task.h'):
         (w / 'stub' / h).parent.mkdir(parents=True, exist_ok=True); (w / 'stub' / h).write_text('#pragma once\n')
-    stubs = 'sink_stubs.cpp' if test == 'test_sink' else 'hang_stubs.cpp'
+    stubs = 'sink_stubs.cpp' if test == 'test_sink' else 'hang_stubs.cpp' if test in ('test_hang', 'test_capture', 'test_killed') else 'weak_stubs.cpp'
+    (w / 'tests/weak_stubs.cpp').write_text(re.sub(r'(?m)^(extern "C" )?(IOReturn|bool|void|unsigned int|int) ', lambda m: (m[1] or '') + '__attribute__((weak)) ' + m[2] + ' ',
+                                                   (w / 'tests/sink_stubs.cpp').read_text()))   # the test's own stand-ins win
     p = subprocess.run(['c++', '-std=c++17', *SAN, '-w', '-include', 'tests/XnuMemoryFixture.h', '-include', 'tests/sink_host.h', '-I', 'stub', '-I', '.', '-I', 'tests', '-I', SMMU4K, '-I', PM4,
                         f'tests/{test}.cpp', f'tests/{stubs}', *DRIVER_SRCS, *objs, '-o', 't'], cwd=w, capture_output=True, text=True)
     if p.returncode: return None, p.stderr[-2500:]
@@ -195,9 +197,9 @@ int main() {   // one hang, one recovery, then idle: is every job sent accounted
 }
 """
 S, H, C = 'NativeAdrenoSubmit.cpp', 'NativeAdrenoCapture.h', 'NativeAdrenoUserClient.cpp'
-DRIVER_MUTANTS = [(S, '        ++stats_.killed;\n', ''), (S, 'if(native_adreno_watch&NAC_WATCH_SHADOW) {', 'if(1) {'), (H, '    if(touched) {', '    if(0) {'),
-    (H, '        if(io->write(NAC_DBG_ADDR,0) && !bad)bad=NAC_DBG_ADDR;\n', ''), (H, 'left<=o.size?o.size-left:0', 'left'), (H, 'if(i+1+p.count>pos)', 'if(i+p.count>pos)'),
-    (H, 'if(!still_running)return;', ''), (H, '>=NAC_SAMPLE_WRONG)s->done=2;\n}', '>=NAC_SAMPLE_WRONG)s->done=0;\n}'), (H, '!s->int_base && (int0', '(int0'), (H, 'else {if(s->have_pos)++s->row.moved;s->still=1;}', 'else {if(s->have_pos)++s->row.moved;}'),
+DRIVER_MUTANTS = [(S, '        ++stats_.killed;\n', ''), (S, '    if(!(native_adreno_watch&NAC_WATCH_SHADOW))return;\n', ''), (S, '    native_adreno_watched.look_fence=nac_slow_wants(&slow_);\n}\n', '    native_adreno_watched.look_fence=nac_slow_wants(&slow_);(void)slowLook();\n}\n'), (S, 'done==before || done>=last', 'done>=last'), (S, ' || native_adreno_watched.sample.done || ', ' || '), (H, '    if(touched) {', '    if(0) {'),
+    (H, 'io->write(NAC_DBG_ADDR,old)', 'io->write(NAC_DBG_ADDR,0x7005)'), (H, 'io->write(NAC_APERTURE,r->aperture_old)', 'io->write(NAC_APERTURE,0x1000)'), (H, ' || r->aperture_back!=r->aperture_old', ''), (H, 'if(!debug || bad)continue;', 'if(bad)continue;'), (H, 's->checks>=NAC_LOOK_CHECKS && ', ''), (H, ' || old==NAC_ASLEEP', ''), (H, ' || r->aperture_old==NAC_ASLEEP', ''), (H, 'left<=o.size?o.size-left:0', 'left'), (H, 'if(i+1+p.count>pos)', 'if(i+p.count>pos)'),
+    (H, 'still_running?2u:3u', '2u'), (H, '!r->ok?3u:', ''), (H, '!s->int_base && (int0', '(int0'), (H, 'else {if(s->have_pos)++s->row.moved;s->still=1;}', 'else {if(s->have_pos)++s->row.moved;}'),
     (H, '&& (int32_t)(e->done-j->fence)<0 && e->handle<j->vm_next', '&& e->handle<j->vm_next'), (H, 'if(u->page && u->page==e->page', 'if(0 && u->page==e->page'), (H, 'v->complete=!first ||', 'v->complete=1 ||'),
     (S, '!own->sampleWord(wait.at,&f.cpu,&f.ram)', '!own->sampleWord(wait.at,&f.cpu,&f.cpu)'), (S, 'if(row.end==1 && row.new_ms)', 'if(row.new_ms)'), (S, 'nac_slow_end(&slow_,native_adreno_vm_now_us?native_adreno_vm_now_us():0,2,&row)', 'nac_slow_end(&slow_,native_adreno_vm_now_us?native_adreno_vm_now_us():0,1,&row)'),
     (C, '        noteLife(*entry,NAC_FREE_ASKED);\n', ''), (C, '            noteLife(entry,NAC_UNMAPPED);\n', ''), (C, '    noteLife(*entry,NAC_MAPPED);\n', ''), (C, 'if(!(native_adreno_watch&NAC_WATCH_CAPTURE))return;', '')]
@@ -211,8 +213,8 @@ def gr2(tmp):
     alive = [m[1].strip()[:70] for m, r in zip(DRIVER_MUTANTS, res) if r[0]]; need(not alive, 'gr2 mutants survived: ' + '; '.join(alive))
     return out + f'; the old driver loses the killed job; mutants {len(DRIVER_MUTANTS)}/{len(DRIVER_MUTANTS)} caught'
 def driver_old(tmp):
-    objs = driver_objs(tmp); tests = ['test_hang', 'test_sink']
-    with ThreadPoolExecutor(2) as pool: res = list(pool.map(lambda x: driver_run(tmp, 'o-' + x, x, objs), tests))
+    objs = driver_objs(tmp); tests = ['test_hang', 'test_sink', 'test_submit', 'test_userclient', 'test_bo_live', 'test_vm']
+    with ThreadPoolExecutor(6) as pool: res = list(pool.map(lambda x: driver_run(tmp, 'o-' + x, x, objs), tests))
     for n, r in zip(tests, res): need(r[0], f'{n}: {r[1]}')
     return '\n'.join(r[1] for r in res)
 

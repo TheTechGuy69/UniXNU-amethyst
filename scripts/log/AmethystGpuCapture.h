@@ -10,24 +10,44 @@
 #endif
 // Register numbers in words. The aperture is read back once; everything else is the driver's own two lists, the debug data word and INT_0.
 static inline bool agc2_read_ok(uint32_t reg) {
-    if (reg == NAC_APERTURE || reg == NAC_DBG_DATA || reg == nac_status_reg[0] || reg == nac_status_reg[1]) return true;
+    if (reg == NAC_APERTURE || reg == NAC_DBG_ADDR || reg == NAC_DBG_DATA || reg == nac_status_reg[0] || reg == nac_status_reg[1]) return true;
     for (unsigned i = 0; i < NAC_GLOBALS; ++i) if (reg == nac_global_regs[i]) return true;
     for (unsigned i = 0; i < NAC_PIPES; ++i) if (reg == nac_pipe_regs[i]) return true;
     return false;
 }
-// The only writes: which pipe the next reads mean, and which debug word. Neither changes what the GPU does.
-static inline bool agc2_write_ok(uint32_t reg, uint32_t v) {
-    if (reg == NAC_APERTURE) return !v || v == nac_aperture_of[0] || v == nac_aperture_of[1];
-    return reg == NAC_DBG_ADDR && (!v || (v >= NAC_DBG_FIRST && v <= NAC_DBG_LAST));
+// The only writes: which pipe the next reads mean, which debug word, and each one's old value (as last read before our first write). A look may be
+// open only between the board's two rows (agc2_look).
+struct agc2_guard {uint32_t open, aperture_old, aperture_have, dbg_old, dbg_have, writes;};
+static inline void agc2_note_read(struct agc2_guard *g, uint32_t reg, uint32_t v) {   // the first read of a selector in a look is its old value
+    if (reg == NAC_APERTURE && !g->aperture_have) {g->aperture_old = v; g->aperture_have = 1;}
+    if (reg == NAC_DBG_ADDR && !g->dbg_have) {g->dbg_old = v; g->dbg_have = 1;}
 }
-// Where the GPU's power is checked again: before each batch of reads (its first register), the lone INT_0 read, and each choice of a pipe.
-static inline bool agc2_gate_at(bool write, uint32_t reg, uint32_t v) {return write ? reg == NAC_APERTURE && v : reg == nac_global_regs[0] || reg == NAC_INT0;}
+static inline bool agc2_write_ok(struct agc2_guard *g, uint32_t reg, uint32_t v) {
+    if (!g->open) return false;
+    if (reg == NAC_APERTURE) {
+        if (!g->aperture_have || !(v == g->aperture_old || v == nac_aperture_of[0] || v == nac_aperture_of[1])) return false;
+        g->dbg_have = 0;   // another pipe: its debug choice is its own
+        return true;
+    }
+    return reg == NAC_DBG_ADDR && g->dbg_have && (v == g->dbg_old || (v >= NAC_DBG_FIRST && v <= NAC_DBG_LAST));
+}
+// When: the healthy sample once, in this window of the hold (the WebGL page: long jobs); a slow job every 400 ms while the driver wants looks.
+#define AGC2_SAMPLE_AT 1080u
+#define AGC2_SAMPLE_TRIES 100u   // calls of up to 50 ms until a job has just begun; no write before that
+#define AGC2_LOOK_MS 400u
+#define AGC2_LOOKS_BOOT 240u     // looks at slow jobs in one boot
+static inline bool agc2_look_due(uint32_t lc, uint32_t look_fence, uint64_t now_ms, uint64_t last_ms, uint32_t looks) {
+    return (lc & AMS_SHADOW) && look_fence && looks < AGC2_LOOKS_BOOT && (!last_ms || now_ms - last_ms >= AGC2_LOOK_MS);
+}
+static inline bool agc2_sample_due(uint32_t lc, uint32_t t, uint32_t tries, uint32_t done) {return (lc & AMS_CAPTURE) && !done && t >= AGC2_SAMPLE_AT && tries < AGC2_SAMPLE_TRIES;}
+// Where the GPU's power is checked again: before each batch of reads (its first register), the lone INT_0 read, and never before a write that puts a value back.
+static inline bool agc2_gate_at(bool write, uint32_t reg, uint32_t v) {(void)v; return !write && (reg == nac_global_regs[0] || reg == NAC_INT0);}
 static inline uint32_t agc2_watch(uint32_t lc) {return (lc & AMS_CAPTURE ? NAC_WATCH_CAPTURE : 0u) | (lc & AMS_SHADOW ? NAC_WATCH_SHADOW : 0u);}
 
 // Verdicts: 1 good, 0 not judged (switch off, or nothing happened that could show it), else the code. hangs: recovered ones; captures: those with rows.
 static inline int agc2_capture_verdict(uint32_t lc, uint32_t hangs, uint32_t captures, uint32_t aperture_bad, const struct NacSample *s) {
     if (!(lc & AMS_CAPTURE)) return 0;
-    if (aperture_bad || s->aperture_bad) return -876;
+    if (aperture_bad || s->left) return -876;
     if (hangs > captures) return -874;
     if (s->done == 2) return -875;
     return s->done == 1 || captures ? 1 : 0;
@@ -61,7 +81,7 @@ static void agc2_regs_row(const struct NacRegs *r, unsigned n) {
             AGC2_LOG("AMETHYST GPU-GR: [gr2] regs %u %s ib%u %08x%08x left %x size %x; debug %08x%08x size %x offset %x\n", n, agc2_pipe[p], l + 1, g[8 + 4 * l], g[7 + 4 * l], g[9 + 4 * l],
                      g[10 + 4 * l], d[4 * l + 1], d[4 * l], d[4 * l + 2], d[4 * l + 3]);
     }
-    if (r->aperture_back) AGC2_LOG("AMETHYST GPU-GR: [gr2] regs %u the pipe choice was NOT put back: %08x, code -876\n", n, r->aperture_back);
+    AGC2_LOG("AMETHYST GPU-GR: [gr2] regs %u pipe choice before %08x, after %08x%s\n", n, r->aperture_old, r->aperture_back, r->left ? ": NOT PUT BACK, code -876" : "");
 }
 static void agc2_window_rows(const struct NacCapture *c, unsigned i) {
     const struct NacWindow *w = &c->window[i];
@@ -143,8 +163,9 @@ static void agc2_slow_rows(const struct NacWatch *w, uint32_t *shown) {
     for (; *shown != n; ++*shown) agc2_slow_row(&w->slow[*shown % NAC_SLOW_ROWS]);
 }
 static void agc2_sample_row(const struct NacSample *s, unsigned t) {
-    AGC2_LOG("AMETHYST GPU-GR: [gr2] healthy sample t=%u s: %s; %u looks, %u at a job still running; fence %u base %llx found by %s%s\n", t,
-             s->done == 1 ? "RIGHT" : s->done ? "WRONG REGISTERS, code -875" : "none yet", s->tries, s->running, s->fence, (agc2_u)s->base, s->by & 1 ? "registers" : "", s->by & 2 ? " debug" : "");
+    AGC2_LOG("AMETHYST GPU-GR: [gr2] healthy sample t=%u s: %s; fence %u base %llx found by%s%s%s\n", t,
+             s->done == 1 ? "RIGHT" : s->done == 2 ? "WRONG REGISTERS, code -875" : s->done ? "NOT JUDGED (the job ended first, or a register was refused)" : "none", s->fence, (agc2_u)s->base, s->by & 1 ? " registers" : "",
+             s->by & 2 ? " debug" : "", s->by & 4 ? " registers, a buffer outside the job" : "");
     if (s->done) agc2_regs_row(&s->regs, 0);
 }
 #endif

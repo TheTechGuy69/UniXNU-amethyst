@@ -26,7 +26,7 @@ EXPECTED_DIFF = {'NativeAdrenoPublish.cpp'}
 if os.environ.get('AMETHYST_G8B3') == '1':
     # G8b-3b (AMETHYST_G8B3B=1 too): NativeAdreno cbebefd = 1987fd4 + backboardd never yields; the same files differ from 25a3360.
     # G8b-4 (AMETHYST_G8B4=1 too): + NativeAdrenoTurn.h (turns: quantum, the display first, fair bound; switch cost, queue snapshot).
-    PIN = KIT / ('gpu-gr1b-pin.txt' if os.environ.get('AMETHYST_GR1B') == '1' else 'gpu-gr1a2-pin.txt' if os.environ.get('AMETHYST_GR1A2') == '1' else 'gpu-gr1a-pin.txt' if os.environ.get('AMETHYST_GR1A') == '1' else 'gpu-g8b5-pin.txt' if os.environ.get('AMETHYST_G8B5') == '1' else 'gpu-g8b4-pin.txt' if os.environ.get('AMETHYST_G8B4') == '1' else 'gpu-g8b3b-pin.txt' if os.environ.get('AMETHYST_G8B3B') == '1' else 'gpu-g8b3-pin.txt')
+    PIN = KIT / ('gpu-gr2-pin.txt' if os.environ.get('AMETHYST_GR2') == '1' else 'gpu-gr1b-pin.txt' if os.environ.get('AMETHYST_GR1B') == '1' else 'gpu-gr1a2-pin.txt' if os.environ.get('AMETHYST_GR1A2') == '1' else 'gpu-gr1a-pin.txt' if os.environ.get('AMETHYST_GR1A') == '1' else 'gpu-g8b5-pin.txt' if os.environ.get('AMETHYST_G8B5') == '1' else 'gpu-g8b4-pin.txt' if os.environ.get('AMETHYST_G8B4') == '1' else 'gpu-g8b3b-pin.txt' if os.environ.get('AMETHYST_G8B3B') == '1' else 'gpu-g8b3-pin.txt')
     OLD = PROJECT / '.scratch/gpu-src/NativeAdreno-25a3360'
     EXPECTED_DIFF = {'NativeAdrenoBusy.h', 'NativeAdrenoDiag.h', 'NativeAdrenoRing.cpp', 'NativeAdrenoRing.h', 'NativeAdrenoStatusLog.h', 'NativeAdrenoSubmit.cpp',
                      'NativeAdrenoSubmit.h'} | ({'NativeAdrenoTurn.h'} if os.environ.get('AMETHYST_G8B4') == '1' else set()) \
@@ -35,7 +35,9 @@ if os.environ.get('AMETHYST_G8B3') == '1':
         | ({'NativeAdrenoSink.h', 'NativeAdrenoUserClient.cpp', 'NativeAdrenoUserClient.h', 'tests/test_sink.cpp', 'tests/sink_stubs.cpp', 'tests/sink_host.h'}
            if os.environ.get('AMETHYST_GR1A2') == '1' else set()) \
         | ({'NativeAdrenoHang.h', 'NativeAdrenoVm.h', 'tests/test_hang.cpp'}   # GR-1b: + the hang recovery (alive job, ban, injection)
-           if os.environ.get('AMETHYST_GR1B') == '1' else set())   # GR-1a: NativeAdreno 2f89fed = ba74198 + the planned restart, the SMMU reprogram; GR-1a2: 243d3f5 = 2f89fed + the sink after a failed reset
+           if os.environ.get('AMETHYST_GR1B') == '1' else set()) \
+        | ({'NativeAdrenoCapture.h', 'tests/test_capture.cpp', 'tests/test_submit.cpp', 'tests/test_userclient.cpp'}   # GR-2 boot 1: + the hang capture, killed count, shadow rule
+           if os.environ.get('AMETHYST_GR2') == '1' else set())   # GR-1a: NativeAdreno 2f89fed = ba74198 + the planned restart, the SMMU reprogram; GR-1a2: 243d3f5 = 2f89fed + the sink after a failed reset
 elif os.environ.get('AMETHYST_G8B2') == '1':
     PIN = KIT / 'gpu-g8b2-pin.txt'
     OLD = PROJECT / '.scratch/gpu-src/NativeAdreno-60f96ee'

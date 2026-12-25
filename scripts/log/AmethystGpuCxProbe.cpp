@@ -3243,11 +3243,17 @@ void grDetailRows() {
 // ---- gr2 (boot 1): the driver's capture, the healthy sample, the slow jobs and the killed count: hooks, rows, verdicts (AmethystGpuCapture.h) ----
 #ifdef AMETHYST_HAVE_GR2
 extern "C" bool native_adreno_hang_capture(NacCapture *) __attribute__((weak));
+extern "C" bool native_adreno_slow_look(void) __attribute__((weak));
+extern "C" volatile uint32_t native_adreno_hang_fence __attribute__((weak));
+extern "C" bool native_adreno_healthy_look(uint32_t) __attribute__((weak));
 extern "C" bool native_adreno_job_counts(uint32_t[4]) __attribute__((weak));
 extern "C" bool native_adreno_process_jobs(uint32_t, char[20], uint32_t *, uint32_t *) __attribute__((weak));
 extern "C" unsigned amethyst_free_mib(void) __attribute__((weak));   // AmethystGpuLive.cpp
 NacCapture gG2Capture;   // 9 KiB: not on a stack
 uint32_t gG2Hangs, gG2Captures, gG2ApertureBad, gG2SlowShown, gG2SampleShown;
+agc2_guard gG2Guard;     // selector writes only between g2Before and g2After
+uint64_t gG2LookMs;
+uint32_t gG2LookFrom, gG2SampleTries;
 bool gG2Open;            // the power gate's last answer; a batch that began while it was closed reads nothing
 bool g2Va(uint32_t reg, uintptr_t *va) {
     if (!gG4dVa[AG4D_WIN_GPU] || reg * 4u > kG4dBytes[AG4D_WIN_GPU] - 4u) return false;
@@ -3263,11 +3269,13 @@ int g2Read(uint32_t reg, uint32_t *value) {
     uintptr_t va = 0;
     if (!agc2_read_ok(reg) || !g2Va(reg, &va) || !g2Gate(false, reg, 0)) return 1;
     *value = AG_MMIO_READ32(va);
+    agc2_note_read(&gG2Guard, reg, *value);
     return 0;
 }
 int g2Write(uint32_t reg, uint32_t value) {
     uintptr_t va = 0;
-    if (!agc2_write_ok(reg, value) || !g2Va(reg, &va) || !g2Gate(true, reg, value)) return 1;
+    if (!agc2_write_ok(&gG2Guard, reg, value) || !g2Va(reg, &va) || !g2Gate(true, reg, value)) return 1;
+    ++gG2Guard.writes;
     AG_MMIO_WRITE32(va, value);
     __asm__ volatile("dsb sy" ::: "memory");
     return 0;
@@ -3284,12 +3292,55 @@ void g2Arm() {   // as the hold starts, on or off
     IOLog("AMETHYST GPU-GR: [boot1] switches: f0 %d, f0-816 %d, killed count %d, capture %d, retirement %d, new hang rule (log only) %d\n", !!(lc & AMS_F0), !!(lc & AMS_816),
           !!(lc & AMS_KILLED), !!(lc & AMS_CAPTURE), !!(lc & AMS_RETIRE), !!(lc & AMS_SHADOW));
 }
-bool g2Capture() {return (gG2Lc & AMS_CAPTURE) && native_adreno_hang_capture && native_adreno_hang_capture(&gG2Capture);}   // no log inside: the driver's lock
+// Every look: a row on storage BEFORE the first selector write, and one after the last. A phone that dies between them died in our look.
+void g2Before(const char *what, uint32_t fence, unsigned t) {
+    IOLog("AMETHYST GPU-GR: [gr2w] t=%u s BEFORE selector writes (81c, 8f8): %s, fence %u\n", t, what, fence);
+    grFlushRow();
+    gG2Guard = {};
+    gG2Guard.open = 1;
+    gG2LookFrom = static_cast<uint32_t>(grNow());
+}
+void g2After(const char *what, bool looked, uint32_t left, unsigned t) {
+    const uint32_t us = static_cast<uint32_t>(grNow()) - gG2LookFrom;
+    gG2Guard.open = 0;
+    IOLog("AMETHYST GPU-GR: [gr2w] t=%u s AFTER: %s, %s, %u writes, old value %08x %s, %u us\n", t, what, looked ? "looked" : "not needed any more", gG2Guard.writes, gG2Guard.aperture_old,
+          !gG2Guard.writes ? "untouched" : left ? "NOT PUT BACK, code -876" : "put back", us);
+    grFlushRow();
+}
+bool g2Capture(unsigned t) {   // no log inside the driver's call: its lock
+    if (!(gG2Lc & AMS_CAPTURE) || !native_adreno_hang_capture) return false;
+    g2Before("hang capture", &native_adreno_hang_fence ? native_adreno_hang_fence + 1u : 0u, t);
+    const bool ok = native_adreno_hang_capture(&gG2Capture);
+    g2After("hang capture", ok, ok && (gG2Capture.regs[0].left || gG2Capture.regs[1].left), t);
+    return ok;
+}
+void g2Poll(unsigned t) {   // the hold's thread, every 100 ms, right after the recovery's own poll
+    if (!gG2Lc || gGrDown) return;
+    NacWatch &w = native_adreno_watched;
+    const uint64_t ms = grNow() / 1000u;
+    if (native_adreno_slow_look && agc2_look_due(gG2Lc, w.look_fence, ms, gG2LookMs, w.looks)) {
+        const uint32_t left = w.left;
+        g2Before("slow job", w.look_fence, t);
+        const bool looked = native_adreno_slow_look();
+        g2After("slow job", looked, w.left != left, t);
+        if (w.left != left) ++gG2ApertureBad;
+        gG2LookMs = grNow() / 1000u;
+    } else if (native_adreno_healthy_look && agc2_sample_due(gG2Lc, t, gG2SampleTries, w.sample.done)) {
+        if (!gG2SampleTries) g2Before("the one healthy sample, at the next job that begins", 0, t);
+        ++gG2SampleTries;
+        gG2Guard = {};   // a slow job's look may have come between
+        gG2Guard.open = 1;
+        gG2LookFrom = static_cast<uint32_t>(grNow());
+        const bool looked = native_adreno_healthy_look(50);
+        gG2Guard.open = 0;
+        if (looked || gG2SampleTries >= AGC2_SAMPLE_TRIES) g2After("the one healthy sample", looked, w.sample.left, t);
+    }
+}
 void g2CaptureRows(unsigned t) {
     const ag7d_state &s = amethyst_gpu_g7d;
     const agc2_board b = {t, gAgLevel->khz, {s.last[0], s.last[1]}, amethyst_free_mib ? amethyst_free_mib() : 0u};
     agc2_capture_rows(&gG2Capture, &b, gG2Capture.vm, gG2Capture.sent_ms);
-    gG2ApertureBad += (gG2Capture.regs[0].aperture_back != 0) + (gG2Capture.regs[1].aperture_back != 0);
+    gG2ApertureBad += gG2Capture.regs[0].left + gG2Capture.regs[1].left;
 }
 void g2Rows(unsigned t) {   // once a second: memory reads only; the counts take the driver's lock, once a minute
     if (!gG2Lc) return;
@@ -3298,7 +3349,7 @@ void g2Rows(unsigned t) {   // once a second: memory reads only; the counts take
     if (w.sample.done && !gG2SampleShown) {gG2SampleShown = 1; agc2_sample_row(&w.sample, t);}
     if (t % 60u) return;
     if (gG2Lc & AMS_CAPTURE) {
-        if (!w.sample.done) agc2_sample_row(&w.sample, t);
+        if (!w.sample.done && t > AGC2_SAMPLE_AT) agc2_sample_row(&w.sample, t);
         IOLog("AMETHYST GPU-GR: [gr2] t=%u s hangs recovered %u captured %u; buffer events %u; verdict %d\n", t, gG2Hangs, gG2Captures, native_adreno_life.count,
               agc2_capture_verdict(gG2Lc, gG2Hangs, gG2Captures, gG2ApertureBad, &w.sample));
     }
@@ -3316,6 +3367,7 @@ void g2Rows(unsigned t) {   // once a second: memory reads only; the counts take
 #else
 void g2Arm() {IOLog("AMETHYST GPU-GR: [boot1] this driver has no gr2 parts\n");}
 void g2Rows(unsigned) {}
+void g2Poll(unsigned) {}
 #endif
 // One reset: planned (the GPU idle) or of a hung GPU. Returns 0, -850 (planned: not idle within 500 ms, nothing touched), 1 (hung: the job
 // finished by itself, nothing touched) or the failed step's code. The driver holds its lock from the idle check to the end of our own job.
@@ -3331,7 +3383,7 @@ int grReset(bool hung, unsigned t) {
     grFlushRow();   // what is known so far, before the reset
     grFreeze(true);
 #ifdef AMETHYST_HAVE_GR2
-    const bool captured = hung && g2Capture();   // before the recovery touches the job or the fault record
+    const bool captured = hung && g2Capture(t);   // before the recovery touches the job or the fault record
     if (captured) {++gG2Captures; g2CaptureRows(t); grFlushRow();}
 #endif
     r.t0 = grNow();
@@ -3509,7 +3561,7 @@ unsigned g7iHold() {
         if (gGrBits) grArm();
     }
     for (;;) {
-        if (gGrBits && !gGrStop) for (unsigned i = 0; i < 10 && !gGrStop; ++i) {IOSleep(100); if (!l.closed || gGrPlan.state > AGY_WAIT) grPoll();}   // GR-1b
+        if (gGrBits && !gGrStop) for (unsigned i = 0; i < 10 && !gGrStop; ++i) {IOSleep(100); if (!l.closed || gGrPlan.state > AGY_WAIT) grPoll(); if (!l.closed) g2Poll(s.seconds);}   // GR-1b; gr2
         else IOSleep(1000);
         ++s.seconds;
         if (gGrStop && !gGrRestarted) grCountdown(s.seconds);
