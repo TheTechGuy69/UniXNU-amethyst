@@ -3318,7 +3318,7 @@ void g2Poll(unsigned t) {   // the hold's thread, every 100 ms, right after the 
     if (!gG2Lc || gGrDown) return;
     NacWatch &w = native_adreno_watched;
     const uint64_t ms = grNow() / 1000u;
-    if (native_adreno_slow_look && agc2_look_due(gG2Lc, w.look_fence, ms, gG2LookMs, w.looks)) {
+    if (native_adreno_slow_look && agc2_look_due(gG2Lc, agc2_sample_over(gG2Lc, t, gG2SampleTries, w.sample.done), w.look_fence, ms, gG2LookMs, w.looks)) {
         const uint32_t left = w.left;
         g2Before("slow job", w.look_fence, t);
         const bool looked = native_adreno_slow_look();

@@ -76,7 +76,7 @@ The only source. New error = next free number, always counting up. Never reuse, 
 | -872 | service closed | GR | any | The GPU service closed during the test: heat or a fault (was -863) | Finish the run, restart, pull the log | planned | a later GR image (not gr2) |
 | -873 | late presenter fail | GR | 15 | A new presenter failure in the 120 s after the reset (was -863) | Finish the run, restart, pull the log | planned | a later GR image (not gr2) |
 | -874 | capture missing | GR | - | A hang was recovered but the capture of the stuck job was not made | Finish the run, restart, pull the log | failure | gr2 |
-| -875 | capture registers | GR | - | The one look at a healthy running job (t=1080 s) was not inside its buffers: the capture reads the wrong registers | Finish the run, restart, pull the log. Do not trust the place in a capture | failure | gr2 |
+| -875 | capture registers | GR | - | The one look at a healthy running job (t=780 s) was not inside its buffers: the capture reads the wrong registers | Finish the run, restart, pull the log. Do not trust the place in a capture | failure | gr2 |
 | -876 | pipe choice left | GR | - | The capture could not put the register pipe choice back to its old value | Restart, pull the log. Next boot without the capture switch | failure | gr2 |
 | -877 | copied twice | G8 | - | f0 switch on and the display still took a frame again while the GPU copied it | Finish the run, restart, pull the log | failure | gr2 |
 | -878 | slow, not hung | GR | - | The new hang rule (log only) called a job hung that then finished by itself | Finish the run, restart, pull the log. The new rule must not be switched on as it is | warning | gr2 |

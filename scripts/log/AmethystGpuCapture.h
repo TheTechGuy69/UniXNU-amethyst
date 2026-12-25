@@ -31,13 +31,17 @@ static inline bool agc2_write_ok(struct agc2_guard *g, uint32_t reg, uint32_t v)
     }
     return reg == NAC_DBG_ADDR && g->dbg_have && (v == g->dbg_old || (v >= NAC_DBG_FIRST && v <= NAC_DBG_LAST));
 }
-// When: the healthy sample once, in this window of the hold (the WebGL page: long jobs); a slow job every 400 ms while the driver wants looks.
-#define AGC2_SAMPLE_AT 1080u
+// When: the healthy sample once, from this second of the hold (owner script minute 12: the pictures page is scrolled); only after it a slow job, every
+// 400 ms while the driver wants looks. So before this second only a hang the old rule already found makes us write (its capture).
+#define AGC2_SAMPLE_AT 780u
 #define AGC2_SAMPLE_TRIES 100u   // calls of up to 50 ms until a job has just begun; no write before that
 #define AGC2_LOOK_MS 400u
 #define AGC2_LOOKS_BOOT 240u     // looks at slow jobs in one boot
-static inline bool agc2_look_due(uint32_t lc, uint32_t look_fence, uint64_t now_ms, uint64_t last_ms, uint32_t looks) {
-    return (lc & AMS_SHADOW) && look_fence && looks < AGC2_LOOKS_BOOT && (!last_ms || now_ms - last_ms >= AGC2_LOOK_MS);
+static inline bool agc2_sample_over(uint32_t lc, uint32_t t, uint32_t tries, uint32_t done) {
+    return t >= AGC2_SAMPLE_AT && (!(lc & AMS_CAPTURE) || done || tries >= AGC2_SAMPLE_TRIES);
+}
+static inline bool agc2_look_due(uint32_t lc, bool sample_over, uint32_t look_fence, uint64_t now_ms, uint64_t last_ms, uint32_t looks) {
+    return (lc & AMS_SHADOW) && sample_over && look_fence && looks < AGC2_LOOKS_BOOT && (!last_ms || now_ms - last_ms >= AGC2_LOOK_MS);
 }
 static inline bool agc2_sample_due(uint32_t lc, uint32_t t, uint32_t tries, uint32_t done) {return (lc & AMS_CAPTURE) && !done && t >= AGC2_SAMPLE_AT && tries < AGC2_SAMPLE_TRIES;}
 // Where the GPU's power is checked again: before each batch of reads (its first register), the lone INT_0 read, and never before a write that puts a value back.

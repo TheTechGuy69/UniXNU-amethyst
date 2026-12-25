@@ -165,7 +165,7 @@ Start the clock when the home screen appears. Write down only what differs. Do n
 | 0-1 | Hands off |
 | 1-6 | Safari, google.com: type one word slowly, letter by letter, so the suggestions change; clear it. 10 times, 30 s each |
 | 6-10 | Text, en.wikipedia.org/wiki/IPad: 1 min still, 3 min slow scrolling. Letters missing inside words? Scroll away and back: the same letters missing, or not? |
-| 10-14 | Pictures, commons.wikimedia.org/wiki/Cat: scroll |
+| 10-14 | Pictures, commons.wikimedia.org/wiki/Cat: scroll. **From 11:00 to 13:00 never stop scrolling: the healthy sample is taken at about 12:00** |
 | 14-15 | Home and back to Safari, 5 times |
 | 15-20 | WebGL, always last, webglsamples.org/aquarium/aquarium.html: leave it moving, touch once a minute |
 | 20-21 | Hands off, then restart to the bootloader and pull the log |
@@ -204,9 +204,17 @@ Not checked by me: the Turnip source lines behind cause 1a, and the letter-uploa
 
 ## 11. Before boot 1's image (owner's checks, 2026-12-25)
 - **Command line:** 1000 bytes before and after the real `boot-stamped.py` (stamp and offset); only the clock value changes, the last argument is still there.
-- **Selector registers (81c, 8f8):** never written by the 0.5 s hang check. Written once for one healthy job, first new job from t=1080 s; after that only for a
+- **Selector registers (81c, 8f8):** never written by the 0.5 s hang check. Written once for one healthy job, first new job from t=780 s (minute 12); only after that for a
   job at least 0.5 s old, and at a hang. A row on storage before and after; the old value goes back and is read back. A sleeping selector is never written.
 - **f0-816 on the old logs** (`check-f0-816-logs.py`): 2 of 13 alarms go away (g8d2 at 51 s, gr1b at 52 s: no finished frame yet). 11 stay.
+- **The 11 that stay** (read only, no code): in all 11 the GPU was finished with its work. In the 7 with a thread dump iOS' main threads were in their normal idle wait.
+  | Group | Alarms | Why |
+  |---|---|---|
+  | Real freeze, seen by the owner | g8b4 197 s | 25 s in Spotlight |
+  | Probably a freeze for the user, not proven | g8b3b 379 s, g8d 829 s, A2 656 s | A long stop in the middle of use; A2: the owner forced a restart 38 s later. g8d and A2: iOS itself was idle, so the presses did nothing |
+  | Probably an idle screen while pressing | g8d3 349 s and 520 s, g8d4 141 s and 400 s, A3 350 s | Screen lit, right after waking with the power button; 349, 141 and 350 s: iOS idle, the others have no dump |
+  | Wrong rule | g8d3 458 s, g8d4 310 s | Screen dark (brightness 8). Since A4 the rule rests then, so today's images would not report them |
+- **The driver tests of check 4:** the parts that never ran before found nothing in the driver. Every mismatch was an old expectation, changed on purpose by a later driver commit.
 - **Fallback:** `boot-m5-gr2-nof0.img`, same kernel, 387708919 (f0 and f0r off). Only if the display breaks.
 
 ### q0-args: plan only, no code yet

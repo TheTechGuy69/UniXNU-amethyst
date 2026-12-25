@@ -61,7 +61,10 @@ int main(int argc, char **argv) {
     }
     // when: the sample from its fixed second on, until done or 100 calls; slow looks 400 ms apart, 240 in a boot, each with its own switch
     CHECK(!agc2_sample_due(AMS_ALL, AGC2_SAMPLE_AT - 1, 0, 0) && agc2_sample_due(AMS_CAPTURE, AGC2_SAMPLE_AT, 0, 0) && !agc2_sample_due(AMS_ALL, AGC2_SAMPLE_AT, 0, 1) && !agc2_sample_due(AMS_ALL, AGC2_SAMPLE_AT, 100, 0) && !agc2_sample_due(AMS_SHADOW, AGC2_SAMPLE_AT, 0, 0));
-    CHECK(!agc2_look_due(AMS_ALL, 0, 9000, 0, 0) && agc2_look_due(AMS_SHADOW, 5, 9000, 0, 0) && !agc2_look_due(AMS_SHADOW, 5, 9000, 8601, 0) && agc2_look_due(AMS_SHADOW, 5, 9000, 8600, 0) && !agc2_look_due(AMS_ALL, 5, 9000, 0, 240) && !agc2_look_due(AMS_CAPTURE, 5, 9000, 0, 0));
+    CHECK(!agc2_look_due(AMS_ALL, true, 0, 9000, 0, 0) && agc2_look_due(AMS_SHADOW, true, 5, 9000, 0, 0) && !agc2_look_due(AMS_SHADOW, true, 5, 9000, 8601, 0) && agc2_look_due(AMS_SHADOW, true, 5, 9000, 8600, 0) && !agc2_look_due(AMS_ALL, true, 5, 9000, 0, 240) && !agc2_look_due(AMS_CAPTURE, true, 5, 9000, 0, 0));
+    // no look at a slow job before the healthy sample is over (owner 2026-12-25: a hang on the Google page must not be blamed on our writes)
+    CHECK(!agc2_look_due(AMS_ALL, false, 5, 9000, 0, 0) && !agc2_sample_over(AMS_ALL, AGC2_SAMPLE_AT - 1, 0, 1) && !agc2_sample_over(AMS_ALL, AGC2_SAMPLE_AT, 0, 0) && !agc2_sample_over(AMS_ALL, AGC2_SAMPLE_AT, 99, 0)
+          && agc2_sample_over(AMS_ALL, AGC2_SAMPLE_AT, 100, 0) && agc2_sample_over(AMS_ALL, AGC2_SAMPLE_AT, 1, 1) && agc2_sample_over(AMS_SHADOW, AGC2_SAMPLE_AT, 0, 0) && !agc2_sample_over(AMS_SHADOW, AGC2_SAMPLE_AT - 1, 0, 0));
     CHECK(agc2_gate_at(false, 0x12, 0) && agc2_gate_at(false, NAC_INT0, 0) && !agc2_gate_at(true, 0x81c, 0x1000) && !agc2_gate_at(true, 0x81c, 0) && !agc2_gate_at(false, 0x900, 0) && !agc2_gate_at(true, 0x8f8, 0x7005));
     // each switch turns on its own part only
     CHECK(!agc2_watch(AMS_ALL & ~(AMS_CAPTURE | AMS_SHADOW)) && agc2_watch(AMS_CAPTURE) == NAC_WATCH_CAPTURE && agc2_watch(AMS_SHADOW) == NAC_WATCH_SHADOW);
