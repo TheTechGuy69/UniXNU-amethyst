@@ -16,7 +16,7 @@
 struct phone {
     // what the scenario does
     uint64_t taps[8], webkit_at, natural[8], finish_ms;   // finish_ms: how long a sent frame takes
-    unsigned moving, dead_after_reset, inject, busy_tries, second_suspect, wrong_owner, no_detect, abort_first, slow_reset;
+    unsigned moving, dead_after_reset, inject, busy_tries, second_suspect, wrong_owner, no_detect, abort_first, slow_reset, watch;
     int fail_reset, fail_recovery;
     uint64_t trouble_at; unsigned trouble;                 // at trouble_at: 1 failure, 2 devlost, 3 exit, 4 error, 5 closed, 6 presenter off
     // state
@@ -28,6 +28,7 @@ static void run(struct phone *p, uint64_t until) {
     p->in = (struct agy_in){0};
     if (!p->finish_ms) p->finish_ms = 40;
     agy_init(&p->m, (int)p->inject, &p->in);
+    p->m.watch = p->watch;
     for (uint64_t t = 0; t <= until; t += 100) {
         struct agy_in *in = &p->in;
         in->ms = t;
@@ -127,6 +128,19 @@ int main(void) {
     // the injection's bit off: the planned reset alone can pass
     {P(.moving = 1, .webkit_at = 1); run(&p, 900000); CHECK(!p.arms && p.resets == 1 && p.m.skip == AGY_SKIP_OFF && agy_verdict(&p.m) == 1); ++cases;}
     {P(.webkit_at = 1); run(&p, 900000); CHECK(!p.arms && agy_verdict(&p.m) == -848); ++cases;}
+    // recovery alone (hb1, w6-fast): which bits do what; a whole boot with no hang does nothing at all, however long and whatever happens
+    CHECK(agz_bits(0u) == 0u && agz_bits(784375u) == 0u && agz_bits(AGZ_BIT_PLANNED | AGZ_BIT_INJECT) == 0u && agz_bits(1832951u) == AGZ_BIT_RECOVERY &&
+          agz_bits(AGZ_BIT_RECOVERY | AGZ_BIT_INJECT) == AGZ_BIT_RECOVERY && agz_bits(3929527u) == (AGZ_BIT_RECOVERY | AGZ_BIT_PLANNED) &&
+          agz_bits(8124407u) == (AGZ_BIT_RECOVERY | AGZ_BIT_PLANNED | AGZ_BIT_INJECT) && agz_be6_skip(1832951u)); ++cases;
+    {P(.watch = 1, .moving = 1, .webkit_at = 1); run(&p, 3600000); CHECK(!p.resets && !p.arms && !p.recoveries && !p.stops && !p.verdicts && p.m.state == AGY_WAIT); ++cases;}
+    // a real hang at any time is recovered, then it waits for the next one; the fourth stops, a dead GPU stops
+    {static const uint64_t at[] = {1000, 100000, 240000, 2000000};
+     for (unsigned i = 0; i < 4; ++i, ++cases) {P(.watch = 1, .moving = i != 3, .natural = {at[i]}); run(&p, 3600000);
+         CHECK(p.recoveries == 1 && p.recover_ms[0] == at[i] + 2500 && !p.resets && !p.arms && !p.stops && !p.verdicts && p.m.state == AGY_WAIT);}}
+    {P(.watch = 1, .moving = 1, .natural = {100000, 900000, 1500000}); run(&p, 3600000); CHECK(p.recoveries == 3 && !p.stops && !p.resets && p.m.state == AGY_WAIT); ++cases;}
+    {P(.watch = 1, .moving = 1, .natural = {100000, 900000, 1500000, 2000000}); run(&p, 3600000); CHECK(p.recoveries == 3 && p.stops == 1 && p.m.stop == -849); ++cases;}
+    {P(.watch = 1, .taps = {110000}, .natural = {100000}, .dead_after_reset = 2); run(&p, 3600000); CHECK(p.recoveries == 1 && p.stops == 1 && p.m.stop == -861); ++cases;}
+    {P(.watch = 1, .moving = 1, .natural = {100000}, .fail_recovery = -855); run(&p, 3600000); CHECK(p.stops == 1 && p.m.stop == -855); ++cases;}
     // a failure at each step, of the planned reset and of the hung one: a stop with its code; the same boot's planned reset had passed
     {static const int codes[] = {-842, -851, -852, -853, -854, -855, -856, -857, -858, -859, -860, -864, -865, -866, -867};
      for (unsigned i = 0; i < sizeof codes / sizeof *codes; ++i) {

@@ -44,6 +44,12 @@
 #define AGZ_BIT_PLANNED 2097152u
 // BE6 (owner 2026-12-23, HANDOFF-next.md): a GR image (either GR bit) votes neither G8d's 300 s raise nor g8d2's 360 s climb.
 #define AGZ_BIT_INJECT 4194304u              // GR-1b: the injected hang, only with both others
+// Recovery alone (owner 2026-12-25, images hb1 and w6-fast) = watch: a real hang is recovered, nothing is planned and nothing injected. The
+// planned reset needs recovery, the injection needs both. No recovery bit: all off.
+static inline uint32_t agz_bits(uint32_t lc) {
+    if (!(lc & AGZ_BIT_RECOVERY)) return 0u;
+    return AGZ_BIT_RECOVERY | (lc & AGZ_BIT_PLANNED) | ((lc & AGZ_BIT_PLANNED) ? lc & AGZ_BIT_INJECT : 0u);
+}
 static inline int agz_be6_skip(uint32_t lc) {return (lc & (AGZ_BIT_RECOVERY | AGZ_BIT_PLANNED | AGZ_BIT_INJECT)) != 0u;}
 #define AGZ_AT_S 240u
 #define AGZ_IDLE_MS 500u
@@ -456,6 +462,7 @@ struct agy_in {
     unsigned hangs, injected, devlost, presenter_off, closed;
 };
 struct agy {
+    unsigned watch;                           // recovery only: never the planned reset, so it waits for real hangs until reboot
     unsigned state, next, inject, skip, tries, resets, recoveries, hangs_seen, frames_ok, frames_none, injected_done, was_injected;
     int stop, soft;                           // the stop's code; the first code that only fails the verdict
     uint64_t since, sent_at, reset_at, offers0;
@@ -484,7 +491,7 @@ static inline int agy_step(struct agy *m, const struct agy_in *in) {
     }
     switch (m->state) {
     case AGY_WAIT:
-        return in->ms >= m->reset_at ? AGY_DO_RESET : AGY_NONE;
+        return !m->watch && in->ms >= m->reset_at ? AGY_DO_RESET : AGY_NONE;
     case AGY_FRAME:
         if (in->done > m->offers0) {++m->frames_ok; agy_go(m, in, m->next); return AGY_NONE;}
         if (in->offers > m->offers0 && !m->sent_at) m->sent_at = in->ms;

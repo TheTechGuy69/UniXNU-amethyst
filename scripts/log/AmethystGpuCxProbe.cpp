@@ -3296,6 +3296,11 @@ void grArm() {   // at the start of the hold, all three weak parts present
     gGrHoldFrom = grNow();
     gGrIn = grSample();
     agy_init(&gGrPlan, (gGrBits & AGZ_BIT_INJECT) != 0, &gGrIn);
+    gGrPlan.watch = (gGrBits & AGZ_BIT_PLANNED) == 0u;
+    if (gGrPlan.watch) {
+        IOLog("AMETHYST GPU-GR: [gr] armed: hang recovery on, watch only: no planned reset, no injected hang\n");
+        return;
+    }
     IOLog("AMETHYST GPU-GR: [gr] armed: hang recovery on; a planned reset at t=%u s of the hold, an iOS frame within %u s, the injected hang %s\n", AGZ_AT_S, AGY_FRAME_MS / 1000u,
           gGrBits & AGZ_BIT_INJECT ? "60 s after that frame, in WebKit's next GPU work" : "OFF");
 }
@@ -3396,12 +3401,12 @@ unsigned g7iHold() {
     if (amethyst_gpu_g7i_diag) amethyst_gpu_g7i_diag(0, 0);
     gG7iLastCompleted = gSubmit7.stats().completed;
     guideStart();   // W5c A6: the digit guide's own thread (bit 4096 only)
-    {   // GR-1a: recovery + planned reset, read once (all off: A9); GR-1b's injection only with both
+    {   // GR-1a: read once (all off: A9); agz_bits says which parts are on
         uint32_t lc = 0;
-        const bool gr = PE_parse_boot_argn("amethyst-webkit-lc", &lc, sizeof lc) && (lc & AGZ_BIT_RECOVERY) && (lc & AGZ_BIT_PLANNED);
-        gGrBits = gr ? AGZ_BIT_RECOVERY | AGZ_BIT_PLANNED | (lc & AGZ_BIT_INJECT) : 0u;
+        if (!PE_parse_boot_argn("amethyst-webkit-lc", &lc, sizeof lc)) lc = 0;
+        gGrBits = agz_bits(lc);
         gGrImage = agz_be6_skip(lc);
-        if (gr) grArm();
+        if (gGrBits) grArm();
     }
     for (;;) {
         if (gGrBits && !gGrStop) for (unsigned i = 0; i < 10 && !gGrStop; ++i) {IOSleep(100); if (!l.closed || gGrPlan.state > AGY_WAIT) grPoll();}   // GR-1b

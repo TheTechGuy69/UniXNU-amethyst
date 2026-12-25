@@ -73,6 +73,11 @@ MUTANTS_GR1A2 = [
 if GR1A2: MUTANTS = MUTANTS + MUTANTS_GR1A2
 # GR-1b: the decisions (check-gpu-gr1b.c), each mutant of AmethystGpuGR.h must fail it
 MUTANTS_GR1B = [
+    ('watch still plans a reset', 'return !m->watch && in->ms >= m->reset_at', 'return in->ms >= m->reset_at'),
+    ('watch turns the planned reset off everywhere', 'return !m->watch && in->ms >= m->reset_at', 'return 0 && in->ms >= m->reset_at'),
+    ('recovery alone is off (GR-1b)', 'if (!(lc & AGZ_BIT_RECOVERY)) return 0u;', 'if (!(lc & AGZ_BIT_RECOVERY) || !(lc & AGZ_BIT_PLANNED)) return 0u;'),
+    ('recovery alone injects', '((lc & AGZ_BIT_PLANNED) ? lc & AGZ_BIT_INJECT : 0u)', '(lc & AGZ_BIT_INJECT)'),
+    ('no recovery bit still on', 'if (!(lc & AGZ_BIT_RECOVERY)) return 0u;', ''),
     ('frame wait 30 s', '#define AGY_FRAME_MS 60000u', '#define AGY_FRAME_MS 30000u'),
     ('a sent frame gets 3 s', '#define AGY_FRAME_DONE_MS 2000u', '#define AGY_FRAME_DONE_MS 3000u'),
     ('hang 30 s after the frame', '#define AGY_GAP_MS 60000u', '#define AGY_GAP_MS 30000u'),
