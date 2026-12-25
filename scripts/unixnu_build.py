@@ -141,8 +141,14 @@ def sha256_file(p):
     return h.hexdigest()
 
 
-def stamp_path(image):
-    return os.path.join(checks_dir(), os.path.basename(image) + ".check")
+def stamp_path(image, scope=""):
+    """One stamp per image; a scoped stage (scoped = true: it judges only a part of the boot) has its own, so it never replaces the
+    full stage's result."""
+    return os.path.join(checks_dir(), os.path.basename(image) + (f".{scope}" if scope else "") + ".check")
+
+
+def scope_of(name, st):
+    return name if st.get("scoped") else ""
 
 
 def archived_sha(image):
@@ -188,10 +194,10 @@ def tail(p, n=10):
         print("  " + ln)
 
 
-def read_stamp(image):
+def read_stamp(image, scope=""):
     """(sha, status, stage, log, time) of the last stamp line, or None."""
     try:
-        with open(stamp_path(image), encoding="utf-8") as f:
+        with open(stamp_path(image, scope), encoding="utf-8") as f:
             lines = [ln for ln in f.read().splitlines() if ln.strip()]
     except OSError:
         return None
@@ -210,9 +216,9 @@ def gate(name, st):
     refuse_archived(name, image)
     if not os.path.isfile(image):
         sys.exit(f"REFUSED: the image of {name} is missing: {tilde(image)}")
-    stamp = read_stamp(image)
+    stamp = read_stamp(image, scope_of(name, st))
     if stamp is None:
-        sys.exit(f"REFUSED: no check stamp for {name} ({tilde(stamp_path(image))}). Run: check {name} <log> first.")
+        sys.exit(f"REFUSED: no check stamp for {name} ({tilde(stamp_path(image, scope_of(name, st)))}). Run: check {name} <log> first.")
     sha = sha256_file(image)
     if stamp[1] != "PASS":
         sys.exit(f"REFUSED: the stamp for {name} says {stamp[1]}, not PASS.")
@@ -364,6 +370,10 @@ def cmd_check(a):
             ok &= hit
             rows.append(("last slot: " + rx, "found" if hit else "MISSING"))
     print(f"stage {a.stage}, log {tilde(msgbuf)}")
+    for what in st.get("not_tested", []):
+        print(f"  NOT TESTED in this boot: {what}")
+    for row, why in st.get("known_issues", []):   # reported, never judged and never silent
+        print(f"  KNOWN ISSUE ({'in the log, ' + str(text.count(row)) + 'x' if row in text else 'not in this log'}): {row} = {why}")
     w = min(max(len(r[0]) for r in rows) if rows else 10, 90)
     for line, res in rows:
         print(f"  {line[:90]:<{w}}  {res}")
@@ -375,7 +385,7 @@ def cmd_check(a):
     if not archived:
         sha = sha256_file(image)
         os.makedirs(checks_dir(), exist_ok=True)
-        sp = stamp_path(image)
+        sp = stamp_path(image, scope_of(a.stage, st))
         with open(sp, "w", encoding="utf-8") as f:
             f.write(f"{sha} {verdict} {a.stage} {os.path.abspath(msgbuf)} {utcnow()}\n")
         print(f"stamp: {tilde(sp)}")
@@ -417,6 +427,9 @@ def cmd_milestone(a):
     sha, stamp = gate(a.stage, st)
     skipped = chain_gate(a, cfg, st)
     image = xp(st["image"])
+    full = read_stamp(image) if st.get("scoped") else None
+    if st.get("scoped") and (full is None or full[0] != sha):
+        sys.exit(f"REFUSED: {a.stage} judges a part of the boot; the full stage has no stamp for this image yet ({tilde(stamp_path(image))}). Check it first.")
     report = xp(st["report"])
     if not os.path.isfile(report):
         sys.exit(f"REFUSED: the report is missing: {tilde(report)}")
@@ -493,6 +506,12 @@ def cmd_milestone(a):
           f"- log: log/ (decoded text from {os.path.basename(xp(st['logdir']))})\n"
           f"- boot-args.txt: the kernel arguments of {os.path.basename(xp(st['script']))}\n\n"
           f"## Owner's description\n\n\"{desc}\"\n")
+    if full:
+        md += f"\n## Scope\n\nThis milestone is stage {a.stage} only. The full stage {full[2]} says **{full[1]}** for the same image ({full[4]}).\n"
+    if st.get("not_tested"):
+        md += "\n## NOT tested in this boot\n\n" + "".join(f"- {x}\n" for x in st["not_tested"])
+    if st.get("known_issues"):
+        md += "\n## Known issues\n\n" + "".join(f"- `{x}`: {why}\n" for x, why in st["known_issues"])
     msg = f"UniXNU amethyst milestone {name}. NEVER DELETE (record: ~/unixnu/milestones/{folder})."
     row = f"| {folder} | {short} | yes | yes |" + (f" chain gate skipped: {skipped} |" if skipped else "")
 

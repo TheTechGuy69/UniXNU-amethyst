@@ -473,6 +473,46 @@ forbid = []
         self.assertEqual(r.returncode, 1)
         self.assertIn("already exists", r.stdout + r.stderr)
 
+    def test_scoped_stage_keeps_the_full_fail(self):
+        with open(self.stages, "a") as f:
+            f.write(f'''[fk-part]
+scoped = true
+builder = "x"
+script = "{self.script}"
+archive_log = "{self.w}/a5.log"
+build_log = "{self.w}/fk-build.log"
+image = "{self.image}"
+logdir = "{self.logdir}"
+report = "{self.report}"
+milestone_name = "fk-part"
+boot = "plain"
+not_tested = ["the lock screen"]
+known_issues = [["fail -816", "froze once"], ["never there", "x"]]
+expect = ["line one"]
+forbid = ["panic("]
+''')
+        open(os.path.join(self.untag, "msgbuf.txt"), "w").write("line one\nfail -816\n")
+        self.chain_stamp()
+        r = self.c("check", "fk-part", self.logdir)
+        self.assertEqual(r.returncode, 0, r.stdout)
+        self.assertIn("NOT TESTED in this boot: the lock screen", r.stdout)
+        self.assertIn("KNOWN ISSUE (in the log, 1x): fail -816 = froze once", r.stdout)
+        self.assertIn("KNOWN ISSUE (not in this log): never there", r.stdout)
+        r = self.c("milestone", "fk-part", "part")   # the full stage was never judged
+        self.assertEqual(r.returncode, 1)
+        self.assertIn("full stage has no stamp", r.stderr)
+        self.assertEqual(self.c("check", "fk", self.logdir).returncode, 1)
+        self.assertEqual(self.c("check", "fk-part", self.logdir).returncode, 0)
+        self.assertIn(" FAIL fk ", open(self.stamp_file()).read())   # still there after the part passed
+        self.assertEqual(self.c("milestone", "fk", "full").returncode, 1)
+        r = self.c("milestone", "fk-part", "part", "--apply")
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        md = open(os.path.join(self.ms, "37-gpu-fk-part", "MILESTONE.md")).read()
+        for needle in ("The full stage fk says **FAIL**", "- the lock screen", "- `fail -816`: froze once"):
+            self.assertIn(needle, md)
+        open(os.path.join(self.untag, "msgbuf.txt"), "w").write("line one\npanic(\n")
+        self.assertEqual(self.c("check", "fk-part", self.logdir).returncode, 1)
+
     def test_milestone_without_msgbuf_word(self):
         # amethyst-msgbuf-4m: the 4 MiB msgbuf is the kernel default, the image's words start at sheng-crash-export= (previous and new)
         open(os.path.join(self.ms, "36-gpu-prev", "boot-args.txt"), "w").write(
