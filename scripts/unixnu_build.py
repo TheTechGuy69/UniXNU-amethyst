@@ -210,8 +210,9 @@ def read_stamp(image, scope=""):
     return parts[0], parts[1], parts[2], log, when
 
 
-def gate(name, st):
-    """Refuse (exit 1) unless the image's stamp says PASS for exactly this image. Returns (sha, stamp)."""
+def gate(name, st, accept_fail=""):
+    """Refuse (exit 1) unless the image's stamp says PASS for exactly this image. Returns (sha, stamp).
+    accept_fail (milestone only): the owner takes a boot whose check says FAIL; the stamp stays FAIL and the reason is recorded."""
     image = xp(st["image"])
     refuse_archived(name, image)
     if not os.path.isfile(image):
@@ -220,7 +221,7 @@ def gate(name, st):
     if stamp is None:
         sys.exit(f"REFUSED: no check stamp for {name} ({tilde(stamp_path(image, scope_of(name, st)))}). Run: check {name} <log> first.")
     sha = sha256_file(image)
-    if stamp[1] != "PASS":
+    if stamp[1] != "PASS" and not (accept_fail and stamp[1] == "FAIL"):
         sys.exit(f"REFUSED: the stamp for {name} says {stamp[1]}, not PASS.")
     if stamp[2] != name:
         sys.exit(f"REFUSED: the stamp is for stage {stamp[2]}, not {name}.")
@@ -435,7 +436,12 @@ def cmd_milestone(a):
     name = st.get("milestone_name")
     if not name:
         sys.exit(f"REFUSED: stage {a.stage} has no milestone_name (it gets no milestone).")
-    sha, stamp = gate(a.stage, st)
+    accepted = (a.accept_fail or "").strip()
+    if a.accept_fail is not None and not accepted:
+        sys.exit("REFUSED: --accept-fail needs a reason")
+    sha, stamp = gate(a.stage, st, accepted)
+    if stamp[1] == "PASS":
+        accepted = ""   # nothing to accept
     skipped = chain_gate(a, cfg, st)
     image = xp(st["image"])
     full = read_stamp(image) if st.get("scoped") else None
@@ -513,6 +519,7 @@ def cmd_milestone(a):
           f"- image: {img_name} (sha256 {sha})\n"
           f"- **The image contains the Apple trust bundle (and the packed data ramdisk) inside it: local keeping only, never share or upload it.**\n"
           f"- report: {rep_name}\n"
+          + (f"- **the boot's check says FAIL, accepted by the owner: {accepted}**\n" if accepted else "")
           + (f"- **chain gate skipped: {skipped}**\n" if skipped else "") +
           f"- log: log/ (decoded text from {os.path.basename(xp(st['logdir']))})\n"
           f"- boot-args.txt: the kernel arguments of {os.path.basename(xp(st['script']))}\n\n"
@@ -524,10 +531,11 @@ def cmd_milestone(a):
     if st.get("known_issues"):
         md += "\n## Known issues\n\n" + "".join(f"- `{x}`: {why}\n" for x, why in st["known_issues"])
     msg = f"UniXNU amethyst milestone {name}. NEVER DELETE (record: ~/unixnu/milestones/{folder})."
-    row = f"| {folder} | {short} | yes | yes |" + (f" chain gate skipped: {skipped} |" if skipped else "")
+    notes = [x for x in (f"check FAIL, accepted: {accepted}" if accepted else "", f"chain gate skipped: {skipped}" if skipped else "") if x]
+    row = f"| {folder} | {short} | yes | yes |" + (f" {'; '.join(notes)} |" if notes else "")
 
     print(f"{'Applying' if a.apply else 'Dry run (use --apply to do it)'}: milestone {name}, folder {folder}, commit {short}")
-    print(f"gate: PASS stamp for sha256 {sha[:16]}.. matches the image")
+    print(f"gate: {stamp[1]} stamp for sha256 {sha[:16]}.. matches the image" + (f"; FAIL ACCEPTED: {accepted}" if accepted else ""))
 
     def step(display, fn=None):
         print("+", tilde(display))
@@ -947,6 +955,7 @@ def main():
     p = sub.add_parser("milestone", help="make the milestone folder, README row and tag (needs a PASS stamp)")
     p.add_argument("stage"); p.add_argument("desc", help="the owner's description")
     p.add_argument("--apply", action="store_true", help="really write the folder and the tag (default: print the plan)")
+    p.add_argument("--accept-fail", metavar="REASON", default=None, help="the owner takes a boot whose check says FAIL; the reason is printed and recorded, the stamp stays FAIL")
     p.add_argument("--skip-chain-gate", **skip)
     p.set_defaults(fn=cmd_milestone)
 

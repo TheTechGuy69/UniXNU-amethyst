@@ -586,6 +586,23 @@ forbid = ["panic("]
         readme = open(os.path.join(self.ms, "README.md")).read()
         self.assertRegex(readme, r"\| 37-gpu-fk-test \| \S+ \| yes \| yes \| chain gate skipped: host busy \|\n")
 
+    def test_milestone_accept_fail_is_open_and_only_for_a_fail(self):
+        """gr2b (owner 2026-12-25): stopped early on purpose. The stamp stays FAIL, the reason stands in the milestone and the README."""
+        open(os.path.join(self.untag, "msgbuf.txt"), "w").write("nothing\n")
+        r = self.c("milestone", "fk", "d", "--accept-fail", "stopped early", "--skip-chain-gate", "t", "--apply")
+        self.assertIn("no check stamp", r.stdout + r.stderr)   # never without a check
+        self.assertEqual(self.c("check", "fk", self.logdir).returncode, 1)
+        for extra in ((), ("--accept-fail", " ")):
+            r = self.c("milestone", "fk", "d", *extra, "--skip-chain-gate", "t", "--apply")
+            self.assertEqual(r.returncode, 1, r.stdout)
+        r = self.c("milestone", "fk", "d", "--accept-fail", "stopped early", "--skip-chain-gate", "t", "--apply")
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertIn("FAIL ACCEPTED: stopped early", r.stdout)
+        md = open(os.path.join(self.ms, "37-gpu-fk-test", "MILESTONE.md")).read()
+        self.assertIn("the boot's check says FAIL, accepted by the owner: stopped early", md)
+        self.assertIn("| check FAIL, accepted: stopped early; chain gate skipped: t |", open(os.path.join(self.ms, "README.md")).read())
+        self.assertEqual(self.c("push", "--stage", "fk", "--apply").returncode, 1)   # the stamp is still FAIL
+
     def test_stamp_hash_covers_inputs(self):
         h = self.c("chain-hash").stdout.strip()
         self.assertRegex(h, r"^[0-9a-f]{64}$")
