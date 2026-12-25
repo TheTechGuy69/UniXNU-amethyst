@@ -755,7 +755,10 @@ if G8D:
                 "if G8D2:\n    SOURCES.append(KIT / 'AmethystPanel.cpp')" in tb and 'if (ags_stage_is(gAgStage, "g8d2")) {' in cx
                 and 'if (&amethyst_panel_start_mode) amethyst_panel_start_mode(3);' in cx),
             ('judges: -816 and silent rest while the display is off; the screen line too',
-                'if (displayOff()) freeze = G8bFreeze{};' in live and 'if (displayOff()) {const uint32_t d = silent[k].dumps;' in live
+                # gr2: two rules side by side (old and new arming); the rest starts both over
+                ('const int fired = displayOff() ? (g8bf_pair_rest(&freeze), 0)' in live and live.count('g8bf_pair(&freeze') == 1 and ': g8bf_pair(&freeze, newRule, t, finished,' in live
+                 and 'memset(&p->old_rule, 0, sizeof p->old_rule); memset(&p->new_rule, 0, sizeof p->new_rule);' in (KIT / 'AmethystG8bWatch.h').read_text()
+                 if os.environ.get('AMETHYST_GR2') == '1' else 'if (displayOff()) freeze = G8bFreeze{};' in live) and 'if (displayOff()) {const uint32_t d = silent[k].dumps;' in live
                 and 'const bool displayLit = !&native_legacy_display_power_state || native_legacy_display_power_state;' in cx),
             ('climb: 895 MHz = perf 7 vote 01400907 dep 0fffc9ff with the raised row 7, its own packet check',
                 'static const struct ag4f_level ag4f_climb = {7u, 7u, 895000u, 0x01400907u, 0x0fffc9ffu, ' + row7 + '};' in g4f

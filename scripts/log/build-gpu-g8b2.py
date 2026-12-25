@@ -53,7 +53,7 @@ if os.environ.get('AMETHYST_G8B5') == '1':   # G8b-5: the latest call's method s
 WATCH_MUTANTS = [
     ('frozen after 10 s', '#define G8BF_FROZEN_S 20u', '#define G8BF_FROZEN_S 10u'),
     ('one press enough', '#define G8BF_PRESSES 2u', '#define G8BF_PRESSES 1u'),
-    ('armed before the first offer', '        f->armed = offers > 0;', '        f->armed = 1;'),
+    ('armed before the first offer', 'return g8bf_step_arm(f, offers > 0, t,', 'return g8bf_step_arm(f, 1, t,'),
     ('GPU submissions do not count as progress', 'if (offers != f->offers || submitted != f->submitted) {', 'if (offers != f->offers) {'),
     ('offers do not count as progress', 'if (offers != f->offers || submitted != f->submitted) {', 'if (submitted != f->submitted) {'),
     ('fires again', '    if (f->fired || t - f->progress_t < G8BF_FROZEN_S) return 0;', '    if (t - f->progress_t < G8BF_FROZEN_S) return 0;'),
@@ -204,7 +204,7 @@ try:
         ('FAR record carries FSR/FAR', 'f[11]=fault[0];f[12]=fault[1];f[13]=fault[2];' in sub),
         ('far row only on a real fault', ('if (f[11]) {' in g8b or 'if (g8b_far_fault(f[11])) {' in g8b) and g8b.index('farShown') < g8b.index('if (t % 5u) return;')),
         ('text lines and -816 rule every second (before the 5 s gate)', g8b.index('g8bt_step(&report2') < g8b.index('if (t % 5u) return;')
-                                                                         and g8b.index('g8bf_step(&freeze') < g8b.index('if (t % 5u) return;')),
+                                                                         and g8b.index('g8bf_pair(&freeze' if os.environ.get('AMETHYST_GR2') == '1' else 'g8bf_step(&freeze') < g8b.index('if (t % 5u) return;')),
         ('-816 rows: the rule line then each connection', 'g8b fail -816 at %u s: UI frozen' in g8b and 'g8b frozen conn %u' in g8b),
         ('timing fed under the gate for accepted completions', 'const int rc=ngs_complete_at(&st,sequence,status,ngsNowMs(),&a);\n    if(rc==NGS_OK)ngt_add(&this->timing,timing);' in complete_fn),
         ('both completion paths pass the timing word', pres.count('completeSwap(q.sequence,(int)q.status,q.reserved)') == 2),
