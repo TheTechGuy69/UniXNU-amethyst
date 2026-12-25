@@ -103,10 +103,20 @@ int main(int argc, char **argv) {
     CHECK(has("the driver's own fence page") && has("NOTHING MAPPED THERE") && has("mapped AFTER the job was sent") && has(">ffffffff") && has("not visible here") && has("-876") && has("61.2 C 59.8 C"));
     CHECK(longest < 480);
     unsigned rows = 0; for (char x : out) rows += x == '\n';
+    // gr2b: the most one capture can print (no two windows alike, every number at its widest): with the log's 20 bytes of time per row under 48 KiB, so 1 % of the 4 MiB log
+    for (unsigned i = 0; i < NAC_WINDOWS; ++i) {NacWindow &q = c.window[i]; q.ok = 1; q.unread = 0; q.first = i; q.pos.base = ~0ull; q.pos.reached = q.pos.size = ~0u;}
+    for (auto &x : c.wait) {x.w.kind = 1; x.live = 1; x.last.iova = x.last.bytes = x.last.page = x.last.handle = ~0ull; x.last.need = x.last.done = ~0u; x.last.imported = 1; x.last.kind = NAC_FREE_ASKED;}
+    for (unsigned i = 0; i < NAC_LIFE_ROWS; ++i) {NacLife &e = c.life.row[i]; e.iova = e.page = e.handle = ~0ull; e.need = e.done = ~0u; e.imported = 1; e.kind = NAC_FREE_ASKED; c.life.cls[i] = NAC_L_PAGE;}
+    for (auto &x : c.life.total) x = NAC_LIFE;
+    c.life.complete = 0; c.life.cut = 1;
+    out.clear(); agc2_capture_rows(&c, &b, &b, 5000);
+    unsigned most = 0; for (char x : out) most += x == '\n';
+    const size_t bytes = out.size() + most * 20u;
+    CHECK(has("NOT ALL COMPARED") && most > rows && bytes < 48u * 1024u);
     c.regs[0] = {}; c.regs[0].refused = 0x918; c.life = {}; c.waits = 0; c.windows = 0; out.clear(); agc2_capture_rows(&c, &b, &c, 5000);
     CHECK(has("NOT READ: register 0918 refused") && has("no wait at the place") && has("TOO SHORT"));
     out.clear(); s = {}; s.done = 2; agc2_sample_row(&s, 60); CHECK(has("-875")); s.done = 1; s.by = 3; out.clear(); agc2_sample_row(&s, 60); CHECK(has("RIGHT") && has("registers debug") && has(" of ? (pid 0) "));
     s.pid = 327; memcpy(s.name, "com.apple.WebKit.GP", 20); out.clear(); agc2_sample_row(&s, 60); CHECK(has(" of com.apple.WebKit.GP (pid 327) "));
-    printf("PASS check-gpu-gr2: %u readable registers, 2 writable; verdicts; slow rows once; a full capture is %u rows, the longest %zu characters\n", reads, rows, longest);
+    printf("PASS check-gpu-gr2: %u readable registers, 2 writable; verdicts; slow rows once; a capture is at most %u rows, %zu bytes in the log, the longest %zu characters\n", reads, most, bytes, longest);
     return 0;
 }

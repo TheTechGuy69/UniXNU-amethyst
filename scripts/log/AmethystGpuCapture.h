@@ -150,8 +150,9 @@ static void agc2_capture_rows(const struct NacCapture *c, const struct agc2_boar
     }
     if (!c->waits) AGC2_LOG("AMETHYST GPU-GR: [gr2] no wait at the place it stopped\n");
     const struct NacLifeView *l = &c->life;
-    AGC2_LOG("AMETHYST GPU-GR: [gr2] buffers and surfaces: unmapped too early %u, memory given away %u, address used again %u, freed just before %u, free kept back %u, new %u; list %s\n", l->total[1],
-             l->total[2], l->total[3], l->total[4], l->total[5], l->total[6], l->complete ? "complete" : "TOO SHORT for this job");
+    AGC2_LOG("AMETHYST GPU-GR: [gr2] buffers and surfaces: unmapped too early %u, memory given away %u, address used again %u, freed just before %u, free kept back %u, new %u; list %s%s\n", l->total[1],
+             l->total[2], l->total[3], l->total[4], l->total[5], l->total[6], l->complete ? "complete" : "TOO SHORT for this job",
+             l->cut ? ", the newest NOT ALL COMPARED (limit)" : "");
     for (unsigned i = 0; i < l->n; ++i) agc2_life_row(nac_life_text(l->cls[i]), &l->row[i], vm, sent);
     AGC2_LOG("AMETHYST GPU-GR: [gr2] not visible here: new content drawn into the same surface, re-use inside one buffer, which other buffers the job reads\n");
 }

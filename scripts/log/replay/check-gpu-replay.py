@@ -10,7 +10,7 @@ every scenario: PASS, KNOWN-FAIL (fails exactly as recorded: OK), or FAIL.
 Rules (scenarios.toml): `match` lines are what the phone showed and must hold. `desired` lines are what the driver should do; with expect = "known-fail" they must
 FAIL, with the values in `known_fail`; a known-fail that now passes is a FAIL ("fixed? the owner approves flipping it"), and any other values are a FAIL
 (the behaviour moved). The stand-in of NativeAdrenoPublish.cpp's functions is pinned by hash: a changed original fails "stand-in out of date"."""
-import argparse, hashlib, json, os, re, shutil, subprocess, sys, tempfile, time, tomllib
+import difflib, argparse, hashlib, json, os, re, shutil, subprocess, sys, tempfile, time, tomllib
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
@@ -35,6 +35,33 @@ def function_text(text, signature):
         if depth == 0:
             return text[start:j + 1]
     raise ValueError(f'unbalanced braces after {signature}')
+
+
+# gr2b: the copied functions against the real ones, statement by statement (names mapped, comments and spaces removed). Every difference must be in
+# standin-differences.txt, where the reason stands beside it; a new one, or one that is gone, fails.
+COPIES = {'mount': 'bool Conn::mount(bool kernel) {', 'client_close': 'IOReturn Conn::clientClose() {', 'teardown': 'IOReturn Conn::teardown(uint32_t timeout_us, uint32_t *step) {',
+          'reap': 'static unsigned reap() {'}
+SAME_NAMES = [('native_adreno_mount_fail', 'mount_fail'), ('native_adreno_teardown', 'teardown_stats'), ('native_adreno_close_ms', 'close_ms'), ('IOLockLock(g.lock)', 'lockLock()'),
+              ('IOLockUnlock(g.lock)', 'lockUnlock()'), ('AGXDeviceUserClient::', 'Conn::'), ('NativeAdrenoClientRecord', 'ClientRecord'), ('std::', '')]
+
+
+def statements(text):
+    text = re.sub(r'/\*.*?\*/|//[^\n]*', '', text, flags=re.S)
+    for a, b in SAME_NAMES:
+        text = text.replace(a, b)
+    text = re.sub(r' ?([^\w ]) ?', r'\1', re.sub(r'\s+', ' ', text))
+    return [s for s in re.split(r'(?<=[;{}])', text) if s.strip()]
+
+
+def differences(real, copy):
+    out = []
+    for name, signature in COPIES.items():
+        a, b = statements(function_text(real, PINNED[name])), statements(function_text(copy, signature))
+        out.append(f'[{name}]')
+        for op, i, j, k, m in difflib.SequenceMatcher(None, a, b, autojunk=False).get_opcodes():
+            if op != 'equal':
+                out += [f'only real: {s}' for s in a[i:j]] + [f'only copy: {s}' for s in b[k:m]]
+    return out
 
 
 def pins(publish_cpp):
@@ -118,6 +145,11 @@ def main():
         raise SystemExit(f'FAIL check-gpu-replay: stand-in out of date: {", ".join(stale)} of {adreno.name}/NativeAdrenoPublish.cpp changed since scenarios.toml pinned it.\n'
                          f'Re-read the stand-in in check-gpu-replay.cpp against the new text, then update the hashes in scenarios.toml:\n' +
                          '\n'.join(f'  {k} = "{now[k]}"' for k in stale))
+    found = differences((adreno / 'NativeAdrenoPublish.cpp').read_text(), (HERE / 'check-gpu-replay.cpp').read_text())
+    known = [l for l in (HERE / 'standin-differences.txt').read_text().splitlines() if l and not l.startswith('#')]
+    if found != known:
+        raise SystemExit('FAIL check-gpu-replay: the copied functions differ from the real ones in a way standin-differences.txt does not explain:\n' + '\n'.join(difflib.unified_diff(known, found, 'explained', 'found', lineterm='', n=0)))
+    print(f'PASS stand-in: {len(COPIES)} copied functions equal the real ones but for {sum(not l.startswith("[") for l in known)} explained statements')
     chainlock.admit(opt.no_cache, opt.wait_idle, 'check-gpu-replay')
     cache = chaincache.Cache(not opt.no_cache)
     corpora = {p.stem: json.loads(p.read_text()) for p in sorted((HERE / 'corpus').glob('*.json'))}

@@ -3,8 +3,8 @@
 """Boot 1 (PLAN-min-boots.md) host tests, no image and no phone: f0, the retirement fix, f0-816, their switches, and that f0 and f0-816 share no
 state; gr2: the board part (check-gpu-gr2.cpp with the probe's real g7iTrack) and the driver part (its tests/test_capture.cpp). The old code (git
 BASE, driver OLD_DRIVER) must fail where the change repairs something. driver-old: the driver's earlier tests on the changed driver.
-gr2b: present (the presenter rule), split (the time split). The start-up test of the buffer reader and the 8 channels: check-gpu-chain.py 22 live-gr2b / live-gr2b4.
-usage: check-boot1.py [f0|816|switches|board|gr2|present|split|driver-old ...]   (nothing: all)"""
+gr2b: present (the presenter rule), split (the time split), names (the sample's app and the closing app's time). The start-up test of the buffer reader and the 8 channels: check-gpu-chain.py 22 live-gr2b / live-gr2b4.
+usage: check-boot1.py [f0|816|switches|board|gr2|present|split|names|driver-old ...]   (nothing: all)"""
 import os, re, shutil, subprocess, sys, tempfile
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
@@ -162,7 +162,7 @@ def driver_objs(tmp):
         o = tmp / (c.stem + '.o'); objs.append(o)
         if not o.exists(): subprocess.run(['cc', '-c', '-g', '-w', '-I', SMMU4K, '-I', PM4, c, '-o', o], check=True)
     return objs
-def driver_run(tmp, name, test, objs, edit=None, rev=None, extra=None):
+def driver_run(tmp, name, test, objs, edit=None, rev=None, extra=None, inc=None):
     """(ran and passed, output); None = did not compile"""
     w = tmp / ('d-' + name); (w / 'tests').mkdir(parents=True)
     if rev:
@@ -178,10 +178,10 @@ def driver_run(tmp, name, test, objs, edit=None, rev=None, extra=None):
     (w / 'tests/hang_stubs.cpp').write_text('\n'.join(l for l in (w / 'tests/sink_stubs.cpp').read_text().splitlines() if 'proc_selfname' not in l) + '\n')
     for h in ('IOKit/IOTypes.h', 'IOKit/IOLib.h', 'IOKit/IOBufferMemoryDescriptor.h', 'IOKit/IODeviceMemory.h', 'kern/task.h'):
         (w / 'stub' / h).parent.mkdir(parents=True, exist_ok=True); (w / 'stub' / h).write_text('#pragma once\n')
-    stubs = 'sink_stubs.cpp' if test == 'test_sink' else 'hang_stubs.cpp' if test in ('test_hang', 'test_capture', 'test_killed') else 'weak_stubs.cpp'
+    stubs = 'sink_stubs.cpp' if test == 'test_sink' else 'hang_stubs.cpp' if test in ('test_hang', 'test_capture', 'test_killed', 'test_names') else 'weak_stubs.cpp'
     (w / 'tests/weak_stubs.cpp').write_text(re.sub(r'(?m)^(extern "C" )?(IOReturn|bool|void|unsigned int|int) ', lambda m: (m[1] or '') + '__attribute__((weak)) ' + m[2] + ' ',
                                                    (w / 'tests/sink_stubs.cpp').read_text()))   # the test's own stand-ins win
-    p = subprocess.run(['c++', '-std=c++17', *SAN, '-w', '-include', 'tests/XnuMemoryFixture.h', '-include', 'tests/sink_host.h', '-I', 'stub', '-I', '.', '-I', 'tests', '-I', SMMU4K, '-I', PM4,
+    p = subprocess.run(['c++', '-std=c++17', *SAN, '-w', '-include', 'tests/XnuMemoryFixture.h', '-include', 'tests/sink_host.h', '-I', 'stub', '-I', '.', '-I', 'tests', '-I', SMMU4K, '-I', PM4, *(['-I', inc, '-I', KIT] if inc else []),
                         f'tests/{test}.cpp', f'tests/{stubs}', *DRIVER_SRCS, *objs, '-o', 't'], cwd=w, capture_output=True, text=True)
     if p.returncode: return None, p.stderr[-2500:]
     try: r = subprocess.run(['./t'], cwd=w, capture_output=True, text=True, timeout=120, env=dict(os.environ, ASAN_OPTIONS='detect_leaks=0'))
@@ -203,7 +203,7 @@ DRIVER_MUTANTS = [(S, '        ++stats_.killed;\n', ''), (S, '    if(!(native_ad
     (H, 'still_running?2u:3u', '2u'), (H, '!r->ok?3u:', ''), (H, '!s->int_base && (int0', '(int0'), (H, 'else {if(s->have_pos)++s->row.moved;s->still=1;}', 'else {if(s->have_pos)++s->row.moved;}'),
     (H, '&& (int32_t)(e->done-j->fence)<0 && e->handle<j->vm_next', '&& e->handle<j->vm_next'), (H, 'if(u->page && u->page==e->page', 'if(0 && u->page==e->page'), (H, 'v->complete=!first ||', 'v->complete=1 ||'),
     (S, '!own->sampleWord(wait.at,&f.cpu,&f.ram)', '!own->sampleWord(wait.at,&f.cpu,&f.cpu)'), (S, 'if(row.end==1 && row.new_ms)', 'if(row.new_ms)'), (S, 'nac_slow_end(&slow_,native_adreno_vm_now_us?native_adreno_vm_now_us():0,2,&row)', 'nac_slow_end(&slow_,native_adreno_vm_now_us?native_adreno_vm_now_us():0,1,&row)'),
-    (S, '{w.unread=1;continue;}', 'continue;'), (H, '#define NAC_LIFE 4096 ', '#define NAC_LIFE 512 '), (H, 'shown<NAC_LIFE_EACH && ', ''), (H, 'if(u->ms+2000<j->sent_ms)break;', 'if(u->ms+500<j->sent_ms)break;'),
+    (S, '{w.unread=1;continue;}', 'continue;'), (H, '#define NAC_LIFE 4096 ', '#define NAC_LIFE 512 '), (H, 'shown<NAC_LIFE_EACH && ', ''), (H, 'if(u->ms+2000<j->sent_ms)break;', 'if(u->ms+500<j->sent_ms)break;'), (H, '        if(!*steps)break;\n        --*steps;\n', ''), (H, 'v->cut=!steps;', 'v->cut=0;'),
     (C, '        noteLife(*entry,NAC_FREE_ASKED);\n', ''), (C, '            noteLife(entry,NAC_UNMAPPED);\n', ''), (C, '    noteLife(*entry,NAC_MAPPED);\n', ''), (C, 'if(!(native_adreno_watch&NAC_WATCH_CAPTURE))return;', '')]
 def gr2(tmp):
     objs = driver_objs(tmp)
@@ -214,6 +214,31 @@ def gr2(tmp):
     for m, r in zip(DRIVER_MUTANTS, res): need(r[0] is not None, f'gr2 mutant does not compile: {m[1][:60]}: {r[1]}')
     alive = [m[1].strip()[:70] for m, r in zip(DRIVER_MUTANTS, res) if r[0]]; need(not alive, 'gr2 mutants survived: ' + '; '.join(alive))
     return out + f'; the old driver loses the killed job; mutants {len(DRIVER_MUTANTS)}/{len(DRIVER_MUTANTS)} caught'
+# ---- gr2b, the names: the driver's own functions cut out of NativeAdrenoPublish.cpp, and the probe's closing-app row ----
+P = 'NativeAdrenoPublish.cpp'
+def cut(text, start, end):
+    need(text.count(start) == 1, f'names: "{start}" occurs {text.count(start)} times'); at = text.index(start); return text[at:text.index(end, at) + len(end)] + '\n'
+NAMES_M = [('the exited app\'s name for a returning address', 'for(i=gVmNamesUsed;i-->0;)if(gVmNames[i].vm==vm)break;', 'return;'), ('jobs and process id of the one before', '    gVmNames[i].pid=gVmNames[i].jobs=0;\n', ''),
+    ('the oldest entry wins', 'for(uint32_t i=gVmNamesUsed;i-->0;)if(gVmNames[i].vm==vm)return gVmNames[i].name;', 'for(uint32_t i=0;i<gVmNamesUsed;++i)if(gVmNames[i].vm==vm)return gVmNames[i].name;'),
+    ('no zero at the end', 'gVmNames[i].name[sizeof gVmNames[0].name-1]=0;', ''), ('the sample names nobody', 'strlcpy(s.name,vm?native_adreno_vm_owner(vm):"?",sizeof s.name);', ''),
+    ('the sample has no process id', 'if(gVmNames[i].vm==vm) {s.pid=gVmNames[i].pid;break;}', ';'), ('the look never lets go', '        if(looked)return true;\n        IOSleep(1);\n', '        if(looked)return true;\n'),
+    ('the time counts the wait for the lock', 'const uint64_t held=g.clock.now_us?g.clock.now_us(g.clock.cookie):0;', 'const uint64_t held=1;'), ('microseconds as ms', '(uint32_t)((now-held)/1000)', '(uint32_t)(now-held)'),
+    ('the longest forgotten', 'if(ms>native_adreno_close_ms[3])', ''), ('no clock is a time', '    if(held) {\n', '    {\n')]
+def names_run(tmp, tag, objs, pub, probe):
+    q = tmp / ('inc-' + tag); q.mkdir()
+    (q / 'names.inc').write_text(cut(pub, 'struct NativeAdrenoVmName {', 'gVmNamesUsed;') + 'extern "C" ' + cut(pub, 'const char *native_adreno_vm_owner(const void *vm)\n{', '\n}\n') + cut(pub, 'static void noteVmName(', '\n}\n')
+        + cut(pub, 'extern "C" void native_adreno_note_job(', '\n}\n') + cut(pub, 'extern "C" bool native_adreno_healthy_look(', '\n}\n'))
+    (q / 'close.inc').write_text(cut(pub, 'extern "C" {volatile uint32_t native_adreno_close_ms[4];}', '}') + cut(pub, 'static constexpr unsigned PendingMax', 'gPendingSince[PendingMax];') + cut(pub, 'IOReturn AGXDeviceUserClient::clientClose()', '\n}\n'))
+    (q / 'late.inc').write_text(cut(probe, '    if (&native_adreno_close_ms && native_adreno_close_ms[0])\n', ';'))
+    return driver_run(tmp, 'n-' + tag, 'test_names', objs, extra=(KIT / 'check-gpu-names.cpp').read_text(), inc=q)
+def names(tmp):
+    objs = driver_objs(tmp); pub = (ADRENO / P).read_text(); probe = (KIT / 'AmethystGpuCxProbe.cpp').read_text()
+    ok, out = names_run(tmp, 'real', objs, pub, probe); need(ok, f'names: {out}')
+    for what, a, _ in NAMES_M: need(pub.count(a) == 1, f'names mutant "{what}": text occurs {pub.count(a)} times')
+    with ThreadPoolExecutor(6) as pool: res = list(pool.map(lambda x: names_run(tmp, f'm{x[0]}', objs, pub.replace(x[1][1], x[1][2]), probe), enumerate(NAMES_M)))
+    for m, r in zip(NAMES_M, res): need(r[0] is not None, f'names mutant does not compile: {m[0]}: {r[1]}')
+    alive = [m[0] for m, r in zip(NAMES_M, res) if r[0]]; need(not alive, f'names mutants survived: {alive}')
+    return out + f'; mutants {len(NAMES_M)}/{len(NAMES_M)} caught'
 def driver_old(tmp):
     objs = driver_objs(tmp); tests = ['test_hang', 'test_sink', 'test_submit', 'test_userclient', 'test_bo_live', 'test_vm']
     with ThreadPoolExecutor(6) as pool: res = list(pool.map(lambda x: driver_run(tmp, 'o-' + x, x, objs), tests))
@@ -245,7 +270,7 @@ def present(tmp): return with_mutants(tmp, 'present', NMD / 'Test/check-gop-swap
 def split(tmp): return with_mutants(tmp, 'split', KIT / 'check-gpu-split.c', KIT, 'AmethystGpuSplit.h', SPLIT_M)
 
 def main():
-    todo = {'f0': f0, '816': b816, 'switches': switches, 'board': board, 'gr2': gr2, 'present': present, 'split': split, 'driver-old': driver_old}
+    todo = {'f0': f0, '816': b816, 'switches': switches, 'board': board, 'gr2': gr2, 'present': present, 'split': split, 'names': names, 'driver-old': driver_old}
     want = sys.argv[1:] or list(todo)
     with tempfile.TemporaryDirectory(prefix='boot1-') as t:
         for w in want: need(w in todo, f'unknown part {w}'); print(todo[w](Path(t)), flush=True)

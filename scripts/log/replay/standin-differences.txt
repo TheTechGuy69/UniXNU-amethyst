@@ -1,0 +1,59 @@
+# What the copies in check-gpu-replay.cpp leave out or write differently from NativeAdrenoPublish.cpp, and why that cannot change a result of the replay.
+# check-gpu-replay.py compares: any other difference fails. Read and written 2026-12-25 (gr2b, NativeAdreno 0b88664).
+# proc_selfname: the test gives each connection its name itself. if(!core): the test's memory never runs out. attachTimer: the replay has no GPU timer.
+# clientWindowBytes: the same formula written out. server: the same line, a few statements later, before its first use.
+# noteVmName (gr2b): which app an address space belongs to, for log rows and the ban's choice; the replay has no ban. Its own test: check-boot1.py names.
+# gMailbox...: the render server's extra page and its polling thread, after the connection is made; the replay sends jobs directly.
+[mount]
+only real: proc_selfname(name_,sizeof name_);
+only real: if(!core)return false;
+only real: const bool server=!kernel&&!strncmp(name_,"backboardd",sizeof name_);
+only real: if(g.timer)core->attachTimer(g.timer);
+only real: const uint64_t window=clientWindowBytes(g.input_bits);
+only copy: const uint64_t window=(g.input_bits>32&&g.input_bits<=48)?(UINT64_C(1)<<g.input_bits)-GpuClientVaStart:0;
+only copy: const bool server=!kernel&&!strncmp(name_,"backboardd",sizeof name_);
+only real: if(!kernel&&vm)noteVmName(vm,name_);
+only real: if(ok&&server&&row_==0){
+only real: if(!gMailbox){
+only real: gMailbox=IOBufferMemoryDescriptor::inTaskWithOptions(kernel_task,kIODirectionInOut,4096,4096);
+only real: if(gMailbox){
+only real: gMailboxWords=static_cast<volatile uint32_t*>(gMailbox->getBytesNoCopy());
+only real: memset(const_cast<uint32_t*>(gMailboxWords),0,4096);
+only real: }
+only real: }
+only real: if(gMailboxWords){
+only real: memset(const_cast<uint32_t*>(gMailboxWords),0,4096);
+only real: gMailboxWords[0]=NativeAdrenoMailboxMagic;
+only real: if(!gPollerStarted){
+only real: thread_t thread=nullptr;
+only real: if(kernel_thread_start(nativeAdrenoMailboxPoller,nullptr,&thread)==KERN_SUCCESS){
+only real: thread_deallocate(thread);
+only real: gPollerStarted=true;
+only real: }
+only real: }
+only real: }
+only real: if(gMailboxOwner)gMailboxOwner->release();
+only real: retain();
+only real: gMailboxOwner=this;
+only real: }
+# dropViews, mailbox, retain, release, terminate: IOKit objects, CPU views and their lifetime; the test's connections are plain memory.
+# The closing time (gr2b) is copied, so it is NOT listed here.
+[client_close]
+only real: dropViews(0);
+only real: AGXDeviceUserClient*mailbox=nullptr;
+only real: if(gMailboxOwner==this){
+only real: mailbox=gMailboxOwner;
+only real: gMailboxOwner=nullptr;
+only real: }
+only real: retain();
+only real: if(mailbox)mailbox->release();
+only real: if(!status)terminate();
+# A counter for the log.
+[teardown]
+only real: native_adreno_metal_diag.closes=native_adreno_metal_diag.closes+1;
+# The finished connections are counted instead of listed for terminate/release (IOKit objects).
+[reap]
+only real: static unsigned nativeAdrenoReap(AGXDeviceUserClient**done){
+only copy: static unsigned reap(){
+only real: done[n++]=gPending[i];
+only copy: ++n;

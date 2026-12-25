@@ -182,13 +182,16 @@ t = GPU seconds; the home screen is at about t=70. The healthy sample stays at t
 | Minute | Action |
 |---|---|
 | 0-1 | Hands off |
-| 1 to the hang, at most minute 8 | google.com: type one word slowly, letter by letter, clear it, again. Note the minute and the last letter if the page goes dark. Wait 60 s, swipe Safari away, open it again |
+| 1-2 | Join Wi-Fi in Settings |
+| 2 to the hang, at most minute 8 | google.com: type one word slowly, letter by letter, clear it, again. Note the minute and the last letter if the page goes dark. Wait 60 s, swipe Safari away, open it again |
 | then to 11 | Letters: en.wikipedia.org/wiki/IPad. Logo: the page where it was shifted. Same places wrong as last time, or right? |
 | 11-13 | commons.wikimedia.org/wiki/Cat, **never stop scrolling**: the sample |
 | 13-21 | WebGL aquarium, 2 minutes each: 1, 500, 1000, 5000 fish. Write down the FPS of each |
 | 21-22 | Hands off, then restart to the bootloader and pull the log |
 
 No hang by minute 8: go on. The fish pages can hang too.
+Stop at minute 22: at gr2's pace the stored log (4 MiB) is full at about minute 26, then the oldest rows go.
+The first openings are slower once: the 8-channel setting makes Turnip build its shader cache anew. The fallback has gr2's setting.
 
 ## 8. Boots before and after
 | | Boots |
@@ -325,12 +328,21 @@ The stuck command; the app of the healthy sample; why frame 10771 was late; wher
 
 ## 13. gr2b: code and PC tests (owner approved 2026-12-25), no image yet
 Numbers: gr2b **2140927991**, fallback gr2b-ch4 **1604057079** (same kernel, only the 8 channels off). Bits: 536870912 = 8 channels, 1073741824 = presenter rule.
-The number has one digit more and the line was full, so `sheng-gpu-irq=0` is gone: only the other board's start-up reads it. Line: 985 of 1000 bytes.
+The number has one digit more and the line was full, so `sheng-gpu-irq=0` is gone. Line: 985 of 1000 bytes.
+Proof that this changes nothing: the one reader is `irqAttach()` in `GpuPowerProbe.cpp:1614` (default 1 = attach the interrupt), the other board's start-up, which is not linked here.
+gr2's finished kernel does not contain the text `sheng-gpu-irq` at all (control: `sheng-gpu-power` is in it), nor do the add-on and the trust bundle. gr2's log has no row of it.
+The vendor copy of the same file (`vendor/asteroids-wifi/package`) is not built. So with or without the argument our board waits for fences by looking (polling).
 
 ### Buffer reader
 - `g2Arm()` sets it with the capture switch. It reads only XNU's own RAM (on this phone 8bf87c000 + 200000000) in whole words.
 - Test: `check-gpu-chain.py 22 live-gr2b` runs our real start-up code; the test sets nothing itself. Without the line in `g2Arm()` it fails as gr2 did.
 - "Mapped but not readable" is its own message and -880. The list holds 4096 events instead of 512 and shows 8 rows per kind.
+- The 4096 events are never printed: at most 48 rows. One capture is at most 215 rows, 38 KB (gr2's: 74 rows, 12 KB). The stored log holds 4 MiB, so that is under 1 %.
+- Comparing the events is the only part that grows with the list. It stops after 1,000,000 steps and says so. PC: 1.8 ms at worst (8.3 ms without the limit); the phone's own time is in the
+  "AFTER: hang capture ... us" row (gr2: 2.4 ms with 512 events). It runs before the recovery, while the GPU stands still anyway.
+- Writing the rows to storage before the recovery: up to 4 writes. Each waits at most 0.2 s for the log writer, then goes on without. gr2: 78 ms from "hang detected" to the start of the reset.
+- The names in the rows (sample's app, closing app's time) run in a PC test with the driver's real functions: `check-boot1.py names`. Found there and fixed: after 128 connections in one boot
+  a returning address could have shown the name of an app that had exited (gr2 had about 15).
 
 Hooks and settings that only the other board's start-up (`GpuPowerProbe.cpp`) sets:
 | Name | Missing here means |
@@ -366,6 +378,23 @@ The bank bit (15) assumes LPDDR5; the memory type is not proven.
 `[gr2b] t= WebKit's time` every 10 s, `[gr2b] touch` once a minute, `[g8o]` presenter on or off with time, `[gr2b] late frame` (who had the GPU in the last 2 s, and how long the last closing app
 held the driver), the app in the healthy sample. The time split comes from about 90 looks a second, so it is a share, not a stopwatch. The kernel cannot tell WebKit computing from
 WebKit idle: both are "its CPU side or idle". The late frame of t=735 s itself stays unexplained; the row is for the next one.
+
+### sp1, plan only: less cache cleaning per job
+gr2's counters, whole boot: 211,242 cleanings for 32,474 jobs, 627 GiB, 45 s of CPU under the driver's lock (1.4 ms per job). 89 % of it are surfaces the GPU only reads.
+Our phone is treated as not io-coherent: the GPU does not see what is still in the CPU's caches, so something must clean before the GPU reads.
+
+| Step | What | Safe? |
+|---|---|---|
+| 1 | Decide first whether the app may submit, clean after. Today a job told "busy" has cleaned everything already and cleans again at the next try (`NativeAdrenoSubmit.cpp:343` against `:372`) | **Yes.** Nothing is skipped for a job that is sent; the cleaning only moves closer to the send. Could save up to about 85 %. To measure: the cleaning then falls into the moment the GPU has just been waited idle for a change of app |
+| 2 | Skip surfaces no CPU has ever mapped writable since the last cleaning | Only with proof. The kernel must see every CPU mapping of the surface, also those made by other processes |
+| 3 | Clean only surfaces whose CPU lock (IOSurface lock/unlock for writing) ended since the last cleaning | Only for apps that use the lock. Memory given without copying (WebKit, `newBufferWithBytesNoCopy`) has no lock: always clean |
+| 4 | Clean only the buffers the job uses | Not now: the job's list names its command buffers only, the textures are found by address |
+| never | `native_adreno_import_skip` = 1 (skip all, as the other board does) | **Not safe here.** A surface the CPU draws after it was mapped can reach the GPU old: wrong letters or pictures, the very thing we are looking for |
+
+Must always stay: cleaning at the first mapping, at unmapping, of write-back memory of our own, and the barrier before the send.
+Order: step 1 alone with its own switch and a row (cleanings per job, ms per job). Steps 2 and 3 only if cleaning still costs over 0.3 ms per job after that.
+PC tests: a busy answer cleans nothing; a sent job has cleaned every surface after the last "busy"; a surface written between two tries reaches the GPU new. Mutants: cleaning before the
+decision, no cleaning, cleaning after the send. Not in the same image as sp2 or q0-args.
 
 ### Later, plan only: end the banned WebKit process
 After a recovery WebKit keeps the process whose GPU is gone, so the page stays dead until Safari is closed (KB-6).

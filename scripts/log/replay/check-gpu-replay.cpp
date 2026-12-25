@@ -240,6 +240,7 @@ IOReturn Conn::newUserClient() {   // from "limit/cap" on: no cap by default (bo
 // G7f-1d (NativeAdreno e373257): the teardown factored out of clientClose; a failed one is kept on gPending (the original retains the object) and the
 // hangcheck tick retries it with a 1 ms bound. teardown_stats = native_adreno_teardown.
 static uint32_t teardown_stats[8];
+static uint32_t close_ms[4];   // gr2b: native_adreno_close_ms
 static constexpr unsigned PendingMax = 16;
 static Conn *gPending[PendingMax];
 static uint64_t gPendingSince[PendingMax];
@@ -267,7 +268,13 @@ IOReturn Conn::teardown(uint32_t timeout_us, uint32_t *step) {
 IOReturn Conn::clientClose() {   // dropViews and the mailbox hand-back are not modelled (no views or mailbox in the replay)
     lockLock();
     uint32_t step = 0;
+    const uint64_t held = g.clock.now_us ? g.clock.now_us(g.clock.cookie) : 0;
     const IOReturn status = teardown(2000000, &step);
+    if (held) {
+        const uint64_t now = g.clock.now_us(g.clock.cookie); const uint32_t ms = (uint32_t)((now - held) / 1000);
+        close_ms[0] = close_ms[0] + 1; close_ms[1] = ms; close_ms[2] = (uint32_t)(now / 1000);
+        if (ms > close_ms[3]) close_ms[3] = ms;
+    }
     if (status) {
         teardown_stats[0] = teardown_stats[0] + 1; teardown_stats[1] = uint32_t(status); teardown_stats[2] = step;
         bool queued = false;
@@ -489,6 +496,7 @@ int main(int argc, char **argv) {
         const uint64_t t0 = gNow;
         const IOReturn rc = c->conn.clientClose();
         reporth("CLOSE_STATUS", real(rc)); report("CLOSE_ELAPSED_US", gNow - t0); report("LOCK_HOLD_MAX_US", g.hold_max);
+        report("CLOSE_TIME_RIGHT", close_ms[0] == 1 && close_ms[1] == (gNow - t0) / 1000 && close_ms[1] && close_ms[3] == close_ms[1]);   // gr2b
         report("TEARDOWN_FAILED", teardown_stats[0]); report("TEARDOWN_PENDING", teardown_stats[4]); report("TEARDOWN_STEP", teardown_stats[2]);
         report("STALL_KICKS", native_adreno_unstick[0]); report("STALL_DRAINS", native_adreno_unstick[4]);
         printState("AFTER_CLOSE", c);

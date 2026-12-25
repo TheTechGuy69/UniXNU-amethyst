@@ -14832,7 +14832,7 @@ forbid = [
 [gr2b]
 # Owner 2026-12-25 (PLAN-min-boots.md 13): gr2 + the commands of a hang readable, 8 channels (own switch), presenter rule (own switch), new rows. 2140927991. A hang is not needed for PASS.
 builder = "scripts/log/build-gpu-gr2b.py"
-adreno_src = "NativeAdreno-7c40062"
+adreno_src = "NativeAdreno-0b88664"
 script = "~/unixnu/verify-gr2b/build-gr2b.sh"
 archive_log = "~/unixnu/verify-gr2b/archive-build.log"
 build_log = "~/unixnu/log-m5-gr2b-build.log"
@@ -14901,7 +14901,7 @@ forbid = [
 [gr2b-ch4]
 # The fallback of gr2b, the same kernel with only the 8-channel switch off (1604057079): only when gr2b garbles more. builder empty: gr2b's archive and kernel.
 builder = ""
-adreno_src = "NativeAdreno-7c40062"
+adreno_src = "NativeAdreno-0b88664"
 script = "~/unixnu/verify-gr2b/build-gr2b-ch4.sh"
 build_log = "~/unixnu/log-m5-gr2b-ch4-build.log"
 image = "~/unixnu/boot-m5-gr2b-ch4.img"
