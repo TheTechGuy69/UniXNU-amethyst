@@ -24,10 +24,10 @@ Proof with log lines: PLAN-min-boots.md section 12.
 | ID | Bug | Level | State |
 |---|---|---|---|
 | KB-2 | A WebKit job hangs the GPU (gr2: 2 times, A9: once). Recovery works | proven; stuck command unknown | OPEN, needs KB-4 first |
-| KB-3 | Presenter switches off for the whole boot after 3 late frames, also when another app's hang made them late. Then CPU copies: slow, tearing | proven | OPEN |
-| KB-4 | Hang capture cannot read the commands: `native_adreno_dram_read32` is never set on this board; the message "NO BUFFER" is wrong | proven | OPEN, small |
-| KB-5 | Shifted logo pieces and wrong letters inside words: `macrotile_mode` 0 where Linux uses 8 channels | probable | OPEN, own switch |
-| KB-6 | After a hang the page stays dead until Safari is closed: WebKit keeps the process whose GPU device is lost | proven | OPEN |
+| KB-3 | Presenter switches off for the whole boot after 3 late frames, also when another app's hang made them late. Then CPU copies: slow, tearing | proven | fix written, in gr2b (not booted) |
+| KB-4 | Hang capture cannot read the commands: `native_adreno_dram_read32` is never set on this board; the message "NO BUFFER" is wrong | proven | fix written, in gr2b (not booted) |
+| KB-5 | Shifted logo pieces and wrong letters inside words: `macrotile_mode` 0 where Linux uses 8 channels | probable | fix written, in gr2b behind its own switch (not booted) |
+| KB-6 | After a hang the page stays dead until Safari is closed: WebKit keeps the process whose GPU device is lost | proven | OPEN, planned (PLAN-min-boots.md 13) |
 | KB-7 | Closing a process with many GPU buffers holds the driver lock and blocks the screen (up to 0.8 s) | probable | OPEN |
 | KB-8 | A screen frame over 1 s late with 20 of backboardd's own jobs waiting (t=735 s) | cause unknown | OPEN |
 

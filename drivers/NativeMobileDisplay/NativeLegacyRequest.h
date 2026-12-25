@@ -417,6 +417,7 @@ static inline int native_legacy_take_head(unsigned char *queue, const void *requ
 // scripts/log/check-boot1.py compares them). A bit that is not set = the old behaviour.
 #define NATIVE_LEGACY_BIT_F0 8388608u
 #define NATIVE_LEGACY_BIT_RETIRE 134217728u
+#define NATIVE_LEGACY_BIT_PRESENT 1073741824u   // gr2b: NativeGOPSwap.h rule
 // native_legacy_f0: queue kicks that came while the GPU still copied a frame, frames taken a second time (offer or CPU copy) while the GPU
 // still copied them, refused retirements, refused retirements after which the queue was let go on.
 enum {NATIVE_LEGACY_F0_KICKS=0,NATIVE_LEGACY_F0_TWICE=1,NATIVE_LEGACY_F0_REFUSED=2,NATIVE_LEGACY_F0_RELEASED=3,NATIVE_LEGACY_F0_WORDS=4};

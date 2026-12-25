@@ -49,13 +49,16 @@ static inline bool agc2_gate_at(bool write, uint32_t reg, uint32_t v) {(void)v; 
 static inline uint32_t agc2_watch(uint32_t lc) {return (lc & AMS_CAPTURE ? NAC_WATCH_CAPTURE : 0u) | (lc & AMS_SHADOW ? NAC_WATCH_SHADOW : 0u);}
 
 // Verdicts: 1 good, 0 not judged (switch off, or nothing happened that could show it), else the code. hangs: recovered ones; captures: those with rows.
-static inline int agc2_capture_verdict(uint32_t lc, uint32_t hangs, uint32_t captures, uint32_t aperture_bad, const struct NacSample *s) {
+static inline int agc2_capture_verdict(uint32_t lc, uint32_t hangs, uint32_t captures, uint32_t aperture_bad, uint32_t unread, const struct NacSample *s) {
     if (!(lc & AMS_CAPTURE)) return 0;
     if (aperture_bad || s->left) return -876;
+    if (unread) return -880;
     if (hangs > captures) return -874;
     if (s->done == 2) return -875;
     return s->done == 1 || captures ? 1 : 0;
 }
+// gr2b: windows whose buffer was mapped but could not be read (the capture's own fault, never the job's).
+static inline uint32_t agc2_unread(const struct NacCapture *c) {uint32_t n = 0; for (uint32_t i = 0; i < c->windows; ++i) n += c->window[i].unread != 0; return n;}
 static inline int agc2_killed_verdict(uint32_t lc, const uint32_t c[4]) {   // submissions, completed, killed, outstanding: one moment, under the driver's lock
     if (!(lc & AMS_KILLED)) return 0;
     if (c[0] != c[1] + c[2] + c[3]) return -879;
@@ -93,7 +96,8 @@ static void agc2_window_rows(const struct NacCapture *c, unsigned i) {
     if (w->level) snprintf(where, sizeof where, "%s ib%u by %s", agc2_pipe[w->pipe], w->level, w->source ? "debug" : "regs");
     else snprintf(where, sizeof where, "%s ring", agc2_pipe[w->pipe]);
     if (!w->ok) {
-        if (w->pos.base) AGC2_LOG("AMETHYST GPU-GR: [gr2] at %s %llx + %x of %x words: NO BUFFER of this process there\n", where, (agc2_u)w->pos.base, w->pos.reached, w->pos.size);
+        if (w->pos.base) AGC2_LOG("AMETHYST GPU-GR: [gr2] at %s %llx + %x of %x words: %s\n", where, (agc2_u)w->pos.base, w->pos.reached, w->pos.size,
+                                  w->unread ? "a buffer is there, READING IT FAILED, code -880" : "NO BUFFER of this process there");
         return;
     }
     for (unsigned k = 0; k < i; ++k)
@@ -167,8 +171,8 @@ static void agc2_slow_rows(const struct NacWatch *w, uint32_t *shown) {
     for (; *shown != n; ++*shown) agc2_slow_row(&w->slow[*shown % NAC_SLOW_ROWS]);
 }
 static void agc2_sample_row(const struct NacSample *s, unsigned t) {
-    AGC2_LOG("AMETHYST GPU-GR: [gr2] healthy sample t=%u s: %s; fence %u base %llx found by%s%s%s\n", t,
-             s->done == 1 ? "RIGHT" : s->done == 2 ? "WRONG REGISTERS, code -875" : s->done ? "NOT JUDGED (the job ended first, or a register was refused)" : "none", s->fence, (agc2_u)s->base, s->by & 1 ? " registers" : "",
+    AGC2_LOG("AMETHYST GPU-GR: [gr2] healthy sample t=%u s: %s; fence %u of %.19s (pid %u) base %llx found by%s%s%s\n", t,
+             s->done == 1 ? "RIGHT" : s->done == 2 ? "WRONG REGISTERS, code -875" : s->done ? "NOT JUDGED (the job ended first, or a register was refused)" : "none", s->fence, s->name[0] ? s->name : "?", s->pid, (agc2_u)s->base, s->by & 1 ? " registers" : "",
              s->by & 2 ? " debug" : "", s->by & 4 ? " registers, a buffer outside the job" : "");
     if (s->done) agc2_regs_row(&s->regs, 0);
 }

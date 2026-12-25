@@ -1032,7 +1032,9 @@ static inline void gpb_bar_fill(const struct gpb_bar *b, uint32_t header, uint64
 // The client-visible facts for the A810, each from a pinned source: chip id, GMEM 576 KiB from NativeAdrenoProfile's
 // a810 entry (mainline a6xx_catalog.c); GMEM window and trap base from mode 13's writes; UBWC from milos_data (UBWC 4.0,
 // highest bank bit 15, level 2 swizzling only). The VA window is uke's: clear of the kernel buffers, the bar's maps and
-// the GMEM window, up to the 2 GiB aperture. macrotile_mode is not checked yet (0); only Turnip reads it.
+// the GMEM window, up to the 2 GiB aperture. macrotile_mode: only Turnip reads it (textures the CPU writes or reads). The GPU itself is set to 8
+// channels by hw_init: NativeAdrenoA810NonCtxt writes RBBM_NC_MODE_CNTL (440) and RBBM_SLICE_NC_MODE_CNTL (5ec) = 1, as Linux's a810_nonctxt_regs
+// (a8xx_catalog.c) and qcom_ubwc_macrotile_mode (8 channels from UBWC 3.1 on; milos_data 4.0). Until gr2 Turnip was told 0 = 4 channels.
 #define GPB_A810_CHIP_ID 0x44010000u
 #define GPB_A810_GMEM_BYTES 0x90000u
 #define GPB_CLIENT_VA_START 0x20000000ULL
@@ -1040,6 +1042,7 @@ static inline void gpb_bar_fill(const struct gpb_bar *b, uint32_t header, uint64
 #define GPB_UBWC_HBB 15u
 #define GPB_UBWC_SWIZZLE 2u               // bit1: level 2 on; levels 1 and 3 off
 #define GPB_UBWC_VERSION 4u
+#define GPB_UBWC_MACROTILE 1u            // 8 channels (gr2b, behind AMS_TILE8)
 /* The open type NativeAdreno serves (NativeAdrenoPluginOpenType, 'AG'): any other type is refused as a foreign IOGPU open with
  * kIOReturnUnsupported before a client is mounted (T15 opened with type 0 and got e00002c7 three times). */
 #define GPB_UC_OPEN_TYPE 0x4147u

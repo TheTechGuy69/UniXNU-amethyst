@@ -13,7 +13,7 @@ KIT = Path(__file__).resolve().parent
 sys.path.insert(0, str(KIT)); import diskguard; diskguard.preflight('build-gpu-gr1a')
 GR1A2 = os.environ.get('AMETHYST_GR1A2') == '1'   # GR-1a2 (build-gpu-gr1a2.py): its own pin, the new mutants too
 GR1B = os.environ.get('AMETHYST_GR1B') == '1'     # GR-1b (build-gpu-gr1b.py, with GR1A2): its own pin, check-gpu-gr1b.c and tests/test_hang.cpp with their mutants
-PIN = (KIT / ('gpu-gr2-pin.txt' if os.environ.get('AMETHYST_GR2') == '1' else 'gpu-gr1b-pin.txt' if GR1B else 'gpu-gr1a2-pin.txt' if GR1A2 else 'gpu-gr1a-pin.txt')).read_text().strip()   # the same pin build-gpu-g8b2/g8b3/g7f2k read with AMETHYST_GR1A=1
+PIN = (KIT / ('gpu-gr2b-pin.txt' if os.environ.get('AMETHYST_GR2B') == '1' else 'gpu-gr2-pin.txt' if os.environ.get('AMETHYST_GR2') == '1' else 'gpu-gr1b-pin.txt' if GR1B else 'gpu-gr1a2-pin.txt' if GR1A2 else 'gpu-gr1a-pin.txt')).read_text().strip()   # the same pin build-gpu-g8b2/g8b3/g7f2k read with AMETHYST_GR1A=1
 if len(PIN) != 40: raise SystemExit('gpu-gr1a-pin.txt: not a full commit')
 os.environ['AMETHYST_ADRENO_SRC'] = f'NativeAdreno-{PIN[:7]}'
 import importlib.util as iu

@@ -302,6 +302,54 @@ int main(void) {
             }
         }
     }
+    {   // gr2b: gr2's own case. Two failures, then frame 3 waits behind WebKit's hung job: overdue at 1 s (the third failure), the hang called at 2.5 s
+        #define GO(w, at) (ngs_ready(&(w)) == 0 && ngs_offer(&(w), &disp, &mem1, 4096, 1220, 2712, (at)))
+        #define LATE(w, q, at) (GO(w, at) && ngs_deliver(&(w), &seq) == NGS_OK && seq == (q) && ngs_expire(&(w), (q), (at) + 100, &a) == NGS_OK && ngs_overdue(&(w), (q), (at) + 1000, &a) == NGS_OK)
+        #define BAD(w, q, at) (GO(w, at) && ngs_deliver(&(w), &seq) == NGS_OK && ngs_complete_at(&(w), (q), 5, (at) + 10, &a) == NGS_OK)
+        for (int rule = 0; rule < 2; ++rule) for (int how = 0; how < 3; ++how) {   // how: 0 another app's, recovered; 1 the recovery failed; 2 recovered, the display's own job
+            NgsState w = fresh(); w.rule = rule;
+            CHECK(BAD(w, 1, 1000) && BAD(w, 2, 2000) && w.failures == 2 && LATE(w, 3, 5000) && a.switched_off && w.disabled && w.overdue == 1);
+            CHECK(ngs_undecided(&w, 6500) == rule && !ngs_undecided(&w, 5000 + NGS_UNDECIDED_MS));
+            ngs_window(&w, 1, 0, &a);
+            CHECK(w.disabled == !rule && w.failures == (rule ? 2u : 3u) && w.window_overdue == (rule ? 0u : 1u) && !ngs_undecided(&w, 6500) && w.held == rule);
+            ngs_window(&w, 1, 0, &a); CHECK(w.failures == (rule ? 2u : 3u) && w.window_overdue == (rule ? 0u : 1u));   // opened twice: taken back once
+            CHECK(ngs_complete_at(&w, 3, 0, 7700, &a) == NGS_OK && a.release);
+            ngs_window(&w, 0, how == 0 ? NGS_WINDOW_OTHER : how == 1 ? 1 : 0, &a);
+            const int kept = rule && how == 0;
+            CHECK(w.disabled == !kept && w.failures == (kept ? 2u : 3u) && w.overdue == (kept ? 0u : 1u) && w.forgiven == (kept ? 1u : 0u) && a.switched_off == (rule && how != 0) && !w.held);
+            CHECK(w.no_retry == (rule && how == 1) && GO(w, 8000) == kept);
+        }
+        {   // a late frame without a hang still counts; in the warm-up, or already finished when the hang is called: nothing to take back
+            NgsState w = fresh(); w.rule = 1; CHECK(LATE(w, 1, 1000) && w.failures == 1 && ngs_complete_at(&w, 1, 0, 2500, &a) == NGS_OK);
+            ngs_window(&w, 1, 0, &a); CHECK(w.failures == 1 && !w.held); ngs_window(&w, 0, NGS_WINDOW_OTHER, &a); CHECK(w.failures == 1 && w.overdue == 1 && !w.forgiven);
+            NgsState u = fresh(); u.rule = 1; u.warmup_swaps = 4; CHECK(BAD(u, 1, 10) && LATE(u, 2, 1000) && u.failures == 1); u.overdue = 1; ngs_window(&u, 1, 0, &a); CHECK(u.failures == 1 && !u.held);
+        }
+        {   // the calm time: 60, 120, 240 s from the first refused frame, three tries, one failure after a try switches off again
+            NgsState w = fresh(); w.rule = 1; uint64_t q = 0, t = 1000;
+            for (; q < 3; t += 100) {++q; CHECK(BAD(w, q, t));}
+            CHECK(w.disabled && w.offs == 1);
+            for (unsigned k = 0; k < NGS_RETRIES; ++k) {
+                const uint64_t calm = 60000ull << k;
+                CHECK(!GO(w, t) && !GO(w, t + calm - 1) && w.disabled);
+                if (!k) {   // a hang in between, or no waiting client: the time starts again
+                    ngs_window(&w, 1, 0, &a); ngs_window(&w, 0, 0, &a); t += calm; CHECK(!GO(w, t) && !GO(w, t + calm - 1));
+                    w.gpu_client = 0; t += calm; CHECK(!ngs_offer(&w, &disp, &mem1, 1, 1, 1, t)); CHECK(!GO(w, t) && !GO(w, t + calm - 1));
+                }
+                t += calm; ++q; CHECK(GO(w, t) && !w.disabled && w.retries == k + 1 && w.failures == NGS_FAILURE_LIMIT - 1 && w.ons == k + 1);
+                CHECK(ngs_deliver(&w, &seq) == NGS_OK && seq == q && ngs_complete_at(&w, q, 0, t + 9, &a) == NGS_OK && a.status == 0);   // it works again
+                ++q; CHECK(BAD(w, q, t + 20) && a.switched_off && w.disabled && w.offs == k + 2); t += 100;
+            }
+            CHECK(!GO(w, t) && !GO(w, t + 100000000) && w.disabled);   // no fourth
+        }
+        {   // the rule off: until reboot; after a failed recovery too
+            NgsState w = fresh(); CHECK(BAD(w, 1, 1) && BAD(w, 2, 20) && BAD(w, 3, 40) && !GO(w, 100) && !GO(w, 100000000));
+            NgsState v = fresh(); v.rule = 1; ngs_window(&v, 1, 0, &a); ngs_window(&v, 0, 1, &a);
+            CHECK(BAD(v, 1, 1) && BAD(v, 2, 20) && BAD(v, 3, 40) && !GO(v, 100) && !GO(v, 100000000) && v.no_retry);
+        }
+        #undef GO
+        #undef LATE
+        #undef BAD
+    }
     if (fails) {printf("check-gop-swap: %d failures\n", fails); return 1;}
     printf("PASS check-gop-swap: offer/deliver/complete, double offer, stale+duplicate completion, GPU failure, expiry + late completion, "
            "client death, 3-failure switch-off (once), refusals while off; hand-off gate (backboardd only); G8a judge -801..-808; warm-up (first 4 swaps); "

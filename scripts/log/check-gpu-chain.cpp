@@ -785,9 +785,11 @@ extern "C" int PE_parse_boot_arg_str(const char *name, char *out, int bytes) {
 extern "C" int amethyst_stage_status(int *on, int *verdict, uint64_t *cpu) {CHECK(gG7dHolding); ++gStageCalls; *on = 1; *verdict = 1; *cpu = 7; return 1;}
 // G8b-3b: NativeAdrenoSubmit.cpp names the submitting process (backboardd never yields); the chain's submits are no render server.
 extern "C" void proc_selfname(char *buf, int size) {if (size > 0) std::snprintf(buf, (size_t)size, "%s", "chain");}
+static uint32_t gLcArg;                        // gr2b: amethyst-webkit-lc; 0 absent
 static const char *gArg;
 int PE_parse_boot_argn(const char *name, void *out, int bytes) {
     if (!std::strcmp(name, "amethyst-gpu-log")) {if (gLogArg < 0 || bytes != 4) return 0; std::memcpy(out, &gLogArg, 4); return 1;}
+    if (!std::strcmp(name, "amethyst-webkit-lc")) {if (!gLcArg || bytes != 4) return 0; std::memcpy(out, &gLcArg, 4); return 1;}
     if (!std::strcmp(name, "amethyst-gpu-quiet")) {if (gQuietAbsent || bytes != 4) return 0; const uint32_t v = gQuietArg; std::memcpy(out, &v, 4); return 1;}
     if (!std::strcmp(name, "amethyst-gpu-hold")) {if (gHoldArg < 0 || bytes != 4) return 0; std::memcpy(out, &gHoldArg, 4); return 1;}
     if (!std::strcmp(name, "amethyst-gpu-live")) {if (gLiveArg < 0 || bytes != 4) return 0; std::memcpy(out, &gLiveArg, 4); return 1;}
@@ -802,9 +804,11 @@ int PE_parse_boot_argn(const char *name, void *out, int bytes) {
     std::memcpy(out, &v, 4);
     return 1;
 }
-static unsigned gThreads;
+static unsigned gThreads, gSplitThreads;
 int kernel_thread_start(void (*body)(void *, wait_result_t), void *argument, thread_t *thread) {
-    *thread = reinterpret_cast<thread_t>(1); ++gThreads;
+    *thread = reinterpret_cast<thread_t>(1);
+    if (argument && argument == &gG2Split) {++gSplitThreads; return KERN_SUCCESS;}   // gr2b: the time split's endless thread is not run here
+    ++gThreads;
     body(argument, 0);
     return KERN_SUCCESS;
 }
@@ -1199,6 +1203,44 @@ static int g7iHostEnd(void) {
     return 1;
 }
 
+// gr2b: what OUR start-up code left in the driver, nothing set by this test: the buffer reader (until gr2 only the other board's start-up set it,
+// so every capture said "no buffer") and the 8 channels, in the numbers Turnip gets and in the registers hw_init wrote.
+static unsigned gPhysReads;
+extern "C" unsigned int ml_phys_read_word(vm_offset_t physical) {   // RAM as the hardware reads it: the simulated buffers' pages
+    ++gPhysReads;
+    for (IOBufferMemoryDescriptor *d : fixture.live) for (size_t at = 0; at < d->bytes; at += 4096) {
+        size_t length = 0;
+        const uint64_t p = d->getPhysicalSegment(at, &length, kIOMemoryMapperNone);
+        if (physical >= p && physical < p + 4096) return *reinterpret_cast<uint32_t *>(static_cast<char *>(d->raw) + at + (physical - p));
+    }
+    std::fprintf(stderr, "read outside every buffer: %llx\n", (unsigned long long)physical); std::exit(1);
+}
+static void gr2bCheck() {
+    const bool on = gLcArg != 0;
+    unsigned nc = 0;
+    for (const auto &s : gHwStores) if (s.first == GPU0 + 4u * 0x440u || s.first == GPU0 + 4u * 0x5ecu) {++nc; CHECK(s.second == 1);}
+    CHECK(nc == 2);                                                                                    // the GPU: 8 channels, always
+    CHECK(gInfo7.macrotile_mode == ((gLcArg & AMS_TILE8) ? 1u : 0u) && gInfo7.ubwc_version == 4 && gInfo7.highest_bank_bit == GPB_UBWC_HBB);
+    CHECK(!on == !native_adreno_dram_read32 && gSplitThreads == (on ? 1u : 0u));                      // set by g2Arm, by nobody else
+    CHECK((gLog.find("[gr2b] switches: 8 channels ") != std::string::npos) && (gLog.find("buffer reader set") != std::string::npos) == on);
+    CHECK((gLog.find("Turnip is told 8 (") != std::string::npos) == !!(gLcArg & AMS_TILE8) && (gLog.find("[gr2b] t=600 s touch: no counters") != std::string::npos) == on);
+    NativeAdrenoVm *vm = gGpuContext->vm();
+    static NativeAdrenoMemory memory; uint64_t handle = 0; uint32_t word[4] = {};
+    CHECK(!memory.allocateSystem(8192, amethyst_gpu_g5b_result.oas, 8192, false) && !memory.mapping());   // an app's buffer: the kernel has no mapping of it
+    uint32_t *raw = static_cast<uint32_t *>(fixture.live.back()->raw);
+    for (unsigned i = 0; i < 2048; ++i) raw[i] = 0x70000000u + i;
+    CHECK(!vm->map(&memory, 0, 0x7f000000ull, 3, 1, 2, &handle));
+    gPhysReads = 0;
+    const IOReturn status = vm->peekWordsUncached(0x7f000000ull + 4092, word, 4);                         // across two pages that do not lie together
+    if (!on) {CHECK(status && !gPhysReads); return;}                                                      // gr2's fault, seen here
+    CHECK(!status && gPhysReads == 4 && word[0] == 0x700003ffu && word[1] == 0x70000400u && word[3] == 0x70000402u);
+    // only XNU's own RAM, whole words
+    const uint64_t base = gPhysBase, size = gPhysSize; uint32_t v = 0; gPhysReads = 0;
+    gPhysBase = 0x8bf87c000ull; gPhysSize = 0x200000000ull;                                               // this phone's
+    for (const uint64_t bad : {0x8bf87bffcull, 0xabf87c000ull, 0x8f2bab002ull, 0ull, ~0ull - 3}) CHECK(native_adreno_dram_read32(bad, &v));
+    CHECK(native_adreno_dram_read32(0x8f2bab000ull, nullptr) && !gPhysReads);
+    gPhysBase = base; gPhysSize = size;
+}
 int main(int argc, char **argv) {
     CHECK(argc == 2 || argc == 3);
     gArg = argv[1];
@@ -1218,6 +1260,9 @@ int main(int argc, char **argv) {
         if (n == "live-wsync" || n == "live-ok300" || n == "live-off" || n == "live-twicesync") gWsyncArg = n == "live-ok300" ? 0 : 1;
         if (n == "live-twice" || n == "live-twicesync" || n == "live-off") gTwiceArg = 1;   // G7f-1e: =1 writes WPTR twice; refused with wptr-sync / without the forward
         if (n == "live-ok300") gTwiceArg = 0;   // live-off: =1 refused without the forward   // G7f-1d: =1 reads WPTR back; =0 refused (plain stores)
+        if (n == "live-gr2b") gLcArg = 2140927991u;    // the image's own number
+        if (n == "live-gr2b4") gLcArg = 1604057079u;   // the fallback's: only the 8 channels off
+        CHECK(!native_adreno_dram_read32);
         gG7iEnd = g7iHostEnd;
         gG7iFault = n.rfind("live-", 0) == 0 ? n.substr(5) : "";
         if (gG7iFault == "ok") gStageArg = "g8a";   // G8a boot 2: the stage's own screen in the clean live run
@@ -1386,6 +1431,7 @@ int main(int argc, char **argv) {
             if (gG7iFault != "hot" && gG7iFault != "smmu" && !noreply) CHECK(!l.closed && gLog.find("g7f1 service closed") == std::string::npos);
             CHECK(gLog.find("g6c pixels") == std::string::npos);
         }
+        if (gLcArg || gG7iFault == "ok") gr2bCheck();
         std::printf("mode 22 live %s: self %d, forward %u, held %u s, verdict %d; device hash %016llx\n", argv[2], self, l.forward, gHoldSeconds, gG7iVerdict,
                     static_cast<unsigned long long>(gHwHash));
         if (std::getenv("CHAIN_LOG")) std::fputs(gLog.c_str(), stdout);   // check-gpu-chain.py 22 live-<fault>: the whole log

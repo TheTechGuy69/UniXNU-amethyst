@@ -14828,3 +14828,140 @@ forbid = [
   "g8b fail -804",
   "crash reason",
 ]
+
+[gr2b]
+# Owner 2026-12-25 (PLAN-min-boots.md 13): gr2 + the commands of a hang readable, 8 channels (own switch), presenter rule (own switch), new rows. 2140927991. A hang is not needed for PASS.
+builder = "scripts/log/build-gpu-gr2b.py"
+adreno_src = "NativeAdreno-7c40062"
+script = "~/unixnu/verify-gr2b/build-gr2b.sh"
+archive_log = "~/unixnu/verify-gr2b/archive-build.log"
+build_log = "~/unixnu/log-m5-gr2b-build.log"
+image = "~/unixnu/boot-m5-gr2b.img"
+logdir = "~/unixnu/logs/m5-gr2b"
+boot = "stamped"
+report = "~/unixnu/REPORT-boot-m5-gr2b.md"
+milestone_name = "gr2b-hang-commands"
+not_tested = [
+  "a fix for the hang: this boot only records it",
+  "the new hang rule as a switch: log only",
+  "120 Hz, camera, sound",
+]
+known_issues = [
+  ["presenter OFF", "three frames were late: it tries again after 60 s without trouble; tell Claude"],
+  ["[gr2b] late frame", "a frame was over 1 s late: the row says who had the GPU"],
+  ["touch NOT RUNNING", "the touch worker stood still for a minute: tell Claude"],
+  ["[gr2] capture t=", "a real GPU hang was recorded: the result this boot is for. No hang = not a failure, but nothing to learn about it"],
+  ["s hang detected (a real one)", "a real GPU hang; the recovery must follow"],
+  ["called hung by the new rule but finished", "a row a minute; a verdict -878 there: the new rule must not be switched on as it is"],
+  ["not needed any more", "a slow job ended before we looked: no register was written"],
+  ["g8b fail -803", "a frame was lost: tell Claude"],
+  ["g8b fail -810", "a process lost its GPU: expected for the page whose job hung, not for others"],
+]
+expect = [
+  "AMETHYST GPU-GR: [gr] armed: hang recovery on, watch only: no planned reset, no injected hang",
+  "AMETHYST GPU-GR: [boot1] switches: f0 1, f0-816 1, killed count 1, capture 1, retirement 1, new hang rule (log only) 1",
+  "AMETHYST GPU-GR: [gr2b] switches: 8 channels 1, presenter rule 1; buffer reader set",
+  "AMETHYST GPU-GR: [gr2b] memory layout: the GPU runs with 8 channels, Turnip is told 8 ",
+  "AMETHYST WIFI: w3 done verdict=1 step=pass ",
+]
+expect_re = [
+  "\\[gr2b\\] t=1[2-9][0-9]{2} s touch ALIVE: ",
+  "\\[g8o\\] t=1[2-9][0-9]{2} s presenter on: ",
+  "\\[gr2w\\] t=[0-9]+ s BEFORE selector writes \\(81c, 8f8\\): the one healthy sample",
+  "\\[gr2w\\] t=[0-9]+ s AFTER: the one healthy sample, looked, [0-9]+ writes, old value [0-9a-f]{8} put back",
+  "\\[gr2\\] healthy sample t=[0-9]+ s: RIGHT;",
+  "\\[f0\\] t=1[2-9][0-9]{2} s switch=on ",
+  "\\[f0r\\] t=1[2-9][0-9]{2} s switch=on ",
+  "\\[f816\\] t=1[2-9][0-9]{2} s switch=on ",
+  "\\[gr2k\\] t=1[2-9][0-9]{2} s jobs sent [0-9]+ = finished [0-9]+ \\+ killed [0-9]+ \\+ running [0-9]+: verdict [01]\\n",
+  "\\[gr2\\] t=1[2-9][0-9]{2} s hangs recovered [0-9]+ captured [0-9]+; buffer events [0-9]+; verdict 1\\n",
+]
+forbid = [
+  "panic(",
+  "AMETHYST GPU-GR: [gr] STOP code",
+  "AMETHYST GPU-GR: [gr] off: ",
+  "AMETHYST GPU-GR: [gr] planned reset",
+  "s hang injected into WebKit",
+  "this driver has no gr2 parts",
+  "code -874",
+  "code -875",
+  "code -876",
+  "code -880",
+  "verdict -874",
+  "verdict -875",
+  "verdict -876",
+  "verdict -880",
+  "verdict=-877",
+  "verdict -879",
+  "g8b fail -816",
+  "g8b fail -804",
+  "crash reason",
+]
+
+[gr2b-ch4]
+# The fallback of gr2b, the same kernel with only the 8-channel switch off (1604057079): only when gr2b garbles more. builder empty: gr2b's archive and kernel.
+builder = ""
+adreno_src = "NativeAdreno-7c40062"
+script = "~/unixnu/verify-gr2b/build-gr2b-ch4.sh"
+build_log = "~/unixnu/log-m5-gr2b-ch4-build.log"
+image = "~/unixnu/boot-m5-gr2b-ch4.img"
+logdir = "~/unixnu/logs/m5-gr2b-ch4"
+boot = "stamped"
+report = "~/unixnu/REPORT-boot-m5-gr2b-ch4.md"
+milestone_name = "gr2b-ch4-hang-commands"
+not_tested = [
+  "a fix for the hang: this boot only records it",
+  "the new hang rule as a switch: log only",
+  "120 Hz, camera, sound",
+]
+known_issues = [
+  ["presenter OFF", "three frames were late: it tries again after 60 s without trouble; tell Claude"],
+  ["[gr2b] late frame", "a frame was over 1 s late: the row says who had the GPU"],
+  ["touch NOT RUNNING", "the touch worker stood still for a minute: tell Claude"],
+  ["[gr2] capture t=", "a real GPU hang was recorded: the result this boot is for. No hang = not a failure, but nothing to learn about it"],
+  ["s hang detected (a real one)", "a real GPU hang; the recovery must follow"],
+  ["called hung by the new rule but finished", "a row a minute; a verdict -878 there: the new rule must not be switched on as it is"],
+  ["not needed any more", "a slow job ended before we looked: no register was written"],
+  ["g8b fail -803", "a frame was lost: tell Claude"],
+  ["g8b fail -810", "a process lost its GPU: expected for the page whose job hung, not for others"],
+]
+expect = [
+  "AMETHYST GPU-GR: [gr] armed: hang recovery on, watch only: no planned reset, no injected hang",
+  "AMETHYST GPU-GR: [boot1] switches: f0 1, f0-816 1, killed count 1, capture 1, retirement 1, new hang rule (log only) 1",
+  "AMETHYST GPU-GR: [gr2b] switches: 8 channels 0, presenter rule 1; buffer reader set",
+  "AMETHYST GPU-GR: [gr2b] memory layout: the GPU runs with 8 channels, Turnip is told 4 ",
+  "AMETHYST WIFI: w3 done verdict=1 step=pass ",
+]
+expect_re = [
+  "\\[gr2b\\] t=1[2-9][0-9]{2} s touch ALIVE: ",
+  "\\[g8o\\] t=1[2-9][0-9]{2} s presenter on: ",
+  "\\[gr2w\\] t=[0-9]+ s BEFORE selector writes \\(81c, 8f8\\): the one healthy sample",
+  "\\[gr2w\\] t=[0-9]+ s AFTER: the one healthy sample, looked, [0-9]+ writes, old value [0-9a-f]{8} put back",
+  "\\[gr2\\] healthy sample t=[0-9]+ s: RIGHT;",
+  "\\[f0\\] t=1[2-9][0-9]{2} s switch=on ",
+  "\\[f0r\\] t=1[2-9][0-9]{2} s switch=on ",
+  "\\[f816\\] t=1[2-9][0-9]{2} s switch=on ",
+  "\\[gr2k\\] t=1[2-9][0-9]{2} s jobs sent [0-9]+ = finished [0-9]+ \\+ killed [0-9]+ \\+ running [0-9]+: verdict [01]\\n",
+  "\\[gr2\\] t=1[2-9][0-9]{2} s hangs recovered [0-9]+ captured [0-9]+; buffer events [0-9]+; verdict 1\\n",
+]
+forbid = [
+  "panic(",
+  "AMETHYST GPU-GR: [gr] STOP code",
+  "AMETHYST GPU-GR: [gr] off: ",
+  "AMETHYST GPU-GR: [gr] planned reset",
+  "s hang injected into WebKit",
+  "this driver has no gr2 parts",
+  "code -874",
+  "code -875",
+  "code -876",
+  "code -880",
+  "verdict -874",
+  "verdict -875",
+  "verdict -876",
+  "verdict -880",
+  "verdict=-877",
+  "verdict -879",
+  "g8b fail -816",
+  "g8b fail -804",
+  "crash reason",
+]

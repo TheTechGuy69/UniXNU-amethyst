@@ -55,11 +55,15 @@ FAULTS = [('10', f) for f in ('stuck-reset', 'no-reply-1', 'no-reply-2', 'no-rep
                               'trust-apple', 'trust-absent', 'trust-vulkan', 'trust-metal', 'trust-files', 'trust-failed', 'trust-mount', 'trust-w4', 'trust-w4-short', 'trust-w4-unset',
                               'live-ok', 'live-off', 'live-handover', 'live-switching', 'live-accepted', 'live-stuck', 'live-noserve', 'live-noswitch',
                               'live-refused', 'live-hot', 'live-smmu', 'live-stuckjob', 'live-ok300', 'live-poisoned', 'live-leak', 'live-wsync', 'live-twice', 'live-twicesync',
-                              'live-diet', 'live-quiet', 'live-thermal', 'live-thermal-noreply', 'hold-diet')]
+                              'live-diet', 'live-quiet', 'live-thermal', 'live-thermal-noreply', 'hold-diet', 'live-gr2b', 'live-gr2b4')]
 MODES = ['absent', '0', '1', '2', '3', '4', '5', '6', '7', '8', '9', '10', '11', '12', '13', '14', '15', '16', '17', '18', '19', '20', '21', '22', '23']
 
 # (name, file, old, new): each must be found exactly once and must make some mode fail.
 MUTANTS = [
+    ('gr2b: the buffer reader never installed (gr2 on the phone)', 'AmethystGpuCxProbe.cpp', '        if (lc & AMS_CAPTURE) native_adreno_dram_read32 = g2DramRead32;\n', ''),
+    ('gr2b: the reader takes any address', 'AmethystGpuCxProbe.cpp', '(physical & 3u) || physical < gPhysBase || physical - gPhysBase >= gPhysSize) return 1;', '(physical & 3u)) return 1;'),
+    ('gr2b: Turnip still told 4 channels', 'AmethystGpuCxProbe.cpp', '(lc & AMS_TILE8) ? GPB_UBWC_MACROTILE : 0;', '(lc & AMS_TILE8) ? 0 : 0;'),
+    ('gr2b: 8 channels without the switch', 'AmethystGpuCxProbe.cpp', '(lc & AMS_TILE8) ? GPB_UBWC_MACROTILE : 0;', 'lc ? GPB_UBWC_MACROTILE : 0;'),
     ('the G4d-2 bug again: pool test stops one mode short', 'AmethystGpuCx.h', 'mode <= AGC_MODE_MAX && verdict == 1', 'mode <= 15 && verdict == 1'),
     ('payloads from the kit board entry (never built here)', 'AmethystGpuCxProbe.cpp', 'if (g3cPayloads(payloads) != kIOReturnSuccess)',
      'if (NativeAdrenoGmuContextPayloads(payloads) != kIOReturnSuccess)'),
@@ -440,6 +444,7 @@ int PE_current_console(PE_Video *video);
 using thread_t = void *;
 using wait_result_t = int;
 constexpr int KERN_SUCCESS = 0;
+using vm_offset_t = uintptr_t;
 constexpr IOReturn kIOReturnAborted = 0x2eb;   // GR-1b: the driver fixture has none (a value of its own)
 void IOLog(const char *format, ...) __attribute__((format(printf, 1, 2)));
 int PE_parse_boot_argn(const char *name, void *out, int bytes);

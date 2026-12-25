@@ -115,11 +115,12 @@ All six: 1832951 + 528482304 = **530315255**. Without them the same image behave
 A hang-free boot is no proof of a fix: f0 may change the timing.
 
 ## 5. Boot table
-Codes: next free is -880. The numbers below are reserved only when built, in this order.
+Codes: next free is -881 (ERROR-CODES.md). The numbers below are reserved only when built, in this order.
 
 | Boot | Image | Changes and switches | Pass | Fail codes | What we learn |
 |---|---|---|---|---|---|
 | 1 | gr2 | Capture (own switch); shadow hang rule; killed counter; **f0 (own switch)**; f0-816 (own switch, old rule still logged) | Healthy sample correct; 0 CPU copies of a GPU frame; no false -816 | -874 capture missing, -875 healthy sample wrong, -876 thread choice not put back, -877 same frame copied twice, -878 healthy job called hung (shadow), -879 counts do not add up | **Pass:** registers proven, race gone. **Hang:** the stuck command. **No hang:** registers proven and more clean Safari work counted. **Text still garbled:** the race is not the cause, look at letter upload |
+| 1b | gr2b | Buffer reader set by our own start-up, longer list; **8 channels (own switch)**; **presenter rule (own switch)**; new rows | Everything of boot 1, plus: reader set, touch alive, presenter on at the end | -880 a mapped buffer of the hung job could not be read | **Hang:** the stuck command. **Letters and logo right:** the tile setting was the cause; still wrong: it was not |
 | 2 (only after a capture) | gr2-fix | Targeted fix (own switch); new hang rule active (own switch) | The captured situation occurs and passes; no healthy app loses the GPU | -878, -879 | **Fail:** the same capture shows whether it is the same command |
 | 3 | ap1 + app tour | Missing apps (`owner-staged-apps=0` turns it off) | Row stage=5, Clock opens, 0 resprings in 5 min | 4 new codes for stage 1-4 | Which apps work; more apps on the GPU also test the hang |
 | 4 | sp1 | Fence per surface (own switch) | Fewer skipped frames than boot 1, same script | New code when built | Whether waiting for other apps' work causes the drops |
@@ -175,6 +176,20 @@ Start the clock when the home screen appears. Write down only what differs. Do n
 If the screen freezes: note the minute and the last letter typed, wait 60 s for the capture and recovery, then restart.
 A stage's own check (boot 3: the app tour) comes after minute 20, before the restart.
 
+### gr2b's order (owner, 2026-12-25)
+t = GPU seconds; the home screen is at about t=70. The healthy sample stays at t=780 (minute 12).
+
+| Minute | Action |
+|---|---|
+| 0-1 | Hands off |
+| 1 to the hang, at most minute 8 | google.com: type one word slowly, letter by letter, clear it, again. Note the minute and the last letter if the page goes dark. Wait 60 s, swipe Safari away, open it again |
+| then to 11 | Letters: en.wikipedia.org/wiki/IPad. Logo: the page where it was shifted. Same places wrong as last time, or right? |
+| 11-13 | commons.wikimedia.org/wiki/Cat, **never stop scrolling**: the sample |
+| 13-21 | WebGL aquarium, 2 minutes each: 1, 500, 1000, 5000 fish. Write down the FPS of each |
+| 21-22 | Hands off, then restart to the bootloader and pull the log |
+
+No hang by minute 8: go on. The fish pages can hang too.
+
 ## 8. Boots before and after
 | | Boots |
 |---|---|
@@ -220,6 +235,7 @@ Not checked by me: the Turnip source lines behind cause 1a, and the letter-uploa
 - **Fallback:** `boot-m5-gr2-nof0.img`, same kernel, 387708919 (f0 and f0r off). Only if the display breaks.
 
 ### q0-args: plan only, no code yet
+Owner 2026-12-25: one image after gr2b.
 Goal: room for new arguments. The line is full (1000 of 1000); XNU's own limit is 1024 with the end mark, so raising the loader's limit gives 23 bytes at most.
 1. The image keeps only what must change per boot or per image on the line: `amethyst-epoch` or `amethyst-rtc-offset`, `amethyst-webkit-lc`, `-v`, and what the loader reads itself.
 2. All fixed arguments go into one table in the kernel, made at build time from the same BASE line.
@@ -307,10 +323,53 @@ The same gap explains the `deadbeef` words in A9's stall rows.
 ### What this boot could not tell
 The stuck command; the app of the healthy sample; why frame 10771 was late; where WebGL's time goes; whether touch died.
 
-### Next boot, proposal (not started)
-Same base, same owner script, no new boot argument (free bits in `amethyst-webkit-lc`).
-1. **Set the RAM hook** in our own probe, plus a PC test that uses the board's hook. "Not mapped" and "read failed" become two messages.
-2. **`macrotile_mode` = 1**, own switch. Judged by the owner on the Wikipedia logo and the Google letters.
-3. **Presenter rule**, own switch: a late frame that waited behind another app's hung job does not count. Without it the second half of a boot is lost again.
-4. **Rows only:** app of the healthy sample; touch reports per minute; time the driver lock is held when a process closes; per app: wait for the turn and GPU time; CPU copy time.
-Not in it: a hang fix (needs the command first), a nof0 boot. q0-args is not needed, as no argument is added; the owner decides if it moves one image later.
+## 13. gr2b: code and PC tests (owner approved 2026-12-25), no image yet
+Numbers: gr2b **2140927991**, fallback gr2b-ch4 **1604057079** (same kernel, only the 8 channels off). Bits: 536870912 = 8 channels, 1073741824 = presenter rule.
+The number has one digit more and the line was full, so `sheng-gpu-irq=0` is gone: only the other board's start-up reads it. Line: 985 of 1000 bytes.
+
+### Buffer reader
+- `g2Arm()` sets it with the capture switch. It reads only XNU's own RAM (on this phone 8bf87c000 + 200000000) in whole words.
+- Test: `check-gpu-chain.py 22 live-gr2b` runs our real start-up code; the test sets nothing itself. Without the line in `g2Arm()` it fails as gr2 did.
+- "Mapped but not readable" is its own message and -880. The list holds 4096 events instead of 512 and shows 8 rows per kind.
+
+Hooks and settings that only the other board's start-up (`GpuPowerProbe.cpp`) sets:
+| Name | Missing here means |
+|---|---|
+| `native_adreno_dram_read32` | The fault. Set by us from gr2b on |
+| `native_adreno_ring_hook` | No GPU time per job in the log. Harmless |
+| `native_adreno_import_skip` | There 1, here 0: every read-only surface is cleaned again at each submit. Correct but slower. Not changed; a candidate for sp1 |
+| `native_adreno_io_coherent` | There by argument, here 0: normal cache cleaning. Right for this phone |
+| `native_adreno_owner_maint`, `native_adreno_import_policy` | Same value on both |
+| CP aperture test | Off on both unless asked |
+
+Set by nobody: `native_adreno_cached_read32`, `native_adreno_line_audit`.
+
+### 8 channels: every place agrees, only Turnip was told 4
+| Place | Value | Where |
+|---|---|---|
+| Linux, this chip | UBWC 4.0; 8 channels from UBWC 3.1 on | `ubwc_config.c` milos_data, `ubwc.h` `qcom_ubwc_macrotile_mode` |
+| Linux, Adreno 810 registers | 440 = 1, 5ec = 1 | `a8xx_catalog.c` a810_nonctxt_regs; `a6xx_gpu.c` writes 440 from the same function, which gives the bit its meaning |
+| Our driver | 440 = 1, 5ec = 1, always | `NativeAdrenoA810HwInit.h:298-299`; the start-up test sees both written |
+| Turnip | 0 until gr2, 1 with the switch | `gInfo7.macrotile_mode` |
+| Display | Not used: the screen is scanned out as plain rows, no tiles | `drivers/NativeMobileDisplay` |
+
+The shader cache is made new once after the change, so first openings are slower in this boot.
+Not part of this value and not changed: level 3 bank swizzle. Our GPU and Turnip both say off; today's Linux and Qualcomm's driver have it on. Both sides agree, so it garbles nothing.
+The bank bit (15) assumes LPDDR5; the memory type is not proven.
+
+### Presenter rule
+- A frame that is late when a hang is called is set aside. It is dropped only if the recovery worked and the hung job was another app's. Else it counts.
+- After a switch-off it tries again after 60 s without trouble, then 120 s, then 240 s: 3 tries per boot. One failure after a try switches it off again. No try after a failed recovery.
+- Risk: small. Going back to GPU frames after CPU frames is what happens already whenever one frame is copied by the CPU. -808 still reports any counted failure.
+
+### New rows
+`[gr2b] t= WebKit's time` every 10 s, `[gr2b] touch` once a minute, `[g8o]` presenter on or off with time, `[gr2b] late frame` (who had the GPU in the last 2 s, and how long the last closing app
+held the driver), the app in the healthy sample. The time split comes from about 90 looks a second, so it is a share, not a stopwatch. The kernel cannot tell WebKit computing from
+WebKit idle: both are "its CPU side or idle". The late frame of t=735 s itself stays unexplained; the row is for the next one.
+
+### Later, plan only: end the banned WebKit process
+After a recovery WebKit keeps the process whose GPU is gone, so the page stays dead until Safari is closed (KB-6).
+1. Right after a recovery that worked, end the banned process, only if its name is `com.apple.WebKit.GPU` and pid and address space still match. WebKit starts a new one for the page.
+2. Never backboardd, SpringBoard or an unknown owner. At most 3 in a boot. Own switch, own row, own code.
+3. To prove first: that WebKit really starts a new process and reloads (in gr2 it did after Safari was closed), and that a kill from the kernel does not leave its buffers mapped.
+4. PC test: the choice (name, pid, limit) with mutants; the driver's teardown of a killed process is already tested.

@@ -100,6 +100,7 @@ public:
     static IOReturn handoffCall(uint32_t op,task_t task,const void *in,size_t inSize,void *out,size_t outSize);
     static IOMemoryDescriptor *handoffMemory();
     static void hangWindow(int open,int failed);   // GR-1b
+    static const char *retryText();   // gr2b
     static IOLock *damageGate() {return gHandoff?gHandoff->gate:nullptr;}   // G8d: the display's changed-area calls
     bool offer(void *display,IOMemoryDescriptor *,uint64_t stride,uint32_t width,uint32_t height);
 private:
@@ -171,6 +172,8 @@ bool NativeGOPPresenter::start(IOService *provider) {
     mode={NGP_VERSION,NGP_BGRX8888,video.v_width,video.v_height,video.v_rowBytes,mapping->getLength()};
     native_gop_physical=mapping->getPhysicalAddress();native_gop_virtual=mapping->getVirtualAddress();
     IOLockLock(gate);st.gpu_mode=gpuMode;st.online=1;st.warmup_swaps=NGS_WARMUP_SWAPS;
+    {uint32_t sw=0;st.rule=PE_parse_boot_argn("amethyst-webkit-lc",&sw,sizeof sw) && (sw&NATIVE_LEGACY_BIT_PRESENT);}   // gr2b
+   
 #if AMETHYST_G8D
     {unsigned on=1;PE_parse_boot_argn("amethyst-damage",&on,sizeof on);ngd_init(&g8dDamage,on==1,video.v_width,video.v_height);}
 #endif
@@ -230,6 +233,11 @@ void NativeGOPPresenter::publish() {
     native_gop_gpu_off=st.disabled?1:0;
     native_gop_gpu_last_done=st.last_done;native_gop_gpu_counted_failures=st.failures;
 }
+// gr2b: how long an off lasts (the switch-off row); racy reads of two words, a log text only.
+const char *NativeGOPPresenter::retryText() {
+    const NativeGOPPresenter *p=gHandoff;
+    return p && p->st.rule && !p->st.no_retry && p->st.retries<NGS_RETRIES?"a calm time has passed":"reboot";
+}
 // A transition's consequences, outside gate: release the frame's mapping and descriptor, tell the display (0 = retire the swap, else it takes
 // the CPU copy), and log the switch-off once.
 void NativeGOPPresenter::act(const NgsAction &a) {
@@ -239,7 +247,8 @@ void NativeGOPPresenter::act(const NgsAction &a) {
     }
     if(a.notify && a.status)__atomic_fetch_add(&native_gop_gpu_failures,1,__ATOMIC_RELAXED);
     if(a.x_row){char line[200];if(ngr_x_row(line,sizeof line,&a.x)>0)IOLog("AMETHYST G8: %s\n",line);}   // G8a boot 4
-    if(a.switched_off)IOLog("g8 presenter off: %u failures in this boot; every frame takes the CPU copy until reboot\n",NGS_FAILURE_LIMIT);
+    if(a.switched_off)IOLog("AMETHYST G8: [g8o] uptime %llu ms presenter OFF\n",(unsigned long long)ngsNowMs());
+    if(a.switched_off)IOLog("g8 presenter off: %u failures in this boot; every frame takes the CPU copy until %s\n",NGS_FAILURE_LIMIT,NativeGOPPresenter::retryText());
     if(a.notify)native_legacy_gpu_complete(a.display,a.status);
 }
 // The display driver offers a finished frame. Accepted only while the privileged GPU client is alive and waiting, no swap is pending and
@@ -251,7 +260,9 @@ bool NativeGOPPresenter::offer(void *display,IOMemoryDescriptor *memory,uint64_t
 #if AMETHYST_G8C
     ngw_offer(&g8cWindow,ngsNowUs(),&amethyst_g8c_mark?amethyst_g8c_mark:0u);   // G8c: the 60 s after the owner's volume-up press
 #endif
+    const uint64_t onsBefore=st.ons;
     const bool accepted=ngs_offer(&st,display,memory,stride,width,height,ngsNowMs());
+    const unsigned retried=st.ons!=onsBefore?st.retries:0;   // gr2b
 #if AMETHYST_G8D
     uint32_t raw[20]={};bool rawRow=false;unsigned rawIndex=0;
 #if AMETHYST_G8D2
@@ -283,6 +294,7 @@ bool NativeGOPPresenter::offer(void *display,IOMemoryDescriptor *memory,uint64_t
     }
     publish();
     IOLockUnlock(gate);
+    if(retried)IOLog("AMETHYST G8: [g8o] uptime %llu ms presenter ON again after a calm time, try %u of %u\n",(unsigned long long)ngsNowMs(),retried,NGS_RETRIES);
 #if AMETHYST_G8D
     if(rawRow)IOLog("AMETHYST G8: [g8y] hint %u +256: %08x %08x %08x %08x | %08x %08x %08x %08x | %08x %08x %08x %08x | %08x %08x %08x %08x | %08x %08x %08x %08x\n",
                     rawIndex,raw[0],raw[1],raw[2],raw[3],raw[4],raw[5],raw[6],raw[7],raw[8],raw[9],raw[10],raw[11],raw[12],raw[13],raw[14],raw[15],
@@ -432,9 +444,13 @@ void NativeGOPPresenter::hangWindow(int open,int failed) {
     NativeGOPPresenter *p=gHandoff;NgsAction a;
     if(!p || !p->gate)return;
     IOLockLock(p->gate);
+    const uint64_t ons=p->st.ons,forgiven=p->st.forgiven;
     ngs_window(&p->st,open,failed,&a);
+    const bool on=p->st.ons!=ons,held=p->st.held!=0;const uint64_t dropped=p->st.forgiven-forgiven;
     p->publish();
     IOLockUnlock(p->gate);
+    if(p->st.rule && (on || held || dropped))IOLog("AMETHYST G8: [g8o] uptime %llu ms hang %s: %s%s, %llu late or failed frames not counted\n",(unsigned long long)ngsNowMs(),
+        open?"called":"over",held?"the frame behind it is set aside":"decided",on?", presenter ON again":"",(unsigned long long)dropped);
     p->act(a);
 }
 extern "C" void native_gop_gpu_window(int open,int failed) {NativeGOPPresenter::hangWindow(open,failed);}
@@ -448,10 +464,11 @@ void NativeGOPPresenter::logRow(unsigned seconds,uint32_t gpuFaults,uint32_t gpu
     NgjGpu g={gpuFaults,gpuStuck,0};
     IOLockLock(gate);
     c=lat;
-    if(st.swap.offered && !st.window){const uint64_t now=ngsNowMs();g.pending_ms=now>st.swap.offered_at_ms?now-st.swap.offered_at_ms:0;}   // G8a boot 4: expired too
+    const bool undecided=ngs_undecided(&st,ngsNowMs());   // gr2b
+    if(st.swap.offered && !st.window && !undecided){const uint64_t now=ngsNowMs();g.pending_ms=now>st.swap.offered_at_ms?now-st.swap.offered_at_ms:0;}   // G8a boot 4: expired too
     c.offers=st.offers;c.completions=st.completions;c.failures=st.failed;c.abandoned=st.abandoned;c.expired=st.expired;
-    c.refused=st.refused;c.refused_off=st.refused_off;c.stale=st.stale;c.warm=st.warm;c.off=st.disabled?1:0;
-    c.late=st.late;c.late_bad=st.late_bad;c.overdue=st.window?st.window_overdue:st.overdue;c.dead=st.dead;c.presenter_failures=st.failures;
+    c.refused=st.refused;c.refused_off=st.refused_off;c.stale=st.stale;c.warm=st.warm;c.off=st.disabled && !(undecided && st.swap.switched_off)?1:0;
+    c.late=st.late;c.late_bad=st.late_bad;c.overdue=st.window?st.window_overdue:st.overdue-(undecided?1:0);c.dead=st.dead;c.presenter_failures=st.failures-(undecided && st.failures?1:0);
     char irow[200];
     const int iok=ngi_row(irow,sizeof irow,seconds,&interval,ngr_cpu(&c));   // G8b-1
     char trow[200];
@@ -470,6 +487,9 @@ void NativeGOPPresenter::logRow(unsigned seconds,uint32_t gpuFaults,uint32_t gpu
     IOLockUnlock(gate);
     c.handoff_refused=native_gop_handoff_refused;c.accel_refused=&amethyst_accel_handoff_refused?amethyst_accel_handoff_refused:0;
     c.waits=native_gop_wait_stats[0];c.wait_timeouts=native_gop_wait_stats[1];
+    if(st.rule || st.offs)
+        IOLog("AMETHYST G8: [g8o] t=%u s presenter %s: switched off %llu times, on again %llu, calm-time tries %u of %u%s, frames not counted %llu\n",seconds,c.off?"OFF":"on",
+              (unsigned long long)st.offs,(unsigned long long)st.ons,st.retries,NGS_RETRIES,st.no_retry?" (no more: a recovery failed)":"",(unsigned long long)st.forgiven);
     char row[448];
     if(ngr_row(row,sizeof row,seconds,&c)>0)IOLog("AMETHYST G8: %s\n",row);
     if(iok>0)IOLog("AMETHYST G8: %s\n",irow);

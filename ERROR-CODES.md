@@ -4,7 +4,7 @@ The only source. New error = next free number, always counting up. Never reuse, 
 `python3 scripts/errorcodes.py check` runs before every image build; boot tables come from `errorcodes.py table <codes>`.
 
 - Ranges: -8xx GPU, screen, GR. -16xx 16 KB pages. -17xx battery. -18xx saving. -19xx page flips.
-- **Next free: -880** (GPU, screen, GR).
+- **Next free: -881** (GPU, screen, GR).
 - Kinds: failure, not judged, warning, planned (number taken, in no image yet), reserved (planned once, never used), retired.
 - First cause wins; a follow-up is shown after it: `-861 (then -804)`.
 - Old logs keep their old meaning: up to and including gr1b, and in images built from gr1b without a GR change (hb1, w6-fast), -851, -858
@@ -81,6 +81,7 @@ The only source. New error = next free number, always counting up. Never reuse, 
 | -877 | copied twice | G8 | - | f0 switch on and the display still took a frame again while the GPU copied it | Finish the run, restart, pull the log | failure | gr2 |
 | -878 | slow, not hung | GR | - | The new hang rule (log only) called a job hung that then finished by itself | Finish the run, restart, pull the log. The new rule must not be switched on as it is | warning | gr2 |
 | -879 | job count | GR | - | Jobs sent are not finished + killed + running | Finish the run, restart, pull the log | failure | gr2 |
+| -880 | capture | GR | - | A buffer of the hung job was mapped but could not be read: the capture's own fault, not the job's | Finish the run, restart, pull the log | failure | gr2b |
 
 ## Planned on other branches
 

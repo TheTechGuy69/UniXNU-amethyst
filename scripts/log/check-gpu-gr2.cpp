@@ -70,10 +70,11 @@ int main(int argc, char **argv) {
     CHECK(!agc2_watch(AMS_ALL & ~(AMS_CAPTURE | AMS_SHADOW)) && agc2_watch(AMS_CAPTURE) == NAC_WATCH_CAPTURE && agc2_watch(AMS_SHADOW) == NAC_WATCH_SHADOW);
     // verdicts
     NacSample s = {}; NacWatch w = {};
-    CHECK(agc2_capture_verdict(AMS_ALL & ~AMS_CAPTURE, 5, 0, 1, &s) == 0 && agc2_capture_verdict(AMS_CAPTURE, 0, 0, 0, &s) == 0 && agc2_capture_verdict(AMS_CAPTURE, 1, 0, 0, &s) == -874);
-    CHECK(agc2_capture_verdict(AMS_CAPTURE, 1, 1, 0, &s) == 1 && agc2_capture_verdict(AMS_CAPTURE, 0, 0, 1, &s) == -876);
-    s.done = 2; CHECK(agc2_capture_verdict(AMS_CAPTURE, 1, 1, 0, &s) == -875); s.done = 1; CHECK(agc2_capture_verdict(AMS_CAPTURE, 0, 0, 0, &s) == 1);
-    s.left = 1; CHECK(agc2_capture_verdict(AMS_CAPTURE, 0, 0, 0, &s) == -876);
+    CHECK(agc2_capture_verdict(AMS_ALL & ~AMS_CAPTURE, 5, 0, 1, 1, &s) == 0 && agc2_capture_verdict(AMS_CAPTURE, 0, 0, 0, 0, &s) == 0 && agc2_capture_verdict(AMS_CAPTURE, 1, 0, 0, 0, &s) == -874);
+    CHECK(agc2_capture_verdict(AMS_CAPTURE, 1, 1, 0, 0, &s) == 1 && agc2_capture_verdict(AMS_CAPTURE, 0, 0, 1, 0, &s) == -876);
+    CHECK(agc2_capture_verdict(AMS_CAPTURE, 1, 1, 0, 1, &s) == -880);   // gr2b: the capture could not read a mapped buffer
+    s.done = 2; CHECK(agc2_capture_verdict(AMS_CAPTURE, 1, 1, 0, 0, &s) == -875); s.done = 1; CHECK(agc2_capture_verdict(AMS_CAPTURE, 0, 0, 0, 0, &s) == 1);
+    s.left = 1; CHECK(agc2_capture_verdict(AMS_CAPTURE, 0, 0, 0, 0, &s) == -876);
     const uint32_t good[4] = {10, 7, 1, 2}, none[4] = {10, 8, 0, 2}, bad[4] = {10, 7, 0, 2};
     CHECK(agc2_killed_verdict(AMS_KILLED, good) == 1 && !agc2_killed_verdict(AMS_KILLED, none) && agc2_killed_verdict(AMS_KILLED, bad) == -879 && !agc2_killed_verdict(AMS_CAPTURE, bad));
     CHECK(!agc2_shadow_verdict(AMS_SHADOW, &w)); w.slow_count = 1; CHECK(agc2_shadow_verdict(AMS_SHADOW, &w) == 1); w.wrong = 1; CHECK(agc2_shadow_verdict(AMS_SHADOW, &w) == -878 && !agc2_shadow_verdict(AMS_CAPTURE, &w));
@@ -91,20 +92,21 @@ int main(int argc, char **argv) {
     c.ok = 1; c.fence = 4545; c.done = 4544; c.last = 4552; c.pid = 321; memset(c.name, 'n', sizeof c.name); c.tag = c.before_tag = ~0ull; c.jobs = NAC_JOBS; c.ib_count = NAC_IBS + 5; c.windows = NAC_WINDOWS; c.waits = NAC_WAITS;
     for (auto &r : c.regs) {memset(&r, 0xff, sizeof r); r.refused = 0;}
     for (unsigned i = 0; i < NAC_WINDOWS; ++i) {NacWindow &q = c.window[i]; q.ok = 1; q.pipe = i / 7; q.level = i % 7 ? (i % 7 + 1) / 2 : 0; q.source = i % 7 ? !(i % 2) : 0; q.n = NAC_WORDS; q.stop = NAC_BACK; q.first = 0x1000 * i; q.pos.base = ~0ull; q.at = q.before = -1; memset(q.word, 0xff, sizeof q.word);}
-    c.window[2].first = c.window[1].first; c.window[3].ok = 0;
+    c.window[2].first = c.window[1].first; c.window[3].ok = 0; c.window[4].ok = 0; c.window[4].unread = 1; CHECK(agc2_unread(&c) == 1);
     c.window[1].word[27] = 0x70bc8005 | 0; c.window[1].at = 27;
     for (auto &x : c.wait) {x.w = {1, 3, 0x55, 0xffffffff, 0x1234000}; x.cpu = 0x55; x.ram = 0x44; x.over = 1; x.live = 1; x.late = 1; x.history = 1; x.last.kind = NAC_UNMAPPED;}
     c.wait[1].live = 2; c.wait[2].live = 0; c.wait[3].w.kind = 2;
     c.life.n = NAC_LIFE_ROWS; for (unsigned i = 0; i < NAC_LIFE_ROWS; ++i) {c.life.cls[i] = 1 + i % 6; c.life.row[i].kind = 1 + i % 3; c.life.row[i].bytes = ~0ull;}
     const agc2_board b = {1234, 763000, {612, 598}, 512};
     agc2_capture_rows(&c, &b, &c, 5000);
-    CHECK(has("CPU sees 00000055 (over), RAM 00000044 (not over)") && has("HANG DETECTOR") && has("UNMAPPED WHILE THE JOB COULD STILL USE IT") && has("NO BUFFER of this process there") && has("the same place as window 1"));
+    CHECK(has("CPU sees 00000055 (over), RAM 00000044 (not over)") && has("HANG DETECTOR") && has("UNMAPPED WHILE THE JOB COULD STILL USE IT") && has("NO BUFFER of this process there") && has("a buffer is there, READING IT FAILED, code -880") && has("the same place as window 1"));
     CHECK(has("the driver's own fence page") && has("NOTHING MAPPED THERE") && has("mapped AFTER the job was sent") && has(">ffffffff") && has("not visible here") && has("-876") && has("61.2 C 59.8 C"));
     CHECK(longest < 480);
     unsigned rows = 0; for (char x : out) rows += x == '\n';
     c.regs[0] = {}; c.regs[0].refused = 0x918; c.life = {}; c.waits = 0; c.windows = 0; out.clear(); agc2_capture_rows(&c, &b, &c, 5000);
     CHECK(has("NOT READ: register 0918 refused") && has("no wait at the place") && has("TOO SHORT"));
-    out.clear(); s = {}; s.done = 2; agc2_sample_row(&s, 60); CHECK(has("-875")); s.done = 1; s.by = 3; out.clear(); agc2_sample_row(&s, 60); CHECK(has("RIGHT") && has("registers debug"));
+    out.clear(); s = {}; s.done = 2; agc2_sample_row(&s, 60); CHECK(has("-875")); s.done = 1; s.by = 3; out.clear(); agc2_sample_row(&s, 60); CHECK(has("RIGHT") && has("registers debug") && has(" of ? (pid 0) "));
+    s.pid = 327; memcpy(s.name, "com.apple.WebKit.GP", 20); out.clear(); agc2_sample_row(&s, 60); CHECK(has(" of com.apple.WebKit.GP (pid 327) "));
     printf("PASS check-gpu-gr2: %u readable registers, 2 writable; verdicts; slow rows once; a full capture is %u rows, the longest %zu characters\n", reads, rows, longest);
     return 0;
 }

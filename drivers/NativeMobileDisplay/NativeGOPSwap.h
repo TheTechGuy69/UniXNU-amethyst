@@ -47,6 +47,7 @@ typedef struct {
 typedef struct {
     int offered, delivered, expired;
     int overdue;                         // G8a boot 4: no completion by NGS_OVERDUE_MS (counted once)
+    int switched_off;                    // gr2b: this swap's overdue mark was the failure that switched the presenter off
     int32_t depth;                       // set by the presenter after an accepted offer (NgsXFrame.depth)
     uint64_t delivered_at_ms;
     uint64_t sequence, offered_at_ms;
@@ -72,7 +73,18 @@ typedef struct {
     int window;
     unsigned window_failures;
     uint64_t window_overdue, forgiven, last_done;   // window_overdue: s->overdue when the window opened
+    // gr2b (rule 0: all of it off, the code before). A frame is overdue after 1 s, a hang is called after 2-3 s: so the frame that waits behind the
+    // hung job counted before the window opened (gr2: frame 9067). With the rule the window takes that one frame back (held) and drops it only
+    // when the recovery worked AND the hung job was another app's. And a presenter that switched itself off tries again after NGS_CALM_MS without
+    // trouble, then after twice and four times that, NGS_RETRIES times in a boot; one failure after a retry switches it off again. No retry
+    // after a failed recovery. off_seen_ms: the first frame refused in this calm time (0: none yet).
+    int rule, held, no_retry;
+    unsigned retries;
+    uint64_t off_seen_ms, offs, ons;
 } NgsState;
+#define NGS_CALM_MS 60000u
+#define NGS_RETRIES 3u
+#define NGS_WINDOW_OTHER 2               // ngs_window's failed: the recovery worked and the hung job was another app's
 
 // The warm-up record of swap `sequence`, or 0 when it is not a warm-up swap (sequences count per boot from 1 and never restart).
 static inline NgsWarmFrame *ngs_warm_frame(NgsState *s, uint64_t sequence) {
@@ -99,13 +111,27 @@ enum {NGS_OK = 0, NGS_BAD = -1, NGS_NONE = -2};
 
 static inline void ngs_fail(NgsState *s, NgsAction *a) {
     if (s->window) {++s->window_failures; return;}
-    if (++s->failures >= NGS_FAILURE_LIMIT && !s->disabled) {s->disabled = 1; a->switched_off = 1;}
+    if (++s->failures >= NGS_FAILURE_LIMIT && !s->disabled) {s->disabled = 1; a->switched_off = 1; ++s->offs; s->off_seen_ms = 0;}
 }
 // GR-1b: open = 1 starts the window; 0 ends it, failed: the recovery did not work, so what happened in it counts.
 static inline void ngs_window(NgsState *s, int open, int failed, NgsAction *a) {
     ngs_action_clear(a);
-    if (open) {if (!s->window) s->window_overdue = s->overdue; s->window = 1; return;}
+    if (open) {
+        if (!s->window) s->window_overdue = s->overdue;
+        if (!s->window && s->rule && s->swap.offered && s->swap.overdue && s->swap.sequence > s->warmup_swaps && s->failures && s->overdue) {
+            s->held = 1; --s->failures; --s->window_overdue;
+            if (s->swap.switched_off) {s->swap.switched_off = 0; s->disabled = 0; ++s->ons;}
+        }
+        s->window = 1; s->off_seen_ms = 0;
+        return;
+    }
     if (!s->window) return;
+    const int other = failed == NGS_WINDOW_OTHER, held = s->held;
+    if (other) failed = 0;
+    s->held = 0;
+    if (held && other) ++s->forgiven;
+    else if (held) {++s->window_overdue; s->window = 0; ngs_fail(s, a); s->window = 1;}   // not another app's: it counts after all
+    if (failed && s->rule) s->no_retry = 1;
     const unsigned failures = s->window_failures;
     s->window = 0; s->window_failures = 0;
     if (!failed) {s->forgiven += failures; s->overdue = s->window_overdue; return;}
@@ -121,10 +147,25 @@ static inline void ngs_x(NgsState *s, const NgsSwap *w, int outcome, int status,
     a->x.delivered = w->delivered; a->x.outcome = outcome; a->x.status = status; a->x.depth = w->depth;
 }
 
+// gr2b: may a switched-off presenter take this frame? Every condition of an ordinary offer first; the calm time runs from the first refused frame.
+static inline int ngs_retry(NgsState *s, uint64_t now_ms) {
+    if (!s->rule || s->no_retry || s->retries >= NGS_RETRIES) return 0;
+    if (s->window || !s->online || !s->gpu_client || s->swap.offered) {s->off_seen_ms = 0; return 0;}
+    if (!s->off_seen_ms) {s->off_seen_ms = now_ms ? now_ms : 1; return 0;}
+    if (now_ms - s->off_seen_ms < ((uint64_t)NGS_CALM_MS << s->retries)) return 0;
+    ++s->retries; ++s->ons;
+    s->disabled = 0; s->failures = NGS_FAILURE_LIMIT - 1u; s->off_seen_ms = 0;
+    return 1;
+}
+// gr2b: the late frame on the way now may still turn out to be another app's hang (called after 2-3 s): the minute row waits with its verdict.
+#define NGS_UNDECIDED_MS 6000u
+static inline int ngs_undecided(const NgsState *s, uint64_t now_ms) {
+    return s->rule && !s->window && s->swap.offered && s->swap.overdue && s->swap.sequence > s->warmup_swaps && s->overdue && now_ms - s->swap.offered_at_ms < NGS_UNDECIDED_MS;
+}
 // Display: offer a finished frame. 1 accepted (the caller retained memory), 0 refused (CPU copy).
 static inline int ngs_offer(NgsState *s, void *display, void *memory, uint64_t stride, uint32_t width, uint32_t height, uint64_t now_ms) {
     if (!s->gpu_mode || !display || !memory) return 0;
-    if (s->disabled) {++s->refused_off; return 0;}
+    if (s->disabled && !ngs_retry(s, now_ms)) {++s->refused_off; return 0;}
     if (!s->online || !s->gpu_client || s->swap.offered) {++s->refused; return 0;}
     NgsSwap n; ngs_swap_clear(&n);
     n.offered = 1; n.depth = -1; n.sequence = ++s->next_sequence; n.offered_at_ms = now_ms; n.display = display; n.memory = memory;
@@ -222,6 +263,7 @@ static inline int ngs_overdue(NgsState *s, uint64_t sequence, uint64_t now_ms, N
     if (ngs_warmup(s, sequence)) return NGS_OK;
     ++s->overdue;
     ngs_fail(s, a);
+    s->swap.switched_off = a->switched_off;
     ngs_x(s, &s->swap, NGS_X_OVERDUE, 0, now_ms, a);
     return NGS_OK;
 }

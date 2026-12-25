@@ -44,6 +44,7 @@ int amethyst_touch_dma_health(unsigned expected);
 // 0 not started, 1 running, -n stopped (see frameStop).
 volatile int amethyst_touch_3_state;
 extern volatile uint32_t amethyst_hid_events[8] __attribute__((weak_import));   // AmethystButtonsHid.cpp
+volatile uint32_t amethyst_touch_polls,amethyst_touch_frames;   // gr2b: the worker's loop turns and the frames it read ([gr2b] touch row)
 volatile uint32_t amethyst_touch_hid_published,amethyst_touch_hid_downs,amethyst_touch_hid_shorts;
 volatile int amethyst_touch_hid_last[2];
 }
@@ -292,7 +293,7 @@ void frameWorker(void *,wait_result_t) {
     framePublish();healthPublish();
     lastPressMs=nowMs();
     for(;;) {
-        ++fstats.polls;
+        ++fstats.polls;amethyst_touch_polls=fstats.polls;amethyst_touch_frames=fstats.reads;
         bool idle=idleMs && !diff.pressed && nowMs()-lastPressMs>kIdleAfterMs;
         if(idle)++idlePolls;
         if(irqLevel()) {

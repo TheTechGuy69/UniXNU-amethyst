@@ -96,6 +96,7 @@ extern "C" {
 #include "NativeAdrenoSha256.h"
 #if __has_include("NativeAdrenoCapture.h")   // gr2: absent in the driver trees of earlier stages
 #include "AmethystGpuCapture.h"
+#include "AmethystGpuSplit.h"   // gr2b
 #define AMETHYST_HAVE_GR2 1
 #endif
 #include "AmethystStageScreen.h"
@@ -2257,6 +2258,10 @@ unsigned g7eTest() {
     {   // as upstream before publication: the clients' GPU space ends at 2^ias
         const unsigned ias = gGpuContext->inputBits();
         gInfo7.va_size = ias > 32 ? (1ull << ias) - GpuClientVaStart : 0;
+        uint32_t lc = 0;   // gr2b: before the first client asks
+        gInfo7.macrotile_mode = PE_parse_boot_argn("amethyst-webkit-lc", &lc, sizeof lc) && (lc & AMS_TILE8) ? GPB_UBWC_MACROTILE : 0;
+        IOLog("AMETHYST GPU-GR: [gr2b] memory layout: the GPU runs with 8 channels, Turnip is told %u (bank bit %u, swizzle %u)\n", gInfo7.macrotile_mode ? 8u : 4u, gInfo7.highest_bank_bit,
+              gInfo7.ubwc_swizzle);
     }
     amethyst_gpu_g7e_guard = {};
     amethyst_gpu_g7e_guard.enabled = 1;
@@ -3250,7 +3255,7 @@ extern "C" bool native_adreno_job_counts(uint32_t[4]) __attribute__((weak));
 extern "C" bool native_adreno_process_jobs(uint32_t, char[20], uint32_t *, uint32_t *) __attribute__((weak));
 extern "C" unsigned amethyst_free_mib(void) __attribute__((weak));   // AmethystGpuLive.cpp
 NacCapture gG2Capture;   // 9 KiB: not on a stack
-uint32_t gG2Hangs, gG2Captures, gG2ApertureBad, gG2SlowShown, gG2SampleShown;
+uint32_t gG2Hangs, gG2Captures, gG2Unread, gG2ApertureBad, gG2SlowShown, gG2SampleShown;
 agc2_guard gG2Guard;     // selector writes only between g2Before and g2After
 uint64_t gG2LookMs;
 uint32_t gG2LookFrom, gG2SampleTries;
@@ -3280,6 +3285,81 @@ int g2Write(uint32_t reg, uint32_t value) {
     __asm__ volatile("dsb sy" ::: "memory");
     return 0;
 }
+// gr2b: how the driver reads a buffer the kernel has no mapping of (its command words, a wait's value in RAM). Only XNU's own RAM: on this phone
+// 8bf87c000 + 200000000. Until gr2 only the other board's start-up set the driver's hook (GpuPowerProbe.cpp ucStart, never run here).
+extern "C" unsigned int ml_phys_read_word(vm_offset_t);
+int g2DramRead32(uint64_t physical, uint32_t *value) {
+    if (!value || (physical & 3u) || physical < gPhysBase || physical - gPhysBase >= gPhysSize) return 1;
+    *value = ml_phys_read_word(static_cast<vm_offset_t>(physical));
+    return 0;
+}
+// ---- gr2b: the time split and the GPU's last seconds (AmethystGpuSplit.h): about 90 looks a second, memory only, never waiting for the driver's lock ----
+extern "C" volatile uint64_t native_adreno_recent[16][3];
+extern "C" volatile uint32_t native_adreno_recent_count;
+extern "C" struct NativeAdrenoTurn native_adreno_turn;
+extern "C" {extern volatile uint32_t native_adreno_close_ms[4] __attribute__((weak));
+extern volatile uint32_t native_gop_overdue_rows __attribute__((weak));
+extern volatile uint64_t native_legacy_copy_n __attribute__((weak)), native_legacy_copy_sum __attribute__((weak));
+extern volatile uint64_t native_gop_gpu_completions __attribute__((weak));
+extern volatile int amethyst_touch_3_state __attribute__((weak));
+extern volatile uint32_t amethyst_touch_polls __attribute__((weak)), amethyst_touch_frames __attribute__((weak)), amethyst_touch_presses __attribute__((weak)), amethyst_touch_hid_published __attribute__((weak));}
+agw_split gG2Split;
+uint32_t gG2LateSeen;
+void g2SplitTick() {
+    if (gGrDown || !&native_adreno_fences) return;
+    agw_look k = {};
+    k.known = native_adreno_fences(&k.submitted, &k.retired);
+    const uint32_t count = native_adreno_recent_count;
+    for (uint32_t i = count < 16u ? 0u : count - 16u; i < count; ++i) {k.job[k.n].fence = static_cast<uint32_t>(native_adreno_recent[i & 15u][0]); k.job[k.n++].tag = native_adreno_recent[i & 15u][1];}
+    const uint64_t now = grNow() / 1000u;
+    for (unsigned i = 0; i < NAT_WAITERS; ++i) {
+        const NativeAdrenoWaiter &w = native_adreno_turn.w[i];
+        if (w.vm && now - w.seen_us / 1000u < NAT_LAPSE_US / 1000u) k.waiter[k.waiters++] = w.tag;
+    }
+    agw_add(&gG2Split, &k, nat_tag("com.apple.WebKit"), now);
+}
+void g2LateRow() {   // from the same thread, so nothing changes the list meanwhile
+    const uint32_t late = &native_gop_overdue_rows ? native_gop_overdue_rows : 0;
+    if (late == gG2LateSeen) return;
+    gG2LateSeen = late;
+    char runs[360]; unsigned cut = 0;
+    const uint64_t now = grNow() / 1000u;
+    (void)agw_history(&gG2Split, now, runs, sizeof runs, &cut);
+    IOLog("AMETHYST GPU-GR: [gr2b] late frame %u at uptime %llu ms, who had the GPU in the last %u ms, ms(jobs ended):%s%s\n", late, static_cast<unsigned long long>(now), AGW_BACK_MS, runs, cut ? " (cut)" : "");
+    if (&native_adreno_close_ms && native_adreno_close_ms[0])
+        IOLog("AMETHYST GPU-GR: [gr2b] late frame %u: the last closing app held the driver %u ms, until uptime %u ms\n", late, native_adreno_close_ms[1], native_adreno_close_ms[2]);
+}
+void g2SplitThread(void *, wait_result_t) {
+    for (unsigned n = 0;; ++n) {
+        IOSleep(9u + n * 3u % 5u);   // 9-13 ms: never in step with a 60 Hz screen
+        g2SplitTick();
+        g2LateRow();
+    }
+}
+void g2SplitRow(unsigned t) {   // every 10 s in which WebKit used or wanted the GPU; read while the other thread counts: off by a look at most
+    static uint64_t copies, ticks, shown;
+    const uint64_t n = &native_legacy_copy_n ? native_legacy_copy_n : 0, sum = &native_legacy_copy_sum ? native_legacy_copy_sum : 0, done = &native_gop_gpu_completions ? native_gop_gpu_completions : 0;
+    const agw_split s = gG2Split;
+    if (s.part[AGW_GPU] + s.part[AGW_WAIT]) {
+        uint64_t ns = 0;
+        absolutetime_to_nanoseconds(sum - ticks, &ns);
+        IOLog("AMETHYST GPU-GR: [gr2b] t=%u s WebKit's time: GPU %u%%, waiting %u%%, its CPU side or idle %u%%, not known %u%% (%u looks); GPU: other apps %u%%, nobody %u%%; screen copies: "
+              "by CPU %llu in %llu ms, by GPU %llu\n", t, agw_pct(s.part[AGW_GPU], s.samples), agw_pct(s.part[AGW_WAIT], s.samples), agw_pct(s.part[AGW_CPU], s.samples),
+              agw_pct(s.part[AGW_UNKNOWN], s.samples), s.samples, agw_pct(s.others, s.samples), agw_pct(s.idle, s.samples), static_cast<unsigned long long>(n - copies),
+              static_cast<unsigned long long>(ns / 1000000u), static_cast<unsigned long long>(done - shown));
+    }
+    copies = n; ticks = sum; shown = done;
+    agw_window(&gG2Split);
+}
+void g2TouchRow(unsigned t) {   // once a minute: is the touch worker alive
+    static uint32_t last[4];
+    if (!&amethyst_touch_polls) {IOLog("AMETHYST GPU-GR: [gr2b] t=%u s touch: no counters in this image\n", t); return;}
+    const uint32_t now[4] = {amethyst_touch_polls, &amethyst_touch_frames ? amethyst_touch_frames : 0, &amethyst_touch_presses ? amethyst_touch_presses : 0,
+                             &amethyst_touch_hid_published ? amethyst_touch_hid_published : 0};
+    IOLog("AMETHYST GPU-GR: [gr2b] t=%u s touch %s: state %d, looks +%u, frames +%u, presses +%u, reports to iOS +%u\n", t, now[0] != last[0] ? "ALIVE" : "NOT RUNNING",
+          &amethyst_touch_3_state ? amethyst_touch_3_state : 0, now[0] - last[0], now[1] - last[1], now[2] - last[2], now[3] - last[3]);
+    for (unsigned i = 0; i < 4; ++i) last[i] = now[i];
+}
 void g2Arm() {   // as the hold starts, on or off
     uint32_t lc = 0;
     if (!PE_parse_boot_argn("amethyst-webkit-lc", &lc, sizeof lc)) lc = 0;
@@ -3287,10 +3367,17 @@ void g2Arm() {   // as the hold starts, on or off
     gG7iLastCompleted = g2Ended(gSubmit7.stats());
     if (agc2_watch(lc)) {
         native_adreno_capture_io = {g2Read, g2Write};
+        if (lc & AMS_CAPTURE) native_adreno_dram_read32 = g2DramRead32;
         __atomic_store_n(&native_adreno_watch, agc2_watch(lc), __ATOMIC_RELEASE);
     }
     IOLog("AMETHYST GPU-GR: [boot1] switches: f0 %d, f0-816 %d, killed count %d, capture %d, retirement %d, new hang rule (log only) %d\n", !!(lc & AMS_F0), !!(lc & AMS_816),
           !!(lc & AMS_KILLED), !!(lc & AMS_CAPTURE), !!(lc & AMS_RETIRE), !!(lc & AMS_SHADOW));
+    IOLog("AMETHYST GPU-GR: [gr2b] switches: 8 channels %d, presenter rule %d; buffer reader %s\n", !!(lc & AMS_TILE8), !!(lc & AMS_PRESENT), native_adreno_dram_read32 ? "set" : "NOT SET");
+    if (lc & AMS_CAPTURE) {
+        thread_t thread = nullptr;
+        if (kernel_thread_start(g2SplitThread, &gG2Split, &thread) == KERN_SUCCESS) thread_deallocate(thread);
+        else IOLog("AMETHYST GPU-GR: [gr2b] no thread: no time split, no late-frame rows\n");
+    }
 }
 // Every look: a row on storage BEFORE the first selector write, and one after the last. A phone that dies between them died in our look.
 void g2Before(const char *what, uint32_t fence, unsigned t) {
@@ -3341,17 +3428,20 @@ void g2CaptureRows(unsigned t) {
     const agc2_board b = {t, gAgLevel->khz, {s.last[0], s.last[1]}, amethyst_free_mib ? amethyst_free_mib() : 0u};
     agc2_capture_rows(&gG2Capture, &b, gG2Capture.vm, gG2Capture.sent_ms);
     gG2ApertureBad += gG2Capture.regs[0].left + gG2Capture.regs[1].left;
+    gG2Unread += agc2_unread(&gG2Capture);
 }
 void g2Rows(unsigned t) {   // once a second: memory reads only; the counts take the driver's lock, once a minute
     if (!gG2Lc) return;
     const NacWatch &w = native_adreno_watched;
     agc2_slow_rows(&w, &gG2SlowShown);
     if (w.sample.done && !gG2SampleShown) {gG2SampleShown = 1; agc2_sample_row(&w.sample, t);}
+    if ((gG2Lc & AMS_CAPTURE) && !(t % AGW_ROW_S)) g2SplitRow(t);
     if (t % 60u) return;
     if (gG2Lc & AMS_CAPTURE) {
+        g2TouchRow(t);
         if (!w.sample.done && t > AGC2_SAMPLE_AT) agc2_sample_row(&w.sample, t);
         IOLog("AMETHYST GPU-GR: [gr2] t=%u s hangs recovered %u captured %u; buffer events %u; verdict %d\n", t, gG2Hangs, gG2Captures, native_adreno_life.count,
-              agc2_capture_verdict(gG2Lc, gG2Hangs, gG2Captures, gG2ApertureBad, &w.sample));
+              agc2_capture_verdict(gG2Lc, gG2Hangs, gG2Captures, gG2ApertureBad, gG2Unread, &w.sample));
     }
     if (gG2Lc & AMS_SHADOW)
         IOLog("AMETHYST GPU-GR: [gr2s] t=%u s slow jobs %u, called hung by the new rule but finished %u; verdict %d\n", t, w.slow_count, w.wrong, agc2_shadow_verdict(gG2Lc, &w));
@@ -3371,6 +3461,7 @@ void g2Poll(unsigned) {}
 #endif
 // One reset: planned (the GPU idle) or of a hung GPU. Returns 0, -850 (planned: not idle within 500 ms, nothing touched), 1 (hung: the job
 // finished by itself, nothing touched) or the failed step's code. The driver holds its lock from the idle check to the end of our own job.
+bool gGrOther;   // gr2b: the last recovery worked and the stuck job was not the display's own
 int grReset(bool hung, unsigned t) {
     gr_state &r = gGr;
     r = {};
@@ -3378,6 +3469,7 @@ int grReset(bool hung, unsigned t) {
     gGrHung = hung;
     const uint32_t runs = native_adreno_alive[0], passes = native_adreno_alive[1], bans = native_adreno_bans[0], spared = native_adreno_bans[1];
     char owner[20] = {};
+    gGrOther = false;
     IOLog("AMETHYST GPU-GR: [gr] t=%u s %s: %srelease, slumber, CX off/on, SMMU, GMU, GPU bank, hw_init, CP, secure exit, GMEM, table, our own job\n", t,
           hung ? "hang recovery" : "planned reset", hung ? "bus halt, " : "idle wait, ");
     grFlushRow();   // what is known so far, before the reset
@@ -3414,6 +3506,7 @@ int grReset(bool hung, unsigned t) {
     IOLog("AMETHYST GPU-GR: [gr] reset %s rc %d total %llu.%03llu ms (budget 2000 ms)\n", rc ? "FAILED" : "done", rc, r.total_us / 1000ull, r.total_us % 1000ull);
     if (hung) {
         const bool banned = native_adreno_bans[0] != bans;
+        gGrOther = !rc && owner[0] && strncmp(owner, "backboardd", 10);
         if (banned) strlcpy(gGrBanned, owner, sizeof gGrBanned);
         IOLog("AMETHYST GPU-GR: [gr] blamed %.19s for fence %u (%s), %s; jobs of others run again %u; fsr %08x\n", owner[0] ? owner : "nobody", r.out[0],
               r.out[3] ? "the injected one" : "not injected", banned ? "its device is lost" : native_adreno_bans[1] != spared ? "NOT banned (system process or unknown)" : "nobody banned", r.out[1], r.out[2]);
@@ -3501,7 +3594,7 @@ void grPoll() {
         if (!window) {native_gop_gpu_window(1, 0); window = true;}
         IOLog("AMETHYST GPU-GR: [gr] t=%u s hang detected (%s), hang %u of the boot\n", t, in.injected ? "the injected one" : "a real one", in.hangs);
         const int rc = grReset(true, t);
-        native_gop_gpu_window(0, rc < 0); window = false;
+        native_gop_gpu_window(0, rc < 0 ? 1 : gGrOther ? 2 : 0); window = false;   // gr2b: 2 = recovered, another app's job (NGS_WINDOW_OTHER)
         gGrIn = grSample();
         (void)agy_recovered(&m, &gGrIn, rc < 0 ? rc : 0, rc == 1, gGr.out[3] && nah_target(gGrBanned), gGr.total_us);
         if (!m.injected_done && m.skip == AGY_SKIP_HANG) IOLog("AMETHYST GPU-GR: [gr] injected hang skipped: %s\n", agy_skip_text[m.skip]);
