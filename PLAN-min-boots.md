@@ -1,6 +1,6 @@
 # Fewest boots: the real Safari hang (gr2) and the next stages
 
-Base: `base-hb1-w6` (2454d08). Planning only: nothing here is built or tested. Written 2026-12-25.
+Base: `base-hb1-w6` (2454d08). Written 2026-12-25. **Boot 1's code is written and tested on the PC; no image is built.**
 Marks: **PROVEN** = read in a log or in code. **LIKELY** = best reading of it. **GUESS** = not shown yet.
 Short names: Ring / Submit / Publish = `drivers/Adreno740/NativeAdreno{Ring,Submit,Publish}.cpp`, Probe = `scripts/log/AmethystGpuCxProbe.cpp`,
 Display = `drivers/NativeMobileDisplay/NativeLegacyDisplay.cpp`. `t` = the log's GPU test clock.
@@ -67,9 +67,11 @@ Hook: `native_adreno_hang_restart` (Publish), after "still stuck?" and **before 
 3. If it is a wait: address, wanted value, value seen by the CPU and in RAM, the owning buffer, and whether it is still live.
 4. The right registers for both GPU threads, read twice 1 ms apart. Fault status, clock, bandwidth, temperature, free memory.
 5. All unfinished jobs with their owner.
-6. The oldest unfinished job is copied at the 50 ms stall, so newer jobs cannot overwrite it. This is what A9 lacked.
+6. (Dropped: a copy at the 50 ms stall is not needed. The driver keeps a job's words and command buffers until the job is released.)
 7. Per minute: jobs per process (needed for section 6).
-8. **Healthy sample:** the same capture once on a normal running job. It shows whether the new registers work even if nothing hangs.
+8. Maps, frees and unmaps of buffers and surfaces around the job (last 512), and what each means for it: unmapped too early, memory given to another buffer, address used again.
+   Not visible: new content drawn into the same surface, re-use inside one buffer, which other buffers a job reads.
+9. **Healthy sample:** the same capture once on a normal running job. It shows whether the new registers work even if nothing hangs.
 
 Reading the command position needs small writes to 0x81c and 0x8f8. They get a guard that allows only those two, puts 0x81c back to 0, and an off switch.
 
@@ -95,15 +97,30 @@ Reading the command position needs small writes to 0x81c and 0x8f8. They get a g
 so the CPU copies the same frame too. PROVEN in code. "Retirement refused, check 3" rows fit it and appear in A9, GR-1b, hb1, w6-fast and g8d2.
 Whether this makes the garbled letters is a GUESS. Fix: also check `gpuRequest`, plus the ready `retire-fix`.
 
-**f0-816:** the rule arms on refused frames too (`framesSeen`, NativeGOPPresenter.cpp:542). Arm it on finished frames.
+**f0-816:** the rule arms on refused frames too (`framesSeen`, NativeGOPPresenter.cpp). Now it arms on the first finished frame.
+This explains -816 with 0 finished frames (g8d2, GR-1b, g8d3, g8d4). It does **not** explain -816 after hundreds of finished frames
+(g8b3b, g8b4, g8d, A2, A3): those can come back.
+
+### Boot 1's switches (added to `amethyst-webkit-lc`)
+| Bit | What | Log row | Codes |
+|---|---|---|---|
+| 8388608 | f0 | `[f0]` | -877 |
+| 134217728 | A refused retirement lets the queue go on | `[f0r]` | none |
+| 16777216 | f0-816 | `[f816]` | -816 (as before) |
+| 33554432 | Killed job counted | `[gr2k]` | -879 |
+| 67108864 | Capture and healthy sample | `[gr2]` | -874, -875, -876 |
+| 268435456 | New hang rule, log only | `[gr2s]` | -878 |
+
+All six: 1832951 + 528482304 = **530315255**. Without them the same image behaves as before. PC tests: `scripts/log/check-boot1.py`.
+A hang-free boot is no proof of a fix: f0 may change the timing.
 
 ## 5. Boot table
 Codes: next free is -874. The numbers below are reserved only when built, in this order.
 
 | Boot | Image | Changes and switches | Pass | Fail codes | What we learn |
 |---|---|---|---|---|---|
-| 1 | gr2 | Capture (own switch); shadow hang rule; killed counter; **f0 (own switch)**; f0-816 (own switch, old rule still logged) | Healthy sample correct; 0 CPU copies of a GPU frame; no false -816 | -874 capture missing, -875 healthy sample wrong, -876 thread choice not put back, -877 same frame copied twice | **Pass:** registers proven, race gone. **Hang:** the stuck command. **No hang:** registers proven and more clean Safari work counted. **Text still garbled:** the race is not the cause, look at letter upload |
-| 2 (only after a capture) | gr2-fix | Targeted fix (own switch); new hang rule active (own switch) | The captured situation occurs and passes; no healthy app loses the GPU | -878 healthy job called hung, -879 counts do not add up | **Fail:** the same capture shows whether it is the same command |
+| 1 | gr2 | Capture (own switch); shadow hang rule; killed counter; **f0 (own switch)**; f0-816 (own switch, old rule still logged) | Healthy sample correct; 0 CPU copies of a GPU frame; no false -816 | -874 capture missing, -875 healthy sample wrong, -876 thread choice not put back, -877 same frame copied twice, -878 healthy job called hung (shadow), -879 counts do not add up | **Pass:** registers proven, race gone. **Hang:** the stuck command. **No hang:** registers proven and more clean Safari work counted. **Text still garbled:** the race is not the cause, look at letter upload |
+| 2 (only after a capture) | gr2-fix | Targeted fix (own switch); new hang rule active (own switch) | The captured situation occurs and passes; no healthy app loses the GPU | -878, -879 | **Fail:** the same capture shows whether it is the same command |
 | 3 | ap1 + app tour | Missing apps (`owner-staged-apps=0` turns it off) | Row stage=5, Clock opens, 0 resprings in 5 min | 4 new codes for stage 1-4 | Which apps work; more apps on the GPU also test the hang |
 | 4 | sp1 | Fence per surface (own switch) | Fewer skipped frames than boot 1, same script | New code when built | Whether waiting for other apps' work causes the drops |
 | 5 | sp2 | Clocks (own switch) | No hang, no heat stop, faster than boot 4 | New code when built | Whether the speed is worth the heat |
@@ -146,17 +163,15 @@ Start the clock when the home screen appears. Write down only what differs. Do n
 | Minute | Action |
 |---|---|
 | 0-1 | Hands off |
-| 1-2 | Settings: scroll down and up twice, go home |
-| 2-6 | Safari, page 1 (text): 1 min still, 3 min slow scrolling. Letters wrong? Scroll away and back: repaired or still wrong? |
-| 6-10 | Safari, page 2 (many pictures): scroll |
-| 10-15 | Safari, page 3 (WebGL): leave it moving, touch once a minute |
-| 15-17 | Switch between the three pages, 10 s each |
-| 17-18 | Home and back to Safari, 5 times |
-| 18-20 | The stage's own check (boot 3: open Clock, Weather, Notes, Calendar) |
-| 20 | Hands off 1 min, then restart to the bootloader and pull the log |
+| 1-6 | Safari, google.com: type one word slowly, letter by letter, so the suggestions change; clear it. 10 times, 30 s each |
+| 6-10 | Text, en.wikipedia.org/wiki/IPad: 1 min still, 3 min slow scrolling. Letters missing inside words? Scroll away and back: the same letters missing, or not? |
+| 10-14 | Pictures, commons.wikimedia.org/wiki/Cat: scroll |
+| 14-15 | Home and back to Safari, 5 times |
+| 15-20 | WebGL, always last, webglsamples.org/aquarium/aquarium.html: leave it moving, touch once a minute |
+| 20-21 | Hands off, then restart to the bootloader and pull the log |
 
-If the screen freezes: note the minute, wait 60 s for the capture and recovery, then restart.
-For boot 3 the app tour comes after minute 20.
+If the screen freezes: note the minute and the last letter typed, wait 60 s for the capture and recovery, then restart.
+A stage's own check (boot 3: the app tour) comes after minute 20, before the restart.
 
 ## 8. Boots before and after
 | | Boots |
@@ -165,7 +180,7 @@ For boot 3 the app tour comes after minute 20.
 | Merged, hang captured | 5 |
 | Merged, no hang seen | 4 |
 
-q0-args gets no boot: we have 34 free bytes and this plan does not need more. Failed tries are not included.
+q0-args gets no boot yet. Corrected 2026-12-25: the command line is 998 bytes, not 966 (the tool counted `$WIFI_LC` as 8 characters instead of 40). Boot 1 makes it exactly 1000, the limit: **the next argument or a longer number needs room first.** Failed tries are not included.
 The two clean boots of section 6 are boots from this table, not extra ones.
 
 ## 9. What I corrected in the agents' work
@@ -181,9 +196,8 @@ The two clean boots of section 6 are boots from this table, not extra ones.
 
 Not checked by me: the Turnip source lines behind cause 1a, and the letter-upload idea (`macrotile_mode`).
 
-## 10. Questions for the owner
-1. Which page was open in Safari when A9 froze? That page should be page 1, 2 or 3.
-2. Which three pages do you want? They must stay the same for all boots.
-3. `q0-args` is not defined in any file. Did you mean moving boot arguments into the kernel to save space? If yes, I would leave it until we run out.
-4. Is f0 in the same boot as the gr2 capture fine with you?
-5. Is a 21-minute script fine? A shorter one does not reach 4,500 Safari jobs.
+## 10. Owner's answers (2026-12-25)
+1. A9 froze on Google while typing a search, as the suggestions appeared. No other page was open. w6-fast did the same (then GitHub) without a freeze.
+2. Pages: Wikipedia IPad, Commons Cat, WebGL aquarium last. All three answered from the PC on 2026-12-25 (not tried on the phone).
+3. q0-args = boot arguments built into the kernel. Left out until a switch does not fit.
+4. f0 and the capture share boot 1.

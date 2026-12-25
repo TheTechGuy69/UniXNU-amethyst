@@ -897,7 +897,8 @@ def cmd_cmdline(a):
     c = cfg.get("cmdline", {})
     warn, limit = c.get("warn", 980), c.get("limit", 1000)
     args = c["prefix"].split() + base_words(xp(st["script"])) + c["suffix"].split()
-    line = " ".join(args)
+    # $WIFI_LC is the supplicant's 40-character code directory hash, filled in by the image script: count it at its real length
+    line = " ".join(args).replace("$WIFI_LC", "0" * 40)
     n = len(line.encode())
     print(f"{a.stage}: {n} bytes ({len(args)} arguments, limit {limit})")
     print("longest arguments:")
@@ -910,7 +911,7 @@ def cmd_cmdline(a):
     except OSError:
         ours = []
     if ours:
-        print(f"build log {tilde(blog)}: " + ("matches" if ours[-1] == line else f"DIFFERS ({len(ours[-1].encode())} bytes there)"))
+        print(f"build log {tilde(blog)}: " + ("matches" if re.sub(r"(amethyst-wifi-lc=)[0-9a-f]{40}", r"\g<1>" + "0" * 40, ours[-1]) == line else f"DIFFERS ({len(ours[-1].encode())} bytes there)"))
     else:
         print(f"build log {tilde(blog)}: no 'kernel args: ' line to compare")
     if n > limit:

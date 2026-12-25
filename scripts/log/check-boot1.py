@@ -1,0 +1,224 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: BSD-2-Clause-Patent
+"""Boot 1 (PLAN-min-boots.md) host tests, no image and no phone: f0, the retirement fix, f0-816, their switches, and that f0 and f0-816 share no
+state; gr2: the board part (check-gpu-gr2.cpp with the probe's real g7iTrack) and the driver part (its tests/test_capture.cpp). The old code (git
+BASE, driver OLD_DRIVER) must fail where the change repairs something. driver-old: the driver's earlier tests on the changed driver.
+usage: check-boot1.py [f0|816|switches|board|gr2|driver-old ...]   (nothing: all)"""
+import os, re, shutil, subprocess, sys, tempfile
+from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
+KIT = Path(__file__).resolve().parent
+REPO = KIT.parents[1]
+NMD = REPO / 'drivers/NativeMobileDisplay'
+BASE = '2454d08'
+ADRENO = REPO / 'drivers/Adreno740'
+OLD_DRIVER = '0e9fadc'
+SAN = ['-fsanitize=address,undefined', '-fno-sanitize-recover=all', '-g']
+F0, B816, KILLED, CAPTURE, RETIRE, SHADOW = (1 << n for n in range(23, 29))
+
+def need(ok, why):
+    if not ok: raise SystemExit('check-boot1: ' + why)
+def old(path): return subprocess.run(['git', 'show', f'{BASE}:{path}'], cwd=REPO, capture_output=True, text=True, check=True).stdout
+def defines(text): return {m[1]: int(m[2]) for m in re.finditer(r'#define (\w+) (\d+)u\b', text)}
+
+# ---- f0: the display's own methods, cut out of the source ----
+def method(text, head):
+    at = text.index(head); return text[at:text.index('\n    }\n', at) + 7]
+def f0_source(text):
+    tick = next(l for l in text.splitlines() if l.startswith('    void fenceTick() {')) + '\n'
+    body = '    bool kicking=false,rekick=false;\n' + tick + ''.join(method(text, h) for h in ('    void kickSwapQueue() override {', '    void kickOnce() {',
+                                                      '    void finishGpuSwap(int status) {', '    void finishTransfer('))
+    new = 'native_legacy_f0' in text
+    glob = ''
+    if new:
+        at = text.index('extern "C" {volatile uint32_t native_legacy_f0['); end = text.index('static void nativeLegacyF0(', at)
+        glob = text[at:text.index('\n', end) + 1]
+    body = re.sub(r'__asm__ volatile\("isb[^;]*\((\w+)\)\);', r'\1=0;', body); body = re.sub(r'__asm__ volatile\([^;]*\);', ';', body)
+    t = (KIT / 'check-f0-display.cpp').read_text()
+    return t.replace('\nGLOBALS\n', '\n' + glob + '\n').replace('\nMETHODS\n', '\n' + body).replace('CLEAR}', ('for(auto &v:native_legacy_f0)v=0;' if new else '') + '}')
+def f0_build(tmp, name, text):
+    d = tmp / name; d.mkdir(); (d / 't.cpp').write_text(f0_source(text))
+    p = subprocess.run(['c++', '-std=c++17', '-w', *SAN, '-I', NMD, d / 't.cpp', '-o', d / 't'], capture_output=True, text=True)
+    return (None, p.stderr[-2500:]) if p.returncode else (d / 't', '')
+def f0_run(exe, mask):
+    q = subprocess.run([exe, str(mask)], capture_output=True, text=True, timeout=60)
+    need('Sanitizer' not in q.stderr and 'runtime error' not in q.stderr, 'f0 sanitizer: ' + q.stderr[-1500:])
+    return [l.strip()[7:] for l in q.stdout.splitlines() if 'FAULT' in l]
+F0_MUTANTS = [
+    ('guard without the latch', '{transferred=true;return;}\n        }\n        const OriginalLegacySwapRequest *request=pendingSwapRequest();', '{}\n        }\n        const OriginalLegacySwapRequest *request=pendingSwapRequest();'),
+    ('guard only for the same frame', '        if(gpuRequest) {   // f0', '        if(gpuRequest && gpuRequest!=pendingSwapRequest()) {   // f0'),
+    ('guard on the wrong bit', 'if(nativeLegacySwitch(NATIVE_LEGACY_BIT_F0))', 'if(nativeLegacySwitch(NATIVE_LEGACY_BIT_RETIRE))'),
+    ('refused retirement keeps the latch', '                removeValidated(request);\n                transferred=false;\n', '                removeValidated(request);\n'),
+    ('refused retirement starts nothing', '                if(head && head!=request)kickSwapQueue();\n', ''),
+    ('GPU end keeps the frame', '        gpuRequest=nullptr;\n        if(status==0) {', '        if(status==0) {'),
+]
+def f0(tmp):
+    src = (NMD / 'NativeLegacyDisplay.cpp').read_text()
+    jobs = [('new', src), ('old', old('drivers/NativeMobileDisplay/NativeLegacyDisplay.cpp'))]
+    for i, (what, a, b) in enumerate(F0_MUTANTS):
+        need(src.count(a) == 1, f'f0 mutant "{what}": text occurs {src.count(a)} times'); jobs.append((f'm{i}', src.replace(a, b)))
+    with ThreadPoolExecutor(6) as pool: built = list(pool.map(lambda j: f0_build(tmp, 'f0-' + j[0], j[1]), jobs))
+    for j, (exe, why) in zip(jobs, built): need(exe, f'f0 {j[0]} does not compile: {why}')
+    new, was = built[0][0], built[1][0]
+    before, off, on, race, retire = f0_run(was, 0), f0_run(new, 0), f0_run(new, F0 | RETIRE), f0_run(new, F0), f0_run(new, RETIRE)
+    need(before and any('CPU does not copy' in x for x in before) and any('RETIRE' in x for x in before), f'the old display code must fail the race and the retirement: {before}')
+    need(off == before, f'switches off must behave like the old code: {off} / {before}')
+    need(not on, f'both switches on: {on}')
+    need(len(race) == 1 and 'RETIRE' in race[0], f'f0 alone must leave only the retirement: {race}')
+    need(not any('RETIRE' in x for x in retire) and any('CPU does not copy' in x for x in retire), f'the retirement fix alone must leave the race: {retire}')
+    alive = [m[0] for m, (exe, _) in zip(F0_MUTANTS, built[2:]) if not f0_run(exe, F0 | RETIRE) and f0_run(exe, F0) == race and f0_run(exe, RETIRE) == retire]
+    need(not alive, f'f0 mutants survived: {alive}')
+    return (f'PASS f0 + retirement fix: the old code fails {len(before)} checks (CPU copies a frame the GPU is copying; queue stops after a refused retirement), switches off = the old '
+            f'code, on = 0 faults, each switch alone fixes only its own; mutants {len(F0_MUTANTS)}/{len(F0_MUTANTS)} caught')
+
+# ---- f0-816 ----
+M816 = [('arms on offers', 'g8bf_step_arm(&p->new_rule, finished > 0,', 'g8bf_step_arm(&p->new_rule, finished + offers > 0,'),
+        ('never arms', 'g8bf_step_arm(&p->new_rule, finished > 0,', 'g8bf_step_arm(&p->new_rule, finished > 0 && !t,'),
+        ('switch ignored', 'const int counts = use_new ? w : o,', 'const int counts = use_new && 0 ? w : o,'),
+        ('other rule silent', '    return counts ? 1 : 2;', '    return counts;'),
+        ('rest forgets what fired', '{   // the display is off: both start over (what fired stays known)\n', '{\n    p->old_at = p->new_at = 0;\n'),
+        ('rest keeps the new rule', ' memset(&p->new_rule, 0, sizeof p->new_rule);', '')]
+def b816(tmp):
+    h = (KIT / 'AmethystG8bWatch.h').read_text()
+    def one(name, text, test='check-f0-816.c'):
+        d = tmp / ('w-' + name); d.mkdir(exist_ok=True); (d / 'AmethystG8bWatch.h').write_text(text); (d / test).write_text((KIT / test).read_text())
+        p = subprocess.run(['cc', '-Wall', '-Wextra', '-Werror', *SAN, '-I', d, d / test, '-o', d / 'x'], capture_output=True, text=True)
+        need(not p.returncode, f'816 {name}: {p.stderr[-1500:]}')
+        q = subprocess.run([d / 'x'], capture_output=True, text=True, timeout=60); return q.returncode == 0, q.stdout
+    ok, out = one('new', h); need(ok, '816: ' + out)
+    ok2, out2 = one('g8b2', h, 'check-g8b2-watch.c'); need(ok2, 'the old rule changed: ' + out2)
+    # the old rule alone (what earlier images ran) must fail the start-up case
+    shim = old('scripts/log/AmethystG8bWatch.h').replace('struct G8bText {', '''struct G8bFreezePair {struct G8bFreeze old_rule, new_rule; unsigned old_at, new_at;};
+static inline int g8bf_pair(struct G8bFreezePair *p, int use_new, unsigned t, uint64_t finished, uint64_t offers, uint32_t submitted, uint32_t presses, unsigned *i, unsigned *n) {
+    (void)use_new; (void)finished; return g8bf_step(&p->old_rule, t, offers, submitted, presses, i, n) ? (p->old_at = p->new_at = t, 1) : 0;}
+static inline void g8bf_pair_rest(struct G8bFreezePair *p) {memset(&p->old_rule, 0, sizeof p->old_rule);}
+struct G8bText {''', 1)
+    was, wout = one('old', shim); need(not was and 'start-up' in wout, 'the old -816 rule must fail the start-up case: ' + wout)
+    alive = []
+    for i, (what, a, b) in enumerate(M816):
+        need(h.count(a) == 1, f'816 mutant "{what}": text occurs {h.count(a)} times')
+        if one(f'm{i}', h.replace(a, b))[0]: alive.append(what)
+    need(not alive, f'816 mutants survived: {alive}')
+    return out.strip() + f'; the old rule fails it; check-g8b2-watch still passes; mutants {len(M816)}/{len(M816)} caught'
+
+# ---- the switches, and that f0 and f0-816 share nothing ----
+def switches(_):
+    a, d = defines((KIT / 'AmethystSwitches.h').read_text()), defines((NMD / 'NativeLegacyRequest.h').read_text())
+    need(a == dict(AMS_F0=F0, AMS_816=B816, AMS_KILLED=KILLED, AMS_CAPTURE=CAPTURE, AMS_RETIRE=RETIRE, AMS_SHADOW=SHADOW), f'AmethystSwitches.h: {a}')
+    need(d.get('NATIVE_LEGACY_BIT_F0') == F0 and d.get('NATIVE_LEGACY_BIT_RETIRE') == RETIRE, 'the display has other bits')
+    total = sum(a.values()); need(total == 528482304 and not total & 8388607 and 1832951 + total < 2**31, f'bits {total}')
+    disp, req = (NMD / 'NativeLegacyDisplay.cpp').read_text(), (NMD / 'NativeLegacyRequest.h').read_text()
+    live, watch = (KIT / 'AmethystGpuLive.cpp').read_text(), (KIT / 'AmethystG8bWatch.h').read_text()
+    pair = watch[watch.index('struct G8bFreezePair'):watch.index('struct G8bText {')]
+    block = live[live.index('        static G8bFreezePair freeze;'):live.index('// G8b-4: the GPU\'s turns at the freeze')]
+    for name in ('native_legacy_f0', 'gpuRequest', 'transferred', 'kickSwapQueue', 'finishTransfer', 'native_legacy_gpu_offer'):
+        need(name not in pair and name not in block, f'f0-816 touches f0\'s {name}')
+    for name in ('G8bFreeze', 'amethyst_g8b_frozen', 'amethyst_g8_offers', 'native_gop_gpu_completions'): need(name not in disp and name not in req, f'f0 touches f0-816\'s {name}')
+    # everything f0-816 writes: its own struct, its locals, and the verdict word
+    writes = set(re.findall(r'(?<![=!<>\w.>])((?:amethyst|native)_\w+)\s*(?:=(?!=)|\+\+|\+=)', block)); need(writes == {'amethyst_g8b_frozen'}, f'f0-816 writes {writes}')
+    return 'PASS switches: six bits, the display\'s copy equal, 1832951 + 528482304 = 530315255 fits; f0 and f0-816 name none of each other\'s state, f0-816 writes only the -816 word'
+
+# ---- gr2, the board: lists, verdicts, rows, and the real g7iTrack ----
+def track_inc(text, new):
+    at = text.index('void g7iTrack() {'); body = text[at:text.index('\n}\n', at) + 3]
+    if new: at2 = text.index('uint32_t gG2Lc;'); pre = text[at2:text.index('\n}\n', at2) + 3] + '#define TRACK_LC gG2Lc\n'
+    else: pre = 'static uint32_t old_lc;\n#define TRACK_LC old_lc\n'
+    return pre + 'uint32_t gG7iLastCompleted;\n' + body
+def board_build(tmp, name, edit=None, inc=None):
+    d = tmp / name; d.mkdir()
+    files = {'AmethystGpuCapture.h': (KIT / 'AmethystGpuCapture.h').read_text(), 'track.inc': inc or track_inc((KIT / 'AmethystGpuCxProbe.cpp').read_text(), True)}
+    if edit:
+        f, a, b = edit; need(files[f].count(a) == 1, f'board {name}: mutant text occurs {files[f].count(a)} times: {a}'); files[f] = files[f].replace(a, b)
+    files['t.cpp'] = (KIT / 'check-gpu-gr2.cpp').read_text()   # beside the copies: a quoted include looks in its own folder first
+    for f, x in files.items(): (d / f).write_text(x)
+    p = subprocess.run(['c++', '-std=c++17', '-Wall', '-Wextra', '-Werror', '-Wno-unused-function', *SAN, '-I', d, '-I', KIT, '-I', ADRENO, d / 't.cpp', '-o', d / 't'],
+                       capture_output=True, text=True)
+    need(not p.returncode, f'board {name}: {p.stderr[-2500:]}'); return d / 't'
+def ran(exe, *args): return subprocess.run([exe, *args], capture_output=True, text=True, env=dict(os.environ, ASAN_OPTIONS='detect_leaks=0'))
+BOARD_MUTANTS = [('AmethystGpuCapture.h', 'reg == NAC_APERTURE) return !v ||', 'reg == NAC_APERTURE) return v < 0x4000 ||'), ('AmethystGpuCapture.h', '(!v || (v >= NAC_DBG_FIRST && v <= NAC_DBG_LAST))', 'v <= NAC_DBG_LAST'),
+    ('AmethystGpuCapture.h', 'if (reg == nac_pipe_regs[i]) return true;', 'if (reg <= nac_pipe_regs[i]) return true;'), ('AmethystGpuCapture.h', 'if (hangs > captures) return -874;', 'if (hangs > captures + 99) return -874;'),
+    ('AmethystGpuCapture.h', 'if (s->done == 2) return -875;', ''), ('AmethystGpuCapture.h', 'c[1] + c[2] + c[3]', 'c[1] + c[3]'), ('AmethystGpuCapture.h', 'w->wrong ? -878 : ', ''),
+    ('AmethystGpuCapture.h', '*shown != n; ++*shown', '*shown != n; *shown = n'), ('AmethystGpuCapture.h', 'reg == NAC_APERTURE && v :', 'reg == NAC_APERTURE && v + 1 :'),
+    ('track.inc', 'l.completed = g2Ended(st);', 'l.completed = st.completed;'), ('track.inc', 'agc2_ended(gG2Lc,', 'agc2_ended(AMS_KILLED,')]
+def board(tmp):
+    exe = board_build(tmp, 'new'); r = ran(exe); need(not r.returncode, 'board: ' + r.stdout + r.stderr[-1500:])
+    q = ran(exe, 'track-new'); need(not q.returncode, 'board: the stuck test after a killed job: ' + q.stdout)
+    o = board_build(tmp, 'old', inc=track_inc(old('scripts/log/AmethystGpuCxProbe.cpp'), False)); need(ran(o, 'track-old').returncode == 1, 'board: the old g7iTrack must call an idle GPU stuck after a killed job')
+    def go(x): e = board_build(tmp, f'bm{x[0]}', x[1]); return ran(e).returncode == 0 and ran(e, 'track-new').returncode == 0
+    with ThreadPoolExecutor(6) as pool: alive = [m[1][:60] for m, a in zip(BOARD_MUTANTS, pool.map(go, enumerate(BOARD_MUTANTS))) if a]
+    need(not alive, 'board mutants survived: ' + '; '.join(alive))
+    return r.stdout.strip() + f"; the old stuck test calls an idle GPU stuck after a killed job; mutants {len(BOARD_MUTANTS)}/{len(BOARD_MUTANTS)} caught"
+
+# ---- gr2, the driver: tests/<test>.cpp over the real sources, as build-gpu-gr1a.py builds them ----
+SMMU4K, PM4 = REPO.parent / '.scratch/gpu-src/ArmSmmu4K', REPO.parent / 'UniXNU/kits/AdrenoPM4'
+DRIVER_SRCS = ['NativeAdrenoUserClient.cpp', 'NativeAdrenoSubmit.cpp', 'NativeAdrenoRing.cpp', 'NativeAdrenoVm.cpp', 'NativeAdrenoMemory.cpp', 'NativeAdrenoSmmuMemory.cpp', 'NativeAdrenoTimer.cpp',
+               'NativeAdrenoProfile.cpp']
+def host(text): return re.sub(r'__asm__ volatile\("d[ms]b [a-z]*" *::: *"memory"\)', '__atomic_thread_fence(__ATOMIC_SEQ_CST)', text)
+def driver_objs(tmp):
+    objs = []
+    for c in [*sorted(SMMU4K.glob('ArmSmmu4K*.c')), PM4 / 'AdrenoPM4.c']:
+        if c.name == 'ArmSmmu4KMmio.c': continue
+        o = tmp / (c.stem + '.o'); objs.append(o)
+        if not o.exists(): subprocess.run(['cc', '-c', '-g', '-w', '-I', SMMU4K, '-I', PM4, c, '-o', o], check=True)
+    return objs
+def driver_run(tmp, name, test, objs, edit=None, rev=None, extra=None):
+    """(ran and passed, output); None = did not compile"""
+    w = tmp / ('d-' + name); (w / 'tests').mkdir(parents=True)
+    if rev:
+        tar = subprocess.run(['git', 'archive', rev], cwd=ADRENO, capture_output=True, check=True).stdout; src = tmp / ('src-' + name); src.mkdir(); subprocess.run(['tar', 'x', '-C', src], input=tar, check=True)
+    else: src = ADRENO
+    for f in src.iterdir():
+        if f.suffix in ('.h', '.cpp'): (w / f.name).write_text(host(f.read_text()))
+    for f in (src / 'tests').iterdir():
+        if f.is_file(): shutil.copy(f, w / 'tests' / f.name)
+    if extra: (w / 'tests' / (test + '.cpp')).write_text(extra)
+    if edit:
+        f, a, b = edit; x = (w / f).read_text(); need(x.count(a) == 1, f'driver {name}: mutant text occurs {x.count(a)} times: {a}'); (w / f).write_text(x.replace(a, b))
+    (w / 'tests/hang_stubs.cpp').write_text('\n'.join(l for l in (w / 'tests/sink_stubs.cpp').read_text().splitlines() if 'proc_selfname' not in l) + '\n')
+    for h in ('IOKit/IOTypes.h', 'IOKit/IOLib.h', 'IOKit/IOBufferMemoryDescriptor.h', 'IOKit/IODeviceMemory.h', 'kern/task.h'):
+        (w / 'stub' / h).parent.mkdir(parents=True, exist_ok=True); (w / 'stub' / h).write_text('#pragma once\n')
+    stubs = 'sink_stubs.cpp' if test == 'test_sink' else 'hang_stubs.cpp'
+    p = subprocess.run(['c++', '-std=c++17', *SAN, '-w', '-include', 'tests/XnuMemoryFixture.h', '-include', 'tests/sink_host.h', '-I', 'stub', '-I', '.', '-I', 'tests', '-I', SMMU4K, '-I', PM4,
+                        f'tests/{test}.cpp', f'tests/{stubs}', *DRIVER_SRCS, *objs, '-o', 't'], cwd=w, capture_output=True, text=True)
+    if p.returncode: return None, p.stderr[-2500:]
+    try: r = subprocess.run(['./t'], cwd=w, capture_output=True, text=True, timeout=120, env=dict(os.environ, ASAN_OPTIONS='detect_leaks=0'))
+    except subprocess.TimeoutExpired: return False, 'timeout'
+    shutil.rmtree(w, ignore_errors=True); return r.returncode == 0, (r.stdout + r.stderr)[-1500:].strip()
+KILLED_TEST = """#define main hang_main
+#include "test_hang.cpp"
+#undef main
+int main() {   // one hang, one recovery, then idle: is every job sent accounted for?
+    uint32_t f=0;NativeAdrenoRecovery out{};Rig *r=rig(1,0);cp.hangs={r->web.iova};
+    CHECK(!send(r,r->bb,&f) && !send(r,r->web,&f));ticks(r);CHECK(!r->submit.recover(reset,nullptr,&ringclock,&out));(void)r->submit.retireCompleted();
+    const NativeAdrenoSubmitStats s=r->submit.stats();
+    CHECK(!r->submit.outstanding());return s.submissions==s.completed+KILLED?0:7;
+}
+"""
+S, H, C = 'NativeAdrenoSubmit.cpp', 'NativeAdrenoCapture.h', 'NativeAdrenoUserClient.cpp'
+DRIVER_MUTANTS = [(S, '        ++stats_.killed;\n', ''), (S, 'if(native_adreno_watch&NAC_WATCH_SHADOW) {', 'if(1) {'), (H, '    if(touched) {', '    if(0) {'),
+    (H, '        if(io->write(NAC_DBG_ADDR,0) && !bad)bad=NAC_DBG_ADDR;\n', ''), (H, 'left<=o.size?o.size-left:0', 'left'), (H, 'if(i+1+p.count>pos)', 'if(i+p.count>pos)'),
+    (H, 'if(!still_running)return;', ''), (H, '>=NAC_SAMPLE_WRONG)s->done=2;\n}', '>=NAC_SAMPLE_WRONG)s->done=0;\n}'), (H, '!s->int_base && (int0', '(int0'), (H, 'else {if(s->have_pos)++s->row.moved;s->still=1;}', 'else {if(s->have_pos)++s->row.moved;}'),
+    (H, '&& (int32_t)(e->done-j->fence)<0 && e->handle<j->vm_next', '&& e->handle<j->vm_next'), (H, 'if(u->page && u->page==e->page', 'if(0 && u->page==e->page'), (H, 'v->complete=!first ||', 'v->complete=1 ||'),
+    (S, '!own->sampleWord(wait.at,&f.cpu,&f.ram)', '!own->sampleWord(wait.at,&f.cpu,&f.cpu)'), (S, 'if(row.end==1 && row.new_ms)', 'if(row.new_ms)'), (S, 'nac_slow_end(&slow_,native_adreno_vm_now_us?native_adreno_vm_now_us():0,2,&row)', 'nac_slow_end(&slow_,native_adreno_vm_now_us?native_adreno_vm_now_us():0,1,&row)'),
+    (C, '        noteLife(*entry,NAC_FREE_ASKED);\n', ''), (C, '            noteLife(entry,NAC_UNMAPPED);\n', ''), (C, '    noteLife(*entry,NAC_MAPPED);\n', ''), (C, 'if(!(native_adreno_watch&NAC_WATCH_CAPTURE))return;', '')]
+def gr2(tmp):
+    objs = driver_objs(tmp)
+    ok, out = driver_run(tmp, 'real', 'test_capture', objs); need(ok, 'gr2: ' + out)
+    new, why = driver_run(tmp, 'killed', 'test_killed', objs, extra=KILLED_TEST.replace('KILLED', 's.killed')); need(new, 'gr2: the killed job is not counted: ' + why)
+    was, why = driver_run(tmp, 'killed-old', 'test_killed', objs, rev=OLD_DRIVER, extra=KILLED_TEST.replace('KILLED', '0')); need(was is False and not why, 'gr2: the old driver must lose the killed job: ' + why)
+    with ThreadPoolExecutor(6) as pool: res = list(pool.map(lambda x: driver_run(tmp, f'm{x[0]}', 'test_capture', objs, edit=x[1]), enumerate(DRIVER_MUTANTS)))
+    for m, r in zip(DRIVER_MUTANTS, res): need(r[0] is not None, f'gr2 mutant does not compile: {m[1][:60]}: {r[1]}')
+    alive = [m[1].strip()[:70] for m, r in zip(DRIVER_MUTANTS, res) if r[0]]; need(not alive, 'gr2 mutants survived: ' + '; '.join(alive))
+    return out + f'; the old driver loses the killed job; mutants {len(DRIVER_MUTANTS)}/{len(DRIVER_MUTANTS)} caught'
+def driver_old(tmp):
+    objs = driver_objs(tmp); tests = ['test_hang', 'test_sink']
+    with ThreadPoolExecutor(2) as pool: res = list(pool.map(lambda x: driver_run(tmp, 'o-' + x, x, objs), tests))
+    for n, r in zip(tests, res): need(r[0], f'{n}: {r[1]}')
+    return '\n'.join(r[1] for r in res)
+
+def main():
+    todo = {'f0': f0, '816': b816, 'switches': switches, 'board': board, 'gr2': gr2, 'driver-old': driver_old}
+    want = sys.argv[1:] or list(todo)
+    with tempfile.TemporaryDirectory(prefix='boot1-') as t:
+        for w in want: need(w in todo, f'unknown part {w}'); print(todo[w](Path(t)), flush=True)
+if __name__ == '__main__': main()

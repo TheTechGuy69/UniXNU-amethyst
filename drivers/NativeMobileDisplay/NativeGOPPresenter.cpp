@@ -15,6 +15,7 @@
 #include "NativeGOPRow.h"
 #include "NativeGOPTiming.h"   // G8b-2: the plugin's per-frame timing ([g8t])
 #include "NativeGOPPresent.h"   // G8b-3: the display's present policy ([g8p])
+#include "NativeLegacyRequest.h"   // f0: its counters and verdicts
 #if AMETHYST_G8D
 #define G8D_WIRE 1
 // G8d (PLAN-gpu-G8.md §13.27): each frame's changed area (NativeGOPDamage.h, host-tested by Test/check-gop-damage.c), under the gate.
@@ -424,6 +425,7 @@ void NativeGOPPresenter::abandonSwap() {
 extern "C" {extern volatile uint32_t amethyst_accel_handoff_refused __attribute__((weak));}
 // G8b-2: the GPU watcher's -816 second (AmethystGpuLive.cpp; weak: 0 without the GPU archive), and the offer count it watches.
 extern "C" {extern volatile uint32_t amethyst_g8b_frozen __attribute__((weak));}
+extern "C" {extern volatile uint32_t native_legacy_f0[NATIVE_LEGACY_F0_WORDS];}   // f0 (NativeLegacyDisplay.cpp)
 // G8b-3: the GPU watcher's -810 second (weak: 0 without the GPU archive), and the display's present policy (NativeLegacyDisplay.cpp).
 // GR-1b (NativeGOPSwap.h ngs_window): the GPU probe brackets a hang and its recovery.
 void NativeGOPPresenter::hangWindow(int open,int failed) {
@@ -512,6 +514,15 @@ void NativeGOPPresenter::logRow(unsigned seconds,uint32_t gpuFaults,uint32_t gpu
                     (unsigned long long)skippedTotal,(unsigned long long)periods,(unsigned long long)(skippedTotal*100u/(periods?periods:1)),
                     (unsigned long long)(skippedTotal*1000u/(periods?periods:1)%10u),NGJ_SKIP_PCT);
     else if(seconds>=NGJ_VERDICT_S && smoothDone==1 && periods<NGJ_SMOOTH_MIN) {smoothDone=2;IOLog("AMETHYST G8: g8b3 smooth not judged at %u s: %llu periods (< %u)\n",seconds,(unsigned long long)periods,NGJ_SMOOTH_MIN);}
+    {   // f0 and the retirement fix: a row a minute, each with its own verdict (never the judge's)
+        uint32_t sw=0;if(!PE_parse_boot_argn("amethyst-webkit-lc",&sw,sizeof sw))sw=0;
+        uint32_t f[NATIVE_LEGACY_F0_WORDS];for(unsigned i=0;i<NATIVE_LEGACY_F0_WORDS;++i)f[i]=native_legacy_f0[i];
+        const int f0=(sw&NATIVE_LEGACY_BIT_F0)!=0,rf=(sw&NATIVE_LEGACY_BIT_RETIRE)!=0;
+        IOLog("AMETHYST G8: [f0] t=%u s switch=%s kicks-while-gpu-copies=%u same-frame-twice=%u verdict=%d%s\n",seconds,f0?"on":"off",f[0],f[1],
+              native_legacy_f0_verdict(f0,f,c.completions),f0 && !f[0]?" (not judged: it never came up)":"");
+        IOLog("AMETHYST G8: [f0r] t=%u s switch=%s retirements-refused=%u queue-let-go=%u verdict=%d%s\n",seconds,rf?"on":"off",f[2],f[3],
+              native_legacy_retire_verdict(rf,f),rf && !f[2]?" (not judged: none refused)":"");
+    }
     int failed=ngj_step(&judge,seconds,&c,&g);
     if(!failed)failed=ngj_frozen(&judge,seconds,&amethyst_g8b_frozen?amethyst_g8b_frozen:0u);   // G8b-2: -816 (the GPU watcher's freeze rule)
     if(!failed)failed=ngj_devlost(&judge,seconds,&amethyst_g8b_devlost?amethyst_g8b_devlost:0u);   // G8b-3: -810 (a lost device)

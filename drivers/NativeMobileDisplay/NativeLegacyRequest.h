@@ -413,3 +413,21 @@ static inline int native_legacy_take_head(unsigned char *queue, const void *requ
     int why=0;
     return native_legacy_take_head_why(queue,request,link,&why);
 }
+// f0 and the retirement fix (PLAN-min-boots.md, boot 1): bits of amethyst-webkit-lc (the same numbers are in scripts/log/AmethystSwitches.h;
+// scripts/log/check-boot1.py compares them). A bit that is not set = the old behaviour.
+#define NATIVE_LEGACY_BIT_F0 8388608u
+#define NATIVE_LEGACY_BIT_RETIRE 134217728u
+// native_legacy_f0: queue kicks that came while the GPU still copied a frame, frames taken a second time (offer or CPU copy) while the GPU
+// still copied them, refused retirements, refused retirements after which the queue was let go on.
+enum {NATIVE_LEGACY_F0_KICKS=0,NATIVE_LEGACY_F0_TWICE=1,NATIVE_LEGACY_F0_REFUSED=2,NATIVE_LEGACY_F0_RELEASED=3,NATIVE_LEGACY_F0_WORDS=4};
+// f0's verdict: -877 a frame was taken twice with the switch on; 0 not judged (switch off, no finished GPU frame, or the race never came
+// up); 1 the race came up and every time the frame was left to the GPU.
+static inline int native_legacy_f0_verdict(int on, const uint32_t *f, uint64_t finished) {
+    if (!on) return 0;
+    if (f[NATIVE_LEGACY_F0_TWICE]) return -877;
+    return finished && f[NATIVE_LEGACY_F0_KICKS] ? 1 : 0;
+}
+// The retirement fix's: 1 every refused retirement let the queue go on, 0 none came up (or the switch is off).
+static inline int native_legacy_retire_verdict(int on, const uint32_t *f) {
+    return on && f[NATIVE_LEGACY_F0_REFUSED] && f[NATIVE_LEGACY_F0_RELEASED] == f[NATIVE_LEGACY_F0_REFUSED] ? 1 : 0;
+}

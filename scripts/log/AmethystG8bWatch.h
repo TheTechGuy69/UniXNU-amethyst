@@ -21,11 +21,11 @@ struct G8bFreeze {
     unsigned press_n;
     int armed, fired;
 };
-// One watcher second. Returns 1 the one time the rule fires; *idle_s and *pressed then say how long and how many presses.
-static inline int g8bf_step(struct G8bFreeze *f, unsigned t, uint64_t offers, uint32_t submitted, uint32_t presses, unsigned *idle_s, unsigned *pressed) {
+// One watcher second. Returns 1 the one time the rule fires; *idle_s and *pressed then say how long and how many presses. arm: the rule may arm.
+static inline int g8bf_step_arm(struct G8bFreeze *f, int arm, unsigned t, uint64_t offers, uint32_t submitted, uint32_t presses, unsigned *idle_s, unsigned *pressed) {
     if (!f->armed) {
         f->offers = offers; f->submitted = submitted; f->presses = presses; f->progress_t = t;
-        f->armed = offers > 0;
+        f->armed = arm;
         return 0;
     }
     uint32_t added = presses - f->presses;                       // each new press at this second (a jump or reset: at most a ring's worth)
@@ -41,6 +41,29 @@ static inline int g8bf_step(struct G8bFreeze *f, unsigned t, uint64_t offers, ui
     f->fired = 1;
     *idle_s = t - f->progress_t; *pressed = n;
     return 1;
+}
+static inline int g8bf_step(struct G8bFreeze *f, unsigned t, uint64_t offers, uint32_t submitted, uint32_t presses, unsigned *idle_s, unsigned *pressed) {
+    return g8bf_step_arm(f, offers > 0, t, offers, submitted, presses, idle_s, pressed);
+}
+// f0-816 (PLAN-min-boots.md): offers counts refused frames too, so the rule above armed before iOS had ever put a frame on the screen and fired
+// in the start-up (g8d2 51 s, gr1b 52 s: 5-6 frames, none finished). Both rules run on the same readings; only the arming differs: the new one
+// waits for the first finished frame. The switch says which one counts.
+struct G8bFreezePair {struct G8bFreeze old_rule, new_rule; unsigned old_at, new_at;};   // *_at: the second each one fired, 0 never
+// Returns 1 when the counting rule fires now, 2 when only the other one does (a log row, no verdict).
+static inline int g8bf_pair(struct G8bFreezePair *p, int use_new, unsigned t, uint64_t finished, uint64_t offers, uint32_t submitted, uint32_t presses,
+                            unsigned *idle_s, unsigned *pressed) {
+    unsigned i[2] = {0, 0}, n[2] = {0, 0};
+    const int o = g8bf_step(&p->old_rule, t, offers, submitted, presses, &i[0], &n[0]);
+    const int w = g8bf_step_arm(&p->new_rule, finished > 0, t, offers, submitted, presses, &i[1], &n[1]);
+    if (o) p->old_at = t;
+    if (w) p->new_at = t;
+    if (!o && !w) return 0;
+    const int counts = use_new ? w : o, k = use_new ? (w ? 1 : 0) : (o ? 0 : 1);
+    *idle_s = i[k]; *pressed = n[k];
+    return counts ? 1 : 2;
+}
+static inline void g8bf_pair_rest(struct G8bFreezePair *p) {   // the display is off: both start over (what fired stays known)
+    memset(&p->old_rule, 0, sizeof p->old_rule); memset(&p->new_rule, 0, sizeof p->new_rule);
 }
 struct G8bText {char seen[64], shown[64];};
 // current: the line as read this second (any length, cut at 63). Returns 1 when it should be printed now (then it is the shown line).

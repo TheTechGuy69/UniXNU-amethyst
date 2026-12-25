@@ -21,6 +21,7 @@ extern "C" {
 #include "AdrenoPM4.h"
 #include "AmethystGpuG7d.h"
 #include "AmethystG8bWatch.h"   // G8b-2: the -816 rule and the plugin text lines
+#include "AmethystSwitches.h"   // boot 1: the bits of amethyst-webkit-lc
 // G8d boot 2 (PLAN-gpu-G8.md section 13.29 B0): iOS's display power request as the display archive's slot-229 override saw it (1 on,
 // 0 off; absent before G8d2 = always on). While the display is off, no offer is expected: the -816 and silent rules rest and start over.
 extern "C" volatile uint32_t native_legacy_display_power_state __attribute__((weak_import));
@@ -34,6 +35,12 @@ static bool lockFadeOn() {
     if (cached < 0) {unsigned v = 0; cached = PE_parse_boot_argn("amethyst-webkit-lc", &v, sizeof v) && (v & 256) ? 1 : 0;}
     return cached == 1;
 }
+static uint32_t bootSwitches() {   // boot 1 (PLAN-min-boots.md)
+    static uint32_t mask; static bool read;
+    if (!read) {uint32_t v = 0; mask = PE_parse_boot_argn("amethyst-webkit-lc", &v, sizeof v) ? v : 0; read = true;}
+    return mask;
+}
+extern "C" volatile uint64_t native_gop_gpu_completions __attribute__((weak_import));   // finished frames (NativeGOPPresenter.cpp)
 static bool displayOff() {
     if (&native_legacy_display_power_state && !native_legacy_display_power_state) return true;
     return lockFadeOn() && &native_panel_stats && native_panel_stats[11] > 0 && native_panel_stats[11] <= 8;
@@ -150,6 +157,7 @@ extern volatile unsigned gG7lMapPolls, gG7lMapStops;   // G7f-1g: the map idle (
 // G7f-1d item 1: two rows the boot log copies into every 2 s slot round, so the state survives a wrapped msgbuf. Memory reads only.
 // G7f-1e: the kernel's page size (G7f-1d assumed 16 KiB, so its wired/free MiB were 4x the real ones on this 4 KiB kernel).
 static unsigned g7kMiB(unsigned pages) {return static_cast<unsigned>((static_cast<uint64_t>(pages) * page_size) >> 20);}
+extern "C" unsigned amethyst_free_mib(void) {return g7kMiB(vm_page_free_count);}   // gr2: the capture's board row (AmethystGpuCxProbe.cpp, weak there)
 static unsigned g7kKiBtoMiB(uint64_t kib) {return static_cast<unsigned>(kib >> 10);}
 struct g7kMem {unsigned pool, sys, imp, peak, made, freed, imports, imports_freed; uint64_t zone, zone_map, zone_cap; char zname[40];};
 static void g7kMemRead(g7kMem *m) {   // the five slots summed (the peak: the highest of any slot), the zone figures
@@ -363,14 +371,22 @@ extern "C" void amethyst_g8b_status(unsigned t) {
     // G8b-2 (-816): no new offer and no new GPU submission for 20 s while the owner pressed the screen (AmethystG8bWatch.h); once, then every
     // connection's row: what each process called last and when.
     {
-        static G8bFreeze freeze;
+        static G8bFreezePair freeze;
+        const int newRule = (bootSwitches() & AMS_816) != 0;
+        const uint64_t finished = &native_gop_gpu_completions ? native_gop_gpu_completions : 0;
         uint32_t submitted = 0, retired = 0;
         if (&native_adreno_fences) (void)native_adreno_fences(&submitted, &retired);
         const uint64_t offers = &amethyst_g8_offers ? amethyst_g8_offers() : 0;
         const uint32_t presses = &amethyst_touch_presses ? amethyst_touch_presses : 0;
         unsigned idle = 0, pressed = 0;
-        if (displayOff()) freeze = G8bFreeze{};   // G8d boot 2: rests while iOS has the display off, re-arms after the wake
-        else if (g8bf_step(&freeze, t, offers, submitted, presses, &idle, &pressed)) {
+        const int fired = displayOff() ? (g8bf_pair_rest(&freeze), 0)   // G8d boot 2: rests while iOS has the display off, re-arms after the wake
+                                       : g8bf_pair(&freeze, newRule, t, finished, offers, submitted, presses, &idle, &pressed);
+        if (fired || t == 180u || (t && !(t % 300u)))   // f0-816: both rules' answers and the counting one's verdict
+            IOLog("AMETHYST G8: [f816] t=%u s switch=%s frames finished %llu brought %llu; old rule %s (fired at %u s), new rule %s (fired at %u s); verdict=%d by the %s rule\n",
+                  t, newRule ? "on" : "off", static_cast<unsigned long long>(finished), static_cast<unsigned long long>(offers), freeze.old_rule.armed ? "armed" : "waits",
+                  freeze.old_at, freeze.new_rule.armed ? "armed" : "waits", freeze.new_at,
+                  (newRule ? freeze.new_at : freeze.old_at) ? -816 : (newRule ? freeze.new_rule.armed : freeze.old_rule.armed) ? 1 : 0, newRule ? "new" : "old");
+        if (fired == 1) {
             amethyst_g8b_frozen = t;
             IOLog("AMETHYST G8: g8b fail -816 at %u s: UI frozen: no display offer and no GPU submission for %u s while the screen was pressed %u times "
                   "(offers %llu, last fence submitted %u retired %u)\n", t, idle, pressed, static_cast<unsigned long long>(offers), submitted, retired);

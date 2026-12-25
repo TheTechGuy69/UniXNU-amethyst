@@ -4,7 +4,7 @@ The only source. New error = next free number, always counting up. Never reuse, 
 `python3 scripts/errorcodes.py check` runs before every image build; boot tables come from `errorcodes.py table <codes>`.
 
 - Ranges: -8xx GPU, screen, GR. -16xx 16 KB pages. -17xx battery. -18xx saving. -19xx page flips.
-- **Next free: -874** (GPU, screen, GR).
+- **Next free: -880** (GPU, screen, GR).
 - Kinds: failure, not judged, warning, planned (number taken, in no image yet), reserved (planned once, never used), retired.
 - First cause wins; a follow-up is shown after it: `-861 (then -804)`.
 - Old logs keep their old meaning: up to and including gr1b, and in images built from gr1b without a GR change (hb1, w6-fast), -851, -858
@@ -75,6 +75,12 @@ The only source. New error = next free number, always counting up. Never reuse, 
 | -871 | gmem protect | GR | 12 | GPU on-chip memory protection could not be set (was -858) | GPU has stopped. Wait up to 22 s for the restart (else Volume Up + Power), pull the log | planned | next GR image (gr2) |
 | -872 | service closed | GR | any | The GPU service closed during the test: heat or a fault (was -863) | Finish the run, restart, pull the log | planned | next GR image (gr2) |
 | -873 | late presenter fail | GR | 15 | A new presenter failure in the 120 s after the reset (was -863) | Finish the run, restart, pull the log | planned | next GR image (gr2) |
+| -874 | capture missing | GR | - | A hang was recovered but the capture of the stuck job was not made | Finish the run, restart, pull the log | failure | next image (boot 1) |
+| -875 | capture registers | GR | - | 20 looks at a job that was still running, none inside its buffers: the capture reads the wrong registers | Finish the run, restart, pull the log. Do not trust the place in a capture | failure | next image (boot 1) |
+| -876 | pipe choice left | GR | - | The capture could not put the register pipe choice back to 0 | Restart, pull the log. Next boot without the capture switch | failure | next image (boot 1) |
+| -877 | copied twice | G8 | - | f0 switch on and the display still took a frame again while the GPU copied it | Finish the run, restart, pull the log | failure | next image (boot 1) |
+| -878 | slow, not hung | GR | - | The new hang rule (log only) called a job hung that then finished by itself | Finish the run, restart, pull the log. The new rule must not be switched on as it is | warning | next image (boot 1) |
+| -879 | job count | GR | - | Jobs sent are not finished + killed + running | Finish the run, restart, pull the log | failure | next image (boot 1) |
 
 ## Planned on other branches
 

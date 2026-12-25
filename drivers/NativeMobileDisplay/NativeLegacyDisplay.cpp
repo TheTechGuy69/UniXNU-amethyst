@@ -134,6 +134,17 @@ extern "C" uint64_t mach_continuous_time(void);
 // frames lost (the same surface queued again, the 250 ms window passed, or the copy refused).
 extern "C" bool native_adreno_fences(uint32_t *submitted,uint32_t *retired) __attribute__((weak));
 extern "C" {volatile uint32_t native_legacy_copy_fence[14];}
+// f0 (PLAN-min-boots.md): a frame the GPU is still copying must not be offered or copied again. The late-frame timer (fenceTick) clears
+// `transferred` while gpuRequest is set, so kickOnce took the same request twice: the presenter refused the second offer, the CPU copied and
+// retired the frame, and the GPU's completion was then refused ("retirement refused ... check 3"). Switches: amethyst-webkit-lc bits
+// (NativeLegacyRequest.h). Counters, always kept: NATIVE_LEGACY_F0_*.
+extern "C" {volatile uint32_t native_legacy_f0[NATIVE_LEGACY_F0_WORDS];}
+static bool nativeLegacySwitch(uint32_t bit) {
+    static uint32_t mask;static bool read;
+    if(!read) {uint32_t v=0;mask=PE_parse_boot_argn("amethyst-webkit-lc",&v,sizeof(v))?v:0;read=true;}
+    return (mask&bit)!=0;
+}
+static void nativeLegacyF0(unsigned i) {native_legacy_f0[i]=native_legacy_f0[i]+1;}
 // G7f-2c-2 (sections 43-44): native_legacy_lat (NativeLegacyRequest.h) for the probe: [0..7] swap-to-retire latency buckets (ms <16 <33 <50
 // <100 <200 <500 <1000 >=1000), [8] the longest (ms), [9..14] backlog at the first poll (0..4, 5+), [15] untracked (more than 8 open).
 extern "C" {volatile uint32_t native_legacy_copy_lat[16];}
@@ -523,6 +534,10 @@ public:
     void kickOnce() {
         unsigned enabled=0;enabled=legacyArg("offline-legacy-transfer",1,enabled);
         if(enabled!=1 || transferred || !logicalPM || !bootMapping || !primary)return;
+        if(gpuRequest) {   // f0: the GPU still copies a frame; its completion (or its 100 ms limit) ends in finishGpuSwap, which kicks again
+            nativeLegacyF0(NATIVE_LEGACY_F0_KICKS);
+            if(nativeLegacySwitch(NATIVE_LEGACY_BIT_F0)) {transferred=true;return;}
+        }
         const OriginalLegacySwapRequest *request=pendingSwapRequest();
         if(!request || !isValidated(request))return;
         // This bounded first-frame transfer preserves the original queue's
@@ -622,6 +637,7 @@ public:
         if(!gpuBypass) {
             if(!native_legacy_prepare_scanout()) {native_legacy_transfer_observed(kIOReturnNotReady,request,0);return;}
         }
+        if(gpuRequest && gpuRequest==request)nativeLegacyF0(NATIVE_LEGACY_F0_TWICE);   // f0: only possible without the switch (-877 with it)
         if(!gpuBypass)G8D_NEXT(request);
         if(!gpuBypass && native_legacy_gpu_offer(this,memory,sourceStride,width,height)) {
             // The GPU writes the scanout memory behind the CPU's back: the differential copy's picture of it is stale from now on.
@@ -737,6 +753,15 @@ public:
                 if(native_legacy_copy_fence[9]<=8)IOLog("AMETHYST G8: [g8q] retirement refused %u: check %d (%s), %s path, gpu swap %s\n",native_legacy_copy_fence[9],why,
                     why==1?"no request":why==2?"a current request still set":why==3?"head is another request or none":why==4?"previous is not the head field":
                     why==5?"alone but tail elsewhere":why==6?"follower's previous elsewhere":why==7?"follower but tail still here":"?",force?"GPU":"CPU",gpuRequest?"pending":"none");
+                nativeLegacyF0(NATIVE_LEGACY_F0_REFUSED);
+                if(!nativeLegacySwitch(NATIVE_LEGACY_BIT_RETIRE))return;
+                // The request was already moved or cancelled. Keeping transferred set would hold back every later frame, so let the queue go
+                // on. Fix by UniXNU/GopFramebuffer 33e1ccb, backport idea and test by bluekyeet (IOS4Amethyst/UniXNU-amethyst 04fbf2f).
+                nativeLegacyF0(NATIVE_LEGACY_F0_RELEASED);
+                removeValidated(request);
+                transferred=false;
+                const OriginalLegacySwapRequest *head=pendingSwapRequest();
+                if(head && head!=request)kickSwapQueue();
                 return;
             }
             if(taken==2)native_legacy_copy_fence[8]=native_legacy_copy_fence[8]+1;
