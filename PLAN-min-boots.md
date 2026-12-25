@@ -151,7 +151,9 @@ Count **GPU jobs from Safari's graphics process**, not boots or minutes.
 | GR-1b | 81 | No (only the injected one) |
 | A2 | 42 | No |
 | A8, A7, hb1 | 8, 5, 2 | No |
+| **gr2** (to t=900 s) | 7,083 (200 + 1,949 + 4,934, three processes) | **Yes, 2** (after 200 and 1,949 jobs of their process) |
 
+- With gr2: 3 real hangs in about 8,600 jobs. The lines below were written before gr2.
 - Together about 1 hang in 1,500 jobs. One event makes this a very rough number, and the pages were different.
 - If that rate were right, **4,500 clean jobs** (three times as many) would give about 95% confidence. At w6-fast's pace that is about 13 minutes of Safari.
 - So: **two clean boots with at least 4,500 Safari jobs each**. Two, because one boot could simply have missed the page or the timing.
@@ -226,3 +228,89 @@ Goal: room for new arguments. The line is full (1000 of 1000); XNU's own limit i
 5. PC test: every argument of today's line gives the same value through the new way; unknown names give nothing; a name on both gives the line's value.
 6. The log prints the number of arguments from each place, no values of private ones. Off switch: an empty table = today's behaviour.
 Risk: an argument read too early is silently missing. So the first image moves only arguments that step 4 proved safe.
+
+## 12. Result of boot 1 (gr2, 2026-12-25)
+Log `m5-gr2`, numbers in brackets are lines of its `msgbuf.txt`. t = seconds of the GPU hold (home screen at about t=70). The owner stopped at minute 14 on purpose;
+rows missing after t=900 are not a failure. Log and image are protected.
+
+### Answers
+1. **Dark Google = a real GPU hang, recovered** (proven). t=221 s, job 3044, `com.apple.WebKit.GPU` pid 327, 3.1 s old, hang-detector bit set, same place 1 ms later, no page
+   fault (3317-3355). Recovery 216 ms, all steps 0 (3402-3426). No WebKit crash, no memory kill at that time.
+   - Second hang at t=607 s: job 20738, pid 374, recovered in 216 ms (6095-6180). None after that up to t=900 s.
+   - The commands were **not captured** (3363-3371, 6139-6147), see "Capture fault".
+   - Frees: 0 unmapped too early, 0 given away, 0 re-used. Hang 1: 116 buffers freed 27 ms or more before the job and the list was too short, so not a full clearance. Hang 2: list complete.
+   - A9 job 4545: same process, no fault, never finished; its status word `00880005` equals hang 1's. Hang 2 has `00ec0405`. A9 recorded no stopped place, so "same command" is open.
+   - In both hangs the BV thread stands far behind BR (hang 1: word 5a against 122e; hang 2: BV in buffer 1, BR past it). In the healthy sample BV is ahead. Probable: BR and BV wait
+     for each other or BV is stuck (cause 1c, was "weak"). One healthy sample is not enough for proof.
+2. **Google stayed broken because WebKit kept the banned process** (proven). pid 327 lost its GPU device at t=221 s (3427, 3488) and lived until Safari was swiped away at t=332 s
+   (4427). The same after hang 2: banned at t=608 s, gone at t=738 s (6892). Each new process (374, 482) started clean and sent thousands of jobs.
+   The "memory limit" kills (4478, 6947) come at the moment Safari closes: iOS applies the 300 MB background limit to a process of about 555 MB. Not the cause of the dark page.
+3. **Healthy sample: right** (proven). t=781 s, fence 27037, registers and debug words both inside that job's buffers, old value 0 put back, 29 writes. The app is not in the row.
+   So the addresses and offsets of the captures can be trusted. What the two threads' distance means is not proven by one sample. The look took 26.7 ms (2.4 ms at a hang).
+4. **-803 = screen frame 9067 of backboardd, lost behind hang 2** (proven, 6007-6024): WebKit's stuck job held the GPU for 1001 ms and backboardd waited 998 ms. Not connected to hang 1.
+5. **The end: every frame went through the slow CPU copy** (proven). After three late frames the presenter switched itself off at t=739 s until reboot (6943):
+   | Late frame | Why | Level |
+   |---|---|---|
+   | 9067, t=606 s | Hang 2. It counted because the frame is late after 1.0 s, but the forgiving window opens only when the hang is declared (2.5 s): `NativeGOPSwap.h:101,105-111` | proven |
+   | 10771, t=735 s | 20 of backboardd's own jobs unfinished, over 1 s old; no hang, Safari not involved | cause unknown |
+   | 10803, t=739 s | Closing WebKit's process frees all its buffers while holding the one driver lock (`NativeAdrenoPublish.cpp:640-645`); backboardd's last submit was 0.2 s after the kill; longest fence wait rose from 408 to 835 ms | probable |
+   - backboardd was slowed, not starved: 1,023 and 839 jobs in the last two full minutes, longest GPU streak 426 ms, starved 0.
+   - Touch: **not answered**. There is no periodic touch row. Power and volume buttons still arrived until the end.
+6. **Tearing: not from f0 or f0r** (proven for f0r, probable for f0). f0r never acted (0 refused). f0 held back 57 early copies, 0 double frames. A nof0 boot is not worth it.
+7. **WebGL ran entirely while the presenter was off**, so its numbers describe the fallback, not the GPU. 763 MHz all the time, no heat drop, max 65.1 C.
+   28 ms + 0.0144 ms per fish fits 1 to 5000 fish; 10000 is slower than that line (250 ms, line says 172). WebKit sent about 31 jobs/s and was told "busy" 101,240 times
+   in 186 s; the GPU changed owner for almost every job of backboardd. Probable: a large part of the fixed time is waiting for the turn. The split into waiting, copy, CPU and GPU is not logged.
+8. **Logo and letters: probably one cause, a wrong tile setting.** We tell Turnip `macrotile_mode` 0 = 4 channels (`AmethystGpuCxProbe.cpp:2093-2094`, "not checked yet" in
+   `GpuPowerBoard.h:1035`). Linux uses 8 channels from UBWC 3.1 on, and this chip has 4.0 (`qcom/ubwc.h`, `ubwc_config.c` milos). Turnip uses the value only when the **CPU** writes or reads a
+   tiled texture; metal2vulkan does that for `replaceRegion` on shared textures (`texture/host_copy.rs`), and that code is in the add-on.
+   - PC calculation with Mesa's formulas: half of all blocks land in the wrong place, moved by 16x8 pixels (colour) or 32x16 (letters). The first 64 or 128 pixels of the top rows stay right.
+     That fits a logo with shifted pieces and words whose middle is wrong.
+   - Not proven: that these two pictures take that path. Open question against it: normal Wikipedia text was fine.
+   - Side note: today's Linux also leaves level 3 bank swizzling on for this chip (`ubwc.h`), we switch it off. Our GPU setup and Turnip agree with each other, so it should not garble.
+   - Row pitch and unaligned uploads in Turnip's GPU path (`tu_clear_blit.cc:2940-3050`): read, nothing wrong found. Partial uploads in metal2vulkan: not checked line by line.
+
+### Frames per minute
+| t | gr2: shown | by CPU | periods missed | w6-fast: shown | periods missed |
+|---|---|---|---|---|---|
+| 120 | 160 | 3 | 24% | 506 | 51% |
+| 180 | 679 | 1 | 56% | 519 | 56% |
+| 240 | 687 | 1 | 54% | 652 | 49% |
+| 300 | 660 | 1 | 43% | 842 | 38% |
+| 360 | 815 | 8 | 52% | 600 | 37% |
+| 420 | 1552 | 4 | 48% | (ended) | |
+| 480 | 2100 | 28 | 17% | | |
+| 540 | 813 | 21 | 24% | | |
+| 600 | 1631 | 10 | 30% | | |
+| 660 | 776 | 2 | 31% | | |
+| 720 | 881 | 9 | 48% | | |
+| 780 | 1137 | **1059** | 61% | | |
+| 840 | 1023 | **1023** | 68% | | |
+| 900 | 814 | **814** | 67% | | |
+
+Up to t=720 s gr2 is in w6-fast's range (the pages differ). After that it is clearly worse, because of the CPU copy.
+
+### Capture fault (ours, proven)
+"NO BUFFER of this process there" is wrong: the job's buffers were mapped. Reading them failed, because the hook that reads RAM (`native_adreno_dram_read32`) is set only in
+`GpuPowerProbe.cpp:1412`, start-up code of the other board that never runs here (0 of its rows in the log). The PC test sets its own hook (`test_capture.cpp:86`), so it passed.
+The same gap explains the `deadbeef` words in A9's stall rows.
+
+### The six switches
+| Switch | Result |
+|---|---|
+| f0 | Worked: 57 early copies held back, 0 double frames. Did not fix the letters |
+| f0r | Not tested: the case never came up |
+| f0-816 | Not tested: neither rule fired. No false alarm |
+| Killed count | Worked: 32,474 sent = 32,471 finished + 2 killed + 1 running |
+| Capture + healthy sample | Partly: place, registers and frees worked twice, sample right; the commands are missing |
+| New hang rule (log only) | Not tested: both slow jobs were real hangs, 0 looks because looks were blocked until the sample |
+
+### What this boot could not tell
+The stuck command; the app of the healthy sample; why frame 10771 was late; where WebGL's time goes; whether touch died.
+
+### Next boot, proposal (not started)
+Same base, same owner script, no new boot argument (free bits in `amethyst-webkit-lc`).
+1. **Set the RAM hook** in our own probe, plus a PC test that uses the board's hook. "Not mapped" and "read failed" become two messages.
+2. **`macrotile_mode` = 1**, own switch. Judged by the owner on the Wikipedia logo and the Google letters.
+3. **Presenter rule**, own switch: a late frame that waited behind another app's hung job does not count. Without it the second half of a boot is lost again.
+4. **Rows only:** app of the healthy sample; touch reports per minute; time the driver lock is held when a process closes; per app: wait for the turn and GPU time; CPU copy time.
+Not in it: a hang fix (needs the command first), a nof0 boot. q0-args is not needed, as no argument is added; the owner decides if it moves one image later.

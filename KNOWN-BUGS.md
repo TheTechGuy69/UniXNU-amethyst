@@ -18,5 +18,18 @@ Bugs we know about and have parked on purpose. Each entry lists a repro, the evi
   - An error means candidate 2: fix the driver.
 - Related, parked the same way: the WidgetRenderer nil encoder (G7f-2i/§55).
 
+## Found or confirmed by gr2 (2026-12-25), most important first
+Proof with log lines: PLAN-min-boots.md section 12.
+
+| ID | Bug | Level | State |
+|---|---|---|---|
+| KB-2 | A WebKit job hangs the GPU (gr2: 2 times, A9: once). Recovery works | proven; stuck command unknown | OPEN, needs KB-4 first |
+| KB-3 | Presenter switches off for the whole boot after 3 late frames, also when another app's hang made them late. Then CPU copies: slow, tearing | proven | OPEN |
+| KB-4 | Hang capture cannot read the commands: `native_adreno_dram_read32` is never set on this board; the message "NO BUFFER" is wrong | proven | OPEN, small |
+| KB-5 | Shifted logo pieces and wrong letters inside words: `macrotile_mode` 0 where Linux uses 8 channels | probable | OPEN, own switch |
+| KB-6 | After a hang the page stays dead until Safari is closed: WebKit keeps the process whose GPU device is lost | proven | OPEN |
+| KB-7 | Closing a process with many GPU buffers holds the driver lock and blocks the screen (up to 0.8 s) | probable | OPEN |
+| KB-8 | A screen frame over 1 s late with 20 of backboardd's own jobs waiting (t=735 s) | cause unknown | OPEN |
+
 ## Also parked until after W4/G8d (PLAN-gpu-G7f.md §58)
 WidgetRenderer encoder (G7f-2l), brown blur, DVFS (G7f-2g), GX clock above 763 MHz.
