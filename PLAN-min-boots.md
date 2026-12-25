@@ -1,0 +1,189 @@
+# Fewest boots: the real Safari hang (gr2) and the next stages
+
+Base: `base-hb1-w6` (2454d08). Planning only: nothing here is built or tested. Written 2026-12-25.
+Marks: **PROVEN** = read in a log or in code. **LIKELY** = best reading of it. **GUESS** = not shown yet.
+Short names: Ring / Submit / Publish = `drivers/Adreno740/NativeAdreno{Ring,Submit,Publish}.cpp`, Probe = `scripts/log/AmethystGpuCxProbe.cpp`,
+Display = `drivers/NativeMobileDisplay/NativeLegacyDisplay.cpp`. `t` = the log's GPU test clock.
+
+## 1. Result
+
+- The A9 hang is real. The cause cannot be settled from the logs we have: the stuck job's commands were overwritten. The next boot must capture them.
+- **4 boots if no hang appears, 5 if one is captured and fixed.** One at a time it would be 8. A failed try adds one.
+- Boot 1 has one real behaviour change (f0). Everything about the hang is log only, and it rides along in every later image.
+
+## 2. The A9 hang
+
+### What is certain
+| Fact | Proof |
+|---|---|
+| Completed fence stayed 4544 from t=239 s to the last check at t=261 s; 4545 never finished | A9 msgbuf:3338-3410, 3697 |
+| The GPU's own hang detector fired (interrupt status bit 23). No other boot with these rows shows it | A9 msgbuf:3707 (`int0 00900000`), 43 log folders compared |
+| Not a missed doorbell: the write pointer arrived; the read pointer stopped 31 words before the end, the size of our closing fence block | A9 msgbuf:3710; Ring `emitFramedFence` |
+| Not the clock raise or climb: `raise 0 climb 0`, 763 MHz | A9 msgbuf:3496 |
+| No sign of heat (55.6 C) or low memory (1.9 GiB free) | A9 msgbuf:3496, 3706 |
+| The frozen screen was a consequence: the display waited 987 ms for its turn | A9 msgbuf:3340 |
+
+The job's owner is WebKit's graphics process (LIKELY: it held the GPU's turn; the log cuts the name to `com.appl`).
+
+### Ranked causes
+| # | Cause | Level | For | Would be disproved by |
+|---|---|---|---|---|
+| 1 | The command processor waits forever inside WebKit's job, or at the very start of our fence block | LIKELY | Only the command processor is busy (`rbbm 00880005`); shader and geometry units idle | The captured command is not a wait |
+| 1a | ... for a value the GPU should have written itself | GUESS | Turnip uses such waits | The address is ordinary memory |
+| 1b | ... on memory that is stale, or was freed and reused. A job only keeps its command buffers alive (Submit:289-296) | GUESS | No fault was logged | Buffer still live, and CPU and RAM show the same value |
+| 1c | ... the two GPU threads wait for each other | GUESS, weak | Our fence block has such a wait | Second thread idle |
+| 2 | State left over after switching between apps | UNLIKELY | All apps share one ring | No recent switch before the hang |
+| 3 | Shader, tiling or GPU start-up settings | UNLIKELY | - | Those units busy in the capture |
+
+The same status word also appears in GR-1b after its injected wait, but once and without a fence number. It supports cause 1; it does not prove it.
+
+### Two suspects that did not cause it
+- **A7xx registers (Ring:142, :399, :417): wrong, but not the cause.** They blinded the diagnosis.
+- **The display queue race (Display:254, :525): a real bug, but not a GPU hang.** It is f0.
+
+### Wrong registers
+Checked against current Linux (`a6xx.xml`, A8XX entries; `a8xx_gpu.c`).
+
+| Purpose | We read | Right on A810 |
+|---|---|---|
+| GPU busy | 0x210 | 0x012 |
+| Interrupt status | 0x201 | 0x06a |
+| Stopped on a memory fault | 0x213 bit 24 | 0x01e bit 0 |
+| Command buffer 1: address / words left | 0x928 / 0x92a | 0x900 / 0x902 |
+| Command buffer 2: address | 0x92b | 0x904 |
+| Choose GPU thread | - | 0x81c |
+| Command processor debug: address / data | 0x910 / 0x911 | 0x8f8 / 0x8f9 |
+
+Effect today: `progressState` (Ring:417) never changes, so with recovery on, any job longer than about 2 s counts as hung and its app loses the GPU.
+Linux does not test progress on A8xx at all (`a8xx_progress` always returns true).
+
+## 3. gr2
+
+### Part A: capture (log only, in every image from now on)
+Hook: `native_adreno_hang_restart` (Publish), after "still stuck?" and **before `endFault`, which clears the fault status**. Once per hang.
+
+1. Fence, process id, full name, job age, the app that ran before it.
+2. Every command buffer of the job: address, size, and the words around the stopping point, with the command named.
+3. If it is a wait: address, wanted value, value seen by the CPU and in RAM, the owning buffer, and whether it is still live.
+4. The right registers for both GPU threads, read twice 1 ms apart. Fault status, clock, bandwidth, temperature, free memory.
+5. All unfinished jobs with their owner.
+6. The oldest unfinished job is copied at the 50 ms stall, so newer jobs cannot overwrite it. This is what A9 lacked.
+7. Per minute: jobs per process (needed for section 6).
+8. **Healthy sample:** the same capture once on a normal running job. It shows whether the new registers work even if nothing hangs.
+
+Reading the command position needs small writes to 0x81c and 0x8f8. They get a guard that allows only those two, puts 0x81c back to 0, and an off switch.
+
+### Part B: behaviour
+| Change | When | Why |
+|---|---|---|
+| New hang rule: no completion AND (detector fired OR position unmoved), with an upper time limit | Boot 1 as a shadow: it only logs what it would have decided. Active from the fix boot | It relies on registers no boot has confirmed yet |
+| Killed job stays counted: `++submissions` at Submit:397, but the guilty job is released without `++completed`; the row compares the two (Probe:2584) | Boot 1 | Counting only: a `killed` counter in the row |
+| Fix for the hang itself | After a capture | Not before we know the command |
+
+## 4. What the PC can prove
+| Stage | On the PC | Only on the phone |
+|---|---|---|
+| gr2 | Hang rule, counters, write guard, decoding, replay of the A9 and GR-1b numbers | Do the new registers read correctly; a real capture |
+| f0 | The race: late frame, then GPU frame, then timer tick, must give no CPU copy and one retirement | Is the text clean |
+| f0-816 | Nearly all: the rule plus replay of old logs with -816 | That it stays quiet |
+| ap1 | Its 13 checks on our tree; whether the OS image has the folder and Weather.app | Apps open, no resprings |
+| sp1 | Fence logic per surface | Dropped frames |
+| sp2 | State machine and temperature replay | Heat, speed, stability |
+| q0-args | The exact final argument text | One start, only if we ever need it |
+
+**f0:** `fenceTick` clears `transferred` even while the GPU still draws a frame (Display:254); `kickOnce` checks `transferred` but not `gpuRequest` (:525),
+so the CPU copies the same frame too. PROVEN in code. "Retirement refused, check 3" rows fit it and appear in A9, GR-1b, hb1, w6-fast and g8d2.
+Whether this makes the garbled letters is a GUESS. Fix: also check `gpuRequest`, plus the ready `retire-fix`.
+
+**f0-816:** the rule arms on refused frames too (`framesSeen`, NativeGOPPresenter.cpp:542). Arm it on finished frames.
+
+## 5. Boot table
+Codes: next free is -874. The numbers below are reserved only when built, in this order.
+
+| Boot | Image | Changes and switches | Pass | Fail codes | What we learn |
+|---|---|---|---|---|---|
+| 1 | gr2 | Capture (own switch); shadow hang rule; killed counter; **f0 (own switch)**; f0-816 (own switch, old rule still logged) | Healthy sample correct; 0 CPU copies of a GPU frame; no false -816 | -874 capture missing, -875 healthy sample wrong, -876 thread choice not put back, -877 same frame copied twice | **Pass:** registers proven, race gone. **Hang:** the stuck command. **No hang:** registers proven and more clean Safari work counted. **Text still garbled:** the race is not the cause, look at letter upload |
+| 2 (only after a capture) | gr2-fix | Targeted fix (own switch); new hang rule active (own switch) | The captured situation occurs and passes; no healthy app loses the GPU | -878 healthy job called hung, -879 counts do not add up | **Fail:** the same capture shows whether it is the same command |
+| 3 | ap1 + app tour | Missing apps (`owner-staged-apps=0` turns it off) | Row stage=5, Clock opens, 0 resprings in 5 min | 4 new codes for stage 1-4 | Which apps work; more apps on the GPU also test the hang |
+| 4 | sp1 | Fence per surface (own switch) | Fewer skipped frames than boot 1, same script | New code when built | Whether waiting for other apps' work causes the drops |
+| 5 | sp2 | Clocks (own switch) | No hang, no heat stop, faster than boot 4 | New code when built | Whether the speed is worth the heat |
+
+Every image also carries the capture, so a hang in boot 3, 4 or 5 is not wasted: it leads to boot 2.
+
+### Why these share, and others do not
+| Pair | Share | Reason |
+|---|---|---|
+| Capture + anything | Yes | Log only |
+| f0 + gr2 capture | Yes | Different parts. f0 is judged only on rows before a hang, gr2 only on GPU rows |
+| f0-816 + anything | Yes | Changes a verdict, not the phone |
+| Hang fix + ap1 | No | A respring loop from ap1 would end the Safari test early and hide the result |
+| f0 + sp1 | No | Same code |
+| ap1 + sp1 | No | New apps change the frame numbers |
+| sp1 + sp2 | No | Both change the frame numbers |
+| sp2 + hang fix | No | Clocks change the hang conditions; recovery images also block the raise (Probe:3469) |
+
+sp2 waits until the hang is fixed, or until section 6 is reached.
+
+## 6. How much clean running counts as proof
+Count **GPU jobs from Safari's graphics process**, not boots or minutes.
+
+| Boot | Safari GPU jobs | Real hang |
+|---|---|---|
+| w6-fast | 1,256 | No |
+| A9 | 127 | **Yes** |
+| GR-1b | 81 | No (only the injected one) |
+| A2 | 42 | No |
+| A8, A7, hb1 | 8, 5, 2 | No |
+
+- Together about 1 hang in 1,500 jobs. One event makes this a very rough number, and the pages were different.
+- If that rate were right, **4,500 clean jobs** (three times as many) would give about 95% confidence. At w6-fast's pace that is about 13 minutes of Safari.
+- So: **two clean boots with at least 4,500 Safari jobs each**. Two, because one boot could simply have missed the page or the timing.
+- That is good evidence, not proof. Proof is a captured command, a fix for it, and the same situation passing. hb1 proves nothing about this hang.
+
+## 7. Owner script, the same for every boot
+Start the clock when the home screen appears. Write down only what differs. Do not catch up if something is late.
+
+| Minute | Action |
+|---|---|
+| 0-1 | Hands off |
+| 1-2 | Settings: scroll down and up twice, go home |
+| 2-6 | Safari, page 1 (text): 1 min still, 3 min slow scrolling. Letters wrong? Scroll away and back: repaired or still wrong? |
+| 6-10 | Safari, page 2 (many pictures): scroll |
+| 10-15 | Safari, page 3 (WebGL): leave it moving, touch once a minute |
+| 15-17 | Switch between the three pages, 10 s each |
+| 17-18 | Home and back to Safari, 5 times |
+| 18-20 | The stage's own check (boot 3: open Clock, Weather, Notes, Calendar) |
+| 20 | Hands off 1 min, then restart to the bootloader and pull the log |
+
+If the screen freezes: note the minute, wait 60 s for the capture and recovery, then restart.
+For boot 3 the app tour comes after minute 20.
+
+## 8. Boots before and after
+| | Boots |
+|---|---|
+| One stage each: gr2 capture, gr2 fix, f0, f0-816, ap1, sp1, sp2, q0-args | 8 |
+| Merged, hang captured | 5 |
+| Merged, no hang seen | 4 |
+
+q0-args gets no boot: we have 34 free bytes and this plan does not need more. Failed tries are not included.
+The two clean boots of section 6 are boots from this table, not extra ones.
+
+## 9. What I corrected in the agents' work
+| Claim | Correction |
+|---|---|
+| Evidence: the registers cannot tell a hang from normal running | The interrupt status can: bit 23 is set only in A9 |
+| Evidence: exposure in seconds and GPU calls | Most calls are waits. GPU jobs are the better count, and they show hb1 had only 2 |
+| Plan: new codes -868 to -873 | Already used. Next free is -874 |
+| Plan: a switch for `idle()` | Dropped. It only runs right after a GPU reset (Probe:3048, :3056), not for normal jobs. It gets the right registers with gr2-fix |
+| Plan: new hang rule active in the first image | Shadow first. If the new registers read wrong, an active rule could miss a real hang |
+| Plan: GR-1b's injected wait "gives the same picture" | Weaker: one row, no fence number |
+| Plan: GMEM or tiling next (`sysmem` test) | Only if the capture points there. Not in the boot list |
+
+Not checked by me: the Turnip source lines behind cause 1a, and the letter-upload idea (`macrotile_mode`).
+
+## 10. Questions for the owner
+1. Which page was open in Safari when A9 froze? That page should be page 1, 2 or 3.
+2. Which three pages do you want? They must stay the same for all boots.
+3. `q0-args` is not defined in any file. Did you mean moving boot arguments into the kernel to save space? If yes, I would leave it until we run out.
+4. Is f0 in the same boot as the gr2 capture fine with you?
+5. Is a 21-minute script fine? A shorter one does not reach 4,500 Safari jobs.
