@@ -380,6 +380,13 @@ forbid = []
         open(slots, "w").write("#slot 0 t=0s tag=\nFW n 0 waited 0 refused 0\n")
         self.assertEqual(self.c("check", "fk", self.logdir).returncode, 1)
 
+    def test_check_expect_re(self):
+        t = open(self.stages).read().replace('expect = ["line one", "all good"]', """expect = ["line one"]\nexpect_re = ['joined at \\+([0-9]{1,3}|[1-4][0-9]{3}) ms']""", 1)
+        open(self.stages, "w").write(t)
+        for ms, rc in ((400, 0), (4999, 0), (5000, 1), (20512, 1)):
+            open(os.path.join(self.untag, "msgbuf.txt"), "w").write(f"line one\njoined at +{ms} ms\n")
+            self.assertEqual(self.c("check", "fk", self.logdir).returncode, rc, ms)
+
     def test_check_two_untagged_is_an_error(self):
         os.makedirs(os.path.join(self.logdir, "untagged-second"))
         open(os.path.join(self.logdir, "untagged-second", "msgbuf.txt"), "w").write("x")

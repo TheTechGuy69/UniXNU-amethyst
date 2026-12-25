@@ -14620,3 +14620,91 @@ forbid = [
   "AmethystButtons: polling stopped",
   "panic(",
 ]
+
+[hb1]
+# Owner 2026-12-25: gr1b with recovery only + the /buttons node (home-button-type 2). Judges only that: iOS comes up, touch and the Home fallback work.
+builder = "scripts/log/build-gpu-gr1b.py"
+adreno_src = "NativeAdreno-0e9fadc"
+script = "~/unixnu/verify-hb1/build-hb1.sh"
+archive_log = "~/unixnu/verify-hb1/archive-build.log"
+build_log = "~/unixnu/log-m5-hb1-build.log"
+image = "~/unixnu/boot-m5-hb1.img"
+logdir = "~/unixnu/logs/m5-hb1"
+boot = "stamped"
+report = "~/unixnu/REPORT-boot-m5-hb1.md"
+milestone_name = "swipe-home"
+not_tested = [
+  "swipe up to unlock and to go home: the log cannot see it, the owner says yes or no",
+  "Wi-Fi, frame drops, long runs",
+]
+known_issues = [
+  ["g8b fail -816", "gr1b had it at 52 s, before the first GPU frame. Later than about 60 s, or with a frozen screen: tell Claude"],
+  ["s hang detected (a real one)", "a real GPU hang; recovery worked if frames went on. Not what this boot tests, but valuable: keep the log"],
+  ["g7f1 stuck job", "after a recovered hang this is probably the killed job that still counts (fix in GR-2)"],
+]
+expect = [
+  "AMETHYST GPU-GR: [gr] armed: hang recovery on, watch only: no planned reset, no injected hang",
+  "AMETHYST GPU-CX: g7f1 forwarding backboardd's opens to the driver",
+  "AMETHYST G8: [g8] t=180 s presenter=on ",
+  "AmethystTouch: goodix rsc=",
+  "amethyst-home: Home press 1 of 5 requested",
+  "amethyst-hid: [w5v] on: hold volume down 0.6 s and let go = Home",
+  "amethyst-hid: [w5v] volume down held ",
+]
+forbid = [
+  "panic(",
+  "AMETHYST GPU-GR: [gr] STOP code",
+  "AMETHYST GPU-GR: [gr] off: ",
+  "AMETHYST GPU-GR: [gr] planned reset",
+  "s hang injected into WebKit",
+  "g8 presenter off:",
+  "g8b fail -810",
+  "AmethystButtons: polling stopped",
+]
+
+[w6-fast]
+# Owner 2026-12-25: gr1b with recovery only + faster Wi-Fi join. Judges only Wi-Fi: joined in under 5 s and got an address. Fails to join: boot gr1b with the same join first (the control).
+builder = "scripts/log/build-gpu-gr1b.py"
+adreno_src = "NativeAdreno-0e9fadc"
+script = "~/unixnu/verify-w6-fast/build-w6-fast.sh"
+archive_log = "~/unixnu/verify-w6-fast/archive-build.log"
+build_log = "~/unixnu/log-m5-w6-fast-build.log"
+image = "~/unixnu/boot-m5-w6-fast.img"
+logdir = "~/unixnu/logs/m5-w6-fast"
+boot = "stamped"
+report = "~/unixnu/REPORT-boot-m5-w6-fast.md"
+milestone_name = "wifi-under-5s"
+not_tested = [
+  "the Wi-Fi label in Settings (Wi-Fi 4/5/6 instead of 3) and a web page: the owner says yes or no",
+  "screen, swipes, frame drops, long runs",
+]
+known_issues = [
+  ["g8b fail -816", "gr1b had it at 52 s, before the first GPU frame. Later than about 60 s, or with a frozen screen: tell Claude"],
+  ["s hang detected (a real one)", "a real GPU hang; recovery worked if frames went on. Not what this boot tests, but valuable: keep the log"],
+  ["g7f1 stuck job", "after a recovered hang this is probably the killed job that still counts (fix in GR-2)"],
+]
+expect = [
+  "AMETHYST GPU-GR: [gr] armed: hang recovery on, watch only: no planned reset, no injected hang",
+  "AMETHYST WIFI: w0 verdict=1 pin_verdict=1 ",
+  "AMETHYST WIFI: w3 done verdict=1 step=pass ",
+  "AMETHYST WIFI: w4 control: the supplicant connected (connection 1)",
+  "wifi-net: [w7j] join 1: iOS request: ",
+  "AMETHYST WIFI: [w5r] lease 1 (",
+]
+expect_re = [
+  "\\[w7j\\] join 1: association at \\+([0-9]{1,3}|[1-4][0-9]{3}) ms: status 0 \\(accepted\\)",
+  "\\[w7j\\] join 1: handshake at \\+[0-9]+ ms: finished, port open",
+  "\\[w7j\\] join 1: dhcp lease at \\+[0-9]+ ms",
+]
+forbid = [
+  "panic(",
+  "AMETHYST GPU-GR: [gr] STOP code",
+  "AMETHYST GPU-GR: [gr] off: ",
+  "AMETHYST GPU-GR: [gr] planned reset",
+  "s hang injected into WebKit",
+  "AMETHYST WIFI: w1 watch",
+  "AMETHYST WIFI: w3 done verdict=-",
+  "AMETHYST WIFI: w4 done verdict=-",
+  "crash reason",
+  "[w7j] join 1: association: no answer",
+]

@@ -346,6 +346,14 @@ def cmd_check(a):
             continue
         ok &= hit
         rows.append((line, "found" if hit else "MISSING"))
+    for rx in st.get("expect_re", []):   # a value with a limit (a join under 5 s)
+        hit = re.search(rx, text) is not None
+        if not hit and wrapped:
+            lost += 1
+            rows.append(("pattern: " + rx, "LOST (msgbuf wrapped)"))
+            continue
+        ok &= hit
+        rows.append(("pattern: " + rx, "found" if hit else "MISSING"))
     for line in st.get("forbid", []):
         hit = line in text
         ok &= not hit
