@@ -252,6 +252,9 @@ def cmd_build(a):
         return 0
     if os.path.exists(image):
         sys.exit(f"REFUSED: the image already exists: {tilde(image)}. Move or rename it yourself first.")
+    codes = os.path.join(HERE, "errorcodes.py")
+    if subprocess.run([sys.executable, "-I", codes, "check"]).returncode:
+        sys.exit("REFUSED: the error codes and ERROR-CODES.md disagree (above). Register a new code first.")
     diskguard.preflight(f"build {a.stage}")
     for c in [c for c in (c1, c2) if c]:
         print("+", tilde(c), flush=True)

@@ -192,3 +192,11 @@ Bugs found while building it: the CP init object was one-shot (a boot's second r
 jobs not submitted yet (any hang with a job queued behind it would have failed, -860); the GX bus-halt register is 0x0a/0x0b on A8xx.
 Stops (GPU stopped, restart): -842 -849 -851..-861 -864..-867. Verdict only (GPU runs on): -840 -841 -843..-848 -850 -862 -863.
 Restart: flushed row before each step, clean halt path, after 20 s log flush, then PSCI SYSTEM_RESET (22 s at the latest).
+
+## 11. GR-2 additions (owner 2026-12-25; details of GR-2: THE-BIG-PLAN.md step 2)
+- **A killed job must not stay counted as unfinished.** GR-1b, t=332 s: "stuck job: submitted 3669 completed 3668", 18 s after the recovery, while
+  every fence was done (3675 of 3675). The recovery must account for each job it ends without running it (finished, replayed or killed), once.
+  Host test: hang, recover, 10 s idle -> submitted = completed + killed and no stuck row; a job that really hangs afterwards still gives the row.
+  Pass: the stuck row stays forbidden in GR-2's check; it is not a known issue there.
+- New codes -868..-873 replace -851, -858 and -863 in GR-2 (ERROR-CODES.md); the judge's text range must grow to -873.
+- The driver's idle check also reads an A7xx register (NativeAdrenoRing.cpp:399): fix with the snapshot addresses.
