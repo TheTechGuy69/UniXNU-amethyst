@@ -119,3 +119,15 @@ owned_memory_size = "0x200000000"
 # D0 survey (PLAN-dram-map-D-2026-12-03.md section 7): a zero-filled /chosen/amethyst-uefi-memory-map (32 + 24 x 128 bytes) that a loader with
 # UefiMapRecord.h fills with the UEFI map it hands over; older loaders and kernels ignore it.
 uefi_memory_map_records = 128
+
+# hb1 (THE-BIG-PLAN.md section 8 B): the phone has no Home button. Tells iOS so (home-button-type 2); the iPad7,1 identity stays.
+# The synthetic Home key (amethyst-home-once, volume-down Home) does not depend on this node.
+[adt.buttons.string]
+compatible = "buttons"
+device_type = "buttons"
+
+[adt.buttons.strings]
+button-names = ["hold", "voldown", "volup"]
+
+[adt.buttons.u32]
+home-button-type = 2
