@@ -405,3 +405,164 @@ After a recovery WebKit keeps the process whose GPU is gone, so the page stays d
 2. Never backboardd, SpringBoard or an unknown owner. At most 3 in a boot. Own switch, own row, own code.
 3. To prove first: that WebKit really starts a new process and reloads (in gr2 it did after Safari was closed), and that a kill from the kernel does not leave its buffers mapped.
 4. PC test: the choice (name, pid, limit) with mutants; the driver's teardown of a killed process is already tested.
+
+## 14. Result of gr2b (2026-12-25)
+Log `m5-gr2b`; numbers in brackets are lines of its `msgbuf.txt`; t = seconds of the GPU hold (home screen at about t=70). The owner stopped at minute 17 on purpose (clean power-off at the
+end of the log), so the missing rows after t=1080 are not a failure. Image and log are protected.
+
+### The hangs: three, all WebKit, all recovered
+| | t | Job | Process | Its jobs so far | Recovery | Lines |
+|---|---|---|---|---|---|---|
+| 1 | 253 s | 5216 | WebKit.GPU 326 | 776 | 216.6 ms | 3608-3786 |
+| 2 | 344 s | 8808 | WebKit.GPU 358 | **16** | 215.5 ms | 4533-4701 |
+| 3 | 402 s | 10232 | WebKit.GPU 391 | 254 | 216.3 ms | 5173-5329 |
+
+None after t=402 s: nothing hung with 30000 fish or before -803. "Slow jobs" stays at 3 to the end.
+
+**Where it stops (proven, all three captures complete), decoded with Mesa's `a6xx.xml` / `adreno_pm4.xml`.** The command processor has two threads, BR (draws) and BV (looks ahead).
+- BR: at the change from tile memory to normal memory after the first render pass. `RB_CCU_CACHE_CNTL`, `CP_THREAD_CONTROL` BOTH, sizes and places of the vertex buffers in tile memory
+  (`VPC_ATTR/POS/BV_POS_BUF_GMEM_*`), then `CP_THREAD_CONTROL` 08000001 (BR, concurrent binning off). It stands behind that one (`tu_cmd_buffer.cc:810-820`, 669-692). Next would come a 2D copy.
+- BV: at the **first draw of the job** (`CP_DRAW_INDX_OFFSET`, 6 indices), word 74 of the first draw buffer.
+- The distance is the same in all three: BR word eb1 / eb9 / eb1, BV word 35 / 3d / 35. Hangs 1 and 3 have ten command buffers with exactly the same sizes: the same page content, two processes.
+- BR has passed a command meant for both threads and BV has not followed. So BR waits for BV, and BV is stuck at the first draw (probable; no register says what BV waits for).
+
+**Compared:**
+| Hang | BV | BR | Same? |
+|---|---|---|---|
+| gr2 1 (job 3044) | first draw, word 74 | far ahead, 122e | same shape; command not readable then |
+| gr2 2 (job 20738) | first draw, word 74 | third buffer | same shape; status 00ec0405 instead of 00880005 |
+| A9 4545 | not recorded | not recorded | only the status word 00880005 is equal |
+
+One cause for gr2b's three: practically certain. Also gr2's two: probable. A9: a guess.
+
+**Ruled out:** early unmap, memory given away or re-used (0, list complete, three times); page fault (none new); wait packet (none there); concurrent binning (off in every process,
+`AsteroidsMetalPlugin.mm` setTurnipDebug "nocb", and the captured word says so); a slow leak (process 358 hung at its 16th job); heat (53-54 C); 8 channels as the only cause (gr2 hung with 4).
+
+**Clue, not proof:** in all five hangs the job before was from the same app, so no app switch lay between. Our driver resets the state shared by BR and BV (`CP_RESET_CONTEXT_STATE`) only at an
+app switch (`NativeAdrenoRing.cpp` submitWords, `NativeAdrenoSubmit.cpp` useVm). In the minutes of gr2b's hangs only 22, 31 and 16 % of WebKit's jobs had no switch before them.
+By chance alone that is about 1 in 90 for three. But WebKit may simply send its big job right after a small one. Linux also resets only at a switch, so this alone does not explain it.
+
+**Missing for proof:** (1) the job's first words and the state buffer before the first draw; (2) the vertex buffer registers (9314-9319, 9b16-9b18) and BV's own status read at the hang;
+(3) whether a reset before every job makes it go away.
+
+### Hang rules and g7f1
+- Old rule: HANG at 2504 / 2003 / 2004 ms. New rule: HANG at 500 ms for hang 1; only "slow" for 2 and 3, because its looks are blocked until the healthy sample at t=780 s (0 looks). **The new rule must not
+  be switched on yet.** The block has to go first.
+- g7f1 = **-228** at t=300 s (4269): it counts any hang, also a recovered one (`AmethystGpuG7d.h`, ag7i_verdict). No second fault: page faults 0, driver not dead.
+
+### Screen frames and -803
+| Late frame | t | Why | Counted |
+|---|---|---|---|
+| 3770 | 342 s | Behind hang 2 (4477-4482) | **No**, set aside and dropped after the recovery (4532, 4696): the rule worked |
+| 12003 | 868 s | 24 of backboardd's own jobs unfinished, oldest shown 843 ms; a closing app held the driver 256 ms (8324-8328) | Yes |
+| 12050 | 893 s | 32 of its own jobs unfinished, oldest shown 1239 ms; no closing app then (8488-8492) | Yes |
+
+The presenter **never switched off** (`[g8o]`, 0 times, t=60-1080). It used 2 of its 3 failures, so its new try after a switch-off is not tested.
+-803 is printed once, at t=900 s (8607), and stays on the screen: that is not a new fault. This is KB-8 again: backboardd sends more than the GPU finishes. Why its jobs take 40-90 ms there is unknown.
+
+### Frames per minute
+| t | Shown | Screen copy p50 / p95 ms | Periods missed | Cleaned, GB |
+|---|---|---|---|---|
+| 240 | 850 | 5.8 / 35.8 | 51% | 45.0 |
+| 300 | 1783 | 4.8 / 10.7 | 14% | 109.0 |
+| 420 | 691 | 5.2 / 27.8 | 57% | 56.2 |
+| 660 | 1502 | 7.3 / 34.8 | 48% | 57.2 |
+| **720** | 692 | **22.8** / 45.8 | 60% | 37.2 |
+| **780** | 971 | **17.8** / 41.8 | 64% | 56.8 |
+| 840 | 1788 | 5.1 / 8.0 | 4% | 54.2 |
+| 1020 | 300 | 5.2 / 30.8 | 35% | 10.5 |
+| 1080 | 894 | 5.1 / 24.8 | 62% | 28.0 |
+
+**Tearing with the presenter on** (cause proven in the code, link to what the owner saw probable): there is one screen buffer (`dpu vig0 src e3940000`, the same at t=120 and 420 s), the GPU copies into it, and the
+panel reads it about 120 times a second (8.3 ms). A 5 ms copy can be hit once; the 18-23 ms copies of t=660-780 s, just when it tore most, span two or three reads. Two buffers and a switch at the
+panel's own frame change (f2-flip) fix exactly this. They do not make the frame rate higher.
+
+**WebGL, 1 fish 25 fps against 36 in gr2 (probable):** in gr2 the CPU copied the screen, here the same GPU does. The copy takes 18-23 ms instead of 5, and every change between WebKit and
+backboardd first waits until the GPU is empty (p50 up to 6-13 ms, about 15-20 changes a second). Split at t=640-780 s: GPU 6-39 %, waiting 0-7 %, own CPU side 17-55 %, **not known 6-71 %** because
+the driver lock was held. So the split does not settle it: the lock's holder has to be logged. CPU copies: 0-12 in 10 s, no factor.
+Cleaning fix (sp1 step 1): 37-57 GB a minute at gr2's measured speed is 2.5-3.8 s of CPU, 4-6 % of the time. At best about 1-2 fps with 1 fish.
+
+### Memory
+| | t=98 s | t=294 s (Safari closed) | t=698 s (Safari closed) |
+|---|---|---|---|
+| Free or quickly free | 6.2 GB | 3.9 GB | 3.0 GB |
+| Wired | 1.7 GB | 3.1 GB | 2.9 GB |
+| backboardd | 0.5 GB | 1.0 GB | 0.9 GB (peak 1.3) |
+| WebKit's GPU process | - | 0.7 GB | 0.6 GB |
+
+- iOS counts 8.6 GB in total. **Not low on memory.** Report 1 is iconservicesagent over its own limit. Reports 2 and 3 are WebKit's GPU process: over its 300 MB limit while Safari is open (a warning only), ended
+  the moment Safari goes to the background (3997-4005, 7132-7138). They came 40 s after hang 1 and never at a hang, so not the cause.
+- Everything back? The driver's books: yes, every closed app at 0 live, made = freed. The whole phone: not proven, free memory falls from report to report. Hence mem1.
+
+### Heat, clock, cores
+- GPU 763 MHz in every row. 50-61 C, highest **66.3 C**, between t=840 and 900 s. At 70.0 C the guard closes the GPU service for the whole boot, so 3.7 C were left.
+- All 8 cores came online (302-346). How busy each is: **not in the log**. Clocks were read only twice: small cores 1.6 and 1.0 GHz, middle 2.4, big 2.5 and 1.1.
+
+### Switches
+| Switch | Result |
+|---|---|
+| Buffer reader | Worked, 3 of 3 captures complete, -880 never |
+| 8 channels | Worked: icons, letters and logo right (owner); Linux and our registers agree. Keep for good, the ch4 image need not be booted. It does not cure the hang |
+| Presenter rule | Half: setting aside worked; switching off and trying again never came up |
+| f0 | Worked: 161 early copies held back, 0 double frames |
+| f0r | Not tested: 0 refused |
+| f0-816 | No false alarm; real case not tested |
+| Killed count | Worked: 34,583 sent = 34,580 finished + 3 killed |
+| Healthy sample | Worked: right, WebKit pid 479, old value put back. It took 41 ms |
+| New hang rule (log only) | Caught 1 of 3 early; blind before t=780 s |
+| Time split | Works, but "not known" is too large |
+| Touch row | Worked: alive in every row |
+
+### Hang: proposal (test, not yet a proven fix)
+1. `requestContextReset()` before every user job that has no app switch before it. Own switch. A few lines in the submit path; the packets exist and run at every switch today.
+   Cost: the job waits for the one before it. Row: jobs sent with the added reset.
+2. If it still hangs, the wider capture (the three missing things) names the next test. Then a boot with Turnip forced to normal memory (`asteroids-tu-debug=sysmem`), which avoids the place where BR stops.
+   That argument needs 26 signs and only 15 are free, so another argument has to go first; that WebKit can read it is not proven.
+
+Pass: the same Google page with typing suggestions, three times, then section 6's 4,500 Safari jobs. gr2b: 3 hangs in 5,970 jobs, all in the first 1,046.
+
+### Next boot: gr2c (not started)
+| Part | Kind |
+|---|---|
+| Reset before every job (own switch) | the only change in behaviour |
+| Wider capture; hang looks no longer blocked before the sample | log only |
+| Who holds the driver lock, and how long | log only |
+| mem1's and th1's rows, busy share of each core | log only |
+| F1, the display survey for page flips | log only, reads |
+
+Not in it: sp1, sp2, f2-flip, the new hang rule, q0-args.
+**f2-flip earlier:** possible right after the hang boot, before ap1 and sp1. It touches the display and not the GPU driver, and tearing now shows with a healthy presenter. Needs F1's rows first; own boot, own switch.
+
+### mem1: plan only, after the hang fix
+1. Rows once a minute and at each hang: RAM data disk (at power-off 0.9 GB of it was in RAM), kernel, GPU per app, wired, file cache, compressor, the 20 largest processes.
+2. Open and close Safari five times: does free memory return to the same value? Watch backboardd (0.5 to 1.0 GB, peak 1.3).
+3. Jetsam limits against 8.6 GB: which come from iPadOS's table for another device, which kill too early (WebKit GPU 300 MB, iconservicesagent). Change nothing before the table is complete.
+4. Debloat list: name, size in RAM and on disk, what breaks without it. **Remove nothing**; the owner decides line by line.
+
+### th1: plan only, before sp2
+| Step | What |
+|---|---|
+| 1 | Log only: all valid sensors (TSENS0/1), clocks and busy share of each core every 10 s |
+| 2 | Heat guard: at 70 C go one step down instead of closing the GPU. Watching must continue after the GPU service closes; today nothing cools the phone then |
+| 3 | GPU and CPU down in steps at once, up one step after 30 s and 5 C below. No reading = slowest |
+| 4 | Lower clocks when idle |
+| 5 | Last step, clean shutdown: **log only** ("would shut down now"). The owner decides the number |
+
+Limits in Linux's tree for this chip (`milos.dtsi`, see dec26/RESEARCH-thermal.md): GPU 85 / 90 / 110 C, CPU 110-115 C. The step values there (70/75/80/85) are our proposal, not Linux's.
+
+### Ranking
+| Finding | Level | Proof |
+|---|---|---|
+| Three hangs at one and the same command place | proven | 3631-3730, 4553-4680, 5194-5309 |
+| Screen tears because the GPU copies into the buffer being shown | proven (mechanism) | `dpu vig0 src` rows; `NativeGOPPresenter.cpp` |
+| 8 channels cure icons, letters, logo | proven by the owner's eye and Linux's value | 590; section 13 |
+| -803 = backboardd's own backlog, twice | proven; why it is slow: unknown | 8324-8328, 8488-8492 |
+| -228 is the counted hang | proven | 4269, `AmethystGpuG7d.h` |
+| BV stuck at the first draw, BR waits for it | probable | same rows |
+| gr2's two hangs are the same | probable | gr2 3317-3355, 6095-6180 |
+| 1 fish slower through GPU copies and app changes | probable | `[g8t]`, switch cost rows |
+| Missing reset between two jobs of one app is the cause | guess with a clue | "before it ... of com.appl", 5 of 5 |
+| A9's hang is the same | guess | status word only |
+
+### Milestone
+Recommended: yes. Both things asked for are there: the captured command (three times) and the 8 channels. Not made; waits for the owner. The hang itself is still open and must be named in it.
