@@ -326,7 +326,10 @@ The same gap explains the `deadbeef` words in A9's stall rows.
 ### What this boot could not tell
 The stuck command; the app of the healthy sample; why frame 10771 was late; where WebGL's time goes; whether touch died.
 
-## 13. gr2b: code and PC tests (owner approved 2026-12-25), no image yet
+## 13. gr2b: built 2026-12-25, not booted
+Images: `boot-m5-gr2b.img` 8723c85e, fallback `boot-m5-gr2b-ch4.img` 561a9e3f (the same kernel, 2e12a1ed).
+Against gr2 only these differ: the kernel, the argument line (number changed, `sheng-gpu-irq=0` gone) and the random start value every image gets. Add-on, trust list, loader and device tree are equal.
+In the finished kernel Turnip's value is bit 29 of the number: 1 = 8 channels in gr2b, 0 = 4 channels in the fallback. After a real stamping only `amethyst-epoch` changed; 985 bytes.
 Numbers: gr2b **2140927991**, fallback gr2b-ch4 **1604057079** (same kernel, only the 8 channels off). Bits: 536870912 = 8 channels, 1073741824 = presenter rule.
 The number has one digit more and the line was full, so `sheng-gpu-irq=0` is gone. Line: 985 of 1000 bytes.
 Proof that this changes nothing: the one reader is `irqAttach()` in `GpuPowerProbe.cpp:1614` (default 1 = attach the interrupt), the other board's start-up, which is not linked here.
