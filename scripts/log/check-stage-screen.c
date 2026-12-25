@@ -29,6 +29,9 @@ int main(void) {
     CHECK(!strcmp(l1, "W5 LIVE T=30") && !strcmp(l2, "GPU 50.0 C 51.0 C"));
     ags_lines(l1, sizeof l1, l2, sizeof l2, "W5", 0, 0, 0, 0, 30, "50.0", "51.0", 1);
     CHECK(!strcmp(l2, "GPU 50.0 C 51.0 C HOT"));
+    ags_late_line(l2, sizeof l2, 2, 253); CHECK(!strcmp(l2, "803 X2 LAST T=253"));   // gr2c: how many lost frames, and when the last one
+    ags_late_line(l2, sizeof l2, 99999, 86400); CHECK(strlen(l2) <= 25 && !strcmp(l2, "803 X99999 LAST T=86400"));
+    ags_late_line(l2, sizeof l2, 4294967295u, 4294967295u); CHECK(strlen(l2) <= 25);   // cut, never overrun
     if (fails) {printf("check-stage-screen: %d failures\n", fails); return 1;}
     printf("PASS check-stage-screen: stage name (case, length 1-8, characters), status lines (on/off, live verdict, CPU fallbacks, HOT), "
            "no-status lines, 25-column fit\n");

@@ -223,6 +223,27 @@ static inline int ngj_step(NgrJudge *j, unsigned seconds, const NgrCounters *c, 
     if (code && !j->verdict) {j->verdict = code; j->at = seconds; return code;}
     return 0;
 }
+// gr2c (owner 2026-12-25): -803 stayed on the screen for the rest of the boot, so an old one looked like a new one. The log's verdict is unchanged (the
+// first failure, for good); the screen shows -803 only for NGR_LATE_SHOWN_MS after a counted late frame, then what the judge says without the late
+// frames: `rest` runs beside it on the same rows. counted: overdue frames that count (a frame behind another app's hang does not).
+#define NGR_LATE_SHOWN_MS 60000u
+typedef struct {uint32_t counted; uint64_t at_ms;} NgrLate;
+static inline void ngr_late_note(NgrLate *l, uint64_t counted, uint64_t newest_ms) {
+    if (counted > l->counted) l->at_ms = newest_ms;
+    l->counted = (uint32_t)counted;
+}
+static inline int ngr_late_fresh(const NgrLate *l, uint64_t now_ms) {return l->counted && now_ms - l->at_ms < NGR_LATE_SHOWN_MS;}
+static inline int ngr_screen_verdict(const NgrLate *l, uint64_t now_ms, int verdict, int rest, int off) {
+    if (verdict != -803) return verdict ? verdict : off ? -802 : ngr_late_fresh(l, now_ms) ? -803 : 1;
+    if (off) return -802;
+    return ngr_late_fresh(l, now_ms) ? -803 : rest ? rest : 1;
+}
+// The judge's input without the late frames: they are failures of the presenter too (-808).
+static inline NgrCounters ngr_without_late(NgrCounters c) {
+    c.presenter_failures -= c.presenter_failures < c.overdue ? c.presenter_failures : c.overdue;
+    c.overdue = 0;
+    return c;
+}
 // G8a boot 2: one warm-up swap's row ("[g8w] swap=2 offer-deliver=1 deliver-complete=97 ms expired=0 status=0"). deliver-complete is the
 // plugin's GPU copy + scanout readback. -1 when it does not fit. A field the swap never reached prints -1 (never delivered).
 static inline int ngr_warm_row(char *out, size_t size, unsigned sequence, const NgsWarmFrame *w) {

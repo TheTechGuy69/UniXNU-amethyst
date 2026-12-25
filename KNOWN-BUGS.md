@@ -23,16 +23,16 @@ Proof with log lines: PLAN-min-boots.md sections 12 (gr2) and 14 (gr2b).
 
 | ID | Bug | Level | State |
 |---|---|---|---|
-| KB-2 | A WebKit job hangs the GPU (gr2b: 3 times, gr2: 2, A9: once). Recovery works. Place: BV at the job's first draw, BR behind `CP_THREAD_CONTROL` 08000001 after the first pass | place proven (gr2b, 3 of 3); cause not | OPEN, test planned (reset before every job, section 14) |
+| KB-2 | A WebKit job hangs the GPU (gr2b: 3 times, gr2: 2, A9: once). Recovery works. Place: BV at the job's first draw, BR behind `CP_THREAD_CONTROL` 08000001 after the first pass | place proven (gr2b, 3 of 3); cause not | OPEN, test written, not built (reset before every job, section 15); second candidate: Mesa d60076223315 |
 | KB-3 | Presenter switches off for the whole boot after 3 late frames, also when another app's hang made them late. Then CPU copies: slow, tearing | proven | Half confirmed in gr2b: a frame behind a hang is no longer counted, presenter stayed on. The new try after a switch-off is not tested |
 | KB-4 | Hang capture cannot read the commands: `native_adreno_dram_read32` is never set on this board; the message "NO BUFFER" is wrong | proven | FIXED, 3 complete captures in gr2b |
 | KB-5 | Shifted logo pieces and wrong letters inside words: `macrotile_mode` 0 where Linux uses 8 channels | proven | FIXED in gr2b (owner: icons, letters and logo right everywhere) |
 | KB-6 | After a hang the page stays dead until Safari is closed: WebKit keeps the process whose GPU device is lost | proven | OPEN, planned (PLAN-min-boots.md 13) |
 | KB-7 | Closing a process with many GPU buffers holds the driver lock and blocks the screen (up to 0.8 s) | probable | OPEN |
-| KB-8 | A screen frame over 1 s late with 20-32 of backboardd's own jobs waiting (gr2 t=735 s; gr2b t=868 and 893 s, gives -803) | backlog proven, why the jobs are slow unknown | OPEN |
+| KB-8 | A screen frame over 1 s late with 20-32 of backboardd's own jobs waiting (gr2 t=735 s; gr2b t=868 and 893 s, gives -803) | backlog proven, why the jobs are slow unknown | OPEN; gr2c shows -803 for 60 s, then how many and when |
 | KB-9 | Tearing also with the presenter on: the GPU copies into the one buffer the panel is reading | proven | OPEN, f2-flip |
-| KB-10 | At 70.0 C the heat guard closes the GPU for the whole boot and nothing slows the phone down (gr2b reached 66.3 C) | proven in code, not seen | OPEN, th1 |
-| KB-11 | The new hang rule (log only) is blind until the healthy sample at t=780 s: it called 1 of 3 hangs | proven | OPEN, do not switch the rule on before it is fixed |
+| KB-10 | Heat: at 70.0 C only the GPU slows down (763 to 510 MHz, back below 65.0 C); the CPU is never slowed, and the GPU closes for the whole boot if that fails or 264 MHz is still too hot (gr2b reached 66.3 C). Corrected 2026-12-25: it does not close at 70 C at once | proven in code, not seen | OPEN, th1; gr2c logs 65.0 C |
+| KB-11 | The new hang rule (log only) called 1 of 3 hangs: it took a detector bit that came within the job's first 500 ms for an old one; its looks are also blocked until t=780 s | proven | Fixed in code (gr2c), not booted; do not switch the rule on before a boot shows it |
 | KB-12 | WebKit's GPU process uses 0.6-0.7 GB, its limit is 300 MB: iOS ends it when Safari goes to the background | proven | Watch, mem1 |
 
 ## Also parked until after W4/G8d (PLAN-gpu-G7f.md §58)

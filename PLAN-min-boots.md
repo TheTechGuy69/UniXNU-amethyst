@@ -446,8 +446,8 @@ By chance alone that is about 1 in 90 for three. But WebKit may simply send its 
 (3) whether a reset before every job makes it go away.
 
 ### Hang rules and g7f1
-- Old rule: HANG at 2504 / 2003 / 2004 ms. New rule: HANG at 500 ms for hang 1; only "slow" for 2 and 3, because its looks are blocked until the healthy sample at t=780 s (0 looks). **The new rule must not
-  be switched on yet.** The block has to go first.
+- Old rule: HANG at 2504 / 2003 / 2004 ms. New rule: HANG at 500 ms for hang 1; only "slow" for 2 and 3. **Corrected (gr2c):** the main reason is a fault in the rule: the GPU's own hang detector had fired within the
+  job's first 500 ms, so the first check took the bit for an old one. The looks blocked until t=780 s are only the second reason. **The new rule must not be switched on yet.** Fixed in gr2c, log only.
 - g7f1 = **-228** at t=300 s (4269): it counts any hang, also a recovered one (`AmethystGpuG7d.h`, ag7i_verdict). No second fault: page faults 0, driver not dead.
 
 ### Screen frames and -803
@@ -495,7 +495,8 @@ Cleaning fix (sp1 step 1): 37-57 GB a minute at gr2's measured speed is 2.5-3.8 
 - Everything back? The driver's books: yes, every closed app at 0 live, made = freed. The whole phone: not proven, free memory falls from report to report. Hence mem1.
 
 ### Heat, clock, cores
-- GPU 763 MHz in every row. 50-61 C, highest **66.3 C**, between t=840 and 900 s. At 70.0 C the guard closes the GPU service for the whole boot, so 3.7 C were left.
+- GPU 763 MHz in every row. 50-61 C, highest **66.3 C**, between t=840 and 900 s. **Corrected:** at 70.0 C the guard first lowers the GPU to 510 MHz and goes back below 65.0 C (`AmethystGpuThermal.h`, "thermal guard on" in the log);
+  the GPU service closes only if that vote fails, or later at 264 MHz if it is hot again. 3.7 C were left to the first step. The CPU is not slowed by anything of ours.
 - All 8 cores came online (302-346). How busy each is: **not in the log**. Clocks were read only twice: small cores 1.6 and 1.0 GHz, middle 2.4, big 2.5 and 1.1.
 
 ### Switches
@@ -521,7 +522,7 @@ Cleaning fix (sp1 step 1): 37-57 GB a minute at gr2's measured speed is 2.5-3.8 
 
 Pass: the same Google page with typing suggestions, three times, then section 6's 4,500 Safari jobs. gr2b: 3 hangs in 5,970 jobs, all in the first 1,046.
 
-### Next boot: gr2c (not started)
+### Next boot: gr2c (first idea; section 15 is what was written)
 | Part | Kind |
 |---|---|
 | Reset before every job (own switch) | the only change in behaviour |
@@ -543,7 +544,7 @@ Not in it: sp1, sp2, f2-flip, the new hang rule, q0-args.
 | Step | What |
 |---|---|
 | 1 | Log only: all valid sensors (TSENS0/1), clocks and busy share of each core every 10 s |
-| 2 | Heat guard: at 70 C go one step down instead of closing the GPU. Watching must continue after the GPU service closes; today nothing cools the phone then |
+| 2 | Heat guard: the step down at 70 C exists already (763 to 510 MHz); add the CPU and more steps. Watching must continue after the GPU service closes; today nothing cools the phone then |
 | 3 | GPU and CPU down in steps at once, up one step after 30 s and 5 C below. No reading = slowest |
 | 4 | Lower clocks when idle |
 | 5 | Last step, clean shutdown: **log only** ("would shut down now"). The owner decides the number |
@@ -567,3 +568,53 @@ Limits in Linux's tree for this chip (`milos.dtsi`, see dec26/RESEARCH-thermal.m
 ### Milestone
 Made on the owner's word (2026-12-25): milestone 68, `gr2b-hang-commands`, "35 mbps (with more lag)", local only. 8 channels fixed icons, text and logo system-wide; three real hangs recovered and
 captured; **the cause is still open**. The boot's check says FAIL only because the boot ended at minute 17 on purpose (seven patterns ask for rows from t=1200 s); the milestone says so openly.
+
+## 15. gr2c: code and PC tests written 2026-12-25, no image
+Same as gr2b plus one change in behaviour. Order after it: **gr2c, f2-flip, ap1, sp1**; th1 before any longer stress test.
+
+| Number for `amethyst-webkit-lc` | What |
+|---|---|
+| **4288411639** | gr2c |
+| **2140927991** | the fallback: same kernel, only the new reset off (gr2b's number) |
+
+Bit 31 is the last one: every further switch needs an argument of its own, and 15 characters are free. XNU reads the number in 64 bits and keeps the low 32 (`pexpert/gen/bootargs.c`); all our readers use unsigned 32 bits.
+
+### What is in it
+| Part | Kind |
+|---|---|
+| The context reset before **every** GPU job, not only when another app's job comes (`NativeAdrenoRing.cpp` submitWords) | the only change in behaviour, own switch |
+| Row a minute: jobs, begun with a reset, added by the switch | log only |
+| The hang rule keeps the detector's last value from job to job; after a recovery it counts as clear | log only, reads only |
+| Capture: BV's commands from the start of its buffer (at most 128 words before its place) and the state groups they set (24 words each) | log only, memory only, no register |
+| -803 on the screen for 60 s after each lost frame, then the verdict without it; every other draw the second line says `803 X2 LAST T=868`. The log's verdict is unchanged; a row a minute says how many and when | screen |
+| A row at 65.0 C, once per crossing, and one when it is below 63.0 C again | log only |
+| F1 for f2-flip: the four display control paths (Linux `dpu_10_2_milos.h`, `dpu_hw_ctl.c`), at t=120 and 420 s | log only, reads |
+
+Not in it, although section 14 listed them: the driver lock's holder, mem1's and th1's rows, busy share of each core. They do not help the hang question and come with mem1 and th1.
+Not read: the vertex buffer registers 9314-9319 and 9b16-9b18. They would be new reads of a block that may be stuck, and their values are already in the captured commands.
+Limit: the hang rule needs one earlier check that saw a running job with the bit clear. "Not moving" still needs selector writes, so it stays blocked before the healthy sample, as the owner asked.
+
+### Can the reset break backboardd's jobs?
+- PC proof (`tests/test_reset.cpp`): 3746 jobs of three processes, 1 to 128 buffers, 50 hangs with recovery, both table modes: with the switch off and on the same jobs run in the same order, with the same fences, tables and
+  bans. Each reset waits for the job before it. A full ring gives Busy and nothing is lost. backboardd and SpringBoard never lose their device.
+- On the phone the same packets already run at every change of app, also before backboardd's jobs. No job may rely on state from the job before it, because another app's job can come between them at any time.
+- **Not provable on the PC:** what the real GPU does in the reset, and that the hang goes away.
+
+### What it costs
+Not measured yet. In gr2b's log the switch would have added 1 to 61 resets a second, mostly backboardd's. Each 0.1 ms per reset is then at most 0.6 % of the time. The jobs already run one after the other, so no overlap is lost.
+The real figure: gr2c against the fallback number on the same pages.
+
+### Research: is there a known fix?
+Read: Mesa main with its issues and merge requests, and drm/msm msm-next, for gen8/A8xx. **No commit names a hang around `CP_THREAD_CONTROL` or BR/BV sync.** Our Turnip: Mesa 85fda3b36405 (2026-06-30) and 19 own patches.
+- **Candidate: Mesa d60076223315** (MR 46240, 2026-11-19): new sizes of the vertex buffers for normal memory, for the A810 32K/12K/20K; ours still uses 128K/64K/32K. 901c006e67bd (MR 46551) shows that wrong sizes in these same
+  registers hung an Adreno 840. BR stands right behind the writes of these registers. Against it: backboardd uses the same values and does not hang. Needs a new add-on build.
+- The colour cache part of that problem is already solved in our Turnip (`turnip-a810-sysmem-ccu.patch`; the captured value fits).
+- Linux resets only at a change of context too. Related, not our fault: c2c083bbe07b, d2b6e710d270, 034b2e10481f.
+
+### Later test: tile memory only or normal memory only, for one app (planned, not in gr2c)
+- Today `asteroids-tu-debug=gmem` or `=sysmem` works for all processes at once, without a rebuild, but does not fit into the argument line.
+- For one app a new add-on build is needed: `setTurnipDebug` (`package/AsteroidsMetalPlugin.mm`) runs in each process and can compare the process name with WebKit's GPU process. Own switch: `amethyst-tu=g` or `=s` (14 characters, fits).
+- Not proven: that WebKit's sandbox lets it read the boot arguments. The same build should carry d60076223315's sizes behind a third value, so one build serves three tests.
+
+### Pass, and what a pass means
+Pass: section 14's page three times, then 4,500 Safari jobs, no hang. gr2b had 3 hangs in its first 1,046 WebKit jobs, so a clean run is strong but no proof; the fallback number on the same page should hang again.

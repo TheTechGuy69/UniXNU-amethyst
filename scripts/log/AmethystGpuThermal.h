@@ -80,4 +80,20 @@ static inline int agt_tick(struct agt_state *t, const uint32_t *raw, unsigned n,
 }
 // The G7f-2e 70 C rule (264 MHz once, then close) applies only when the guard does not own the reading.
 static inline int agt_old_rule(const struct agt_state *t) {return !t->on || t->limited;}
+// gr2c (owner 2026-12-25): a warning row at 65.0 C, before the clock drops at 70.0 C: once per crossing (again only after 63.0 C), and one when it
+// is over. It only says; it votes nothing. now: seconds. 1 = print "reached", 2 = print "over" (lasted, highest), 0 nothing.
+#define AGT_WARN_DECI 650
+#define AGT_WARN_OVER_DECI 630
+struct agt_warn {unsigned on, count, since, lasted; int highest;};
+static inline int agt_warn_step(struct agt_warn *w, int hottest_deci, unsigned now) {
+    if (!w->on) {
+        if (hottest_deci < AGT_WARN_DECI) return 0;
+        w->on = 1; ++w->count; w->since = now; w->highest = hottest_deci;
+        return 1;
+    }
+    if (hottest_deci > w->highest) w->highest = hottest_deci;
+    if (hottest_deci >= AGT_WARN_OVER_DECI) return 0;
+    w->on = 0; w->lasted = now - w->since;
+    return 2;
+}
 #endif

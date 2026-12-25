@@ -147,6 +147,8 @@ if os.environ.get('AMETHYST_GR1A2') == '1':
 if os.environ.get('AMETHYST_GR1B') == '1':
     IMAGE_DEFINED |= {'_native_gop_gpu_last_done', '_native_gop_gpu_counted_failures', '_native_gop_gpu_window', '_native_gop_gpu_refused'}
     IMPORTS |= {'_strlen'}   # NativeAdrenoHang.h compares process names
+# gr2c (AMETHYST_GR2C=1), weak: the lost frames' count and age for the screen (display archive, NativeGOPPresenter.cpp).
+if os.environ.get('AMETHYST_GR2C') == '1': IMAGE_DEFINED |= {'_amethyst_stage_late'}
 # gr2b (AMETHYST_GR2B=1), weak: the touch worker's counters (touch archive) and the CPU copy's time (display archive) for the [gr2b] rows; the image script
 # checks all of them in the final kernel. ml_phys_read_word: XNU's own reader of RAM, for the buffers of a hung job.
 if os.environ.get('AMETHYST_GR2B') == '1':

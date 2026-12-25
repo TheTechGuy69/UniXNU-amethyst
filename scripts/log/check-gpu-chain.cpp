@@ -782,6 +782,7 @@ extern "C" int PE_parse_boot_arg_str(const char *name, char *out, int bytes) {
     if (std::strcmp(name, "amethyst-stage") || gStageArg.empty() || bytes <= (int)gStageArg.size()) return 0;
     std::memcpy(out, gStageArg.c_str(), gStageArg.size() + 1); return 1;
 }
+extern "C" unsigned amethyst_stage_late(unsigned *ago) {*ago = 10; return 2;}   // gr2c: two lost frames, the last 10 s ago
 extern "C" int amethyst_stage_status(int *on, int *verdict, uint64_t *cpu) {CHECK(gG7dHolding); ++gStageCalls; *on = 1; *verdict = 1; *cpu = 7; return 1;}
 // G8b-3b: NativeAdrenoSubmit.cpp names the submitting process (backboardd never yields); the chain's submits are no render server.
 extern "C" void proc_selfname(char *buf, int size) {if (size > 0) std::snprintf(buf, (size_t)size, "%s", "chain");}
@@ -1217,6 +1218,9 @@ extern "C" unsigned int ml_phys_read_word(vm_offset_t physical) {   // RAM as th
 }
 static void gr2bCheck() {
     const bool on = gLcArg != 0;
+    CHECK(native_adreno_reset_every == ((gLcArg & AMS_RESET) ? 1u : 0u));                              // gr2c: only its own bit
+    CHECK(gLog.find((gLcArg & AMS_RESET) ? "[gr2c] switches: reset before every job 1\n" : "[gr2c] switches: reset before every job 0\n") != std::string::npos);
+    CHECK((gLog.find((gLcArg & AMS_RESET) ? "[gr2c] t=600 s reset before every job on: jobs +" : "[gr2c] t=600 s reset before every job off: jobs +") != std::string::npos) == on);
     unsigned nc = 0;
     for (const auto &s : gHwStores) if (s.first == GPU0 + 4u * 0x440u || s.first == GPU0 + 4u * 0x5ecu) {++nc; CHECK(s.second == 1);}
     CHECK(nc == 2);                                                                                    // the GPU: 8 channels, always
@@ -1260,7 +1264,8 @@ int main(int argc, char **argv) {
         if (n == "live-wsync" || n == "live-ok300" || n == "live-off" || n == "live-twicesync") gWsyncArg = n == "live-ok300" ? 0 : 1;
         if (n == "live-twice" || n == "live-twicesync" || n == "live-off") gTwiceArg = 1;   // G7f-1e: =1 writes WPTR twice; refused with wptr-sync / without the forward
         if (n == "live-ok300") gTwiceArg = 0;   // live-off: =1 refused without the forward   // G7f-1d: =1 reads WPTR back; =0 refused (plain stores)
-        if (n == "live-gr2b") gLcArg = 2140927991u;    // the image's own number
+        if (n == "live-gr2b") gLcArg = 2140927991u;    // the image's own number; gr2c's fallback (only the reset off)
+        if (n == "live-gr2c") gLcArg = 4288411639u;    // gr2c: with the reset before every job
         if (n == "live-gr2b4") gLcArg = 1604057079u;   // the fallback's: only the 8 channels off
         CHECK(!native_adreno_dram_read32);
         gG7iEnd = g7iHostEnd;

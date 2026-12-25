@@ -80,6 +80,8 @@ class NativeGOPPresenter : public IOService {
     NgrInterval interval={};   // G8b-1: offer-to-offer per 60 s window ([g8i]), under gate
     NgtTiming timing={};   // G8b-2: the completions' timing words per 60 s window ([g8t]), under gate
     NgrJudge judge={};    // G8a boot 1 judge (NativeGOPRow.h), touched only from logRow (the GPU watcher's thread)
+    NgrJudge rest={};     // gr2c: the same judge without the late frames, for the screen; written only from logRow
+    NgrLate late={};      // gr2c: under the gate
     int smoothDone=0;     // G8b-3: the -812 line was given (logRow's thread)
     thread_call_t expiry=nullptr;
     static void expireThunk(thread_call_param_t self,thread_call_param_t sequence);
@@ -96,6 +98,7 @@ public:
     void setMemorySource(IOService *source) {memorySource=source;}
     void logRow(unsigned seconds,uint32_t gpuFaults,uint32_t gpuStuck);
     int status(int *on,int *verdict,uint64_t *cpu);
+    unsigned lateFrames(unsigned *ago);   // gr2c
     uint64_t framesSeen();   // G8b-2: frames the display brought (offered or refused), for the -816 rule
     static IOReturn handoffCall(uint32_t op,task_t task,const void *in,size_t inSize,void *out,size_t outSize);
     static IOMemoryDescriptor *handoffMemory();
@@ -469,6 +472,7 @@ void NativeGOPPresenter::logRow(unsigned seconds,uint32_t gpuFaults,uint32_t gpu
     c.offers=st.offers;c.completions=st.completions;c.failures=st.failed;c.abandoned=st.abandoned;c.expired=st.expired;
     c.refused=st.refused;c.refused_off=st.refused_off;c.stale=st.stale;c.warm=st.warm;c.off=st.disabled && !(undecided && st.swap.switched_off)?1:0;
     c.late=st.late;c.late_bad=st.late_bad;c.overdue=st.window?st.window_overdue:st.overdue-(undecided?1:0);c.dead=st.dead;c.presenter_failures=st.failures-(undecided && st.failures?1:0);
+    ngr_late_note(&late,c.overdue,st.overdue_ms);const uint64_t lateAt=late.at_ms;   // gr2c
     char irow[200];
     const int iok=ngi_row(irow,sizeof irow,seconds,&interval,ngr_cpu(&c));   // G8b-1
     char trow[200];
@@ -543,6 +547,17 @@ void NativeGOPPresenter::logRow(unsigned seconds,uint32_t gpuFaults,uint32_t gpu
         IOLog("AMETHYST G8: [f0r] t=%u s switch=%s retirements-refused=%u queue-let-go=%u verdict=%d%s\n",seconds,rf?"on":"off",f[2],f[3],
               native_legacy_retire_verdict(rf,f),rf && !f[2]?" (not judged: none refused)":"");
     }
+    {   // gr2c: the same judge without the late frames, for the screen only (never logged as a verdict)
+        const NgrCounters q=ngr_without_late(c);const NgjGpu still={gpuFaults,gpuStuck,0};
+        const int gr=amethyst_gr_stop_code?amethyst_gr_stop_code():0;
+        (void)ngj_step(&rest,seconds,&q,&still);
+        (void)ngj_frozen(&rest,seconds,&amethyst_g8b_frozen?amethyst_g8b_frozen:0u);
+        (void)ngj_devlost(&rest,seconds,&amethyst_g8b_devlost?amethyst_g8b_devlost:0u);
+        (void)ngj_gr(&rest,seconds,gr,amethyst_gr_fakes?amethyst_gr_fakes():0);
+        (void)ngj_gr_soft(&rest,seconds,amethyst_gr_soft_code?amethyst_gr_soft_code():0);
+        if(c.overdue)IOLog("AMETHYST G8: [gr2c] t=%u s lost frames (-803) in this boot: %llu, the last at uptime %llu ms; without them the verdict is %d\n",seconds,(unsigned long long)c.overdue,
+                           (unsigned long long)lateAt,rest.verdict?rest.verdict:1);
+    }
     int failed=ngj_step(&judge,seconds,&c,&g);
     if(!failed)failed=ngj_frozen(&judge,seconds,&amethyst_g8b_frozen?amethyst_g8b_frozen:0u);   // G8b-2: -816 (the GPU watcher's freeze rule)
     if(!failed)failed=ngj_devlost(&judge,seconds,&amethyst_g8b_devlost?amethyst_g8b_devlost:0u);   // G8b-3: -810 (a lost device)
@@ -586,10 +601,19 @@ int NativeGOPPresenter::status(int *on,int *verdict,uint64_t *cpu) {
     IOLockLock(gate);
     c.refused=st.refused;c.refused_off=st.refused_off;c.failures=st.failed;c.abandoned=st.abandoned;c.expired=st.expired;
     const int off=st.disabled;
+    const uint64_t now=ngsNowMs();
+    ngr_late_note(&late,st.window?st.window_overdue:st.overdue-(ngs_undecided(&st,now)?1:0),st.overdue_ms);   // gr2c
+    const NgrLate seen=late;
     IOLockUnlock(gate);
-    *on=!off;*verdict=judge.verdict?judge.verdict:off?-802:1;*cpu=ngr_cpu(&c);
+    *on=!off;*verdict=ngr_screen_verdict(&seen,now,judge.verdict,rest.verdict,off);*cpu=ngr_cpu(&c);
     return 1;
 }
+unsigned NativeGOPPresenter::lateFrames(unsigned *ago) {   // gr2c: for the screen's second line
+    IOLockLock(gate);const NgrLate seen=late;IOLockUnlock(gate);
+    *ago=(unsigned)((ngsNowMs()-seen.at_ms)/1000u);
+    return seen.counted;
+}
+extern "C" unsigned amethyst_stage_late(unsigned *ago) {NativeGOPPresenter *p=gHandoff;return p&&ago?p->lateFrames(ago):0;}
 extern "C" int amethyst_stage_status(int *on,int *verdict,uint64_t *cpu) {NativeGOPPresenter *p=gHandoff;return p&&on&&verdict&&cpu?p->status(on,verdict,cpu):0;}
 extern "C" void native_gop_presenter_set_source(IOService *presenter,IOService *nub) {
     if(NativeGOPPresenter *p=OSDynamicCast(NativeGOPPresenter,presenter))p->setMemorySource(nub);

@@ -103,16 +103,23 @@ int main(int argc, char **argv) {
     CHECK(has("the driver's own fence page") && has("NOTHING MAPPED THERE") && has("mapped AFTER the job was sent") && has(">ffffffff") && has("not visible here") && has("-876") && has("61.2 C 59.8 C"));
     CHECK(longest < 480);
     unsigned rows = 0; for (char x : out) rows += x == '\n';
-    // gr2b: the most one capture can print (no two windows alike, every number at its widest): with the log's 20 bytes of time per row under 48 KiB, so 1 % of the 4 MiB log
+    // gr2c: BV's way to its place and the groups; not found, not readable, not from the start, commands that do not chain
+    CHECK(has("BV stands in no buffer of this process"));
+    c.lead_at = c.lead_base = 0x5000; c.lead_unread = 1; out.clear(); agc2_lead_rows(&c); CHECK(has("BV's buffer 5000: READING IT FAILED"));
+    c.lead_unread = 0; c.lead_n = 9; c.lead[8] = 0xabcdef01; out.clear(); agc2_lead_rows(&c); CHECK(has("9 words from word 0 to its place; the state groups they set UNKNOWN") && has("lead 0.008 abcdef01\n"));
+    c.lead_at = 0x5040; c.groups_known = 1; c.group[2] = {1, 2u << 24 | 1u << 20 | 1u << 22 | 5, 2, 0, 0x9000, {0x11, 0x22}}; c.group[3] = {1, 3u << 24 | 9, 0, 1, 0x9100, {}}; c.group[4] = {0, 4, 4, 0, 0x9200, {}};
+    out.clear(); agc2_lead_rows(&c); CHECK(has("from word 16 to its place (not from its start); the state groups they set follow") && has("group 2 at 9000: 5 words, passes bs\n") && has("group 2.000 00000011 00000022\n") && has("group 3 at 9100: 9 words, passes , COULD NOT BE READ") && !has("group 4"));
+    // gr2b: the most one capture can print (no two windows alike, every number at its widest): with the log's 20 bytes of time per row under 96 KiB (gr2c: all 64 groups full; until gr2b 48), so 2.3 % of the 4 MiB log
     for (unsigned i = 0; i < NAC_WINDOWS; ++i) {NacWindow &q = c.window[i]; q.ok = 1; q.unread = 0; q.first = i; q.pos.base = ~0ull; q.pos.reached = q.pos.size = ~0u;}
     for (auto &x : c.wait) {x.w.kind = 1; x.live = 1; x.last.iova = x.last.bytes = x.last.page = x.last.handle = ~0ull; x.last.need = x.last.done = ~0u; x.last.imported = 1; x.last.kind = NAC_FREE_ASKED;}
     for (unsigned i = 0; i < NAC_LIFE_ROWS; ++i) {NacLife &e = c.life.row[i]; e.iova = e.page = e.handle = ~0ull; e.need = e.done = ~0u; e.imported = 1; e.kind = NAC_FREE_ASKED; c.life.cls[i] = NAC_L_PAGE;}
     for (auto &x : c.life.total) x = NAC_LIFE;
     c.life.complete = 0; c.life.cut = 1;
+    c.lead_n = NAC_LEAD; c.lead_at = c.lead_base = ~0ull; for (unsigned i = 0; i < NAC_GROUPS; ++i) {c.group[i].set = 1; c.group[i].header = 0x70ffffu; c.group[i].n = NAC_GROUP_WORDS; c.group[i].at = ~0ull;}
     out.clear(); agc2_capture_rows(&c, &b, &b, 5000);
     unsigned most = 0; for (char x : out) most += x == '\n';
     const size_t bytes = out.size() + most * 20u;
-    CHECK(has("NOT ALL COMPARED") && most > rows && bytes < 48u * 1024u);
+    CHECK(has("NOT ALL COMPARED") && most > rows && bytes < 96u * 1024u);
     c.regs[0] = {}; c.regs[0].refused = 0x918; c.life = {}; c.waits = 0; c.windows = 0; out.clear(); agc2_capture_rows(&c, &b, &c, 5000);
     CHECK(has("NOT READ: register 0918 refused") && has("no wait at the place") && has("TOO SHORT"));
     out.clear(); s = {}; s.done = 2; agc2_sample_row(&s, 60); CHECK(has("-875")); s.done = 1; s.by = 3; out.clear(); agc2_sample_row(&s, 60); CHECK(has("RIGHT") && has("registers debug") && has(" of ? (pid 0) "));

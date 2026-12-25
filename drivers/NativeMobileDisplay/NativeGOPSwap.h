@@ -81,6 +81,7 @@ typedef struct {
     int rule, held, no_retry;
     unsigned retries;
     uint64_t off_seen_ms, offs, ons;
+    uint64_t overdue_ms;                 // gr2c: when the newest overdue mark was made (0 none), for the screen
 } NgsState;
 #define NGS_CALM_MS 60000u
 #define NGS_RETRIES 3u
@@ -261,6 +262,7 @@ static inline int ngs_overdue(NgsState *s, uint64_t sequence, uint64_t now_ms, N
     if (!s->swap.offered || !s->swap.expired || s->swap.overdue || s->swap.sequence != sequence || now_ms - s->swap.offered_at_ms < NGS_OVERDUE_MS) return NGS_NONE;
     s->swap.overdue = 1;
     if (ngs_warmup(s, sequence)) return NGS_OK;
+    s->overdue_ms = now_ms;
     ++s->overdue;
     ngs_fail(s, a);
     s->swap.switched_off = a->switched_off;

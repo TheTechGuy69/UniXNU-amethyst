@@ -57,4 +57,6 @@ static inline void ags_lines(char *l1, size_t n1, char *l2, size_t n2, const cha
         snprintf(l2, n2, hot ? "GPU %s C %s C HOT" : "GPU %s C %s C", t1, t2);
     }
 }
+// gr2c: every other draw once frames were lost (-803), so an old one is never taken for a new one: how many, and the second of the last.
+static inline void ags_late_line(char *l2, size_t n2, unsigned count, unsigned last_t) {snprintf(l2, n2, "803 X%u LAST T=%u", count, last_t);}
 #endif

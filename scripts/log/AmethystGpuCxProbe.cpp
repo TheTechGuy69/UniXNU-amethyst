@@ -2686,6 +2686,7 @@ extern "C" void amethyst_gpu_g8_row(unsigned, uint32_t, uint32_t) __attribute__(
 extern "C" void amethyst_g8b_status(unsigned) __attribute__((weak));                              // G8b-1: the driver's per-connection status rows (AmethystGpuLive.cpp)
 // G8a boot 2: the current stage's on-screen status (NativeGOPPresenter.cpp in the G8 display archive; weak: absent -> "<STAGE> LIVE").
 extern "C" int amethyst_stage_status(int *on, int *verdict, uint64_t *cpu) __attribute__((weak));
+extern "C" unsigned amethyst_stage_late(unsigned *ago_s) __attribute__((weak));   // gr2c: counted lost frames (-803), seconds since the last
 extern "C" int PE_parse_boot_arg_str(const char *, char *, int);   // pexpert (boolean_t = int on arm64); the chain test fakes it
 char gAgStage[AGS_NAME_MAX + 1];   // amethyst-stage=<name>; empty = the G7f-1 screen lines
 static void g7f2hRefused(unsigned seconds) {
@@ -3254,7 +3255,8 @@ extern "C" bool native_adreno_healthy_look(uint32_t) __attribute__((weak));
 extern "C" bool native_adreno_job_counts(uint32_t[4]) __attribute__((weak));
 extern "C" bool native_adreno_process_jobs(uint32_t, char[20], uint32_t *, uint32_t *) __attribute__((weak));
 extern "C" unsigned amethyst_free_mib(void) __attribute__((weak));   // AmethystGpuLive.cpp
-NacCapture gG2Capture;   // 9 KiB: not on a stack
+extern "C" {extern volatile uint32_t native_adreno_reset_every __attribute__((weak)), native_adreno_resets[3] __attribute__((weak));}   // gr2c
+NacCapture gG2Capture;   // 17 KB: not on a stack
 uint32_t gG2Hangs, gG2Captures, gG2Unread, gG2ApertureBad, gG2SlowShown, gG2SampleShown;
 agc2_guard gG2Guard;     // selector writes only between g2Before and g2After
 uint64_t gG2LookMs;
@@ -3372,6 +3374,8 @@ void g2Arm() {   // as the hold starts, on or off
     }
     IOLog("AMETHYST GPU-GR: [boot1] switches: f0 %d, f0-816 %d, killed count %d, capture %d, retirement %d, new hang rule (log only) %d\n", !!(lc & AMS_F0), !!(lc & AMS_816),
           !!(lc & AMS_KILLED), !!(lc & AMS_CAPTURE), !!(lc & AMS_RETIRE), !!(lc & AMS_SHADOW));
+    if (&native_adreno_reset_every) native_adreno_reset_every = lc & AMS_RESET ? 1u : 0u;   // gr2c: from the first job of the hold on
+    IOLog("AMETHYST GPU-GR: [gr2c] switches: reset before every job %d%s\n", !!(lc & AMS_RESET), &native_adreno_reset_every ? "" : " (NOT IN THIS DRIVER)");
     IOLog("AMETHYST GPU-GR: [gr2b] switches: 8 channels %d, presenter rule %d; buffer reader %s\n", !!(lc & AMS_TILE8), !!(lc & AMS_PRESENT), native_adreno_dram_read32 ? "set" : "NOT SET");
     if (lc & AMS_CAPTURE) {
         thread_t thread = nullptr;
@@ -3437,6 +3441,13 @@ void g2Rows(unsigned t) {   // once a second: memory reads only; the counts take
     if (w.sample.done && !gG2SampleShown) {gG2SampleShown = 1; agc2_sample_row(&w.sample, t);}
     if ((gG2Lc & AMS_CAPTURE) && !(t % AGW_ROW_S)) g2SplitRow(t);
     if (t % 60u) return;
+    if (&native_adreno_resets) {   // gr2c: one minute's jobs; "added" = only because of the switch
+        static uint32_t last[3];
+        const uint32_t n[3] = {native_adreno_resets[0], native_adreno_resets[1], native_adreno_resets[2]};
+        IOLog("AMETHYST GPU-GR: [gr2c] t=%u s reset before every job %s: jobs +%u, begun with a reset +%u, added by the switch +%u\n", t, native_adreno_reset_every ? "on" : "off", n[0] - last[0],
+              n[1] - last[1], n[2] - last[2]);
+        for (unsigned i = 0; i < 3; ++i) last[i] = n[i];
+    }
     if (gG2Lc & AMS_CAPTURE) {
         g2TouchRow(t);
         if (!w.sample.done && t > AGC2_SAMPLE_AT) agc2_sample_row(&w.sample, t);
@@ -3679,6 +3690,14 @@ unsigned g7iHold() {
         const unsigned heat = g7dTemps(raw) ? static_cast<unsigned>(AG7D_BAD_TEMP) : ag7d_note_temps(&s, raw);
         char a[8], b[8];
         g7dDeci(a, sizeof a, raw[0]); g7dDeci(b, sizeof b, raw[1]);
+        {   // gr2c: the 65.0 C row, also after the service closed
+            static agt_warn warn;
+            int hottest = 0;
+            const int w = agt_hottest(raw, AG7D_SENSORS, ag7d_decode, &hottest) ? agt_warn_step(&warn, hottest, s.seconds) : 0;
+            if (w == 1) IOLog("AMETHYST GPU-CX: thermal NOTE t=%u s: %d.%d C, 65.0 C reached (time %u in this boot) at %u kHz; the clock drops at %d.%d C\n", s.seconds, hottest / 10, hottest % 10,
+                              warn.count, gAgLevel->khz, AGT_HOT_DECI / 10, AGT_HOT_DECI % 10);
+            else if (w == 2) IOLog("AMETHYST GPU-CX: thermal NOTE t=%u s: below 63.0 C again after %u s, highest %d.%d C\n", s.seconds, warn.lasted, warn.highest / 10, warn.highest % 10);
+        }
         if (!l.closed && heat != AG7D_BAD_TEMP && thermal.on && !thermal.limited) {   // W3 thermal guard
             const unsigned from = gAgLevel->khz;
             int hottest = 0;
@@ -3774,6 +3793,9 @@ unsigned g7iHold() {
                 int on = 0, verdict = 0; uint64_t cpu = 0;
                 const int have = amethyst_stage_status && amethyst_stage_status(&on, &verdict, &cpu);
                 ags_lines(line1, sizeof line1, line2, sizeof line2, gAgStage, have, on, verdict, cpu, s.seconds, a, b, thermal.throttled);
+                unsigned ago = 0;
+                const unsigned late = amethyst_stage_late ? amethyst_stage_late(&ago) : 0;
+                if (late && s.seconds / AG7D_SCREEN_EVERY % 2u) ags_late_line(line2, sizeof line2, late, s.seconds > ago ? s.seconds - ago : 0u);
             } else {
                 if (l.verdict_at) snprintf(line1, sizeof line1, "G7F1 %s CODE %d T+%u", gG7iVerdict == 1 ? "OK" : "FAIL", gG7iVerdict, s.seconds);
                 else snprintf(line1, sizeof line1, "G7F1 LIVE T+%u S", s.seconds);

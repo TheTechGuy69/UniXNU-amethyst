@@ -121,6 +121,28 @@ static void agc2_life_row(const char *what, const struct NacLife *e, const void 
              e->kind == NAC_MAPPED ? "mapped" : e->kind == NAC_FREE_ASKED ? "free asked" : "unmapped", e->imported ? "surface/app memory" : "buffer", e->vm == vm ? "" : " of ANOTHER process",
              (agc2_u)e->iova, (agc2_u)e->bytes, (agc2_u)e->handle, ms, (agc2_u)e->page, e->need, e->done);
 }
+// gr2c: how BV got to its place, and the state groups set there (group, words, the passes it counts for: b binning, g tile memory, s normal memory).
+static void agc2_words(const char *what, unsigned id, const uint32_t *w, uint32_t n) {
+    for (uint32_t k = 0; k < n; k += 8) {
+        char row[100]; unsigned at = 0;
+        for (uint32_t j = k; j < n && j < k + 8; ++j) at += (unsigned)snprintf(row + at, sizeof row - at, " %08x", w[j]);
+        AGC2_LOG("AMETHYST GPU-GR: [gr2c] %s %u.%03u%s\n", what, id, k, row);
+    }
+}
+static void agc2_lead_rows(const struct NacCapture *c) {
+    if (!c->lead_at) {AGC2_LOG("AMETHYST GPU-GR: [gr2c] BV stands in no buffer of this process: no way there, no state\n"); return;}
+    if (c->lead_unread) {AGC2_LOG("AMETHYST GPU-GR: [gr2c] BV's buffer %llx: READING IT FAILED\n", (agc2_u)c->lead_base); return;}
+    AGC2_LOG("AMETHYST GPU-GR: [gr2c] BV's buffer %llx: %u words from word %llu to its place%s; the state groups they set %s\n", (agc2_u)c->lead_base, c->lead_n, (agc2_u)((c->lead_at - c->lead_base) / 4), c->lead_at == c->lead_base ? "" : " (not from its start)",
+             c->groups_known ? "follow" : "UNKNOWN (the commands do not chain)");
+    agc2_words("lead", 0, c->lead, c->lead_n);
+    for (unsigned i = 0; i < NAC_GROUPS; ++i) {
+        const struct NacGroup *g = &c->group[i];
+        if (!g->set) continue;
+        AGC2_LOG("AMETHYST GPU-GR: [gr2c] group %u at %llx: %u words, passes %s%s%s%s\n", i, (agc2_u)g->at, g->header & 0xffffu, g->header >> 20 & 1 ? "b" : "", g->header >> 21 & 1 ? "g" : "",
+                 g->header >> 22 & 1 ? "s" : "", g->unread ? ", COULD NOT BE READ" : "");
+        agc2_words("group", i, g->word, g->n);
+    }
+}
 static void agc2_capture_rows(const struct NacCapture *c, const struct agc2_board *b, const void *vm, uint64_t sent) {
     char tag[9];
     agc2_tag(c->before_tag, tag);
@@ -149,6 +171,7 @@ static void agc2_capture_rows(const struct NacCapture *c, const struct agc2_boar
         if (w->history) agc2_life_row("wait's memory, last event", &w->last, vm, sent);
     }
     if (!c->waits) AGC2_LOG("AMETHYST GPU-GR: [gr2] no wait at the place it stopped\n");
+    agc2_lead_rows(c);
     const struct NacLifeView *l = &c->life;
     AGC2_LOG("AMETHYST GPU-GR: [gr2] buffers and surfaces: unmapped too early %u, memory given away %u, address used again %u, freed just before %u, free kept back %u, new %u; list %s%s\n", l->total[1],
              l->total[2], l->total[3], l->total[4], l->total[5], l->total[6], l->complete ? "complete" : "TOO SHORT for this job",

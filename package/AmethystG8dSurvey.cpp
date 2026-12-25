@@ -81,6 +81,11 @@ void display(unsigned t) {
     for (unsigned v = 0; v < 2; ++v)
         IOLog("AMETHYST G8: [g8z] t=%u s dpu vig%u src %08x stride %u (console %llx)\n", t, v, rd(w.regs, kVig[v] + 0x14), rd(w.regs, kVig[v] + 0x24) & 0xffff,
               static_cast<unsigned long long>(console));
+    for (unsigned i = 0; i < 4; ++i) {   // F1 (gr2c, for f2-flip): the four control paths; Linux dpu_10_2_milos.h (0x15000 + 0x1000 i) and dpu_hw_ctl.c
+        const uint32_t c = 0x15000 + 0x1000 * i;
+        IOLog("AMETHYST G8: [g8z] t=%u s dpu ctl%u layer0 %08x top %08x flush %08x intf-active %08x pipes %08x intf-flush %08x\n", t, i, rd(w.regs, c), rd(w.regs, c + 0x14), rd(w.regs, c + 0x18),
+              rd(w.regs, c + 0xf4), rd(w.regs, c + 0xfc), rd(w.regs, c + 0x110));
+    }
     for (unsigned i = 0; i < 4; ++i) {
         const uint32_t at = kIntf0 + 0x1000 * i;
         const uint32_t engine = rd(w.regs, at), counting = rd(w.regs, at + 0xa8), tear = rd(w.regs, at + 0x280);

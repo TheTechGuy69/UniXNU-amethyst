@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: BSD-2-Clause-Patent
 // Boot 1 (PLAN-min-boots.md): one bit of amethyst-webkit-lc per change, after the bits up to 4194304 that earlier images use. A bit that is not
 // set = the old behaviour, so the same image without them is the control. gr2's six together add 528482304,
-// gr2b's two 1610612736 more (1832951 + all = 2140927991, still a positive 32-bit number). The display driver has its own copy
+// gr2b's two 1610612736 more (1832951 + all = 2140927991), gr2c's one 2147483648 (4288411639: all 32 bits are taken, a further switch needs
+// an argument of its own; PE_parse_boot_argn reads 64 bits and keeps the low 32, so every reader gets the same bits). The display driver has its own copy
 // of the three display bits (NativeLegacyRequest.h: it is built without this folder); check-boot1.py compares them.
 #ifndef AMETHYST_SWITCHES_H
 #define AMETHYST_SWITCHES_H
@@ -13,5 +14,6 @@
 #define AMS_SHADOW 268435456u    // gr2: the new hang rule beside the old one, log only
 #define AMS_TILE8 536870912u     // gr2b: Turnip is told the GPU's real memory layout, 8 channels (off: 4, as until gr2)
 #define AMS_PRESENT 1073741824u  // gr2b: a frame late behind another app's hang does not count; the presenter tries again after a calm time
-#define AMS_ALL (AMS_F0 | AMS_816 | AMS_KILLED | AMS_CAPTURE | AMS_RETIRE | AMS_SHADOW | AMS_TILE8 | AMS_PRESENT)
+#define AMS_RESET 2147483648u    // gr2c: the context reset before every GPU job, not only when another app's job comes
+#define AMS_ALL (AMS_F0 | AMS_816 | AMS_KILLED | AMS_CAPTURE | AMS_RETIRE | AMS_SHADOW | AMS_TILE8 | AMS_PRESENT | AMS_RESET)
 #endif
