@@ -1,6 +1,15 @@
 # UniXNU for Redmi Note 14 Pro+ 5G (amethyst) — iPadOS 17 branch
 
-iPadOS 17.7.11 running on the Xiaomi Redmi Note 14 Pro+ 5G (`amethyst`, SM7635), booted RAM-only with `fastboot boot` from its own `unixnu` partition. Android stays installed and untouched.
+> **📌 The current code is in the branch [`gpu-recovery-hang`](https://github.com/TheTechGuy69/UniXNU-amethyst/tree/gpu-recovery-hang).** The branch `main` has only the README up to date.
+
+> ## ⚠️ Warning
+> - **Experimental, and only for this phone** (`amethyst`). Do not try this on any other device. Use it at your own risk.
+> - **It needs its own partition on the internal storage.** Only the boot image runs from RAM: iPadOS reads its system from that partition and writes a log to the end of it. Creating or changing partitions can delete everything on the phone or brick it. **Make a full backup first.**
+> - **The phone gets warm.** Do not leave it running or charging unattended under iPadOS.
+> - Do not sign in with accounts that matter to you. Everything you do in iPadOS is gone after a restart.
+> - This repository contains **no Apple files, no firmware and no images**. You need your own legally obtained iPadOS image.
+
+iPadOS 17.7.11 running on the Xiaomi Redmi Note 14 Pro+ 5G (`amethyst`, SM7635), started with `fastboot boot` (nothing is flashed for a start), with its system on its own `unixnu` partition. Android stays installed.
 
 > **Note:** upstream ([IOS4Amethyst/UniXNU-amethyst](https://github.com/IOS4Amethyst/UniXNU-amethyst)) has moved its mainline to **iOS 27**. This fork stays on **iPadOS 17**. An iOS 27 track may follow later.
 
@@ -12,38 +21,67 @@ iPadOS 17.7.11 running on the Xiaomi Redmi Note 14 Pro+ 5G (`amethyst`, SM7635),
 | Boot | Mu-Silicium UEFI → DarwinBoot → XNU, RAM-only `fastboot boot` |
 | Root | owner-verified APFS root on a dedicated `unixnu` partition |
 | Data | RAM Data volume (no persistence yet) |
-| Branch | `log-routea` (development) |
+| Branch | `gpu-recovery-hang` (current state) |
 | Maintainer | [TheTechGuy69](https://github.com/TheTechGuy69) |
 
-## Status (2026-12-23)
+## Status (2026-12-26)
 
 | Area | Status | Notes |
 |---|---|---|
-| Boot to SpringBoard | ✅ | home screen in about 2 min |
+| Boot to SpringBoard | ✅ | home screen about 90 s after the first kernel line |
 | Display | ✅ | backboardd composites on the GPU and the **GPU copies every frame to the panel** (G8a); the CPU copy is only the fallback. 60 Hz vsync (G8c), brightness slider works (G8d) |
-| Touch | ✅ | Goodix, single finger; keyboard, Control Center, Spotlight work; one-argument **touch preset** (G7f-2t) ✅ |
+| Touch | ✅ | Goodix; keyboard, Control Center, Spotlight work; one-argument **touch preset** (G7f-2t) ✅ |
 | KB-1 (keyboard / App Library respring) | ✅ fixed | G8b: GPU address-space switches answer "busy" instead of timing out, so Turnip no longer reports DeviceLost; 0 resprings, retested since (milestone `g8b-kb1-fixed`) |
-| Known issue | 🟡 | performance: usable, with short 100-150 ms hitches. About half the 60 Hz periods are still skipped under load (rendering plus a full-frame 26.5 MB copy per frame), and stalls reach about 1 s when Safari and the UI compete for the GPU |
-| Known issue | 🟡 | rare UI freeze (`-816`): the GPU is idle and healthy, but backboardd stops asking for new frames; cause unknown. It sometimes recovers by itself, and some reports are false alarms (display locked) |
-| Known issue | 🟡 | the keyboard's 123 key toggles Shift instead of switching to numbers; cause not proven (iPadOS gets a 610 pt wide screen, narrower than any iPad). **Workaround: hold Volume Up and tap the screen**, split into 10 columns for 1-9 and 0, with an on-screen guide. Key flicks and copy/paste did not work in manual tests |
 | SMP | ✅ | 8/8 cores |
 | Memory | ✅ | 8 GiB usable (was 4.75 GiB), in-memory compressor on |
-| GPU (Adreno 810) | 🟡 in progress | backboardd (which composites every app), SpringBoard, Settings and **WebKit's GPU process** use the GPU directly; clock steps 510 → 763 → 895 MHz, thermal guard (70 °C → 510 MHz, back below 65 °C); GPU presenter drives the panel (G8a) |
+| GPU (Adreno 810) | 🟡 in progress | backboardd (which composites every app), SpringBoard, Settings and **WebKit's GPU process** use the GPU directly; 763 MHz in the current images, thermal guard (70 °C → 510 MHz, back below 65 °C); GPU presenter drives the panel (G8a) |
 | Date/time | ✅ | set at boot from the PMIC RTC counter + a saved offset (or a PC stamp); refused safely if the counter resets |
-| Time zone | 🟡 | defaults to US/Pacific; local time zone planned |
 | Blur | ✅ off by default | not a renderer bug: the "brown blur" is Reduce Transparency, on in the seed since the CPU-only days; turning it off in Settings renders real blur. It stays on for performance |
-| Icons | ✅ | home screen and Settings icons are back: the Data seed had `iconservicesagent` disabled since the days without a GPU. Known issue: the artwork looks slightly shifted |
-| Known issue | 🟡 | Photos → Hidden / Recently Deleted ask for a passcode that can't be set or turned off (software keybag); backlog |
-| Known issue | 🟡 | iPad layouts are wider than the 20:9 screen, so the right edge of the keyboard is cut off |
-| Known issue | 🟡 | the lock screen expects a Home button: use the Volume Down hold. A boot helper also presses Home a few times after start and stops at the first touch |
-| Shut down / reboot | ✅ | H1: Restart and Shut Down unmount cleanly and reach the firmware (PSCI 1.1) (milestone `h1-power-buttons`). Quirk: Shut Down reboots to Android (the PMIC is left set to reset) |
-| Persistence | ❌ | Data lives in RAM |
-| Wi-Fi | ✅ | WCN6750 with the ath11k driver: joins WPA2 and mixed WPA/WPA2 networks (home router and phone hotspot) from Settings; DHCP, DNS and a default route, **internet works for apps**. Known: joining takes 20-30 s, so Settings may first say "Unable to join"; no status-bar icon yet; scans are slow (1 ms polling) |
-| Safari | ✅ | **loads web pages from the internet over home Wi-Fi**, drawn by WebKit on the GPU (milestone `w5-safari`). Known issues: a heavy page can hang WebKit's GPU job, which restarts the home screen and leaves the display on the slow CPU path until reboot; text that updates live (search suggestions) can be garbled |
-| Audio | 🔜 planned | same-SoC reference (asteroids speakers) |
-| Buttons | 🟡 | volume reaches iOS (no audio route, so the level does not matter yet); Restart and Shut Down work; **holding Volume Down for about 0.6 s = Home**. Power locks iOS, but the panel stays on and dim. Real panel off/on works in test images (G8d-3/4), which are parked: colours were seen to break after a wake |
+| Icons | ✅ | home screen and Settings icons are back: the Data seed had `iconservicesagent` disabled since the days without a GPU. Since `gr2b` icons, text and logos are drawn correctly: the GPU driver is told the real 8-channel memory layout |
+| Shut down / reboot | ✅ | H1: Restart and Shut Down unmount cleanly and reach the firmware (PSCI 1.1) (milestone `h1-power-buttons`) |
+| Persistence | ❌ | Data lives in RAM: nothing is kept after a restart |
+| Wi-Fi | ✅ | WCN6750 with the ath11k driver: joins WPA2 and mixed WPA/WPA2 networks (home router and phone hotspot) from Settings; DHCP, DNS and a default route, **internet works for apps**. **The join takes 0.44 s instead of 20.5 s**, the address is there after about 3.7 s (milestone `wifi-under-5s`). 35 Mbps in one speed test |
+| Safari | ✅ | **loads web pages from the internet over home Wi-Fi**, drawn by WebKit on the GPU (milestone `w5-safari`). Pictures and WebGL work (WebGL aquarium: 25 fps with 1 fish, 10 fps with 5000) |
+| Audio | ❌ | no sound yet; same-SoC reference (asteroids speakers) |
+| Buttons | 🟡 | volume reaches iOS (no audio route, so the level does not matter yet); Restart and Shut Down work; **holding Volume Down for about 0.6 s = Home**, **holding Volume Up + tapping the screen = digits**. Power locks iOS |
 | Battery | 🔜 planned | references found (HakiOS) |
 | BT / cellular / camera | ❌ | research only, see roadmap |
+
+## Bugs
+
+🔴 breaks the session · 🟠 gets in the way · 🟡 minor
+
+| | Bug | Details | Workaround / state |
+|---|---|---|---|
+| 🔴 | A heavy web page can restart the home screen | a stuck WebKit GPU job takes the whole UI down, and the display stays on the slow CPU path until reboot | reboot. GPU hang recovery is in progress: a full GPU power-off and restart in the middle of a boot worked in a test image (215 ms), but no frame drawn after it has been confirmed yet. **✅ Fixed since `gr1b`/`gr2b`:** the GPU recovers in about 0.22 s, 5 of 5 real hangs (2 in gr2, 3 in gr2b), and the home screen does not restart. The hang itself is still there, see the next line |
+| 🔴 | Safari can hang the GPU | seen on Google while typing a search; the cause is not found yet. No hang in the `gr2c` boot, which resets the GPU context before every job; a second clean boot is needed before this counts as fixed | only that page dies: close and reopen Safari |
+| 🔴 | Rare UI freeze (`-816`) | the GPU is idle and healthy, but backboardd stops asking for new frames; cause unknown. Some reports are false alarms (display locked) | sometimes recovers by itself, otherwise reboot. **Not seen lately, not proven fixed** |
+| 🟠 | 123 key toggles Shift | it should switch to numbers; cause not proven (iPadOS gets a 610 pt wide screen, narrower than any iPad) | hold Volume Up and tap the screen, split into 10 columns for 1-9 and 0, with an on-screen guide |
+| 🟠 | Skipped frames | short 100-150 ms hitches; about half the 60 Hz periods are skipped under load, and stalls reach about 1 s when Safari and the UI compete for the GPU | usable; work planned (G8e) |
+| 🟠 | Tearing | there is one screen buffer, and the GPU copies into it while the panel reads it | planned: two buffers with a switch between frames (f2-flip) |
+| 🟠 | Slow page loading | web pages load slowly although a speed test shows about 60 Mbit/s; cause unknown | none; to be looked at (web1) |
+| 🟠 | Late frames (`-803`) | under load a frame can come more than 1 s late. In `gr2c` one such frame also put the display back on the slow CPU path until reboot | reboot |
+| 🟠 | Garbled live text | text that updates live (search suggestions) can look broken. Suspected cause: a frame can be copied to the panel before the GPU has finished it | fix planned. **✅ Fixed in `gr2b`** by the 8-channel memory layout; the suspected cause was wrong |
+| 🟠 | Copy/paste and key flicks | did not work in manual tests | none |
+| 🟠 | Single touch only | no multi-touch gestures | Volume Down hold for Home |
+| 🟠 | Panel stays on when locked | it only dims. Real panel off/on works in test images (G8d-3/4), but colours were seen to break after a wake | parked |
+| 🟠 | Lock screen expects a Home button | a boot helper presses Home a few times after start and stops at the first touch | hold Volume Down for about 0.6 s. **✅ Fixed (`swipe-home`):** the text now says "swipe up to unlock". Swiping up already worked before; only the text is new |
+| 🟡 | Keyboard cut off on the right | iPad layouts are wider than the 20:9 screen | none |
+| 🟡 | Slow Wi-Fi join | takes 20-30 s, so Settings may first say "Unable to join"; scans are slow (1 ms polling) | wait, it connects. **✅ The join is fixed** (0.44 s); scan speed not measured again |
+| 🟡 | No Wi-Fi icon in the status bar | the connection itself works | none |
+| 🟡 | Icon artwork looks slightly shifted | home screen and Settings icons | **✅ Fixed in `gr2b`** |
+| 🟡 | Shut Down reboots to Android | the PMIC is left set to reset | none |
+| 🟡 | Wrong time zone | defaults to US/Pacific | none yet, local time zone planned |
+| 🟡 | Photos: Hidden / Recently Deleted | ask for a passcode that can't be set or turned off (software keybag) | none |
+
+## Does not work
+
+- Sound
+- Cellular: no calls, SMS or mobile data
+- Camera
+- Apple ID and App Store: not supported, not tested
+- Saving data: everything is gone after a restart
+- Some built-in apps are missing
 
 ## GPU bring-up
 
@@ -77,6 +115,10 @@ iPadOS 17.7.11 running on the Xiaomi Redmi Note 14 Pro+ 5G (`amethyst`, SM7635),
 | G8d-2 | bandwidth vote, 895 MHz step, brightness, idle-only shader primer: worst frame 96 ms, peak 62.7 °C ✅ (current daily image) |
 | G8d-3/4 | panel off/on with the power button works (every step rc 0), but colours were seen to break after a wake (GPU or panel, not known yet) and start-up is slow; a baked shader cache (G8d-3 only) did not speed it up 🅿️ parked |
 | W5c | **WebKit GPU process on the GPU**: narrow sandbox pass (exact path + Apple binary in the static trust cache) for opening the GPU and mapping its memory ✅ (milestone `w5c-webkit-gpu`) |
+| GR-1b | **GPU hang recovery**: a hang made on purpose is recovered ✅ (milestone `gr1b-hang-recovery`) |
+| gr2 | 2 of 2 real hangs recovered; the capture could not read the stuck commands yet 🟡 |
+| gr2b | **8 memory channels**: icons, text and logos right; 3 of 3 real hangs recovered, with the stuck commands captured ✅ (milestone `gr2b-hang-commands`); cause still open |
+| gr2c | **GPU context reset before every job**: 0 hangs in 10,177 Safari GPU jobs (before: 5 hangs in 13,053), no visible cost in speed ✅ (milestone `gr2c-reset-every-job`). A strong sign, not proof: one clean boot so far |
 | G8e | 60 Hz without skipped frames, then 120 Hz 🎯 |
 | G9 | port [NativeMetal](https://github.com/IOS4Amethyst/NativeMetal) to iPadOS 17 🔜 |
 
@@ -96,21 +138,23 @@ Every hardware stage runs behind its own boot argument, a store guard, bounded w
 | W4 / W4b | **WPA2 connected from Settings**: `en0` for iOS, wifid → the control socket → wpa_supplicant 2.12 (built in CI, pinned by CDHash); iPadOS 17's 856-byte join request; connected in 20 s, **held 300 s, 0 drops** (names, addresses and keys never logged) ✅ (milestone) |
 | W5 / W5b | **internet**: DHCP lease in ~1 s, DNS answered, QUIC/TCP 443 connections established, held 300 s, 0 drops; WebKit launch constraints passed for its 3 system processes (Apple binaries from the built-in trust cache only) ✅ (milestone) |
 | W5c | **Safari on the internet**: TKIP group key for mixed WPA/WPA2 routers (our own traffic stays AES); frames now reach BPF, so iOS can verify the router and sets the default route by itself (1.6 s instead of a 60 s timeout) ✅ (milestone `w5-safari`) |
+| w6-fast | **join in 0.44 s instead of 20.5 s**: no more waiting for a scan before the join ✅ (milestone `wifi-under-5s`) |
 
 Reference path: [filipnavara/UniXNU-asteroids](https://github.com/filipnavara/UniXNU-asteroids) (Nothing Phone 3a, SM7635), whose Qualcomm SMEM/SMP2P/QMP/GLINK/QRTR/MDT libraries W1 uses unchanged. Plan: `PLAN-wifi.md`.
 
 ## Roadmap
 
-Next, in order: **GPU hang recovery** (drop only the client that hung, not the whole UI) → `-816` UI freeze → lock/wake with correct colours → keyboard and screen width → G8e (60 Hz everywhere) → light persistence → 16 KB pages → G9 (NativeMetal). Backlog: faster Wi-Fi join/scans (interrupts), status-bar Wi-Fi icon, battery level, audio.
+Next, in order: the cause of the Safari GPU hang → **f2-flip** (two screen buffers, against tearing) → **ap1** (missing built-in apps) → **sp1** (speed). Later: lock/wake with correct colours, keyboard and screen width, light persistence, 16 KB pages, G9 (NativeMetal). Backlog: faster Wi-Fi scans (interrupts), status-bar Wi-Fi icon, battery level, audio.
 
 | Series | What | Difficulty |
 |---|---|---|
-| — | GPU hang recovery | hard |
+| — | cause of the Safari GPU hang | hard |
+| f2-flip, ap1, sp1 | tearing, missing apps, speed | hard |
 | — | 123 key, screen width, copy/paste, multi-touch | medium |
 | G8e | 60 Hz everywhere, 120 Hz stretch | hard |
 | G9 | NativeMetal on iPadOS 17 | hard |
 | — | power button lock/wake with correct colours | medium-hard |
-| — | Wi-Fi interrupts / faster join | medium |
+| — | Wi-Fi interrupts / faster scans | medium |
 | B1–B5 | battery % and charging | partly easy |
 | — | time zone, About serial/model | easy |
 | TTW1–TTW6 | screen sleep/wake and tap to wake | medium |
@@ -127,16 +171,31 @@ Next, in order: **GPU hang recovery** (drop only the client that hung, not the w
 
 ## Safety
 
-- RAM-only boots: nothing is flashed during tests; a reboot returns to Android.
+- Nothing is flashed for a start: `fastboot boot` loads the image into RAM, and a reboot returns to Android. The iPadOS system itself is on the internal storage, on its own partition.
 - The only storage writes are to a bounded log window at the end of the `unixnu` partition.
 - The RAM Data seed is built in CI and encrypted with a CI secret.
-- No Apple system images, trust caches or firmware are distributed here.
+- No Apple system images, trust caches or firmware are distributed here. The repository has patches for XNU (open source) and checksums of original files.
 
 ## Credits
 
 Developed by [TheTechGuy69](https://github.com/TheTechGuy69) with Claude (Anthropic) via Claude Code.
 
-Built on [andr0d1v/UniXNU-amethyst](https://github.com/andr0d1v/UniXNU-amethyst), [IOS4Amethyst](https://github.com/IOS4Amethyst) (NativeAdreno, AdrenoMetal, NativeMetal), rootstockos/UniXNU and Project Silicium (Mu-Silicium UEFI). Research references: [filipnavara/UniXNU-asteroids](https://github.com/filipnavara/UniXNU-asteroids), [HakiOS](https://github.com/oosexgang/hakios-xnu-kernel), [UniXNU/QcomBaseband](https://github.com/UniXNU/QcomBaseband). Thanks to everyone who made this possible.
+Built on the work of others:
+
+- [UniXNU](https://github.com/UniXNU/UniXNU) and its contributors, and rootstockos/UniXNU
+- [andr0d1v/UniXNU-amethyst](https://github.com/andr0d1v/UniXNU-amethyst) and [IOS4Amethyst](https://github.com/IOS4Amethyst) (NativeAdreno, NativeUfs, AdrenoMetal, NativeMetal)
+- bluekyeet: the UFS boot log and the capture of kernel crashes in this repository
+- [UniXNU-sheng](https://github.com/UniXNU/UniXNU-sheng), the Xiaomi Pad 6S Pro port
+- [filipnavara/UniXNU-asteroids](https://github.com/filipnavara/UniXNU-asteroids), the Nothing Phone (3a) port: Wi-Fi driver port and Qualcomm libraries
+- [Mesa](https://gitlab.freedesktop.org/mesa/mesa) and its Turnip driver
+- Linux: ath11k (Wi-Fi driver) and drm/msm (GPU reference)
+- Project Silicium (Mu-Silicium UEFI)
+
+Research references: [HakiOS](https://github.com/oosexgang/hakios-xnu-kernel), [UniXNU/QcomBaseband](https://github.com/UniXNU/QcomBaseband). Thanks to everyone who made this possible.
+
+## License
+
+This repository: BSD-2-Clause-Patent, see [LICENSE](LICENSE). The submodules have their own LICENSE files (NativeAdreno: MIT, NativeUfs: BSD 2-Clause). Turnip's own files are MIT. Files from Linux keep the license named in their header.
 
 ## Disclaimer
 
