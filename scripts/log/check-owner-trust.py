@@ -34,7 +34,14 @@ PINS_G8D = {'addon': '4689e43a39c9517f76831fb4d90078ad168b1408485680cef8cfa0d5ff
 # eec8cff3 + d885bde6 + cdcf04f3), ~/unixnu/gpu-addon-g8d2.
 PINS_G8D2 = {'addon': 'c238b567055364367e3c81212be76d08fb8226eed192a89625baaf50314b4aaf',
              'owner': 'a85d2f90b2eb4d82ff7d3cd79750cb2feb928221503c088e004ecae07f38f55a'}
-if os.environ.get('AMETHYST_TRUST_BASE') == 'g8d2':
+# gr2d (PLAN-min-boots.md 16): AMETHYST_TRUST_BASE=gr2d, CI run 51958551236 (2026-12-26, device aae698c, g8d2's plugin patches + the Mesa patch
+# gr2d-a810-sysmem-vpc 7b98eebd), ~/unixnu/gpu-addon-gr2d. The boot constants then come from the header's AMETHYST_GR2D part.
+PINS_GR2D = {'addon': 'bc420441bff430e7b4744f046468749d75fcc6c5d34a43f29a41b1a85ca88e31',
+             'owner': 'd10e352fa4a42489c649917f2687e3464aab138eecd1e6176ded171466208425'}
+GR2D = os.environ.get('AMETHYST_TRUST_BASE') == 'gr2d'
+if GR2D:
+    PINS = dict(PINS, **PINS_GR2D)
+elif os.environ.get('AMETHYST_TRUST_BASE') == 'g8d2':
     PINS = dict(PINS, **PINS_G8D2)
 elif os.environ.get('AMETHYST_TRUST_BASE') == 'g8d':
     PINS = dict(PINS, **PINS_G8D)
@@ -106,6 +113,9 @@ def modules(bundle):
 
 def header_constants():
     text = (KIT / 'AmethystGpuG7d.h').read_text()
+    m = re.search(r'#ifdef AMETHYST_GR2D\b[^\n]*\n(.*?)#else\n(.*?)#endif\n', text, re.S)   # one add-on's hashes, as the compiler sees them
+    if not m: fail('AmethystGpuG7d.h: no AMETHYST_GR2D part')
+    text = text[:m.start()] + m.group(1 if GR2D else 2) + text[m.end():]
     got = {}
     for name in ('AG7H_VULKAN', 'AG7H_METAL', 'AG7H_APPLE', 'AG7H_ABSENT'):
         m = re.search(rf'#define {name} \{{([^}}]*)\}}', text)

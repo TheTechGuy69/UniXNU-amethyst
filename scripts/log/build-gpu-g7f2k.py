@@ -50,7 +50,9 @@ elif os.environ.get('AMETHYST_G8B1') == '1':
 
 # G8b-2: AmethystGpuG7d.h carries the G8b-2 run's NativeAdrenoMetal CDHash, so the trust check is against that pair (PINS_G8B2).
 ADDON, TRUST_ENV = HOME / 'unixnu/gpu-addon', dict(os.environ)
-if os.environ.get('AMETHYST_G8D2') == '1':   # G8d boot 2: the g8d2 run's plugin (CI 50611368170)
+if os.environ.get('AMETHYST_GR2D') == '1':   # gr2d: g8d2's plugin with the A810's own vertex buffer sizes in Turnip (CI 51958551236)
+    ADDON, TRUST_ENV['AMETHYST_TRUST_BASE'] = HOME / 'unixnu/gpu-addon-gr2d', 'gr2d'
+elif os.environ.get('AMETHYST_G8D2') == '1':   # G8d boot 2: the g8d2 run's plugin (CI 50611368170)
     ADDON, TRUST_ENV['AMETHYST_TRUST_BASE'] = HOME / 'unixnu/gpu-addon-g8d2', 'g8d2'
 elif os.environ.get('AMETHYST_G8D') == '1':   # G8d: the G8d run's plugin (AG7H_METAL 63c4b270)
     ADDON, TRUST_ENV['AMETHYST_TRUST_BASE'] = HOME / 'unixnu/gpu-addon-g8d', 'g8d'

@@ -724,3 +724,65 @@ On the PC: everything that decides the values (Mesa's generator and its own calc
 2. Push a branch with this commit (secret scan before), then the owner starts `gpu-addon.yml` (nothing starts by itself but the documentation check).
 3. Unpack the result, check inputs.txt and the hashes, add the Wi-Fi supplicant part, build the image: gr2c's kernel source, new add-on. Compare with gr2c: only the add-on, its trust bundle and the start value may differ.
 4. Which number to boot depends on gr2c: **if gr2c still hangs:** the reset on (4288411639). **If gr2c is clean:** the reset off (2140927991); a clean run then says the sizes are enough without the reset.
+
+### Built 2026-12-26: the new add-on compared, gr2d and gr2d-on
+**Old add-on (g8d2) against the new one (CI run 51958551236): only the Mesa change matters.**
+
+| Item | Old | New | Can it matter? |
+|---|---|---|---|
+| Xcode, SDK, linker, minimum iOS, target | 26.6, 26.5, 1267.0, 17.0, arm64 | the same | no |
+| Mesa | 85fda3b364 | the same + our patch | **yes, the wanted change** |
+| Rust compiler | 88d9e12ae178 | the same | no |
+| Crates (not pinned) | only 6 names can be read | the same names; every function body of the plugin is equal | no |
+| UniXNU and its three plugin patches | bd4766ae | the same | no |
+| Our repository, driver headers | c97e138, 25a3360 | aae698c, 0b88664 | no: the code that comes out is equal |
+| Build machine | macos-26 (arm64) | macos-26-intel | no, see the next two rows |
+| Metal plugin | 17,609 functions | the same bodies; order of texts, 178 names of identical functions and 60 internal type numbers differ | no |
+| Turnip | 11,214 functions | 16 shader encoder functions compiled differently, 70 point to moved constants | no: over 200,000 comparisons by emulation, 0 differences; 1-5 % of the instructions in 21-28 (error exits) not reached |
+| Turnip's build checksums | - | two differ | no: they keep the old shader cache apart, so the first openings are slower once |
+
+A810 row in the finished Turnip: 131072 / 65536 / 32768 became 32768 / 12288 / 20480; the old values are gone from it. The four other gen8 GPUs keep theirs.
+
+**The kernel had to be rebuilt.** It holds the hashes of the add-on's two files. Same source as gr2c, `AMETHYST_GR2D` picks the new hashes.
+
+| Part | gr2c-off against gr2d |
+|---|---|
+| Kernel | the 40 hash bytes, its ID (two places), 26 build times; nothing else |
+| Add-on, trust list | the new ones + the same Wi-Fi supplicant (70cef011) |
+| Start arguments | equal; 985 of 1000 bytes, 49 arguments, whole after real stamping of a copy |
+| Loader, device tree | equal; only the random seed that every image gets for itself differs |
+
+| Image | sha256 | amethyst-webkit-lc | Reset before every job |
+|---|---|---|---|
+| boot-m5-gr2d.img | 7c8af89e | 2140927991 | off |
+| boot-m5-gr2d-on.img (spare) | 3bfeb04c | 4288411639 | on |
+
+gr2d and gr2d-on have the same kernel, add-on and trust list.
+
+### Boot sheet: gr2c-off, 10 minutes, a hang is the wanted result
+| Minute after the home screen | Action |
+|---|---|
+| 0-1 | Hands off |
+| 1-2 | Join Wi-Fi |
+| 2-6 | google.com: type one word slowly, letter by letter, clear it, again. Three rounds, Safari swiped away and opened again between them |
+| 6-8 | apple.com: scroll |
+| 8-10 | WebGL aquarium with 1 fish |
+| 10 | Restart to the bootloader, pull the log |
+
+At a hang: note minute and page, wait 60 s, tap the screen. Then it may end early, but not before minute 8: the log check wants rows from t=500 s.
+A hang here and none in gr2c points at the reset. No hang in 10 minutes proves nothing.
+
+### Boot sheet: gr2d, 20-22 minutes, no hang is the wanted result
+| Minute after the home screen | Action |
+|---|---|
+| 0-1 | Hands off |
+| 1-2 | Join Wi-Fi |
+| 2-6 | The same three Google rounds. Slower first openings are normal once |
+| 6-8 | apple.com: scroll |
+| 8-14 | WebGL aquarium with 1 fish; **visible and moving the whole time from 11 to 13** (healthy sample) |
+| 14-16 | More fish, at most 5000 |
+| 16-20 | Normal use |
+| 20-22 | Restart to the bootloader, pull the log |
+
+Also look for wrong pictures (missing triangles, flicker): the sizes concern the vertex buffers.
+gr2d is clean: the sizes may be enough without the reset; a second clean boot is still needed. gr2d hangs: the sizes alone are not enough, next gr2d-on or back to gr2c.

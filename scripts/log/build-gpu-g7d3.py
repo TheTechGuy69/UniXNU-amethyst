@@ -343,7 +343,10 @@ def main():
     rtc = OBJ / 'AmethystRtc.o'; cg.compile_with(ct.RECIPE_CPP, KIT / 'AmethystRtc.cpp', rtc); objs.insert(1, rtc)
     if G7E1: objs += g7e1_objects()
     if G7F0:
+        saved = list(cg.FLAGS)
+        if os.environ.get('AMETHYST_GR2D') == '1': cg.FLAGS += ['-DAMETHYST_GR2D=1']   # gr2d: the hashes of its add-on; this file alone reads them
         trust = OBJ / 'AmethystGpuTrust.o'; cg.compile_with(ct.RECIPE_CPP, KIT / 'AmethystGpuTrust.cpp', trust); objs.append(trust)
+        cg.FLAGS[:] = saved
         if '_amethyst_gpu_g7h_trust' not in symbols(trust)[0]: raise SystemExit('AmethystGpuTrust.o: no amethyst_gpu_g7h_trust')
         if set(symbols(trust)[1]) - {l.strip() for l in (KIT / 'gpu-g7f0-imports.txt').read_text().splitlines() if l.strip() and not l.startswith('#')}:
             raise SystemExit(f'AmethystGpuTrust.o imports beyond gpu-g7f0-imports.txt: {sorted(set(symbols(trust)[1]))}')
