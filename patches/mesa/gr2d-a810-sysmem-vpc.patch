@@ -1,0 +1,20 @@
+gr2d (owner 2026-12-26, PLAN-min-boots.md 16): the Adreno 810's vertex buffer sizes for sysmem rendering from Mesa d60076223315
+("freedreno/common: Rework gen8 VPC GMEM cache", Rob Clark, merge request 46240, 2026-11-19), and nothing else from Mesa. That commit
+moves the sizes of all gen8 parts into three groups; only the A810's row changes in value, so only that row is taken. (Its other two groups
+had typing errors, corrected in 901c006e67bd; they are not the A810's.) Applied after UniXNU's recorded patches (scripts/mesa_overlay.py).
+
+diff --git a/src/freedreno/common/freedreno_devices.py b/src/freedreno/common/freedreno_devices.py
+--- a/src/freedreno/common/freedreno_devices.py
++++ b/src/freedreno/common/freedreno_devices.py
+@@ -1338,6 +1338,11 @@ add_gpus([
+             # garbage. Half the color cache, as a7xx's 64 KiB, fits them.
+             sysmem_ccu_color_cache_fraction = CCUColorCacheFraction.HALF.value,
+             sysmem_per_ccu_color_cache_size = 64 * 1024,
++            # Mesa d60076223315 (MR 46240), the A810's part: a8xx_gen1's vertex
++            # buffers for sysmem (128K/64K/32K) are the big parts' sizes.
++            sysmem_vpc_attr_buf_size = 32 * 1024,
++            sysmem_vpc_pos_buf_size = 12 * 1024,
++            sysmem_vpc_bv_pos_buf_size = 20 * 1024,
+             # This is possibly also needed for a830 (and all of a8xx),
+             # move to a8xx_base if confirmed needed for a830.
+             has_fs_tex_prefetch = False,

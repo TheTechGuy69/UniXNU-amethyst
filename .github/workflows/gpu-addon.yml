@@ -98,11 +98,17 @@ jobs:
           xcodebuild -version
           xcrun --sdk iphoneos --show-sdk-version
 
+      # The run's log is public: what the build steps print goes to files, which leave the runner only encrypted (last step).
       - name: Original trust bundle
         working-directory: unixnu
         run: |
+          mkdir -p "$RUNNER_TEMP/private-logs"
           url=$(python3 -c "import tomllib; print(tomllib.load(open('profiles/os/ipados-17.7.11-21H461/profile.toml', 'rb'))['ipsw']['url'])")
-          python3 scripts/build-original-system-trust.py --ipsw "$url"
+          python3 scripts/build-original-system-trust.py --ipsw "$url" >> "$RUNNER_TEMP/private-logs/trust.log" 2>&1
+
+      # gr2d: patches/mesa of this repository, recorded after UniXNU's own; before the cache key, which is made from that list.
+      - name: This board's Mesa patches
+        run: python3 device/scripts/mesa_overlay.py unixnu
 
       # Caches. Turnip: the Mesa tree only on an exact match of its pin and patches (prepare-asteroids-turnip.py keeps a tree at
       # the pinned commit without reapplying patches), the build directory also across ABI changes (ninja rebuilds what changed).
@@ -141,7 +147,7 @@ jobs:
           restore-keys: ${{ steps.keys.outputs.turnip }}-
 
       - name: Turnip for iOS
-        run: python3 device/scripts/prepare-asteroids-turnip.py --unixnu unixnu
+        run: python3 device/scripts/prepare-asteroids-turnip.py --unixnu unixnu >> "$RUNNER_TEMP/private-logs/turnip.log" 2>&1
 
       - name: Save Turnip
         if: steps.turnip-cache.outputs.cache-hit != 'true'
@@ -178,7 +184,7 @@ jobs:
           git init -q "$src"
           git -C "$src" fetch -q --depth 1 --filter=blob:none "$repo" "$commit"
           git -C "$src" -c advice.detachedHead=false checkout -q FETCH_HEAD
-          python3 scripts/build-adreno-metal-bridge.py --target ios
+          python3 scripts/build-adreno-metal-bridge.py --target ios >> "$RUNNER_TEMP/private-logs/bridge.log" 2>&1
 
       - name: Save the bridge build
         uses: actions/cache/save@v4
@@ -193,7 +199,7 @@ jobs:
       - name: Metal plugin, addon and owner trust bundle
         run: |
           python3 device/scripts/build-asteroids-metal-plugin.py --unixnu unixnu --published --no-audio \
-            --trust-cache unixnu/build/original-static-system-trust/original-static-system.bundle
+            --trust-cache unixnu/build/original-static-system-trust/original-static-system.bundle >> "$RUNNER_TEMP/private-logs/plugin.log" 2>&1
           out=device/build/asteroids-metal-plugin-published
           {
             echo "device $(git -C device rev-parse HEAD)"
@@ -201,6 +207,7 @@ jobs:
             echo "unixnu $(git -C unixnu rev-parse HEAD)"
             # G8b-2: the device's patches to UniXNU's plugin sources (scripts/plugin_overlay.py), each by hash
             for p in device/patches/plugin/*.patch; do [ -f "$p" ] && echo "plugin-patch $(shasum -a 256 "$p" | cut -d' ' -f1) $(basename "$p")"; done
+            for p in device/patches/mesa/*.patch; do [ -f "$p" ] && echo "mesa-patch $(shasum -a 256 "$p" | cut -d' ' -f1) $(basename "$p")"; done
             shasum -a 256 "$out/asteroids-metal.addon" "$out/owner-trust.bundle"
           } | tee "$out/inputs.txt"
 
@@ -225,13 +232,25 @@ jobs:
           if-no-files-found: error
           retention-days: 1
 
-      - name: Logs
+      # On a failure the logs, encrypted like the add-on (they can quote lines of Apple's SDK).
+      - name: Encrypt the logs
+        id: logs
         if: failure()
+        env:
+          ARTIFACT_PASSPHRASE: ${{ secrets.ARTIFACT_PASSPHRASE }}
+        run: |
+          [ -n "$ARTIFACT_PASSPHRASE" ] || { echo "No ARTIFACT_PASSPHRASE secret: no logs are uploaded."; exit 1; }
+          mkdir -p "$RUNNER_TEMP/private-logs" "$RUNNER_TEMP/encrypted-logs"
+          cp unixnu/build/adreno-metal-bridge/*.log unixnu/build/mesa-tu-ios/meson-logs/*.txt "$RUNNER_TEMP/private-logs/" 2>/dev/null || true
+          tar -C "$RUNNER_TEMP/private-logs" -czf - . \
+            | openssl enc -aes-256-cbc -pbkdf2 -iter 200000 -salt -pass env:ARTIFACT_PASSPHRASE \
+              -out "$RUNNER_TEMP/encrypted-logs/gpu-addon-logs.tar.gz.enc"
+
+      - name: Upload the encrypted logs
+        if: failure() && steps.logs.outcome == 'success'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: amethyst-gpu-addon-logs
-          path: |
-            unixnu/build/adreno-metal-bridge/*.log
-            unixnu/build/mesa-tu-ios/meson-logs/*.txt
-          if-no-files-found: ignore
-          retention-days: 7
+          name: amethyst-gpu-addon-logs-encrypted
+          path: ${{ runner.temp }}/encrypted-logs/gpu-addon-logs.tar.gz.enc
+          if-no-files-found: error
+          retention-days: 1
