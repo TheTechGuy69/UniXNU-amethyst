@@ -620,3 +620,60 @@ Read: Mesa main with its issues and merge requests, and drm/msm msm-next, for ge
 
 ### Pass, and what a pass means
 Pass: section 14's page three times, then 4,500 Safari jobs, no hang. gr2b had 3 hangs in its first 1,046 WebKit jobs, so a clean run is strong but no proof; the fallback number on the same page should hang again.
+
+## 16. gr2d: the A810's own vertex buffer sizes in Turnip. Code and PC tests 2026-12-26, no add-on, no image
+One change, from Mesa d60076223315 (MR 46240, 2026-11-19), and nothing else from Mesa. It is an own boot **after** gr2c: same kernel, other add-on.
+
+### Old and new values for the A810 (tile memory 576 KB, one CCU)
+| Normal memory (sysmem) | Old size | New size | Old place | New place | Register: old > new |
+|---|---|---|---|---|---|
+| Attributes | 128 KB | **32 KB** | 0x68000 | 0x83000 | 9314/9b16: 20000 > 8000; 9315: 68000 > 83000 |
+| Positions | 64 KB | **12 KB** | 0x58000 | 0x80000 | 9316/9b17: 10000 > 3000; 9317: 58000 > 80000 |
+| BV's positions | 32 KB | **20 KB** | 0x88000 | 0x8b000 | 9318/9b18: 8000 > 5000; 9319: 88000 > 8b000 |
+| Colour cache (size not changed) | 64 KB | 64 KB | 0x48000 | 0x70000 | 88e5: 00084048 > 00304070 |
+| Depth cache (size not changed) | 256 KB | 256 KB | 0x08000 | 0x30000 | (same word) |
+
+- The old column is not only calculated: it is word for word what all three captures of gr2b show just before the place where BR stops.
+- Tile memory mode does not change: 16 / 12 / 20 KB, and the room left for tiles is the same.
+- The caches move because everything is laid out from the top down.
+- **Not taken:** Mesa now also runs the A810 with the full 128 KB colour cache. That would fit again (448 of 576 KB), but it is a second change; ours keeps 64 KB. Candidate for speed, own boot.
+- Correction to section 15: 901c006e67bd corrects two typing errors of **this very commit** (65 instead of 64 KB, 48 * 102 instead of 48 * 1024) in the groups of the bigger chips. So wrong sizes here do hang a GPU (the 840),
+  but it says nothing about the A810's old sizes. The A810's three numbers are still the same in Mesa main of 2026-12-25.
+- Mesa's own reason for the change is another one: with the old sizes the depth cache's place fell below zero. UniXNU's `turnip-a810-sysmem-ccu.patch` had already cured that by halving the colour cache.
+
+### WebKit's stuck jobs and backboardd's
+**The captures hold no job of backboardd:** the capture writes down the hung app's job, all three were WebKit's, each had a WebKit job before it, and the healthy sample was WebKit too (pid 479). So the commands cannot be compared. What the log does say:
+
+| | WebKit's graphics process | backboardd |
+|---|---|---|
+| Jobs in the boot | 5,970 | 28,419 |
+| Hangs | **3** | **0** |
+| At WebKit's rate, expected | - | about 14 |
+| Vertex buffer sizes | the old ones (read in the capture) | the same: one Turnip, one table (code) |
+| Concurrent binning | off (captured word 08000001) | off (`setTurnipDebug`, all processes) |
+| Draws in tile memory | yes (captured: tile to normal memory) | yes: 5,802 tile stores by 2D copies, 6,275 tile loads (`g7f1b` rows 29, 30, up to t=300 s) |
+| Size of a job | 10, 17 and 10 buffers, 110,762 words twice, at least 136,955 once (buffer 17 not listed) | not logged |
+| First draw | 6 indices, word 74, three times the same | not logged |
+
+- **So the sizes alone cannot be the cause:** backboardd uses the same ones 28,000 times without a hang. Something in WebKit's jobs must come on top (probable: the long first render pass, or what its first draw needs).
+- **Why the test is still worth it** (possible, not proven): at the hang BR has already written the normal memory values while BV still stands at the first draw of the tile pass. With the old sizes that moves
+  BV's own position buffer from 0x8b000 to 0x88000 and changes its size. With the new sizes BV's buffer has the same place and size in both modes. The attribute and position buffers still move.
+- `RM` (row 28) says 0 passes in every mode in every log although R says 10,057 passes: that counter does not work and proves nothing.
+
+### What is in it
+| File | What |
+|---|---|
+| `patches/mesa/gr2d-a810-sysmem-vpc.patch` | three lines in the A810's own row |
+| `scripts/mesa_overlay.py` | adds our Mesa patches to the end of UniXNU's recorded list, so UniXNU's own patch check covers them; nothing in UniXNU's repository changes |
+| `.github/workflows/gpu-addon.yml` | runs it **before** the cache key is made (else CI could take an old Turnip from its cache); inputs.txt names the patch |
+| `scripts/check-mesa-a810.py` | the PC tests; with `--mesa` and `--unixnu` against the real Mesa at our pin |
+
+### This PC or CI?
+**CI.** The add-on cannot be built here: there is no iPhoneOS SDK, `xcrun` and `codesign` are the kernel build's stand-ins (`codesign` does nothing), and the add-on needs Apple's signing tool for the hashes in the trust bundle.
+On the PC: everything that decides the values (Mesa's generator and its own calculation), done. Not on the PC: that Turnip compiles for iOS with it, and any effect on the GPU.
+
+### Steps, each needs the owner's word
+1. gr2c's result first.
+2. Push a branch with this commit (secret scan before), then the owner starts `gpu-addon.yml` (nothing starts by itself but the documentation check).
+3. Unpack the result, check inputs.txt and the hashes, add the Wi-Fi supplicant part, build the image: gr2c's kernel source, new add-on. Compare with gr2c: only the add-on, its trust bundle and the start value may differ.
+4. Which number to boot depends on gr2c: **if gr2c still hangs:** the reset on (4288411639). **If gr2c is clean:** the reset off (2140927991); a clean run then says the sizes are enough without the reset.
