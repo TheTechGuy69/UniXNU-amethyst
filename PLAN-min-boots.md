@@ -787,3 +787,32 @@ Odds: gr2c had 8,547 Safari jobs by t=600 s. As many jobs at the old rate (5 han
 
 Also look for wrong pictures (missing triangles, flicker): the sizes concern the vertex buffers.
 gr2d is clean: the sizes may be enough without the reset; a second clean boot is still needed. gr2d hangs: the sizes alone are not enough, next gr2d-on or back to gr2c.
+
+### Result of gr2d (booted 2026-12-26, check PASS)
+Strong evidence, not proof, that the A810's own sizes help: no hang with the reset off.
+
+| | gr2d | Proven? |
+|---|---|---|
+| Hangs, recoveries | 0 and 0; 22,283 jobs sent, 22,283 finished, 0 killed | proven |
+| Safari jobs | 7,461 to t=1200 s (521 + 316 + 786 + 3,444 + 1,445 + 918 + 31) | proven |
+| No hang by luck | about 6 % at the old rate (5 in 13,053), about 10 % with its uncertainty, more if hangs come by page | calculated |
+| GPU presenter | on to t=about 401 s, then blocked: every frame copied by the CPU | proven |
+| Safari jobs with the presenter on | 1,623 (22 %); for those alone luck would be about 55 % | calculated |
+| Heat | 65.5 C at most, no clock drop | proven |
+
+- **The fallback weakens the result:** all five hangs came with the presenter on. Against that: WebKit and backboardd still took turns all the time (1,417 changes among 1,754 jobs in one minute).
+- **Respring at t=about 401 s:** backboardd ended itself, "Failed to create IOSurfaceAccelerator" (CoreAnimation, detach_layer): Apple's hardware scaler, which this port does not have (KB-15). Not memory, no GPU error, not the new sizes. The YouTube video as the trigger: probable.
+- **Order:** backboardd's last GPU job came about 1 s before the second -803 and its connection closed 0.24 s before it. The crash made the -803.
+- Fish 1 / 100 / 500 / 1000 / 5000: 33-38 / 31-36 / 24-28 / 21-24 / 10 fps, all in fallback. Not a gain of the sizes: without the presenter the GPU does not copy the frame.
+- Drawing errors: none reported; nothing in the log compares pictures.
+
+### KB-13, cause proven on the PC (2026-12-27)
+Section 15's text was only half right. Two different ways, both reproduced with the unchanged code:
+
+| Boot | Frame | What happened | How the log shows it |
+|---|---|---|---|
+| gr2c | 12705 | offered, not picked up within 100 ms, then nobody may pick it up any more | waits - timeouts = 12,705 with one wait open: 12,704 were picked up |
+| gr2d | 4296 | picked up, then backboardd died. The plugin uses the GPU driver's connection, and closing that one tells the presenter nothing | waits - timeouts = 4,297 with one wait open: 4,296 were picked up; `dead` and `abandoned` stay 0 |
+| none | - | third way, only in the code: mapping the frame takes over 100 ms or fails | - |
+
+"Only the death of the client frees it" (section 15) is therefore wrong for this plugin: not even that did. gr2d's first -803 (frame 2417, t=234 s) finished after a second and blocked nothing.
