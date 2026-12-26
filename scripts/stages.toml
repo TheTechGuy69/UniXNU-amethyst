@@ -15075,16 +15075,16 @@ expect = [
   "AMETHYST GPU-GR: [gr2b] memory layout: the GPU runs with 8 channels, Turnip is told 8 ",
   "AMETHYST WIFI: w3 done verdict=1 step=pass ",
 ]
-# A 10-minute boot (owner 2026-12-26): rows from t=500 s on, no healthy sample (that comes at t=780 s).
+# A 10-minute boot (owner 2026-12-26): rows from t=500 s on, no healthy sample (that comes at t=780 s); f816 has a row only every 300 s; [gr2] says verdict 0 until a hang or the sample was captured.
 expect_re = [
   "\\[gr2c\\] t=(?:[5-9][0-9]{2}|1[0-9]{3}) s reset before every job off: jobs \\+[0-9]+, begun with a reset \\+[0-9]+, added by the switch \\+[0-9]+",
   "\\[gr2b\\] t=(?:[5-9][0-9]{2}|1[0-9]{3}) s touch ALIVE: ",
   "\\[g8o\\] t=(?:[5-9][0-9]{2}|1[0-9]{3}) s presenter on: ",
   "\\[f0\\] t=(?:[5-9][0-9]{2}|1[0-9]{3}) s switch=on ",
   "\\[f0r\\] t=(?:[5-9][0-9]{2}|1[0-9]{3}) s switch=on ",
-  "\\[f816\\] t=(?:[5-9][0-9]{2}|1[0-9]{3}) s switch=on ",
+  "\\[f816\\] t=(?:[3-9][0-9]{2}|1[0-9]{3}) s switch=on ",
   "\\[gr2k\\] t=(?:[5-9][0-9]{2}|1[0-9]{3}) s jobs sent [0-9]+ = finished [0-9]+ \\+ killed [0-9]+ \\+ running [0-9]+: verdict [01]\\n",
-  "\\[gr2\\] t=(?:[5-9][0-9]{2}|1[0-9]{3}) s hangs recovered [0-9]+ captured [0-9]+; buffer events [0-9]+; verdict 1\\n",
+  "\\[gr2\\] t=(?:[5-9][0-9]{2}|1[0-9]{3}) s hangs recovered [0-9]+ captured [0-9]+; buffer events [0-9]+; verdict [01]\\n",
 ]
 forbid = [
   "panic(",

@@ -769,8 +769,9 @@ gr2d and gr2d-on have the same kernel, add-on and trust list.
 | 8-10 | WebGL aquarium with 1 fish |
 | 10 | Restart to the bootloader, pull the log |
 
-At a hang: note minute and page, wait 60 s, tap the screen. Then it may end early, but not before minute 8: the log check wants rows from t=500 s.
+At a hang: note minute and page, wait 60 s, tap the screen, go on. Stay until minute 10 in any case: the log check wants rows from t=500 s.
 A hang here and none in gr2c points at the reset. No hang in 10 minutes proves nothing.
+Odds: gr2c had 8,547 Safari jobs by t=600 s. As many jobs at the old rate (5 hangs in 13,053) would give about 3 hangs; fewer jobs, fewer chances.
 
 ### Boot sheet: gr2d, 20-22 minutes, no hang is the wanted result
 | Minute after the home screen | Action |
