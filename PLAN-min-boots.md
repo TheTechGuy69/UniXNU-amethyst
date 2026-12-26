@@ -569,7 +569,9 @@ Limits in Linux's tree for this chip (`milos.dtsi`, see dec26/RESEARCH-thermal.m
 Made on the owner's word (2026-12-25): milestone 68, `gr2b-hang-commands`, "35 mbps (with more lag)", local only. 8 channels fixed icons, text and logo system-wide; three real hangs recovered and
 captured; **the cause is still open**. The boot's check says FAIL only because the boot ended at minute 17 on purpose (seven patterns ask for rows from t=1200 s); the milestone says so openly.
 
-## 15. gr2c: code and PC tests written 2026-12-25, no image
+## 15. gr2c: code and PC tests written 2026-12-25, built 2026-12-26, not booted
+Images: gr2c **abce8e03**, fallback gr2c-off **402bc744**. Between the two only the value of `amethyst-webkit-lc` differs (the text file and the device data made from it); the kernel, add-on, trust bundle and seed are the same.
+Against gr2b: only the kernel and this value. Command line after real stamping: 985 of 1000 bytes, 49 arguments, nothing cut off.
 Same as gr2b plus one change in behaviour. Order after it: **gr2c, f2-flip, ap1, sp1**; th1 before any longer stress test.
 
 | Number for `amethyst-webkit-lc` | What |
