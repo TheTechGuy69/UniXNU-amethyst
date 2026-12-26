@@ -124,6 +124,7 @@ Codes: next free is -881 (ERROR-CODES.md). The numbers below are reserved only w
 | 2 (only after a capture) | gr2-fix | Targeted fix (own switch); new hang rule active (own switch) | The captured situation occurs and passes; no healthy app loses the GPU | -878, -879 | **Fail:** the same capture shows whether it is the same command |
 | 3 | ap1 + app tour | Missing apps (`owner-staged-apps=0` turns it off) | Row stage=5, Clock opens, 0 resprings in 5 min | 4 new codes for stage 1-4 | Which apps work; more apps on the GPU also test the hang |
 | 4 | sp1 | Fence per surface (own switch) | Fewer skipped frames than boot 1, same script | New code when built | Whether waiting for other apps' work causes the drops |
+| 4b | web1 | Slow page loading: read only first, no change and no boot of its own (section 15, web1) | The slow part is named with times | - | Network, WebKit's CPU side, GPU or memory |
 | 5 | sp2 | Clocks (own switch) | No hang, no heat stop, faster than boot 4 | New code when built | Whether the speed is worth the heat |
 
 Every image also carries the capture, so a hang in boot 3, 4 or 5 is not wasted: it leads to boot 2.
@@ -152,6 +153,8 @@ Count **GPU jobs from Safari's graphics process**, not boots or minutes.
 | GR-1b | 81 | No (only the injected one) |
 | A2 | 42 | No |
 | A8, A7, hb1 | 8, 5, 2 | No |
+| **gr2c** (reset before every job) | 10,177 | No |
+| **gr2b** | 5,970 | **Yes, 3** |
 | **gr2** (to t=900 s) | 7,083 (200 + 1,949 + 4,934, three processes) | **Yes, 2** (after 200 and 1,949 jobs of their process) |
 
 - With gr2: 3 real hangs in about 8,600 jobs. The lines below were written before gr2.
@@ -569,10 +572,10 @@ Limits in Linux's tree for this chip (`milos.dtsi`, see dec26/RESEARCH-thermal.m
 Made on the owner's word (2026-12-25): milestone 68, `gr2b-hang-commands`, "35 mbps (with more lag)", local only. 8 channels fixed icons, text and logo system-wide; three real hangs recovered and
 captured; **the cause is still open**. The boot's check says FAIL only because the boot ended at minute 17 on purpose (seven patterns ask for rows from t=1200 s); the milestone says so openly.
 
-## 15. gr2c: code and PC tests written 2026-12-25, built 2026-12-26, not booted
+## 15. gr2c: booted 2026-12-26, no hang (result below)
 Images: gr2c **abce8e03**, fallback gr2c-off **402bc744**. Between the two only the value of `amethyst-webkit-lc` differs (the text file and the device data made from it); the kernel, add-on, trust bundle and seed are the same.
 Against gr2b: only the kernel and this value. Command line after real stamping: 985 of 1000 bytes, 49 arguments, nothing cut off.
-Same as gr2b plus one change in behaviour. Order after it: **gr2c, f2-flip, ap1, sp1**; th1 before any longer stress test.
+Same as gr2b plus one change in behaviour. Order after it: **gr2c, f2-flip, ap1, sp1, web1**; th1 before any longer stress test.
 
 | Number for `amethyst-webkit-lc` | What |
 |---|---|
@@ -603,7 +606,7 @@ Limit: the hang rule needs one earlier check that saw a running job with the bit
 - **Not provable on the PC:** what the real GPU does in the reset, and that the hang goes away.
 
 ### What it costs
-Not measured yet. In gr2b's log the switch would have added 1 to 61 resets a second, mostly backboardd's. Each 0.1 ms per reset is then at most 0.6 % of the time. The jobs already run one after the other, so no overlap is lost.
+Before the boot (measured values: result below): in gr2b's log the switch would have added 1 to 61 resets a second, mostly backboardd's. Each 0.1 ms per reset is then at most 0.6 % of the time. The jobs already run one after the other, so no overlap is lost.
 The real figure: gr2c against the fallback number on the same pages.
 
 ### Research: is there a known fix?
@@ -620,6 +623,50 @@ Read: Mesa main with its issues and merge requests, and drm/msm msm-next, for ge
 
 ### Pass, and what a pass means
 Pass: section 14's page three times, then 4,500 Safari jobs, no hang. gr2b had 3 hangs in its first 1,046 WebKit jobs, so a clean run is strong but no proof; the fallback number on the same page should hang again.
+
+### Result of the boot (2026-12-26)
+Log `m5-gr2c`, check PASS, image and log protected. t = seconds of the GPU hold. The first 87 s of the log were overwritten.
+
+| Question | Answer | Level |
+|---|---|---|
+| Hangs, recoveries | 0 and 0 to t=1320 s; 37,609 jobs sent, 37,609 finished, 0 killed | proven |
+| Reset switched on | Yes: from t=120 s on every job began with a reset; about 23,000 of them only because of the switch | proven |
+| Safari jobs | **10,177** (545 + 8,064 + 1,060 + 508); gr2b 5,970 with 3 hangs, gr2 7,083 with 2 | proven |
+| Healthy sample | RIGHT at t=781 s, this time a job of backboardd; old value put back | proven |
+| Cost of the reset | Not visible: aquarium 25-27 fps with 1 fish (gr2b 25), 9-11 with 5000 (gr2b 10). Not measured alone: the pages and the heat differed | probable |
+| Heat | 73.4 C at t=619 s, 70.2 C at t=625 and 683 s; each time 510 MHz and back to 763 MHz below 65.0 C after 3, 7 and 2 s | proven |
+
+**Is the reset the fix? Strong sign, not proof.** Without it: 5 hangs in 13,053 Safari jobs. At that rate 10,177 jobs would give about 4.
+- Chance of none by luck: about 2 % if the rate is exactly right, about 6 % if the rate's own uncertainty counts, up to about 20 % if hangs come in groups by page.
+- Section 6 asks for two clean boots with 4,500 Safari jobs each: this is the first. The best second test is the fallback number on the same pages: a hang there, and none here, points at the reset.
+
+**-803 at t=819 s, and what followed (KB-13).** One frame (12705) was over 1 s late while the page loaded and iOS, WebKit and backboardd took turns on the driver. No hang, no GPU error, no job left in the queue.
+- After it no frame went through the GPU presenter for the rest of the boot: offers stay at 12,705 from t=840 to 1320 s, while refused frames rise from 107 to 357 and CPU copies from 184 to 434. The presenter still says "on".
+- Proven in code: a frame that expires (100 ms) before the client has it mapped can never be completed (`ngs_ready` and `ngs_attach_map` refuse it), and `ngs_offer` refuses every later frame while it is there. Only the death of the client frees it.
+- Probable: this is what happened here. The log has no row that says at which of the two places the frame was lost.
+- Why the frame was late in the first place: unknown. The row shows the driver lock held most of the time.
+- Fix to plan, own switch: free a frame that expired before it was mapped. A PC test can show it without a phone.
+
+**-807:** the presenter's share rule (over 2 % copied by the CPU). From t=1020 s CPU copies were 392 against 12,705 offers. A result of the blocked presenter, not of idling and not a second fault.
+
+**Tearing:** known, KB-9 (one screen buffer). After t=819 s the CPU copies on top. Whether games tear more for another reason was not measured.
+
+### web1: slow page loading (plan only, after sp1; read only first)
+Owner 2026-12-26: pages load very slowly, Speedtest shows 59.75 down and 38.70 up. So the line itself is probably not the limit; many small connections, or the work after the download, can be.
+
+| Clue in gr2c's log | Says |
+|---|---|
+| Connections to port 443: 465 tried, 445 accepted | about 20 got no answer; which ones and how long they waited is not known |
+| Answer time (506 values): middle 38 ms, slowest tenth over 239 ms | single slow connections, not a slow line |
+| iOS ended WebKit's GPU process three times for memory (KB-12) | the page has to be drawn again each time |
+| WebKit's GPU process may not create the Metal cache folder (sandbox, once) | shaders may be compiled again for each new process; the cost is not measured |
+| After t=819 s every frame was copied by the CPU (KB-13) | slower for the last part of the boot |
+
+1. From the logs we have (gr2, gr2b, gr2c): per connection the time for name lookup, connect and first data; per page the time WebKit computes, waits for the GPU and waits for the network.
+2. Rows only if step 1 cannot say it: name lookup time, IPv6 tried before IPv4, CPU speed of each core during loading, time spent compiling shaders. Log only, in an image that is built anyway.
+3. Same page on the same Wi-Fi: once under Android, once here, with a stopwatch. No Wi-Fi name, address or page history in any report.
+4. Only then a fix, one cause at a time, own switch.
+Guesses, not proven: shader compiling, low CPU clock, lookup or IPv6 waiting time.
 
 ## 16. gr2d: the A810's own vertex buffer sizes in Turnip. Code and PC tests 2026-12-26, no add-on, no image
 One change, from Mesa d60076223315 (MR 46240, 2026-11-19), and nothing else from Mesa. It is an own boot **after** gr2c: same kernel, other add-on.
@@ -673,7 +720,7 @@ One change, from Mesa d60076223315 (MR 46240, 2026-11-19), and nothing else from
 On the PC: everything that decides the values (Mesa's generator and its own calculation), done. Not on the PC: that Turnip compiles for iOS with it, and any effect on the GPU.
 
 ### Steps, each needs the owner's word
-1. gr2c's result first.
+1. gr2c's result first. **Done 2026-12-26: clean, so gr2d boots with the reset off (2140927991).**
 2. Push a branch with this commit (secret scan before), then the owner starts `gpu-addon.yml` (nothing starts by itself but the documentation check).
 3. Unpack the result, check inputs.txt and the hashes, add the Wi-Fi supplicant part, build the image: gr2c's kernel source, new add-on. Compare with gr2c: only the add-on, its trust bundle and the start value may differ.
 4. Which number to boot depends on gr2c: **if gr2c still hangs:** the reset on (4288411639). **If gr2c is clean:** the reset off (2140927991); a clean run then says the sizes are enough without the reset.
