@@ -27,7 +27,7 @@ on:
         options:
           - macos-26
           - macos-26-intel
-        default: macos-26
+        default: macos-26-intel
       xcode:
         description: Xcode version of the macos-26 image (/Applications/Xcode_<version>.app)
         required: true
@@ -40,7 +40,7 @@ on:
           - "240"
           - "300"
           - "360"
-        default: "180"
+        default: "360"
 
 permissions:
   contents: read
@@ -50,11 +50,64 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  # The bridge's three AIR test fixtures, assembled with LLVM's own release (scripts/bridge_fixtures.py). Only open source test shaders,
+  # nothing from Apple, so they go to the Mac job as a plain artifact; both jobs check them against the pins in that script.
+  fixtures:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    env:
+      LLVM_VERSION: 23.1.7
+      LLVM_SHA256: 18d3b71c62d87d2593e10fb8043b2c7484f3467fd2628c0055ff4629bfe48d78
+      ROOT: /Users/runner/work/UniXNU-amethyst/UniXNU-amethyst/unixnu
+    steps:
+      - name: Check out the device repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          path: device
+          persist-credentials: false
+
+      - name: Fixture sources
+        run: |
+          # The Mac job's paths: LLVM keeps a source's path in what it assembles.
+          sudo mkdir -p /Users/runner && sudo chown "$USER" /Users/runner
+          mkdir -p "$ROOT"
+          git init -q "$ROOT"
+          git -C "$ROOT" fetch -q --depth 1 https://github.com/rootstockos/UniXNU "${{ inputs.unixnu_ref || 'bd4766ae2cc27035a4c0f96360a5dd74a2e5b858' }}"
+          git -C "$ROOT" -c advice.detachedHead=false checkout -q FETCH_HEAD
+          git -C "$ROOT" submodule update --init --depth 1 drivers/AdrenoMetal
+          read -r repo commit < <(python3 -c "import json; t = json.load(open('$ROOT/scripts/data/gpu-metal-vulkan-inputs.json'))['translator']; print(t['repository'], t['commit'])")
+          src=$ROOT/.cache/gpu-reference/metal2vulkan
+          git init -q "$src"
+          git -C "$src" fetch -q --depth 1 --filter=blob:none "$repo" "$commit"
+          git -C "$src" -c advice.detachedHead=false checkout -q FETCH_HEAD
+
+      - name: llvm-as from LLVM's release
+        run: |
+          set -o pipefail
+          name=LLVM-$LLVM_VERSION-Linux-X64
+          curl -sfL --retry 3 -o "$RUNNER_TEMP/llvm.tar.xz" "https://github.com/llvm/llvm-project/releases/download/llvmorg-$LLVM_VERSION/$name.tar.xz"
+          echo "$LLVM_SHA256  $RUNNER_TEMP/llvm.tar.xz" | sha256sum -c -
+          mkdir "$RUNNER_TEMP/llvm"
+          xz -dc -T0 "$RUNNER_TEMP/llvm.tar.xz" | tar x -C "$RUNNER_TEMP/llvm" --strip-components=1 "$name/bin/llvm-as"
+          "$RUNNER_TEMP/llvm/bin/llvm-as" --version
+
+      - name: Assemble and check
+        run: python3 device/scripts/bridge_fixtures.py make "$ROOT" "$RUNNER_TEMP/llvm/bin/llvm-as" "$RUNNER_TEMP/fixtures"
+
+      - name: Hand over
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: bridge-test-fixtures
+          path: ${{ runner.temp }}/fixtures/*.air
+          if-no-files-found: error
+          retention-days: 1
+
   addon:
-    runs-on: ${{ inputs.runner || 'macos-26' }}
+    needs: fixtures
+    runs-on: ${{ inputs.runner || 'macos-26-intel' }}
     # amethyst keeps ARTIFACT_PASSPHRASE as a secret of the environment of the same name (not a repository secret)
     environment: ARTIFACT_PASSPHRASE
-    timeout-minutes: ${{ fromJSON(inputs.timeout || '180') }}
+    timeout-minutes: ${{ fromJSON(inputs.timeout || '360') }}
     env:
       DEVELOPER_DIR: /Applications/Xcode_${{ inputs.xcode || '26.6' }}.app/Contents/Developer
     steps:
@@ -86,17 +139,28 @@ jobs:
           python-version: "3.13"
 
       - name: Install host tools
+        timeout-minutes: 10
         run: |
           [ -d "$DEVELOPER_DIR" ] || { echo "::error::Xcode not found at $DEVELOPER_DIR; installed: $(printf '%s ' /Applications/Xcode_*.app)"; exit 1; }
-          # llvm-as for the bridge's AIR fixtures (build-adreno-metal-bridge.py looks in Homebrew's keg first); the bridge
-          # pins Rust 1.98.0 with the iOS target.
-          brew install llvm
-          # keg-only: /opt/homebrew on arm64, /usr/local on the Intel runner, so put it on PATH for both
-          echo "$(brew --prefix llvm)/bin" >> "$GITHUB_PATH"
+          # No Homebrew here: it has no ready packages for Intel Macs any more and would build LLVM for hours.
+          # The bridge pins Rust 1.98.0 with the iOS target.
           rustup toolchain install 1.98.0 --profile minimal --target aarch64-apple-ios
           sw_vers
           xcodebuild -version
           xcrun --sdk iphoneos --show-sdk-version
+
+      # The script checks each file against its pin before anything uses it.
+      - name: Bridge fixtures
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: bridge-test-fixtures
+          path: ${{ runner.temp }}/fixtures
+
+      - name: Check the fixtures, longer bridge limit
+        run: |
+          python3 device/scripts/bridge_fixtures.py install "$RUNNER_TEMP/fixtures" "$RUNNER_TEMP/fixture-tools"
+          echo "$RUNNER_TEMP/fixture-tools" >> "$GITHUB_PATH"
+          python3 device/scripts/bridge_fixtures.py limit unixnu 10800
 
       # The run's log is public: what the build steps print goes to files, which leave the runner only encrypted (last step).
       - name: Original trust bundle
