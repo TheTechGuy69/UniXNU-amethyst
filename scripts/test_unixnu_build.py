@@ -387,6 +387,32 @@ forbid = []
             open(os.path.join(self.untag, "msgbuf.txt"), "w").write(f"line one\njoined at +{ms} ms\n")
             self.assertEqual(self.c("check", "fk", self.logdir).returncode, rc, ms)
 
+    def test_check_frames_shown(self):
+        """gr2e: counted frames decide, "presenter on" does not"""
+        t = open(self.stages).read().replace('expect = ["line one", "all good"]', 'expect = ["line one"]\nframes_shown = {min_rows = 5, busy = 60, gpu_share = 90}', 1)
+        open(self.stages, "w").write(t)
+        ok = [(0, 5), (900, 20), (800, 9), (0, 0), (700, 3), (600, 1)]
+        def log(rows, form):
+            out, g, c = "line one\n", 0, 0
+            for i, (dg, dc) in enumerate(rows):
+                g += dg; c += dc; t = 60 * (i + 1)
+                out += f"[g8o] t={t} s presenter on: switched off 0 times\n"
+                out += (f"[g8e] t={t} s frames shown in 60000 ms: GPU +{dg} CPU +{dc}; since boot GPU {g} CPU {c}\n" if form else
+                        f"[g8] t={t} s presenter=on offers={g} done={g} failed=0 refused=1 cpu={c} waits=1\n")
+                out += f"[gr2] t={t} s jobs of com.apple.WebKit.GP (pid 7): {100 * (i + 1)}\n"
+            return out
+        cases = ((ok, 0, "5"), (ok[:4], 1, "minute rows"), ([(0, 700)] * 6, 1, "no frame"), (ok[:3] + [(0, 700)] * 3, 1, "did not come back"),
+                 (ok + [(0, 700)], 1, "last busy minute"), (ok[:3] + [(0, 700)] + ok[4:], 1, "of all frames"), ([(9000, 9)] * 3 + [(0, 300)] + ok[4:], 0, "GPU"))
+        for form in (0, 1):
+            for rows, rc, word in cases:
+                open(os.path.join(self.untag, "msgbuf.txt"), "w").write(log(rows, form))
+                r = self.c("check", "fk", self.logdir)
+                self.assertEqual(r.returncode, rc, (form, rows, r.stdout))
+                self.assertIn(word, r.stdout)
+        self.assertIn("(90 % or more): 500 of 600", r.stdout)
+        open(os.path.join(self.untag, "msgbuf.txt"), "w").write("line one\n")
+        self.assertEqual(self.c("check", "fk", self.logdir).returncode, 1)
+
     def test_check_two_untagged_is_an_error(self):
         os.makedirs(os.path.join(self.logdir, "untagged-second"))
         open(os.path.join(self.logdir, "untagged-second", "msgbuf.txt"), "w").write("x")

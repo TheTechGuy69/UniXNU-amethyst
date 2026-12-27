@@ -86,6 +86,7 @@ class NativeGOPPresenter : public IOService {
     thread_call_t expiry=nullptr;
     static void expireThunk(thread_call_param_t self,thread_call_param_t sequence);
     void act(const NgsAction &);
+    void sayFall(const NgsFall &);   // kb13
     void publish();
     IOReturn waitSwap(task_t,uint64_t timeoutMs,NGPSwap *,NGPSwap2 *wide=nullptr);
 #if AMETHYST_G8D
@@ -176,6 +177,7 @@ bool NativeGOPPresenter::start(IOService *provider) {
     native_gop_physical=mapping->getPhysicalAddress();native_gop_virtual=mapping->getVirtualAddress();
     IOLockLock(gate);st.gpu_mode=gpuMode;st.online=1;st.warmup_swaps=NGS_WARMUP_SWAPS;
     {uint32_t sw=0;st.rule=PE_parse_boot_argn("amethyst-webkit-lc",&sw,sizeof sw) && (sw&NATIVE_LEGACY_BIT_PRESENT);}   // gr2b
+    {uint64_t wide=0;st.evict=PE_parse_boot_argn("amethyst-webkit-lc",&wide,sizeof wide) && (wide&NATIVE_LEGACY_BIT_EVICT);}   // kb13
    
 #if AMETHYST_G8D
     {unsigned on=1;PE_parse_boot_argn("amethyst-damage",&on,sizeof on);ngd_init(&g8dDamage,on==1,video.v_width,video.v_height);}
@@ -218,6 +220,7 @@ IOReturn NativeGOPPresenter::transfer(task_t task,const NGPPresent &q,NGPTransfe
 extern "C" {extern volatile int32_t native_legacy_backlog;}
 // G8b-3b: the busy counters at an overdue swap (NativeAdrenoSubmit.cpp; weak: no row without the GPU archive) and the GPU's fences.
 extern "C" {extern volatile uint64_t native_adreno_busy[16] __attribute__((weak));}
+extern "C" {extern volatile uint32_t native_legacy_repaints,native_legacy_cpu_shown;}   // kb13 (NativeLegacyDisplay.cpp)
 // G8b-4: the GPU's turns at that moment (NativeAdrenoSubmit.cpp: owner, drain, waiters; the jobs not done yet).
 extern "C" int native_adreno_turn_snapshot(char *out,unsigned size,unsigned part) __attribute__((weak));
 // G8b-4: overdue rows have their own budget (G8b-3b's shared the 32 late-swap rows, all spent by t=168 s: the -803 swap got none).
@@ -227,6 +230,10 @@ static uint32_t ngpOverdueRows;
 extern "C" {volatile uint32_t native_gop_overdue_rows;}
 extern "C" bool native_adreno_fences(uint32_t *submitted,uint32_t *retired) __attribute__((weak));
 extern "C" void native_legacy_client_gone(void);   // G8b-3b: NativeLegacyDisplay.cpp
+// kb13 (NativeGOPSwap.h ngs_client): the display shows its newest frame again; connections of dead processes the driver still holds ([4]).
+extern "C" void native_legacy_gpu_stale(void *display);
+extern "C" {extern volatile uint32_t native_adreno_teardown[8] __attribute__((weak));}
+extern "C" int proc_selfpid(void);
 static uint64_t ngsNowMs() {uint64_t ns=0;absolutetime_to_nanoseconds(mach_absolute_time(),&ns);return ns/1000000ull;}
 static uint64_t ngsNowUs() {uint64_t ns=0;absolutetime_to_nanoseconds(mach_absolute_time(),&ns);return ns/1000ull;}
 // Counters for the [g8] rows, copied from the state machine (under gate).
@@ -252,7 +259,17 @@ void NativeGOPPresenter::act(const NgsAction &a) {
     if(a.x_row){char line[200];if(ngr_x_row(line,sizeof line,&a.x)>0)IOLog("AMETHYST G8: %s\n",line);}   // G8a boot 4
     if(a.switched_off)IOLog("AMETHYST G8: [g8o] uptime %llu ms presenter OFF\n",(unsigned long long)ngsNowMs());
     if(a.switched_off)IOLog("g8 presenter off: %u failures in this boot; every frame takes the CPU copy until %s\n",NGS_FAILURE_LIMIT,NativeGOPPresenter::retryText());
+    if(a.evicted)IOLog("AMETHYST G8: [g8e] uptime %llu ms frame %llu let go: %s\n",(unsigned long long)ngsNowMs(),(unsigned long long)a.evicted_frame,
+                       a.evicted==NGS_EV_UNSEEN?"nobody picked it up in 100 ms":a.evicted==NGS_EV_NOMAP?"it could not be mapped in time":"the process that held it is gone");
     if(a.notify)native_legacy_gpu_complete(a.display,a.status);
+    if(a.repaint)native_legacy_gpu_stale(a.display);   // last: after the CPU copy a notify may have caused
+}
+// kb13: when the CPU took over, why, and when the GPU was back (a copy taken under the gate, say = which row is due).
+void NativeGOPPresenter::sayFall(const NgsFall &f) {
+    if(f.say==1)IOLog("AMETHYST G8: [g8e] uptime %llu ms fallback starts: the CPU copies since uptime %llu ms: %s (frame %llu)\n",(unsigned long long)ngsNowMs(),
+        (unsigned long long)f.since_ms,f.why==NGS_WHY_BUSY?"an earlier frame is still out":f.why==NGS_WHY_OFF?"the presenter is off":"no client is waiting",(unsigned long long)f.frame);
+    if(f.say==2)IOLog("AMETHYST G8: [g8e] uptime %llu ms the GPU is back after %llu ms, %llu frames copied by the CPU\n",(unsigned long long)ngsNowMs(),
+        (unsigned long long)f.last_ms,(unsigned long long)f.last_frames);
 }
 // The display driver offers a finished frame. Accepted only while the privileged GPU client is alive and waiting, no swap is pending and
 // the presenter is not off; otherwise the display driver keeps its own path (counted by it as a fallback). An accepted swap has a deadline.
@@ -266,6 +283,7 @@ bool NativeGOPPresenter::offer(void *display,IOMemoryDescriptor *memory,uint64_t
     const uint64_t onsBefore=st.ons;
     const bool accepted=ngs_offer(&st,display,memory,stride,width,height,ngsNowMs());
     const unsigned retried=st.ons!=onsBefore?st.retries:0;   // gr2b
+    const NgsFall fell=st.fall;st.fall.say=0;   // kb13
 #if AMETHYST_G8D
     uint32_t raw[20]={};bool rawRow=false;unsigned rawIndex=0;
 #if AMETHYST_G8D2
@@ -297,6 +315,7 @@ bool NativeGOPPresenter::offer(void *display,IOMemoryDescriptor *memory,uint64_t
     }
     publish();
     IOLockUnlock(gate);
+    sayFall(fell);
     if(retried)IOLog("AMETHYST G8: [g8o] uptime %llu ms presenter ON again after a calm time, try %u of %u\n",(unsigned long long)ngsNowMs(),retried,NGS_RETRIES);
 #if AMETHYST_G8D
     if(rawRow)IOLog("AMETHYST G8: [g8y] hint %u +256: %08x %08x %08x %08x | %08x %08x %08x %08x | %08x %08x %08x %08x | %08x %08x %08x %08x | %08x %08x %08x %08x\n",
@@ -326,8 +345,12 @@ void NativeGOPPresenter::expireThunk(thread_call_param_t self,thread_call_param_
     // offer can re-arm it meanwhile, the expired swap blocks offers until it is released); the second firing marks it overdue.
     const uint64_t seq=reinterpret_cast<uint64_t>(sequence);
     if(ngs_expire(&p->st,seq,ngsNowMs(),&a)==NGS_OK) {
-        uint64_t later;clock_interval_to_deadline(NGS_OVERDUE_MS-NGS_DEADLINE_MS,kMillisecondScale,&later);
-        thread_call_enter1_delayed(p->expiry,sequence,later);
+#if AMETHYST_G8D
+        if(a.evicted)ngd_done(&g8dDamage,0,1,0,0,0,0,0);   // kb13: not copied: the next one is whole
+#endif
+        if(a.evicted) {}   // kb13: gone, no second look; the next offer arms the timer for itself
+        else {uint64_t later;clock_interval_to_deadline(NGS_OVERDUE_MS-NGS_DEADLINE_MS,kMillisecondScale,&later);
+        thread_call_enter1_delayed(p->expiry,sequence,later);}
     } else overdue=ngs_overdue(&p->st,seq,ngsNowMs(),&a)==NGS_OK && !ngs_warmup(&p->st,seq) && ngpOverdueRows<NGP_OVERDUE_ROWS;
     if(overdue)++ngpOverdueRows;
     p->publish();
@@ -354,7 +377,17 @@ IOReturn NativeGOPPresenter::waitSwap(task_t task,uint64_t timeoutMs,NGPSwap *ou
     uint64_t deadline;clock_interval_to_deadline((uint32_t)timeoutMs,kMillisecondScale,&deadline);
     const uint64_t began=mach_absolute_time();
     native_gop_wait_stats[0]=native_gop_wait_stats[0]+1;native_gop_wait_stats[2]=timeoutMs;
+    const uint64_t self=(uint64_t)proc_selfpid();
     IOLockLock(gate);
+    {   // kb13: a frame a dead backboardd picked up
+        NgsAction gone;
+        if(ngs_client(&st,self,&native_adreno_teardown?native_adreno_teardown[4]:0u,ngsNowMs(),&gone)==NGS_OK) {
+#if AMETHYST_G8D
+            ngd_done(&g8dDamage,0,1,0,0,0,0,0);
+#endif
+            publish();IOLockUnlock(gate);act(gone);IOLockLock(gate);
+        }
+    }
     while(online && !ngs_ready(&st)) {
         if(IOLockSleepDeadline(gate,&st,deadline,THREAD_ABORTSAFE)!=THREAD_AWAKENED) {
             IOLockUnlock(gate);
@@ -377,7 +410,13 @@ IOReturn NativeGOPPresenter::waitSwap(task_t task,uint64_t timeoutMs,NGPSwap *ou
     memory->release();
     IOLockLock(gate);
     if(!map || !map->getVirtualAddress() || ngs_attach_map(&st,sequence,map)!=NGS_OK) {
-        publish();IOLockUnlock(gate);OSSafeReleaseNULL(map);__atomic_fetch_add(&native_gop_gpu_failures,1,__ATOMIC_RELAXED);return kIOReturnNoMemory;
+        NgsAction lost;const bool letGo=ngs_unmapped(&st,sequence,&lost)==NGS_OK;   // kb13
+#if AMETHYST_G8D
+        if(letGo)ngd_done(&g8dDamage,0,1,0,0,0,0,0);
+#endif
+        publish();IOLockUnlock(gate);OSSafeReleaseNULL(map);__atomic_fetch_add(&native_gop_gpu_failures,1,__ATOMIC_RELAXED);
+        if(letGo)act(lost);
+        return kIOReturnNoMemory;
     }
     out->sequence=sequence;out->address=map->getVirtualAddress();out->bytes=map->getLength();out->stride=stride;
     out->width=width;out->height=height;out->format=NGP_BGRX8888;out->reserved=0;
@@ -411,8 +450,10 @@ IOReturn NativeGOPPresenter::completeSwap(uint64_t sequence,int status,uint32_t 
     if(rc==NGS_OK && a.notify && !a.status)ngr_lat_add(&lat,ngsNowMs()-st.done_offered_ms);
     NgsWarmFrame warm={};
     const int warmRow=rc==NGS_OK && ngs_warm_completed(&st,sequence,status,ngsNowMs(),&warm);   // G8a boot 2: once per warm-up swap
+    const NgsFall fell=st.fall;st.fall.say=0;   // kb13
     publish();
     IOLockUnlock(gate);
+    sayFall(fell);
     if(warmRow){char line[128];if(ngr_warm_row(line,sizeof line,(unsigned)sequence,&warm)>0)IOLog("AMETHYST G8: %s\n",line);}
     if(rc!=NGS_OK)return kIOReturnBadArgument;
     act(a);
@@ -473,6 +514,7 @@ void NativeGOPPresenter::logRow(unsigned seconds,uint32_t gpuFaults,uint32_t gpu
     c.refused=st.refused;c.refused_off=st.refused_off;c.stale=st.stale;c.warm=st.warm;c.off=st.disabled && !(undecided && st.swap.switched_off)?1:0;
     c.late=st.late;c.late_bad=st.late_bad;c.overdue=st.window?st.window_overdue:st.overdue-(undecided?1:0);c.dead=st.dead;c.presenter_failures=st.failures-(undecided && st.failures?1:0);
     ngr_late_note(&late,c.overdue,st.overdue_ms);const uint64_t lateAt=late.at_ms;   // gr2c
+    const NgsFall fall=st.fall;const int evictOn=st.evict;uint64_t let[NGS_EV_KINDS];memcpy(let,st.evicted,sizeof let);const uint64_t rowMs=ngsNowMs();   // kb13
     char irow[200];
     const int iok=ngi_row(irow,sizeof irow,seconds,&interval,ngr_cpu(&c));   // G8b-1
     char trow[200];
@@ -494,6 +536,15 @@ void NativeGOPPresenter::logRow(unsigned seconds,uint32_t gpuFaults,uint32_t gpu
     if(st.rule || st.offs)
         IOLog("AMETHYST G8: [g8o] t=%u s presenter %s: switched off %llu times, on again %llu, calm-time tries %u of %u%s, frames not counted %llu\n",seconds,c.off?"OFF":"on",
               (unsigned long long)st.offs,(unsigned long long)st.ons,st.retries,NGS_RETRIES,st.no_retry?" (no more: a recovery failed)":"",(unsigned long long)st.forgiven);
+    IOLog("AMETHYST G8: [g8e] t=%u s switch=%s frames let go: not picked up %llu, not mapped %llu, dead process %llu; newest frame shown again %u times; fallbacks %llu, longest %llu ms; "
+          "now %s for %llu ms, %llu frames\n",seconds,evictOn?"on":"off",(unsigned long long)let[NGS_EV_UNSEEN],(unsigned long long)let[NGS_EV_NOMAP],(unsigned long long)let[NGS_EV_DEAD],
+          native_legacy_repaints,(unsigned long long)fall.count,(unsigned long long)fall.longest_ms,fall.on && fall.said?"the CPU copies":"the GPU presents",
+          fall.on && fall.said?(unsigned long long)(rowMs-fall.since_ms):0ull,fall.on && fall.said?(unsigned long long)fall.frames:0ull);   // kb13
+    {   // gr2e: who really put the frames on the screen (one caller, a row a minute)
+        static NgsShown shown;ngs_shown(&shown,rowMs,c.completions,native_legacy_cpu_shown);
+        IOLog("AMETHYST G8: [g8e] t=%u s frames shown in %llu ms: GPU +%llu CPU +%llu; since boot GPU %llu CPU %llu\n",seconds,(unsigned long long)shown.d_ms,
+              (unsigned long long)shown.d_gpu,(unsigned long long)shown.d_cpu,(unsigned long long)shown.gpu,(unsigned long long)shown.cpu);
+    }
     char row[448];
     if(ngr_row(row,sizeof row,seconds,&c)>0)IOLog("AMETHYST G8: %s\n",row);
     if(iok>0)IOLog("AMETHYST G8: %s\n",irow);

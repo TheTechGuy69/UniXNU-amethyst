@@ -320,6 +320,57 @@ def msg_fill(run_dir):
     return (int(mb), int(mk) * 4096) if mb is not None and mk is not None else None
 
 
+def frames_shown(text):
+    """Per minute row: (t, frames shown by the GPU, by the CPU, Safari's GPU jobs) since the row before. The [g8e] rows count them; a log from before gr2e
+    has only the presenter's totals ([g8] done, cpu): the same numbers, used when there is no [g8e] row."""
+    rows = [tuple(map(int, m)) for m in re.findall(r"\[g8e\] t=(\d+) s frames shown in \d+ ms: GPU \+(\d+) CPU \+(\d+);", text)]
+    if not rows:
+        last = (0, 0)
+        for t, g, c in re.findall(r"\[g8\] t=(\d+) s presenter=\w+ .*?\bdone=(\d+) .*?\bcpu=(\d+)", text):
+            rows.append((int(t), int(g) - last[0], int(c) - last[1]))
+            last = (int(g), int(c))
+    jobs = {}
+    for t, pid, n in re.findall(r"\[gr2\] t=(\d+) s jobs of com\.apple\.WebKit\.GP \(pid (\d+)\): (\d+)", text):
+        jobs.setdefault(int(t), {})[pid] = int(n)
+    seen, out = {}, []
+    for t, g, c in rows:
+        n = 0
+        for pid, total in jobs.get(t, {}).items():
+            n += total - seen.get(pid, 0)
+            seen[pid] = total
+        out.append((t, g, c, n))
+    return out
+
+
+def frames_judge(rows, conf):
+    """Judged by counted frames, never by "presenter on". Returns (faults, frames share of the GPU in percent, Safari jobs in GPU minutes, all of them)."""
+    g, c = sum(r[1] for r in rows), sum(r[2] for r in rows)
+    share = 100.0 * g / (g + c) if g + c else 0.0
+    faults = []
+    if len(rows) < conf["min_rows"]:
+        faults.append(f"only {len(rows)} minute rows, {conf['min_rows']} needed")
+    begun = [r for i, r in enumerate(rows) if any(x[1] for x in rows[:i + 1])]   # before its first frame the GPU cannot be blocked
+    if not begun:
+        faults.append("the GPU showed no frame")
+    by_cpu = [r[2] >= conf["busy"] and r[1] * 10 < r[2] for r in begun]
+    for i in range(len(begun) - 1):
+        if by_cpu[i] and by_cpu[i + 1]:
+            faults.append(f"the CPU showed the frames at t={begun[i][0]} and t={begun[i + 1][0]} s: the GPU did not come back")
+            break
+    busy = [i for i, r in enumerate(begun) if r[1] + r[2] >= conf["busy"]]
+    if busy and by_cpu[busy[-1]]:
+        faults.append(f"the last busy minute (t={begun[busy[-1]][0]} s) came from the CPU")
+    if begun and share < conf["gpu_share"]:
+        faults.append(f"the GPU showed only {share:.1f} % of all frames, {conf['gpu_share']} % needed")
+    good = gi = ci = 0   # the job rows come every few minutes: such a stretch counts only as a whole
+    for r in rows:
+        gi, ci = gi + r[1], ci + r[2]
+        if r[3]:
+            good += r[3] if gi and gi >= 9 * ci else 0
+            gi = ci = 0
+    return faults, share, good, sum(r[3] for r in rows)
+
+
 def cmd_check(a):
     _, st = stage_of(a.stage)
     image = xp(st["image"])
@@ -381,6 +432,15 @@ def cmd_check(a):
             hit = re.search(rx, last, re.M) is not None
             ok &= hit
             rows.append(("last slot: " + rx, "found" if hit else "MISSING"))
+    if st.get("frames_shown"):
+        shown = frames_shown(text)
+        faults, share, good, webkit = frames_judge(shown, st["frames_shown"])
+        ok &= not faults
+        rows += [("frames shown: " + f, "FAULT") for f in faults] or [("frames shown: the GPU did it, and came back after every gap", "found")]
+        print("frames shown by GPU / CPU, Safari's GPU jobs, per minute:")
+        for t, g, c, n in shown:
+            print(f"  t={t:<5} GPU {g:>5}  CPU {c:>5}  Safari jobs {n:>5}")
+        print(f"  all: GPU {share:.1f} %; Safari jobs in stretches shown by the GPU (90 % or more): {good} of {webkit}")
     print(f"stage {a.stage}, log {tilde(msgbuf)}")
     for what in st.get("not_tested", []):
         print(f"  NOT TESTED in this boot: {what}")

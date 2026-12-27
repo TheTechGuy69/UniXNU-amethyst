@@ -145,6 +145,14 @@ static bool nativeLegacySwitch(uint32_t bit) {
     return (mask&bit)!=0;
 }
 static void nativeLegacyF0(unsigned i) {native_legacy_f0[i]=native_legacy_f0[i]+1;}
+// kb13 (PLAN-min-boots.md 16): the presenter's switch, bit 32 (a 64-bit read), and how often the newest frame was shown again after a late GPU copy.
+extern "C" {volatile uint32_t native_legacy_repaints;}
+extern "C" {volatile uint32_t native_legacy_cpu_shown;}   // gr2e: frames the CPU put on the screen (not black, not a repaint)
+static bool nativeLegacyEvict() {
+    static int on=-1;
+    if(on<0) {uint64_t wide=0;on=PE_parse_boot_argn("amethyst-webkit-lc",&wide,sizeof(wide)) && (wide&NATIVE_LEGACY_BIT_EVICT)?1:0;}
+    return on==1;
+}
 // G7f-2c-2 (sections 43-44): native_legacy_lat (NativeLegacyRequest.h) for the probe: [0..7] swap-to-retire latency buckets (ms <16 <33 <50
 // <100 <200 <500 <1000 >=1000), [8] the longest (ms), [9..14] backlog at the first poll (0..4, 5+), [15] untracked (more than 8 open).
 extern "C" {volatile uint32_t native_legacy_copy_lat[16];}
@@ -259,7 +267,7 @@ protected:
         if(!fenceTimer)return;
         fenceTimer->cancelTimeout();
         if(IOWorkLoop *loop=getWorkLoop())loop->removeEventSource(fenceTimer);
-        OSSafeReleaseNULL(fenceTimer);fenceState={};dropLate(13);
+        OSSafeReleaseNULL(fenceTimer);fenceState={};dropLate(13);dropShown();
     }
     static void fenceFired(OSObject *owner,IOTimerEventSource *) {static_cast<NativeLegacyDisplay *>(owner)->fenceTick();}
     void fenceTick() {lateTick();transferred=false;kickSwapQueue();}
@@ -328,6 +336,33 @@ protected:
         OSSafeReleaseNULL(source);shadowValid=false;
         return ok;
     }
+    // kb13: what the CPU put on the screen while the GPU still held an earlier frame. That GPU copy may land later, on top of it: when the
+    // presenter hears its end, the newest frame is shown again. The surface is the one on the screen (no later swap was shown), so the client does
+    // not draw into it. Work loop only.
+    OSObject *shown=nullptr;bool shownBlank=false,shownNewer=false;
+    void dropShown() {if(shown)shown->release();shown=nullptr;shownBlank=shownNewer=false;}
+    void keepShown(OSObject *surface) {   // surface nullptr: black
+        if(!nativeLegacyEvict())return;
+        if(surface)surface->retain();
+        dropShown();shown=surface;shownBlank=!surface;shownNewer=true;
+    }
+public:   // called from native_legacy_gpu_stale
+    void gpuStale() {
+        if(!shownNewer || gpuRequest || native_legacy_frozen)return;   // gpuRequest: a newer frame is already on its way to the GPU
+        if(shown?lateCopy(shown):shownBlank && blackScreen()) {
+            native_legacy_repaints=native_legacy_repaints+1;G8D_WHOLE();   // not copiesDone: no new frame, and a waiting late frame is newer than this one
+        }
+    }
+protected:
+    bool blackScreen() {
+        PE_Video v={};uint32_t w=0,h=0;getDisplayDimensions(&w,&h);
+        if(!bootMapping || PE_current_console(&v) || v.v_baseAddr!=bootMapping->getPhysicalAddress() || v.v_width!=w || v.v_height!=h || v.v_depth!=32 || v.v_rotate ||
+           !native_legacy_surface_bounds(w,h,v.v_rowBytes,bootMapping->getLength(),bootMapping->getLength()) || !native_legacy_prepare_scanout())return false;
+        shadowValid=false;
+        const bool ok=native_legacy_fill_pixels(reinterpret_cast<volatile void *>(bootMapping->getVirtualAddress()),bootMapping->getLength(),v.v_rowBytes,w,h,0xff000000U);
+        __asm__ volatile("dsb sy" ::: "memory");
+        return ok;
+    }
     void lateTick() {
         if(!late.surface || !fenceTimer)return;
         uint32_t submitted=0,retired=0;
@@ -341,7 +376,7 @@ protected:
         if(step==NATIVE_LEGACY_LATE_WAIT){fenceTimer->setTimeoutUS(1000);return;}
         if(native_legacy_frozen) {native_legacy_frozen_counts[1]=native_legacy_frozen_counts[1]+1;dropLate(12);return;}   // GR-1a2
         if(step==NATIVE_LEGACY_LATE_PRESENT) {
-            if(lateCopy(const_cast<OSObject *>(static_cast<const OSObject *>(late.surface)))){++copiesDone;G8D_WHOLE();dropLate(11);}
+            if(lateCopy(const_cast<OSObject *>(static_cast<const OSObject *>(late.surface)))){keepShown(const_cast<OSObject *>(static_cast<const OSObject *>(late.surface)));++copiesDone;G8D_WHOLE();native_legacy_cpu_shown=native_legacy_cpu_shown+1;dropLate(11);}
             else dropLate(13);
             return;
         }
@@ -570,7 +605,7 @@ public:
             native_legacy_frame_observed(1,0,0,0,0,0);
             {const uint32_t colors[4]={0xff000000U,0,0,0};const uint64_t counts[4]={(uint64_t)bw*bh,0,0,0};native_legacy_frame_colors_observed(colors,counts,0);}
             native_legacy_transfer_observed(kIOReturnSuccess,request,blankLength);
-            ++copiesDone;G8D_WHOLE();
+            ++copiesDone;G8D_WHOLE();keepShown(nullptr);
             finishTransfer(request);
             return;
         }
@@ -642,7 +677,7 @@ public:
         if(!gpuBypass && native_legacy_gpu_offer(this,memory,sourceStride,width,height)) {
             // The GPU writes the scanout memory behind the CPU's back: the differential copy's picture of it is stale from now on.
             native_legacy_swap_stage(1);
-            shadowValid=false;gpuRequest=request;gpuLength=length;transferred=true;return;
+            shadowValid=false;gpuRequest=request;gpuLength=length;transferred=true;dropShown();if(nativeLegacyEvict())dropLate(12);return;
         }
         IOMemoryMap *source=memory->map(kIOMapAnywhere|kIOMapReadOnly);
         if(!source || !source->getVirtualAddress() || source->getLength()<allocation) {
@@ -712,7 +747,8 @@ public:
         {uint64_t copyEnd;__asm__ volatile("isb\n\tmrs %0, cntpct_el0":"=r"(copyEnd));native_legacy_copy_timing_observed(copyEnd-copyStart,stored);}
         OSSafeReleaseNULL(source);transferred=true;
         native_legacy_transfer_observed(kIOReturnSuccess,request,length);
-        ++copiesDone;G8D_WHOLE();
+        ++copiesDone;G8D_WHOLE();native_legacy_cpu_shown=native_legacy_cpu_shown+1;
+        if(!gpuBypass)keepShown(surface);   // kb13: not the CPU copy of the late frame itself
         finishTransfer(request);
     }
     // The GPU client reported its copy (status 0) or lost it. Success retires the swap like a finished copy; anything else uses the CPU copy.
@@ -915,6 +951,13 @@ public:
 };
 OSDefineMetaClassAndStructors(NativeLegacyDisplay,IOMobileFramebufferLegacy)
 IOService *native_legacy_display_allocate(void) {return new NativeLegacyDisplay;}
+// kb13 (NativeGOPPresenter.cpp act): a late GPU copy ended, on the work loop.
+extern "C" void native_legacy_gpu_stale(void *object) {
+    NativeLegacyDisplay *display=static_cast<NativeLegacyDisplay *>(object);
+    if(!display)return;
+    auto action=[](OSObject *owner,void *,void *,void *,void *)->IOReturn {static_cast<NativeLegacyDisplay *>(owner)->gpuStale();return kIOReturnSuccess;};
+    if(IOWorkLoop *loop=display->getWorkLoop())loop->runAction(action,display);else display->gpuStale();
+}
 extern "C" void native_legacy_gpu_complete(void *display,int status) {if(display)static_cast<NativeLegacyDisplay *>(display)->gpuComplete(status);}
 // G8b-3b: the render server's presenter client ended (NativeGOPPresenter.cpp, after its abandoned swap was reported): reset on the work loop.
 extern "C" void native_legacy_client_gone(void) {

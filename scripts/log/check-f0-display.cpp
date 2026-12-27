@@ -17,7 +17,8 @@ enum {kIOReturnSuccess=0,kIOReturnNotReady=1,kIOReturnBadArgument=2,kIOReturnNoM
 #define OSSafeReleaseNULL(x) ((x)=nullptr)
 struct OriginalLegacySwapRequest {unsigned char raw[3200];};
 static uint32_t gSwitches;
-static bool PE_parse_boot_argn(const char *name,void *v,unsigned long) {if(!strcmp(name,"amethyst-webkit-lc")) {*(uint32_t *)v=gSwitches;return true;}return false;}
+static bool gEvict;   // kb13: bit 32 of the switch number, seen only by a 64-bit read
+static bool PE_parse_boot_argn(const char *name,void *v,unsigned long n) {if(!strcmp(name,"amethyst-webkit-lc")) {if(n==8)*(uint64_t *)v=gSwitches|(gEvict?1ull<<32:0);else *(uint32_t *)v=gSwitches;return true;}return false;}
 static unsigned legacyArg(const char *,unsigned preset,unsigned) {return preset;}
 static uint64_t gNow=1000000;
 static uint64_t mach_absolute_time() {return gNow;}
@@ -25,13 +26,14 @@ static void absolutetime_to_nanoseconds(uint64_t a,uint64_t *n) {*n=a;}
 static void nanoseconds_to_absolutetime(uint64_t a,uint64_t *n) {*n=a;}
 struct PE_Video {uint64_t v_baseAddr,v_width,v_height,v_depth,v_rotate,v_rowBytes;};
 static int PE_current_console(PE_Video *v) {*v={4096,8,8,32,0,32};return 0;}
-struct OSObject {virtual ~OSObject() {} virtual void *metaCast(const char *) {return this;} void retain() {} void release() {}};
+struct OSObject {int id=0,refs=0;virtual ~OSObject() {} virtual void *metaCast(const char *) {return this;} void retain() {++refs;} void release() {--refs;}};
 struct IOMemoryMap : OSObject {unsigned char *p;uint64_t n;uint64_t getPhysicalAddress() {return 4096;}uint64_t getVirtualAddress() {return (uint64_t)p;}uint64_t getLength() {return n;}};
 static unsigned char gScreen[256],gPixels[256];
 struct IOMemoryDescriptor : OSObject {IOMemoryMap *map(int) {static IOMemoryMap m;m.p=gPixels;m.n=256;return &m;}uint64_t getLength() {return 256;}};
 struct Timer {unsigned armed=0;void setTimeoutUS(uint64_t us) {armed=(unsigned)us;}};
 static IOMemoryDescriptor gMemory;
-static IOMemoryDescriptor *native_legacy_surface_descriptor(OSObject *) {return &gMemory;}
+static OSObject *gSource;static int gShown;   // kb13: the surface being read, the frame on the screen (0 black)
+static IOMemoryDescriptor *native_legacy_surface_descriptor(OSObject *s) {gSource=s;return &gMemory;}
 static uint64_t native_legacy_surface_width(OSObject *) {return 8;}
 static uint64_t native_legacy_surface_height(OSObject *) {return 8;}
 static uint64_t native_legacy_surface_stride(OSObject *) {return 32;}
@@ -53,8 +55,11 @@ static uint32_t amethyst_kb_probe_request,amethyst_kb_probe_done;
 static void amethyst_kb_probe(uint32_t,IOMemoryDescriptor *,OSObject *,uint32_t,uint32_t,uint64_t,uint64_t,const PE_Video &) {}
 static void *IOMallocAligned(vm_size_t,int) {return nullptr;}
 static unsigned gCpuCopies,gAccepted,gRefused;static bool gCopying;
-static bool native_legacy_gpu_offer(void *,IOMemoryDescriptor *,uint64_t,uint32_t,uint32_t) {if(gCopying) {++gRefused;return false;}gCopying=true;++gAccepted;return true;}
-static bool testCopy(...) {++gCpuCopies;return true;}
+static bool (*gOffer)(int);   // kb13: the presenter's real state machine
+static bool native_legacy_gpu_offer(void *,IOMemoryDescriptor *,uint64_t,uint32_t,uint32_t) {if(gOffer)return gOffer(gSource->id);if(gCopying) {++gRefused;return false;}gCopying=true;++gAccepted;return true;}
+static bool testCopy(...) {++gCpuCopies;gShown=gSource->id;return true;}
+static bool testFill(...) {gShown=0;return true;}
+#define native_legacy_fill_pixels testFill
 #define native_legacy_copy_pixels testCopy
 struct IOMobileFramebufferLegacy {
     unsigned char family[8000]={};unsigned completed=0;
@@ -73,14 +78,16 @@ struct Display : IOMobileFramebufferLegacy {
     void getDisplayDimensions(uint32_t *w,uint32_t *h) {*w=8;*h=8;} void armVsync() {} void publishPresent() {} void dropLate(unsigned) {late={};}
     void lateTick() {} int gpuWrote(const void *) {return wrote;}
     const OriginalLegacySwapRequest *pendingSwapRequest() {const OriginalLegacySwapRequest *h;memcpy(&h,reinterpret_cast<unsigned char *>(this)+5480,8);return h;}
-    void queue(OriginalLegacySwapRequest *r) {   // the family: a BSD TAILQ insert, then a kick
-        memset(r,0,sizeof *r);static OSObject surface;OSObject *s=&surface;memcpy(r->raw+2624,&s,8);
+    void queue(OriginalLegacySwapRequest *r,OSObject *s=nullptr,bool blank=false) {   // the family: a BSD TAILQ insert, then a kick
+        memset(r,0,sizeof *r);static OSObject surface;if(!s && !blank)s=&surface;memcpy(r->raw+2624,&s,8);
         unsigned char *q=reinterpret_cast<unsigned char *>(this)+5472,*tail;memcpy(&tail,q+16,8);
         memcpy(r->raw+2968,&tail,8);memcpy(tail,&r,8);unsigned char *own=r->raw+2960;memcpy(q+16,&own,8);
         kickSwapQueue();
     }
 METHODS
+SHOWN
 };
+// CUT (check-boot1.py kb13: check-kb13.cpp follows here instead)
 static int bad;
 static void expect(const char *what,bool ok) {if(!ok) {printf("  FAULT: %s\n",what);++bad;}}
 static void reset() {gCopying=false;gCpuCopies=gAccepted=gRefused=0;memset(native_legacy_copy_fence,0,sizeof native_legacy_copy_fence);CLEAR}

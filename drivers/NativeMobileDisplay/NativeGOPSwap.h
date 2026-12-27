@@ -32,6 +32,19 @@
 // NGS_X_ROWS): the kernel's timestamps and the render backlog the display driver measured for that frame.
 #define NGS_OVERDUE_MS 1000u
 #define NGS_X_ROWS 32u
+// kb13 (PLAN-min-boots.md 16; NgsState.evict, off: the code before): a frame nobody can finish any more is let go, so later frames go to the GPU
+// again. gr2c's 12705 was not picked up within the deadline (nobody may pick up an expired frame); gr2d's 4296 was picked up by a backboardd that
+// died, and the plugin's connection (the GPU driver's) tells the presenter nothing. A frame the living client holds is NEVER let go: the GPU may
+// still read it; its late completion frees it, as before.
+enum {NGS_EV_UNSEEN = 1, NGS_EV_NOMAP = 2, NGS_EV_DEAD = 3, NGS_EV_KINDS = 4};
+// Why the CPU copies, for the log only (kept with the switch off too).
+enum {NGS_WHY_NONE = 0, NGS_WHY_CLIENT = 1, NGS_WHY_BUSY = 2, NGS_WHY_OFF = 3};
+#define NGS_FALL_SAY 3u        // a fallback is said from its third frame on: one or two frames beside a late one are ordinary
+#define NGS_FALL_ROWS 40u      // rows a boot, starts and ends together
+typedef struct {
+    int on, said, why, say;    // say: 1 start, 2 end: a row is due (the presenter takes it under the gate)
+    uint64_t frames, since_ms, frame, count, longest_ms, last_ms, last_frames, rows;   // frame: the one that holds the place (BUSY)
+} NgsFall;
 enum {NGS_X_LATE = 1, NGS_X_BAD = 2, NGS_X_OVERDUE = 3, NGS_X_DEAD = 4};
 typedef struct {
     uint64_t sequence, offered_ms, delivered_ms, done_ms;
@@ -47,6 +60,7 @@ typedef struct {
 typedef struct {
     int offered, delivered, expired;
     int overdue;                         // G8a boot 4: no completion by NGS_OVERDUE_MS (counted once)
+    uint64_t owner;                      // kb13: the client (process) that picked it up
     int switched_off;                    // gr2b: this swap's overdue mark was the failure that switched the presenter off
     int32_t depth;                       // set by the presenter after an accepted offer (NgsXFrame.depth)
     uint64_t delivered_at_ms;
@@ -82,6 +96,9 @@ typedef struct {
     unsigned retries;
     uint64_t off_seen_ms, offs, ons;
     uint64_t overdue_ms;                 // gr2c: when the newest overdue mark was made (0 none), for the screen
+    int evict;                           // kb13's switch
+    uint64_t client, evicted[NGS_EV_KINDS];   // client: the process of the newest WAIT
+    NgsFall fall;
 } NgsState;
 #define NGS_CALM_MS 60000u
 #define NGS_RETRIES 3u
@@ -100,6 +117,9 @@ typedef struct {
     void *display;
     int status;
     int switched_off;     // this transition reached the failure limit
+    int evicted;          // kb13: NGS_EV_*, this transition let frame evicted_frame go
+    uint64_t evicted_frame;
+    int repaint;          // kb13: the GPU may have written this old frame over a newer one: the display shows its newest again
     int x_row;            // G8a boot 4: log x as a [g8x] row
     NgsXFrame x;
 } NgsAction;
@@ -163,11 +183,42 @@ static inline int ngs_retry(NgsState *s, uint64_t now_ms) {
 static inline int ngs_undecided(const NgsState *s, uint64_t now_ms) {
     return s->rule && !s->window && s->swap.offered && s->swap.overdue && s->swap.sequence > s->warmup_swaps && s->overdue && now_ms - s->swap.offered_at_ms < NGS_UNDECIDED_MS;
 }
+// kb13, log only: a frame the GPU did not take, and the first one it finished again.
+static inline void ngs_fall_refused(NgsState *s, int why, uint64_t now_ms) {
+    NgsFall *f = &s->fall;
+    if (!f->on) {f->on = 1; f->said = 0; f->frames = 0; f->since_ms = now_ms; f->why = why; f->frame = why == NGS_WHY_BUSY ? s->swap.sequence : 0;}
+    if (++f->frames == NGS_FALL_SAY) {f->said = 1; ++f->count; if (f->rows < NGS_FALL_ROWS) {++f->rows; f->say = 1;}}
+}
+static inline void ngs_fall_over(NgsState *s, uint64_t now_ms) {
+    NgsFall *f = &s->fall;
+    if (!f->on) return;
+    f->on = 0;
+    if (!f->said) return;
+    f->last_ms = now_ms - f->since_ms; f->last_frames = f->frames;
+    if (f->last_ms > f->longest_ms) f->longest_ms = f->last_ms;
+    if (f->rows < NGS_FALL_ROWS) {++f->rows; f->say = 2;}
+}
+// gr2e: frames that reached the screen, by the GPU (finished in time) and by the CPU, since the last row and since boot. Counted, whatever the
+// presenter says about itself. A late GPU frame counts for the CPU, which showed it at the deadline.
+typedef struct {uint64_t ms, gpu, cpu; uint64_t d_ms, d_gpu, d_cpu;} NgsShown;
+static inline void ngs_shown(NgsShown *n, uint64_t now_ms, uint64_t gpu, uint64_t cpu) {
+    n->d_ms = n->ms ? now_ms - n->ms : 0; n->d_gpu = gpu - n->gpu; n->d_cpu = (uint32_t)(cpu - n->cpu);
+    n->ms = now_ms; n->gpu = gpu; n->cpu = cpu;
+}
+// kb13: let the held frame go: its resources back to the caller, the place free. The caller has made sure that no GPU work can read it.
+static inline void ngs_evict(NgsState *s, int kind, NgsAction *a) {
+    a->release = 1; a->memory = s->swap.memory; a->map = s->swap.map;
+    a->evicted = kind; a->evicted_frame = s->swap.sequence;
+    ++s->evicted[kind];
+    ngs_swap_clear(&s->swap);
+}
 // Display: offer a finished frame. 1 accepted (the caller retained memory), 0 refused (CPU copy).
 static inline int ngs_offer(NgsState *s, void *display, void *memory, uint64_t stride, uint32_t width, uint32_t height, uint64_t now_ms) {
     if (!s->gpu_mode || !display || !memory) return 0;
-    if (s->disabled && !ngs_retry(s, now_ms)) {++s->refused_off; return 0;}
-    if (!s->online || !s->gpu_client || s->swap.offered) {++s->refused; return 0;}
+    if (s->disabled && !ngs_retry(s, now_ms)) {++s->refused_off; ngs_fall_refused(s, NGS_WHY_OFF, now_ms); return 0;}
+    if (!s->online || !s->gpu_client || s->swap.offered) {
+        ++s->refused; ngs_fall_refused(s, s->swap.offered ? NGS_WHY_BUSY : NGS_WHY_CLIENT, now_ms); return 0;
+    }
     NgsSwap n; ngs_swap_clear(&n);
     n.offered = 1; n.depth = -1; n.sequence = ++s->next_sequence; n.offered_at_ms = now_ms; n.display = display; n.memory = memory;
     n.stride = stride; n.width = width; n.height = height;
@@ -182,7 +233,7 @@ static inline int ngs_ready(NgsState *s) {s->gpu_client = 1; return s->swap.offe
 // Client: take the waiting frame (caller maps it after dropping the lock). NGS_NONE when nothing is waiting. ngs_deliver_at also keeps the time.
 static inline int ngs_deliver(NgsState *s, uint64_t *sequence) {
     if (!ngs_ready(s)) return NGS_NONE;
-    s->swap.delivered = 1;
+    s->swap.delivered = 1; s->swap.owner = s->client;
     *sequence = s->swap.sequence;
     return NGS_OK;
 }
@@ -195,6 +246,17 @@ static inline int ngs_deliver_at(NgsState *s, uint64_t *sequence, uint64_t now_m
 static inline int ngs_attach_map(NgsState *s, uint64_t sequence, void *map) {
     if (!map || !s->swap.offered || s->swap.expired || s->swap.sequence != sequence) {++s->stale; return NGS_BAD;}
     s->swap.map = map;
+    return NGS_OK;
+}
+// kb13: the frame was picked up but could not be handed over (the mapping failed, or came after the deadline). The client never got an address, so
+// nothing can read it: it goes. In time: the display is told and copies it itself (one failure, as the overdue mark would have counted).
+static inline int ngs_unmapped(NgsState *s, uint64_t sequence, NgsAction *a) {
+    ngs_action_clear(a);
+    if (!s->evict || !s->swap.offered || !s->swap.delivered || s->swap.map || s->swap.sequence != sequence) return NGS_NONE;
+    const int expired = s->swap.expired;
+    void *display = s->swap.display;
+    ngs_evict(s, NGS_EV_NOMAP, a);
+    if (!expired) {a->notify = 1; a->display = display; a->status = NGS_STATUS_ABORTED; ++s->failed; ngs_fail(s, a);}
     return NGS_OK;
 }
 
@@ -212,10 +274,11 @@ static inline int ngs_complete_at(NgsState *s, uint64_t sequence, int status, ui
         if (status) {++s->late_bad; if (!done.overdue) ngs_fail(s, a);}
         else if (!ngs_warmup(s, done.sequence) && !done.overdue) ++s->late;
         if (!done.overdue) ngs_x(s, &done, status ? NGS_X_BAD : NGS_X_LATE, status, now_ms, a);
+        if (s->evict) {a->repaint = 1; a->display = done.display;}
         return NGS_OK;
     }
     a->notify = 1; a->display = done.display; a->status = status;
-    if (status) {++s->failed; ngs_fail(s, a);} else {++s->completions; s->done_offered_ms = done.offered_at_ms;}   // failures are counted per boot, a success does not reset them
+    if (status) {++s->failed; ngs_fail(s, a);} else {ngs_fall_over(s, now_ms); ++s->completions; s->done_offered_ms = done.offered_at_ms;}   // failures are counted per boot, a success does not reset them
     return NGS_OK;
 }
 static inline int ngs_complete(NgsState *s, uint64_t sequence, int status, NgsAction *a) {
@@ -241,6 +304,21 @@ static inline int ngs_abandon_at(NgsState *s, uint64_t now_ms, NgsAction *a) {
     ngs_fail(s, a);
     return NGS_OK;
 }
+// kb13: a WAIT from process `client`. A frame another process picked up can never be finished: only backboardd may wait and there is one of it, so
+// the earlier one is dead. closing: connections of dead processes whose GPU work the driver has not ended yet; until 0 the frame stays (the GPU
+// may still read it) and the next WAIT, at most 0.5 s later, asks again. gpu_client is set again by the ngs_ready that follows.
+static inline int ngs_client(NgsState *s, uint64_t client, unsigned closing, uint64_t now_ms, NgsAction *a) {
+    ngs_action_clear(a);
+    if (!s->evict) return NGS_NONE;
+    s->client = client;
+    if (!s->swap.offered || !s->swap.delivered || s->swap.owner == client || closing) return NGS_NONE;
+    void *display = s->swap.display;
+    const uint64_t frame = s->swap.sequence;
+    ngs_abandon_at(s, now_ms, a);
+    ++s->evicted[NGS_EV_DEAD];
+    a->evicted = NGS_EV_DEAD; a->evicted_frame = frame; a->repaint = 1; a->display = display;
+    return NGS_OK;
+}
 static inline int ngs_abandon(NgsState *s, NgsAction *a) {return ngs_abandon_at(s, s->swap.offered ? s->swap.offered_at_ms : 0, a);}
 
 // Deadline check (a timer, at offer + NGS_DEADLINE_MS): an offered swap not completed in time is expired: the display is told Timeout and
@@ -253,6 +331,9 @@ static inline int ngs_expire(NgsState *s, uint64_t sequence, uint64_t now_ms, Ng
     a->notify = 1; a->display = s->swap.display; a->status = NGS_STATUS_TIMEOUT;
     {NgsWarmFrame *w = ngs_warm_frame(s, s->swap.sequence); if (w) w->expired = 1;}
     if (ngs_warmup(s, s->swap.sequence)) ++s->warm;   // G8a boot 4: after the warm-up an expiry alone is not a failure (late, overdue or dead decides)
+    // kb13: nobody picked it up, so nobody reads it. No client counts as waiting until the next WAIT: without that every frame of a stuck
+    // client would cost the display the whole deadline.
+    if (s->evict && !s->swap.delivered) {ngs_evict(s, NGS_EV_UNSEEN, a); s->gpu_client = 0;}
     return NGS_OK;
 }
 // G8a boot 4: the second timer (offer + NGS_OVERDUE_MS): an expired swap still not completed is overdue, one failure (not for warm-up swaps).

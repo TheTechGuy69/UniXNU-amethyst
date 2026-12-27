@@ -816,3 +816,97 @@ Section 15's text was only half right. Two different ways, both reproduced with 
 | none | - | third way, only in the code: mapping the frame takes over 100 ms or fails | - |
 
 "Only the death of the client frees it" (section 15) is therefore wrong for this plugin: not even that did. gr2d's first -803 (frame 2417, t=234 s) finished after a second and blocked nothing.
+
+## 17. kb13: evict the lost frame. Code and PC tests 2026-12-27, no image
+One late or lost frame must never keep the GPU presenter out. Cause: section 16, "KB-13, cause proven on the PC".
+
+### What changes (switch on)
+| Case | Before | Now |
+|---|---|---|
+| Nobody picked the frame up within 100 ms (gr2c 12705) | blocked for good | the frame is let go at 100 ms, the CPU shows it; the GPU takes the next frame as soon as the plugin asks again |
+| The backboardd that held it died (gr2d 4296) | blocked for good | let go at the first question of the new backboardd, but only when the driver has ended all GPU work of dead processes |
+| Mapping too slow or failed | blocked for good | let go at once, the client never had the address |
+| A living backboardd still holds it (gr2d 2417) | later frames by the CPU until it ends | the same: **never let go, the GPU may still read it** |
+| That late GPU copy lands on top of a newer frame | the old picture stays until the next frame | the newest frame (or black) is shown again at once |
+
+### The switch
+- All 32 bits of `amethyst-webkit-lc` are taken, but the kernel reads the number with 64 bits. kb13 is **bit 32** (+4294967296). Only the display driver and the presenter read it that way; every other reader gets the same number as before (tried with the kernel's own parser).
+- Still 10 digits: **no byte more on the command line, no q0-args needed.** Bit 33 would need an eleventh digit; the next switch after this one needs q0-args or one spare byte (985 of 1000 used).
+- Reset off + kb13 = 6435895287. Reset on + kb13 = 8583378935.
+
+### Rows
+- `[g8e] uptime .. frame N let go: ..` with the reason.
+- `[g8e] uptime .. fallback starts: ..` from the third CPU frame on, with when and why; `.. the GPU is back after .. ms`. At most 40 a boot.
+- `[g8e] t=.. s frames shown in .. ms: GPU +a CPU +b; since boot ..` once a minute: **counted frames, not "presenter on"**. A late GPU frame counts for the CPU, which showed it at the deadline; black and repaints count for nobody.
+- `[g8e] t=.. s switch=..` once a minute: totals, and who shows the frames now. The rows also come with the switch off.
+- A frame nobody picked up is no -803 any more (it blocks nothing). A frame over 1 s late at the GPU still is.
+
+### PC tests (`check-boot1.py kb13`)
+The display's real methods and the presenter's real state machine together: gr2c's and gr2d's frame order, slow and failed mapping, late frame with newer ones, black screen, 6,000 random orders. The old code fails them, the switch off gives exactly the old code's trace, 25 of 25 deliberate faults are caught. Both files compile with the kernel's recipe.
+
+Found while reading the code again, fixed, each with its own test: a repaint counted as a new frame would have dropped a newer frame still being drawn; a delayed older frame is now dropped as soon as a newer one goes to the GPU.
+
+Why a dead process' frame is safe to let go (read in the kernel source, not measured): its connections close inside its own exit, and that close waits up to 2 s for its GPU work; what does not end by then counts as an open teardown and holds the frame.
+
+### What it does not do
+- Why frame 12705 was not picked up in 100 ms, and why frames get late at all (KB-8): still unknown.
+- For a moment, from the late GPU copy to the repaint, the old picture can be seen. Preventing that means stopping the screen until the GPU is done.
+- The app may already draw into the surface of a late frame (as before). The memory itself is never given back while the GPU can read it.
+- Tearing (KB-9) stays: f2-flip.
+
+### The log check counts frames
+`unixnu_build.py check gr2e` prints a table per minute (GPU, CPU, Safari jobs) and fails when: the GPU shows under 90 % of all frames; two busy minutes in a row come from the CPU; the last busy minute comes from the CPU; fewer than 15 rows. Tried on the real logs: gr2b passes (98.7 %), gr2c (last busy minute) and gr2d (45.5 %) fail. All three had said "presenter on" to the end.
+
+### gr2e and gr2e-on (owner's word 2026-12-27)
+gr2e = gr2d + kb13, reset off, 6435895287. gr2e-on = the same kernel and add-on, reset on, 8583378935. 985 of 1000 bytes.
+
+### How many Safari jobs, how many minutes
+Old rate: 5 hangs in 13,053 jobs. Only jobs in stretches shown by the GPU count (the check adds them up).
+| Jobs without a hang | Luck, exact old rate | With the rate's own uncertainty |
+|---|---|---|
+| 3,000 | 32 % | 36 % |
+| 5,000 | 15 % | 20 % |
+| 8,000 | 4.7 % | 9 % |
+| 10,700 | 1.7 % | 5 % |
+
+Measured speed: 400 to 680 jobs a minute over a whole boot (gr2b, gr2c), up to 1,300 with much Safari and the aquarium visible (gr2c, 300 to 600 s). **8,000 jobs = about 12 to 20 minutes of Safari, so a boot of 24 minutes.** The old hangs came while Google was in use, not from the fish: jobs from Google count more than the table can say (guessed).
+
+### Boot sheet: gr2e, 24 minutes
+| Minute after the home screen | Action |
+|---|---|
+| 0-1 | Hands off |
+| 1-2 | Join Wi-Fi |
+| 2-8 | Google: three rounds, type searches slowly, open results, go back |
+| 8-11 | apple.com, scroll; one more Google round |
+| 11-13 | WebGL aquarium, **1 fish, visible and moving the whole time** (healthy sample) |
+| 13-16 | 500, then 5000 fish |
+| 16-23 | Google and normal pages again, Safari always in front; one minute of swiping at the end |
+| 23-24 | Restart to the bootloader, pull the log |
+
+**No YouTube in the whole boot** (KB-15: it ends backboardd; this replaces "not until minute 16").
+
+What counts:
+- **Table (A810 sizes):** 0 hangs with 8,000 or more counted Safari jobs = under 5 % luck, very strong evidence, together with gr2d. 3,000 to 8,000 = a good sign only. One hang = the sizes alone are not enough: gr2e-on next. Nothing here is a mathematical proof.
+- **KB-13 proven on the phone:** `let go` at least once, a `the GPU is back` row after it, and GPU frames in the following minutes. No `let go` at all = no harm seen, **the fix itself not proven**, only on the PC.
+- **KB-13 again:** the check says the GPU did not come back, or -807.
+
+## 18. tube1: YouTube ends backboardd (KB-15). Plan only, 2026-12-27
+What happens (gr2d's crash report, proven): CoreAnimation takes a full-screen layer out of the picture (`detach_layer`) to give it to the display as a layer of its own, wants to copy it with Apple's scaler (`copy_iosurface`, `create_new_iosa_manager`), gets no `IOSurfaceAccelerator` and calls `abort()`. There is no way back in that code. That the video was the layer: probable.
+
+### What it needs
+`IOSurfaceAcceleratorCreate` opens the service `AppleM2ScalerCSCDriver` and later asks for a transfer from surface to surface. No service = an error = the abort. (Read by the Scion project in iOS 27; for our iPadOS 17: probable.)
+
+### Three ways
+| Way | Who did it | Work | Judgement |
+|---|---|---|---|
+| **A. Say "one layer"**: the display publishes `IOMFBNumLayers = {MaxNumLayers: 1}`, so CoreAnimation never detaches a layer and draws the video with the GPU like everything else | UniXNU's own display driver (`publishOneLayer`, for exactly this abort text). **Our driver does not have it** (proven) | about 10 lines | **First.** The GPU does the scaling, no new service |
+| B. A stand-in scaler service, copies by the CPU | Scion (scion-kernel PR 413, iOS 27, Galaxy S9): 1504x1128 in about 15 ms, video formats only, RGB refused | about 1,000 lines and an interface that must be read again for 17.7.11 | Only if A is not enough, or when VideoToolbox or the camera ask for the scaler |
+| C. The same service, copies by the GPU | nobody found | B + a new GPU path in the kernel | Not now |
+
+### Steps
+1. PC, read only: does QuartzCore of 21H461 read `IOMFBNumLayers`, and what does it do without it? If not: STOP, B.
+2. A with its own switch (the next one needs q0-args or a spare byte), a row for "one layer published", a count of refused opens of the scaler, a new code from -881 on.
+3. Boot: YouTube three times, also full screen and turned; pass = no respring and a moving picture. The decoder itself and the missing sound are separate questions (w6-video).
+
+Risks: a full-screen video costs GPU time instead of a free display layer; the colours of a video now come from the GPU path (guessed: right). Scion's licence is not standard: read only, no code copied.
+Commit: pass "OUR tube", fail "the people may not watch".

@@ -418,6 +418,8 @@ static inline int native_legacy_take_head(unsigned char *queue, const void *requ
 #define NATIVE_LEGACY_BIT_F0 8388608u
 #define NATIVE_LEGACY_BIT_RETIRE 134217728u
 #define NATIVE_LEGACY_BIT_PRESENT 1073741824u   // gr2b: NativeGOPSwap.h rule
+// kb13: bit 32, above the 32 the other readers see: only a 64-bit read finds it (PE_parse_boot_argn reads 64 bits). 4294967296 more, still 10 digits.
+#define NATIVE_LEGACY_BIT_EVICT (1ull<<32)
 // native_legacy_f0: queue kicks that came while the GPU still copied a frame, frames taken a second time (offer or CPU copy) while the GPU
 // still copied them, refused retirements, refused retirements after which the queue was let go on.
 enum {NATIVE_LEGACY_F0_KICKS=0,NATIVE_LEGACY_F0_TWICE=1,NATIVE_LEGACY_F0_REFUSED=2,NATIVE_LEGACY_F0_RELEASED=3,NATIVE_LEGACY_F0_WORDS=4};

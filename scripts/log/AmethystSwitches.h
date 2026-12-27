@@ -4,6 +4,8 @@
 // gr2b's two 1610612736 more (1832951 + all = 2140927991), gr2c's one 2147483648 (4288411639: all 32 bits are taken, a further switch needs
 // an argument of its own; PE_parse_boot_argn reads 64 bits and keeps the low 32, so every reader gets the same bits). The display driver has its own copy
 // of the three display bits (NativeLegacyRequest.h: it is built without this folder); check-boot1.py compares them.
+// kb13 is bit 32 (4294967296, NATIVE_LEGACY_BIT_EVICT, display driver only): a 64-bit read sees it, all the others stay as they are. 6435895287 =
+// 2140927991 + kb13, 8583378935 = 4288411639 + kb13: still 10 digits, so the command line does not grow. Bit 33 would need an eleventh.
 #ifndef AMETHYST_SWITCHES_H
 #define AMETHYST_SWITCHES_H
 #define AMS_F0 8388608u          // the display never takes a frame twice while the GPU still copies it
