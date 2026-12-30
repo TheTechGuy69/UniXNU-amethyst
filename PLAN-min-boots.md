@@ -1103,3 +1103,22 @@ the other buffers, the end. Every block has its own checksum and the boot's id. 
 - Limits: the longest single free is 6.9 ms, the goal was 2 (50 of 151 windows above it). sp1 was on too. Boot check FAIL on 3 missing rows.
   The GPU fault was not seen, that is not a fix. 2 real hangs with the reset on, both recovered (KB-2). 1 fish = 25 fps (owner). KB-16 is open.
 - sp1 (owner's name: "fed the wrong food") stays in, no milestone.
+
+## 25. noreset: gr2f-log with the reset before every job OFF (booted 2026-12-30): PASS, log entry only, no milestone
+- Image boot-m5-noreset.img (442f6189), 221184260087, 10 minutes, power-off clean. 1 fish 25 fps, 5000 fish 10 fps (owner).
+- 1 fish: 38.4 ms a frame, gr2f-log 38.1. GPU 21.0 and 21.3 ms a frame. Both within chance. The reset costs at most about 0.2 ms a frame (estimate from one pair of boots).
+- 1 real hang (t=212 s, recovered in 215 ms) in 3,889 Safari jobs; gr2f-log 0 in 5,410 in its first 10 minutes, 2 in 6,816 in the whole boot. Within chance (p=0.42).
+- iOS ended Safari's GPU process 9 times (t=410 to 461 s) for memory, with backboardd at 2.3 to 3.9 GiB (KB-16).
+- Owner's decision: **the reset stays on for g9a.**
+
+## 26. mem1: the memory limit of Safari's GPU process (KB-12), read 2026-12-30, PLAN ONLY, nothing built
+- **Limit (proven):** 300 MB: ActiveSoftMemoryLimit and InactiveHardMemoryLimit of com.apple.WebKit.GPU in /System/Library/LaunchDaemons/com.apple.jetsamproperties.J120.plist
+  (we run as iPad7,1). In front it is soft: iOS only ends the process over it when the whole phone is short of memory.
+- **What it holds (jetsam reports of noreset):** 303 to 824 MiB at the kill. 265 to 609 MiB of that are kernel buffers mapped into it, 32 to 60 MiB its own pages (first kill: 275 + 43 compressed).
+  Two seconds after its start it is already at about 270 MiB of mapped buffers.
+- **Counted twice?** Probably not: xnu takes the overlap of both counters off again, and the driver's own count (455 MiB at t=300 s) fits the 504 MiB at the kill. The pages are real, the
+  driver wires them. To prove it: one log row with the driver's live MiB next to the kernel's count for this process.
+- **Smallest change:** in memorystatus_update() (bsd/kern/kern_memorystatus.c), only for the binary that amethyst_w5c_check_gpu_binary() accepts: active soft limit 300 -> 1536 MB (highest seen: 1,391 MiB
+  in gr2f-log). The hard 300 MB in the background stays. Own switch (bit 39), log row, next free code. To check first: that no later call (RunningBoard) sets 300 again, and that the
+  binary check works that early in the start.
+- **Limits of the idea:** it frees nothing. With backboardd at 3.9 GiB iOS would end a page or Safari itself instead. KB-16 comes first; g9a shows whether it is still there with NativeMetal.
