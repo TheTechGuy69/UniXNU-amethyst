@@ -81,6 +81,7 @@ class NativeGOPPresenter : public IOService {
     NgtTiming timing={};   // G8b-2: the completions' timing words per 60 s window ([g8t]), under gate
     NgrJudge judge={};    // G8a boot 1 judge (NativeGOPRow.h), touched only from logRow (the GPU watcher's thread)
     NgrJudge rest={};     // gr2c: the same judge without the late frames, for the screen; written only from logRow
+    int faultFirst=0;     // gr2f-log: bit 37, read once at the start
     NgrLate late={};      // gr2c: under the gate
     int smoothDone=0;     // G8b-3: the -812 line was given (logRow's thread)
     thread_call_t expiry=nullptr;
@@ -179,6 +180,7 @@ bool NativeGOPPresenter::start(IOService *provider) {
     IOLockLock(gate);st.gpu_mode=gpuMode;st.online=1;st.warmup_swaps=NGS_WARMUP_SWAPS;
     {uint32_t sw=0;st.rule=PE_parse_boot_argn("amethyst-webkit-lc",&sw,sizeof sw) && (sw&NATIVE_LEGACY_BIT_PRESENT);}   // gr2b
     {uint64_t wide=0;st.evict=PE_parse_boot_argn("amethyst-webkit-lc",&wide,sizeof wide) && (wide&NATIVE_LEGACY_BIT_EVICT);}   // kb13
+    {uint64_t wide=0;faultFirst=PE_parse_boot_argn("amethyst-webkit-lc",&wide,sizeof wide) && (wide&NATIVE_LEGACY_BIT_FAULT);}   // gr2f-log
    
 #if AMETHYST_G8D
     {unsigned on=1;PE_parse_boot_argn("amethyst-damage",&on,sizeof on);ngd_init(&g8dDamage,on==1,video.v_width,video.v_height);}
@@ -491,6 +493,7 @@ void NativeGOPPresenter::abandonSwap() {
 extern "C" {extern volatile uint32_t amethyst_accel_handoff_refused __attribute__((weak));}
 // G8b-2: the GPU watcher's -816 second (AmethystGpuLive.cpp; weak: 0 without the GPU archive), and the offer count it watches.
 extern "C" {extern volatile uint32_t amethyst_g8b_frozen __attribute__((weak));}
+extern "C" {extern volatile uint32_t amethyst_gpu_fault_seen __attribute__((weak));}   // gr2f-log: the probe's, set the moment it sees a GPU fault
 extern "C" {extern volatile uint32_t native_legacy_f0[NATIVE_LEGACY_F0_WORDS];}   // f0 (NativeLegacyDisplay.cpp)
 // G8b-3: the GPU watcher's -810 second (weak: 0 without the GPU archive), and the display's present policy (NativeLegacyDisplay.cpp).
 // GR-1b (NativeGOPSwap.h ngs_window): the GPU probe brackets a hang and its recovery.
@@ -620,6 +623,7 @@ void NativeGOPPresenter::logRow(unsigned seconds,uint32_t gpuFaults,uint32_t gpu
                            (unsigned long long)lateAt,rest.verdict?rest.verdict:1);
     }
     int failed=ngj_step(&judge,seconds,&c,&g);
+    if(const int fault=ngj_fault(&judge,seconds,faultFirst,gpuFaults))failed=fault;   // gr2f-log
     if(!failed)failed=ngj_frozen(&judge,seconds,&amethyst_g8b_frozen?amethyst_g8b_frozen:0u);   // G8b-2: -816 (the GPU watcher's freeze rule)
     if(!failed)failed=ngj_devlost(&judge,seconds,&amethyst_g8b_devlost?amethyst_g8b_devlost:0u);   // G8b-3: -810 (a lost device)
     {   // GR-1a2: a failed planned reset's own code; fake completions never pass (the probe, weak)
@@ -666,7 +670,7 @@ int NativeGOPPresenter::status(int *on,int *verdict,uint64_t *cpu) {
     ngr_late_note(&late,st.window?st.window_overdue:st.overdue-(ngs_undecided(&st,now)?1:0),st.overdue_ms);   // gr2c
     const NgrLate seen=late;
     IOLockUnlock(gate);
-    *on=!off;*verdict=ngr_screen_verdict(&seen,now,judge.verdict,rest.verdict,off);*cpu=ngr_cpu(&c);
+    *on=!off;*verdict=ngr_fault_screen(ngr_screen_verdict(&seen,now,judge.verdict,rest.verdict,off),faultFirst,&amethyst_gpu_fault_seen?amethyst_gpu_fault_seen:0u,judge.stopped);*cpu=ngr_cpu(&c);
     return 1;
 }
 unsigned NativeGOPPresenter::lateFrames(unsigned *ago) {   // gr2c: for the screen's second line

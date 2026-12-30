@@ -191,12 +191,13 @@ def readers(repo):
             if f.name.startswith('check-'): continue
             n += 1; kinds = re.findall(r'([\w ]+?)\b' + m[1] + r'\s*(?:=[^=;]*)?;', text[:m.start()])
             if m[1] == m[2] == 'wide':   # kb13: bit 32 needs all 64 bits, and nothing else may be read that way
-                bit = re.match(r'\)* && \(wide&NATIVE_LEGACY_BIT_(EVICT|EARLY)\)', text[m.end():]) or re.match(r'\)* && \(wide & AMS_(TREE)\)', text[m.end():])
-                need(kinds[-1].split()[-1:] == ['uint64_t'] and bit, f'{f.name}: the 64-bit read asks for more than bits 32, 33 and 36'); wide.append((bit[1], f.name)); continue
+                bit = re.match(r'\)* && \(wide&NATIVE_LEGACY_BIT_(EVICT|EARLY|FAULT)\)', text[m.end():]) or re.match(r'\)* && \(wide & AMS_(TREE|FAULT)\)', text[m.end():])
+                need(kinds[-1].split()[-1:] == ['uint64_t'] and bit, f'{f.name}: the 64-bit read asks for more than bits 32, 33, 36 and 37'); wide.append((bit[1], f.name)); continue
             need(m[1] == m[2] and kinds and kinds[-1].split()[-1:] in (['uint32_t'], ['unsigned']), f'{f.name}: the switch number is read into {kinds[-1:]}')
     need(n >= 3, f'only {n} readers of the switch number found')
-    need(sorted(wide) == [('EARLY', 'NativeLegacyDisplay.cpp'), ('EVICT', 'NativeGOPPresenter.cpp'), ('EVICT', 'NativeLegacyDisplay.cpp'), ('TREE', 'AmethystGpuCxProbe.cpp')], f'bits 32, 33 and 36 are read in {wide}')
+    need(sorted(wide) == [('EARLY', 'NativeLegacyDisplay.cpp'), ('EVICT', 'NativeGOPPresenter.cpp'), ('EVICT', 'NativeLegacyDisplay.cpp'), ('FAULT', 'AmethystGpuCxProbe.cpp'), ('FAULT', 'NativeGOPPresenter.cpp'), ('TREE', 'AmethystGpuCxProbe.cpp')], f'bits 32, 33, 36 and 37 are read in {wide}')
     need('#define AMS_TREE (1ull << 36)' in (KIT / 'AmethystSwitches.h').read_text() and 17173313527 + (1 << 36) == 85892790263, 'gr2f is not bit 36')
+    need('#define AMS_FAULT (1ull << 37)' in (KIT / 'AmethystSwitches.h').read_text() and '#define NATIVE_LEGACY_BIT_FAULT (1ull<<37)' in (NMD / 'NativeLegacyRequest.h').read_text() and 85892790263 + (1 << 37) == 223331743735, 'gr2f-log is not bit 37')
     need('#define NATIVE_LEGACY_BIT_EARLY (1ull<<33)' in (NMD / 'NativeLegacyRequest.h').read_text() and 8583378935 + (1 << 33) == 17173313527, 'sp1 is not bit 33')
     need('#define NATIVE_LEGACY_BIT_EVICT (1ull<<32)' in (NMD / 'NativeLegacyRequest.h').read_text(), 'kb13 is not bit 32')
 def switches(_):
@@ -275,7 +276,7 @@ def driver_run(tmp, name, test, objs, edit=None, rev=None, extra=None, inc=None)
     (w / 'tests/hang_stubs.cpp').write_text('\n'.join(l for l in (w / 'tests/sink_stubs.cpp').read_text().splitlines() if 'proc_selfname' not in l) + '\n')
     for h in ('IOKit/IOTypes.h', 'IOKit/IOLib.h', 'IOKit/IOBufferMemoryDescriptor.h', 'IOKit/IODeviceMemory.h', 'kern/task.h'):
         (w / 'stub' / h).parent.mkdir(parents=True, exist_ok=True); (w / 'stub' / h).write_text('#pragma once\n')
-    stubs = 'sink_stubs.cpp' if test == 'test_sink' else 'hang_stubs.cpp' if test in ('test_hang', 'test_capture', 'test_killed', 'test_names', 'test_reset') else 'weak_stubs.cpp'
+    stubs = 'sink_stubs.cpp' if test == 'test_sink' else 'hang_stubs.cpp' if test in ('test_hang', 'test_capture', 'test_killed', 'test_names', 'test_reset', 'test_fault') else 'weak_stubs.cpp'
     (w / 'tests/weak_stubs.cpp').write_text(re.sub(r'(?m)^(extern "C" )?(IOReturn|bool|void|unsigned int|int) ', lambda m: (m[1] or '') + '__attribute__((weak)) ' + m[2] + ' ',
                                                    (w / 'tests/sink_stubs.cpp').read_text()))   # the test's own stand-ins win
     p = subprocess.run(['c++', '-std=c++17', *SAN, '-w', '-include', 'tests/XnuMemoryFixture.h', '-include', 'tests/sink_host.h', '-I', 'stub', '-I', '.', '-I', 'tests', '-I', SMMU4K, '-I', PM4, *(['-I', inc, '-I', KIT] if inc else []),
@@ -397,7 +398,7 @@ def screen(tmp):
     for f, a, _ in NOTES_M: need(texts[f].count(a) == 1, f'screen mutant text occurs {texts[f].count(a)} times: {a[:70]}')
     alive = [m[1][:60] for i, m in enumerate(NOTES_M) if one(f'm{i}', m)[0]]; need(not alive, f'screen mutants survived: {alive}')
     pres, probe = (NMD / 'NativeGOPPresenter.cpp').read_text(), (KIT / 'AmethystGpuCxProbe.cpp').read_text()
-    for what, ok in (('the logged verdict is still the full judge', 'int failed=ngj_step(&judge,seconds,&c,&g);' in pres and 'g8a verdict=%d' in pres), ('the screen asks the new rule', '*verdict=ngr_screen_verdict(&seen,now,judge.verdict,rest.verdict,off)' in pres),
+    for what, ok in (('the logged verdict is still the full judge', 'int failed=ngj_step(&judge,seconds,&c,&g);' in pres and 'g8a verdict=%d' in pres), ('the screen asks the new rule', '*verdict=ngr_fault_screen(ngr_screen_verdict(&seen,now,judge.verdict,rest.verdict,off),faultFirst,' in pres),
                      ('a reset row and switch in the probe', probe.count('native_adreno_reset_every = lc & AMS_RESET ? 1u : 0u;') == 1), ('the 65 C row votes nothing', 'agt_warn_step(&warn, hottest, s.seconds)' in probe)): need(ok, 'screen: not true any more: ' + what)
     return out + f'; mutants {len(NOTES_M)}/{len(NOTES_M)} caught\n' + two
 def main():

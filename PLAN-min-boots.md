@@ -1046,3 +1046,20 @@ what is left inside it is needed there. The array with the old code stays, chose
 | -804 or -884 | the tree: boot again with 17173313527 (tree off, sp1 on) |
 | half-drawn picture or -881 | sp1: 77302855671 (tree on, sp1 off) |
 **Open, its own bug:** gr2e's GPU fault at 0x0bd55000 (read of an address without a mapping, 14 ms after a free by backboardd, 5 jobs outstanding). This change is not meant to fix it and must not be judged by it alone.
+
+## 24. gr2f-log: catch the fault, change nothing (owner 2026-12-30)
+**Plan change (owner 2026-12-30):** NativeMetal (g9) comes now, no more fixes in the Turnip half. sp2-ask is dropped (its code stays on branch log1-sp2-ask, -883 is never reused). log1 stays planned. gr2f-log gets one boot.
+**Why:** gr2f faulted at 0x0f44e180, gr2e at 0x0bd55000: both below 4 GiB, where no process has a buffer (app addresses start at 0x100000000). Proven from the code and gr2f's log: we read both halves of the fault address
+(SMMU 0x20060 and 0x20064) and print 64 bits; the upper half was non-zero before the fault and 0 at the fault. The log drops nothing. The older idea "freed too early" does not fit these two addresses.
+**Image:** gr2f's code, sp1 and erase() ON, + log. amethyst-webkit-lc = 223331743735 = gr2f's 85892790263 + bit 37. No variant with both off (owner: both stay on).
+**Slot:** the last 15 blocks of the log window; no text slot ever reached them. Block 0: the raw registers with FAR high and low (read twice), written before anything else, without memory requests, with the storage lock only tried.
+Then who had the address (live and freed buffers, + 0 to 7 x 4 GiB), native_adreno_stall_fault (the newer upstream driver's name and layout; ours had none) with every zero upper half, the job's parts, 9 blocks of its words,
+the other buffers, the end. Every block has its own checksum and the boot's id. `fault.txt` after the pull.
+**Also:** -804 on the screen at once, before -802 and the others; backboardd's exit reason, crash address and shared cache slide; code -885 = the record is not complete (the row says what).
+**Normal frames:** one register read more every 100 ms by the watcher's thread; no lock, no row.
+| Result | Means |
+|---|---|
+| ZERO UPPER HALF in a state group or the job's buffer | Turnip wrote that word: the row names place and neighbours |
+| ZERO UPPER HALF in another buffer | a descriptor or constant: half written, stale or null |
+| not found anywhere, the address + 4 GiB is a live buffer | the shader computed it, or the word changed after the read |
+| no buffer at + 1 to 7 x 4 GiB | the low half is wrong too: not a lost upper half |

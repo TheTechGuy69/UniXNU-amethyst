@@ -54,7 +54,7 @@ G8D2 = os.environ.get('AMETHYST_G8D2') == '1'
 if G8D2 and not G8D: raise SystemExit('AMETHYST_G8D2 needs AMETHYST_G8D')
 
 
-AFTER_W5C = ['amethyst-sp2-ask.patch']
+AFTER_W5C = ['amethyst-sp2-ask.patch', 'amethyst-fault-exit.patch']
 def series_text():
     # The older series-end proofs read the series without G8c boot 2's last patch (which must be last when G8C2 is on), and without
     # G8d boot 2's lookup watch after it (last when G8D2 is on).

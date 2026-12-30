@@ -18,5 +18,6 @@
 #define AMS_PRESENT 1073741824u  // gr2b: a frame late behind another app's hang does not count; the presenter tries again after a calm time
 #define AMS_RESET 2147483648u    // gr2c: the context reset before every GPU job, not only when another app's job comes
 #define AMS_TREE (1ull << 36)    // gr2f: the driver's mappings as a tree, one entry per buffer (off: one array entry per 4 KiB page). Read with 64 bits, not in AMS_ALL
+#define AMS_FAULT (1ull << 37)   // gr2f-log: the record of a GPU memory fault before the service closes, and -804 before the presenter's codes. Log and screen only. 64 bits, not in AMS_ALL
 #define AMS_ALL (AMS_F0 | AMS_816 | AMS_KILLED | AMS_CAPTURE | AMS_RETIRE | AMS_SHADOW | AMS_TILE8 | AMS_PRESENT | AMS_RESET)
 #endif

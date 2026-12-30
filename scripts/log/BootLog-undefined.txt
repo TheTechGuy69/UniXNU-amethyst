@@ -225,6 +225,7 @@ _native_ufs_export_write
 _native_ufs_extra_fault
 _native_ufs_log_open
 _native_ufs_log_sync
+_native_ufs_log_try_write
 _native_ufs_log_write
 _native_ufs_store_gpt_check
 _native_wifi_cfg

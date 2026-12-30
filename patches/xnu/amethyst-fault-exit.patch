@@ -1,0 +1,72 @@
+diff -ruN a/bsd/kern/kern_exit.c b/bsd/kern/kern_exit.c
+--- a/bsd/kern/kern_exit.c
++++ b/bsd/kern/kern_exit.c
+@@ -1902,6 +1902,7 @@
+ extern int amethyst_w5c_last_fault(int pid, uint64_t out[4]);
+ extern void amethyst_w5c_gpu_counts(char *out, size_t size);
+ static uint32_t amethyst_w5c_exits;
++extern int amethyst_flt_backboardd(proc_t p);   /* gr2f-log: osfmk/vm/bsd_vm.c */
+ static void
+ amethyst_w5c_exit(proc_t p, int rv)
+ {
+@@ -1909,10 +1910,13 @@
+ 		return;
+ 	}
+ 	int kind = amethyst_w5c_kind(p);
++	if (kind == 0 && amethyst_flt_backboardd(p)) {
++		kind = 6;
++	}
+ 	if (kind == 0 || os_atomic_inc(&amethyst_w5c_exits, relaxed) > 96) {
+ 		return;
+ 	}
+-	static const char *const kinds[6] = {"", "WebContent", "Networking", "GPU", "WebKit-other", "MobileSafari"};
++	static const char *const kinds[7] = {"", "WebContent", "Networking", "GPU", "WebKit-other", "MobileSafari", "backboardd"};
+ 	struct timeval now;
+ 	microtime(&now);
+ 	int64_t ms = ((int64_t)now.tv_sec - (int64_t)p->p_start.tv_sec) * 1000 +
+diff -ruN a/osfmk/vm/bsd_vm.c b/osfmk/vm/bsd_vm.c
+--- a/osfmk/vm/bsd_vm.c
++++ b/osfmk/vm/bsd_vm.c
+@@ -116,7 +116,26 @@
+ #include <kern/locks.h>
+ extern uint32_t amethyst_w5c_mask(void);
+ extern int amethyst_w5c_kind(struct proc *);
+-static const char *const amethyst_w5c_kinds[6] = {"", "WebContent", "Networking", "GPU", "WebKit-other", "MobileSafari"};
++static const char *const amethyst_w5c_kinds[7] = {"", "WebContent", "Networking", "GPU", "WebKit-other", "MobileSafari", "backboardd"};
++/*
++ * amethyst gr2f-log (PLAN-min-boots.md 24), amethyst-webkit-lc bit 37 (64-bit read): the same exception and exit rows for backboardd: why did it end
++ * after the GPU fault? Rows only. Runs only at an exception and at a process's exit. The row also has the shared cache's slide, so the pc can be
++ * looked up on the PC.
++ */
++#include <vm/vm_shared_region.h>
++int amethyst_flt_backboardd(struct proc *p);
++int
++amethyst_flt_backboardd(struct proc *p)
++{
++	static uint32_t on;   /* 0 not read, 1 off, 2 on */
++	uint32_t v = os_atomic_load(&on, relaxed);
++	if (v == 0) {
++		uint64_t wide = 0;
++		v = PE_parse_boot_argn("amethyst-webkit-lc", &wide, sizeof(wide)) && (wide & (1ull << 37)) ? 2 : 1;
++		os_atomic_store(&on, v, relaxed);
++	}
++	return v == 2 && p != NULL && strncmp(proc_name_address(p), "backboardd", 11) == 0;
++}
+ #define AMETHYST_W5C_SLOTS 32
+ static struct {
+ 	int pid;
+@@ -193,6 +212,14 @@
+ 	task_t task = current_task();
+ 	struct proc *p = task == kernel_task ? NULL : (struct proc *)get_bsdtask_info(task);
+ 	int kind = p != NULL ? amethyst_w5c_kind(p) : 0;
++	if (kind == 0 && amethyst_flt_backboardd(p)) {
++		kind = 6;
++		vm_shared_region_t sr = vm_shared_region_get(task);
++		if (sr != NULL) {
++			printf("AMETHYST WIFI: [flt] backboardd exception: shared cache slide 0x%x\n", sr->sr_slide);
++			vm_shared_region_deallocate(sr);
++		}
++	}
+ 	if (kind == 0 || task->map == VM_MAP_NULL) {
+ 		return;
+ 	}

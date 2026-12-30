@@ -4,7 +4,7 @@ The only source. New error = next free number, always counting up. Never reuse, 
 `python3 scripts/errorcodes.py check` runs before every image build; boot tables come from `errorcodes.py table <codes>`.
 
 - Ranges: -8xx GPU, screen, GR. -16xx 16 KB pages. -17xx battery. -18xx saving. -19xx page flips.
-- **Next free: -885** (GPU, screen, GR).
+- **Next free: -886** (GPU, screen, GR).
 - Kinds: failure, not judged, warning, planned (number taken, in no image yet), reserved (planned once, never used), retired.
 - First cause wins; a follow-up is shown after it: `-861 (then -804)`.
 - Old logs keep their old meaning: up to and including gr1b, and in images built from gr1b without a GR change (hb1, w6-fast), -851, -858
@@ -84,6 +84,7 @@ The only source. New error = next free number, always counting up. Never reuse, 
 | -880 | capture | GR | - | A buffer of the hung job was mapped but could not be read: the capture's own fault, not the job's | Finish the run, restart, pull the log | failure | gr2b |
 | -881 | early frame | G8 | - | sp1 switch on and a frame's GPU copy ended before the drawing it shows: the screen could show a half-drawn frame. The display stops sending frames early by itself | Finish the run, restart, pull the log | failure | sp1 |
 | -884 | lost mapping | GPU | - | gr2f switch on and the GPU driver's list of mappings did not hold a buffer it was asked to free. Refused before the page tables changed, no memory given back; that app loses its GPU | Finish the run, restart, pull the log | failure | gr2f |
+| -885 | fault record | GPU | - | gr2f-log switch on, a GPU fault came (-804), and its record is not complete: the row names what is missing. The fault itself is still -804 | Restart, pull the log: the steps before the gap are kept | failure | gr2f-log |
 
 ## Planned on other branches
 

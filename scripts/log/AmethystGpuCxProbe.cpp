@@ -99,6 +99,10 @@ extern "C" {
 #include "AmethystGpuCapture.h"
 #include "AmethystGpuSplit.h"   // gr2b
 #define AMETHYST_HAVE_GR2 1
+#if __has_include("NativeAdrenoFault.h")   // gr2f-log
+#include "AmethystGpuFault.h"
+#define AMETHYST_HAVE_FLT 1
+#endif
 #endif
 #include "AmethystStageScreen.h"
 #include "AmethystDigitGuide.h"   // W5c A6 bit 4096
@@ -115,6 +119,7 @@ bool gAgQuietBringup;
 // 30 s temperature row, the 60 s report rows, the 120 s openers). Default 0: the rows a current check or milestone needs are kept (the dumps at
 // 0 s and at the window end, every event dump, the 300 s level row, the 30/300 s openers, the verdict). AmethystGpuLive.cpp reads it too.
 extern "C" {volatile unsigned amethyst_gpu_log_debug;}
+extern "C" {volatile uint32_t amethyst_gpu_fault_seen;}   // gr2f-log: a GPU fault was seen; the presenter shows -804 from then on (NativeGOPPresenter.cpp)
 unsigned gAgGxFlushes, gAgGxFlushFailed;
 #define AGV(...) (IOLog)(__VA_ARGS__)                                        // every level
 #define AGD(...) do {if (gAgLog >= 2u) (IOLog)(__VA_ARGS__);} while (0)       // level 2
@@ -3257,6 +3262,11 @@ void grDetailRows() {
 #ifdef AMETHYST_HAVE_GR2
 extern "C" bool native_adreno_hang_capture(NacCapture *) __attribute__((weak));
 extern "C" bool native_adreno_slow_look(void) __attribute__((weak));
+#ifdef AMETHYST_HAVE_FLT
+extern "C" int native_adreno_fault_part(const NafRegs *, NafRecord *, uint32_t, uint32_t) __attribute__((weak));
+extern "C" int native_adreno_fault_regs(NacCapture *, uint32_t) __attribute__((weak));
+extern "C" int amethyst_boot_log_fault(uint32_t, const void *, uint32_t) __attribute__((weak));
+#endif
 extern "C" volatile uint32_t native_adreno_hang_fence __attribute__((weak));
 extern "C" bool native_adreno_healthy_look(uint32_t) __attribute__((weak));
 extern "C" bool native_adreno_job_counts(uint32_t[4]) __attribute__((weak));
@@ -3369,6 +3379,7 @@ void g2TouchRow(unsigned t) {   // once a minute: is the touch worker alive
           &amethyst_touch_3_state ? amethyst_touch_3_state : 0, now[0] - last[0], now[1] - last[1], now[2] - last[2], now[3] - last[3]);
     for (unsigned i = 0; i < 4; ++i) last[i] = now[i];
 }
+bool gG2Fault;   // gr2f-log: bit 37
 void g2Arm() {   // as the hold starts, on or off
     uint32_t lc = 0;
     if (!PE_parse_boot_argn("amethyst-webkit-lc", &lc, sizeof lc)) lc = 0;
@@ -3384,6 +3395,13 @@ void g2Arm() {   // as the hold starts, on or off
     if (&native_adreno_reset_every) native_adreno_reset_every = lc & AMS_RESET ? 1u : 0u;   // gr2c: from the first job of the hold on
     IOLog("AMETHYST GPU-GR: [gr2c] switches: reset before every job %d%s\n", !!(lc & AMS_RESET), &native_adreno_reset_every ? "" : " (NOT IN THIS DRIVER)");
     IOLog("AMETHYST GPU-GR: [gr2b] switches: 8 channels %d, presenter rule %d; buffer reader %s\n", !!(lc & AMS_TILE8), !!(lc & AMS_PRESENT), native_adreno_dram_read32 ? "set" : "NOT SET");
+#ifdef AMETHYST_HAVE_FLT
+    {   // gr2f-log
+        uint64_t wide = 0;
+        gG2Fault = PE_parse_boot_argn("amethyst-webkit-lc", &wide, sizeof wide) && (wide & AMS_FAULT);
+        IOLog("AMETHYST GPU-GR: [flt] switch: record of a GPU memory fault %d%s\n", gG2Fault, native_adreno_fault_part ? "" : " (NOT IN THIS DRIVER)");
+    }
+#endif
     if (lc & AMS_CAPTURE) {
         thread_t thread = nullptr;
         if (kernel_thread_start(g2SplitThread, &gG2Split, &thread) == KERN_SUCCESS) thread_deallocate(thread);
@@ -3405,6 +3423,73 @@ void g2After(const char *what, bool looked, uint32_t left, unsigned t) {
           !gG2Guard.writes ? "untouched" : left ? "NOT PUT BACK, code -876" : "put back", us);
     grFlushRow();
 }
+#ifdef AMETHYST_HAVE_FLT
+// gr2f-log (bit 37): once, at a GPU memory fault, before the service closes. In normal running it costs one register read more per 100 ms, no lock.
+// The first record (raw registers) goes to its own block of the log before anything else: no allocation, no lock waited for. Then the details in
+// steps, each in its own block before the next begins.
+bool gG2FaultHave;
+NafRegs gG2FaultRegs;
+NafRecord gG2FaultRecord;   // 230 KB: not on a stack
+uint32_t gG2FaultCaptured, gG2FaultWords[AGF_ROOM];
+int gG2FaultRc, gG2FaultStore[AGF_S_END + 1];
+void g2FaultSave(uint32_t step, uint32_t words) {   // a busy storage: tried again for 0.1 s, then with the next step; the block stays in memory
+    if (!words || !amethyst_boot_log_fault) return;
+    int rc = amethyst_boot_log_fault(step, gG2FaultWords, 4u * words);
+    for (unsigned i = 0; rc == -2 && i < 100; ++i) {IOSleep(1); rc = amethyst_boot_log_fault(step, nullptr, 0);}
+    gG2FaultStore[step] = rc;
+}
+void g2FaultFirst(unsigned t) {
+    if (!gG2Fault || gG2FaultHave) return;
+    gG2FaultHave = true;
+    NafRegs &r = gG2FaultRegs;
+    uint32_t again[2] = {};
+    const struct {unsigned window; uint32_t off, *to;} all[] = {{AG5F_WIN_SMMU, 0x20058, &r.fsr}, {AG5F_WIN_SMMU, 0x20060, &r.far_lo}, {AG5F_WIN_SMMU, 0x20064, &r.far_hi},
+        {AG5F_WIN_SMMU, 0x20068, &r.fsynr0}, {AG5F_WIN_SMMU, 0x2006c, &r.fsynr1}, {AG5F_WIN_SMMU, 0x20020, &r.ttbr_lo}, {AG5F_WIN_SMMU, 0x20024, &r.ttbr_hi},
+        {AG5F_WIN_SMMU, 0x20034, &r.contextidr}, {AG5F_WIN_SMMU, 0x01400, &r.sid}, {AG5F_WIN_GPU, 0x0e11u * 4u, &r.client}, {AG5F_WIN_SMMU, 0x20060, &again[0]}, {AG5F_WIN_SMMU, 0x20064, &again[1]}};
+    for (unsigned i = 0; i < 12; ++i) if (g5eRead(all[i].window, all[i].off, all[i].to)) r.bad |= 1u << i;
+    r.sid &= 0xffffu;
+    g2FaultSave(AGF_S_REGS, agf_step_regs(&r, again, t, gG2FaultWords));
+    __atomic_store_n(&amethyst_gpu_fault_seen, 1u, __ATOMIC_RELEASE);   // the screen shows -804 from now on
+}
+bool g2FaultSeen(unsigned t) {
+    uint32_t fsr = 0;
+    if (!gG2Fault || g5eRead(AG5F_WIN_SMMU, 0x20058, &fsr) || !(fsr & AG5F_FSR_FAULTS)) return false;
+    g2FaultFirst(t);
+    return true;
+}
+void g2Fault(unsigned t) {
+    if (!gG2Fault) return;
+    g2FaultFirst(t);   // when the once-a-second check saw it first
+    agf_regs_row(&gG2FaultRegs, t);
+    IOLog("AMETHYST GPU-GR: [flt] t=%u s: first record in its own block: %d (0 = on storage)\n", t, amethyst_boot_log_fault ? gG2FaultStore[AGF_S_REGS] : -1);
+    grFlushRow();
+    NafRecord &o = gG2FaultRecord;
+    for (uint32_t part = NAF_WHO; part < NAF_PARTS && !gG2FaultRc; ++part) {
+        gG2FaultRc = native_adreno_fault_part ? native_adreno_fault_part(&gG2FaultRegs, &o, part, 1000) : 1;
+        if (gG2FaultRc) break;
+        if (part == NAF_WHO) g2FaultSave(AGF_S_WHO, agf_step(&o, AGF_S_WHO, 0, gG2FaultWords));
+        else if (part == NAF_JOB) for (uint32_t s = AGF_S_HITS; s < AGF_S_BUFFERS; ++s) g2FaultSave(s, agf_step(&o, s, 0, gG2FaultWords));
+        else g2FaultSave(AGF_S_BUFFERS, agf_step(&o, AGF_S_BUFFERS, 0, gG2FaultWords));
+    }
+    g2FaultSave(AGF_S_END, agf_step(&o, AGF_S_END, gG2FaultRc, gG2FaultWords));
+    int bad = 0;
+    for (int rc : gG2FaultStore) if (rc) bad = rc;
+    if (!gG2FaultRc) agf_rows(&o);
+    agf_end_row(&o, t, gG2FaultRc);
+    IOLog("AMETHYST GPU-GR: [flt] t=%u s: steps in their own blocks: %s (%d)\n", t, bad ? "NOT ALL" : "all", bad);
+    grFlushRow();
+    if (!(gG2Lc & AMS_CAPTURE) || !native_adreno_fault_regs) return;   // last: it sets selectors
+    g2Before("GPU memory fault", 0, t);
+    gG2FaultCaptured = !native_adreno_fault_regs(&gG2Capture, 1000);
+    g2After("GPU memory fault", gG2FaultCaptured, gG2FaultCaptured && (gG2Capture.regs[0].left || gG2Capture.regs[1].left), t);
+    grFlushRow();
+}
+#else
+bool g2FaultSeen(unsigned) {return false;}
+void g2FaultFirst(unsigned) {}
+void g2Fault(unsigned) {}
+void g2FaultRows(unsigned) {}
+#endif
 bool g2Capture(unsigned t) {   // no log inside the driver's call: its lock
     if (!(gG2Lc & AMS_CAPTURE) || !native_adreno_hang_capture) return false;
     g2Before("hang capture", &native_adreno_hang_fence ? native_adreno_hang_fence + 1u : 0u, t);
@@ -3441,6 +3526,16 @@ void g2CaptureRows(unsigned t) {
     gG2ApertureBad += gG2Capture.regs[0].left + gG2Capture.regs[1].left;
     gG2Unread += agc2_unread(&gG2Capture);
 }
+#ifdef AMETHYST_HAVE_FLT
+void g2FaultRows(unsigned t) {   // after the close, from memory: the long part
+    if (!gG2Fault) return;
+    if (gG2FaultCaptured) g2CaptureRows(t);
+    grFlushRow();
+    if (gG2FaultRc) return;
+    for (uint32_t at = 0; agf_word_rows(&gG2FaultRecord, &at, 64);) grFlushRow();
+    grFlushRow();
+}
+#endif
 void g2Rows(unsigned t) {   // once a second: memory reads only; the counts take the driver's lock, once a minute
     if (!gG2Lc) return;
     const NacWatch &w = native_adreno_watched;
@@ -3476,6 +3571,10 @@ void g2Rows(unsigned t) {   // once a second: memory reads only; the counts take
 void g2Arm() {IOLog("AMETHYST GPU-GR: [boot1] this driver has no gr2 parts\n");}
 void g2Rows(unsigned) {}
 void g2Poll(unsigned) {}
+bool g2FaultSeen(unsigned) {return false;}
+void g2FaultFirst(unsigned) {}
+void g2Fault(unsigned) {}
+void g2FaultRows(unsigned) {}
 #endif
 // One reset: planned (the GPU idle) or of a hung GPU. Returns 0, -850 (planned: not idle within 500 ms, nothing touched), 1 (hung: the job
 // finished by itself, nothing touched) or the failed step's code. The driver holds its lock from the idle check to the end of our own job.
@@ -3672,7 +3771,7 @@ unsigned g7iHold() {
         if (gGrBits) grArm();
     }
     for (;;) {
-        if (gGrBits && !gGrStop) for (unsigned i = 0; i < 10 && !gGrStop; ++i) {IOSleep(100); if (!l.closed || gGrPlan.state > AGY_WAIT) grPoll(); if (!l.closed) g2Poll(s.seconds);}   // GR-1b; gr2
+        if (gGrBits && !gGrStop) for (unsigned i = 0; i < 10 && !gGrStop; ++i) {IOSleep(100); if (!l.closed || gGrPlan.state > AGY_WAIT) grPoll(); if (!l.closed) {g2Poll(s.seconds); if (g2FaultSeen(s.seconds)) break;}}   // GR-1b; gr2; gr2f-log: a fault is handled now, not up to 1 s later
         else IOSleep(1000);
         ++s.seconds;
         if (gGrStop && !gGrRestarted) grCountdown(s.seconds);
@@ -3684,13 +3783,17 @@ unsigned g7iHold() {
             else if (g5eRead(AG5F_WIN_SMMU, 0x20058, &s.fsr) || g5eRead(AG5F_WIN_SMMU, 0x00048, &s.gfsr) || g5eRead(AG5F_WIN_GPU, 0x0048, &s.rbbm) ||
                      g4fSeqRead(nullptr, AG4D_WIN_GMU, AG4F_PWR_CLK_STATUS, &s.gx)) g7iClose(AG7I_CLOSED_IO);
             else if ((s.fsr & AG5F_FSR_FAULTS) || s.gfsr != s.gfsr_before) {
+                g2FaultFirst(s.seconds);   // gr2f-log: raw, on storage, before any row
                 // G8b-1 (b0): the fault's own record before the service closes: FAR, FSYNR0 and CBFRSYNRA (bits 15:0 = the faulting stream ID).
                 uint32_t far_lo = 0, far_hi = 0, fsynr0 = 0, frsynra = 0;
                 const int bad = g5eRead(AG5F_WIN_SMMU, 0x20060, &far_lo) | g5eRead(AG5F_WIN_SMMU, 0x20064, &far_hi) | g5eRead(AG5F_WIN_SMMU, 0x20068, &fsynr0) |
                                 g5eRead(AG5F_WIN_SMMU, 0x01400, &frsynra);
                 IOLog("AMETHYST GPU-CX: g8b fault t=%u s: fsr %08x far %08x%08x fsynr0 %08x cbfrsynra %08x (sid %u)%s\n", s.seconds, s.fsr, far_hi, far_lo,
                       fsynr0, frsynra, frsynra & 0xffffu, bad ? " (a read failed)" : "");
+                __atomic_store_n(&amethyst_gpu_fault_seen, 1u, __ATOMIC_RELEASE);   // the screen shows -804 from now on
+                g2Fault(s.seconds);
                 ++l.faults; g7iClose(AG7I_CLOSED_FAULT);
+                g2FaultRows(s.seconds);
             }
         }
         uint32_t raw[AG7D_SENSORS] = {};

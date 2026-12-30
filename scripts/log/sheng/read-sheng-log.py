@@ -87,6 +87,111 @@ def header(blob):
     return h
 
 
+FAULT = struct.Struct('<8sIIQQII24x')   # BootLogFault.h blf_header: magic, version, step, boot id, ticks, bytes, crc
+FAULT_BLOCKS = 15               # the last blocks of the window
+
+
+def fault_steps(blob, boot_id=None):
+    """The GPU fault's own blocks: ({step: words} of one boot, that boot's id, notes). Without boot_id: the boot whose step 0 is there."""
+    good, notes = {}, []
+    first = len(blob) // BLOCK - FAULT_BLOCKS
+    for n in range(FAULT_BLOCKS):
+        b = blob[(first + n) * BLOCK:(first + n + 1) * BLOCK]
+        magic, version, step, boot, ticks, size, crc = FAULT.unpack_from(b)
+        if magic != b'AMFAULT1':
+            continue
+        if version != 1 or step != n or not 0 < size <= BLOCK - FAULT.size or zlib.crc32(b[:36] + bytes(4) + b[40:]) != crc:
+            notes.append(f'block {n}: damaged, not used')
+            continue
+        good[n] = (boot, ticks, b[FAULT.size:FAULT.size + size])
+    if boot_id is None and good:
+        boot_id = good[min(good)][0]
+    for n in [n for n in good if good[n][0] != boot_id]:
+        notes.append(f'block {n}: from another boot, not used')
+        del good[n]
+    return {n: struct.unpack(f'<{len(d) // 4}I', d[:len(d) // 4 * 4]) for n, (_, _, d) in good.items()}, boot_id, notes
+
+
+def fault_text(steps, notes):
+    """The rows of fault.txt. The words are AmethystGpuFault.h's agf_step()."""
+    q = lambda w, i: w[i] | w[i + 1] << 32
+    kind = {1: 'job buffer', 2: 'called buffer', 3: 'state group', 4: 'other buffer'}
+    rows = []
+    def hits(w, at, title):
+        total, kept = w[at], w[at + 1]
+        rows.append(f'{title}: {total} times')
+        for i in range(kept):
+            x = w[at + 2 + 16 * i:at + 18 + 16 * i]
+            rows.append(f'  {q(x, 0):x} {kind.get(x[2], "?")} {x[3]}, upper half {x[4]:08x}, the buffer\'s {x[5]:x}: '
+                        + ' '.join(('>' if k == x[7] else '') + f'{v:08x}' for k, v in enumerate(x[8:8 + x[6]])))
+        return at + 2 + 16 * kept
+    if 0 in steps:
+        w = steps[0]
+        rows += [f'step 0, t={w[0]} s: FAR high {w[4]:08x} low {w[3]:08x} (read again: high {w[13]:08x} low {w[12]:08x}); fsr {w[2]:08x} fsynr0 {w[5]:08x} '
+                 f'({"write" if w[5] & 16 else "read"}) fsynr1 {w[6]:08x} ttbr0 {w[8]:08x}{w[7]:08x} contextidr {w[9]:08x} stream {w[10]} client {w[11]:08x}; '
+                 f'registers not read: {w[1]:x}']
+    if 1 in steps:
+        w = steps[1]
+        name = struct.pack('<5I', *w[13:18]).split(b'\0')[0].decode(errors='replace')
+        rows.append(f'step 1: job {"found" if w[3] else "NONE"}: fence {w[5]} of {name} (pid {w[7]}), context {w[6]}, {q(w, 8)} ms old; finished {w[0]}, newest {w[1]}, '
+                    f'unfinished {w[2]}, page table {"matches" if w[4] else "DOES NOT MATCH"}')
+        for i in range(8):
+            x = w[18 + 24 * i:42 + 24 * i]
+            if x[2]:
+                rows.append(f'  {q(x, 0):x}: LIVE buffer {q(x, 6):x} + {q(x, 8):x} handle {q(x, 4)}')
+            elif i < 2 or x[10]:
+                rows.append(f'  {q(x, 0):x}: no live buffer')
+            if x[10]:
+                rows.append(f'    last event: kind {x[11]} handle {q(x, 12)}, {q(x, 14):x} + {q(x, 16):x} at {q(x, 18)} ms')
+    if 2 in steps:
+        w = steps[2]
+        rows.append('step 2: native_adreno_stall_fault: ' + ' '.join(f'{v:x}' for v in w[:32]))
+        hits(w, hits(w, 32, 'job, ZERO UPPER HALF'), 'job, right upper half')
+    if 3 in steps:
+        w = steps[3]
+        rows.append(f'step 3: {w[0]} parts, {w[1]} words, {w[2]} unread, {w[3]} lost')
+        for i in range((len(w) - 4) // 7):
+            x = w[4 + 7 * i:11 + 7 * i]
+            rows.append(f'  part {i}: {kind.get(x[5], "?")} of part {x[6]}, {q(x, 0):x}, {x[2]} words, kept {x[4]} from {x[3]}')
+    for n in range(4, 13):
+        if n not in steps:
+            continue
+        w = steps[n]
+        rows.append(f'step {n}: the job\'s words from {w[0]}')
+        rows += [f'  {w[0] + i:05x} ' + ' '.join(f'{v:08x}' for v in w[1 + i:17 + i]) for i in range(0, len(w) - 1, 16)]
+    if 13 in steps:
+        w = steps[13]
+        rows.append(f'step 13: other buffers searched {w[0]}, too big {w[1]}, no time {w[2]}, unreadable {w[3]}, {q(w, 4) >> 10} KiB, {w[6]} us; job gone {w[7]}')
+        hits(w, hits(w, 8, 'all, ZERO UPPER HALF'), 'all, right upper half')
+    if 14 in steps:
+        w = steps[14]
+        rows.append(f'step 14: the record ended: verdict {struct.unpack("<i", struct.pack("<I", w[0]))[0]}, missing {w[1]:x}, driver {w[2]}')
+    else:
+        rows.append(f'THE RECORD STOPPED EARLY: last step on storage {max(steps)}')
+    return '\n'.join(rows + notes) + '\n'
+
+
+def fault_words(steps, notes):
+    """fault_text(), or the bare words when a step does not have its layout: a pull never fails on it."""
+    try:
+        return fault_text(steps, notes)
+    except (IndexError, struct.error):
+        return '\n'.join(f'step {n}: ' + ' '.join(f'{v:08x}' for v in w) for n, w in sorted(steps.items())) + '\n' + '\n'.join(notes) + '\n'
+
+
+def write_fault(blob, run, boot_id):
+    """fault.txt when the window holds a fault record; one of another boot is named and kept apart."""
+    steps, boot, notes = fault_steps(blob, boot_id)
+    if steps:
+        (run / 'fault.txt').write_text(fault_words(steps, notes))
+        print(f'{run}: GPU FAULT RECORD, {len(steps)} steps -> fault.txt')
+        return
+    steps, boot, notes = fault_steps(blob)
+    if steps:
+        (run / 'fault-other-boot.txt').write_text(fault_words(steps, notes))
+        print(f'{run}: a GPU fault record of ANOTHER boot ({boot:x}) -> fault-other-boot.txt')
+
+
 def decode(blob, out):
     h = header(blob)
     if h['magic'] != b'SHLOG001':
@@ -121,6 +226,8 @@ def decode(blob, out):
         slots.append(blob[at:at + h['slot_blocks'] * BLOCK].split(b'\0')[0].decode(errors='replace'))
     (run / 'slots.txt').write_text('\n'.join(slots))
     (run / 'latest.txt').write_text(slots[-1] if slots else '')
+    if len(blob) == LOG_BLOCKS * BLOCK:
+        write_fault(blob, run, h['boot_id'])
     if h.get('export_bytes') and not h.get('export_below'):
         start = h['export_first'] * BLOCK
         unpack_export(blob[start:start + h['export_bytes']], run)

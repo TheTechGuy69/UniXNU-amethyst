@@ -38,7 +38,7 @@ if os.environ.get('AMETHYST_G8B3') == '1':
            if os.environ.get('AMETHYST_GR1B') == '1' else set()) \
         | ({'NativeAdrenoCapture.h', 'tests/test_capture.cpp', 'tests/test_submit.cpp', 'tests/test_userclient.cpp'}   # GR-2 boot 1: + the hang capture, killed count, shadow rule
            if os.environ.get('AMETHYST_GR2') == '1' else set()) \
-        | ({'NativeAdrenoVm.cpp', 'tests/test_vm_tree.cpp'} if os.environ.get('AMETHYST_GR2F') == '1' else set()) \
+        | ({'NativeAdrenoVm.cpp', 'tests/test_vm_tree.cpp', 'NativeAdrenoFault.h', 'tests/test_fault.cpp'} if os.environ.get('AMETHYST_GR2F') == '1' else set()) \
         | ({'tests/test_reset.cpp'} if os.environ.get('AMETHYST_GR2C') == '1' else set())   # gr2c: + the reset before every job. GR-1a: NativeAdreno 2f89fed = ba74198 + the planned restart, the SMMU reprogram; GR-1a2: 243d3f5 = 2f89fed + the sink after a failed reset
 elif os.environ.get('AMETHYST_G8B2') == '1':
     PIN = KIT / 'gpu-g8b2-pin.txt'

@@ -173,6 +173,14 @@ static inline int ngj_gr(NgrJudge *j, unsigned seconds, int gr_stop, uint64_t fa
     j->verdict = code; j->at = seconds;
     return code;
 }
+// gr2f-log (bit 37): a GPU fault is the cause of what follows it, so -804 replaces a code of the presenter (gr2f showed -802), of the watcher or a lost
+// device; only a stop code of the GPU reset stays. ngr_fault_screen: the same for the screen, at once and not at the next 60 s row.
+static inline int ngj_fault(NgrJudge *j, unsigned seconds, int on, uint32_t faults) {
+    if (!on || !faults || j->stopped || j->verdict == -804) return 0;
+    j->verdict = -804; j->at = seconds;
+    return -804;
+}
+static inline int ngr_fault_screen(int verdict, int on, uint32_t fault, int stopped) {return on && fault && !stopped ? -804 : verdict;}
 // GR-1b: a code that only fails the reset test (the GPU runs on): the verdict unless something else failed first.
 #define NGJ_GR_SOFT_TEXT "the GPU reset test did not pass (its code; the GPU runs on)"
 static inline int ngj_gr_soft(NgrJudge *j, unsigned seconds, int code) {

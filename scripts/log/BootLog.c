@@ -159,6 +159,8 @@ extern volatile int32_t native_mic_peaks[30] __attribute__((weak_import));
 extern volatile uint32_t native_mic_capture_at __attribute__((weak_import)), native_mic_capture_s __attribute__((weak_import));
 extern volatile uint32_t native_mic_extra[8] __attribute__((weak_import));
 #include "ShengAudioAbi.h"
+#include "BootLogFault.h"
+extern int native_ufs_log_try_write(uint64_t, const void *) __attribute__((weak_import));
 extern const ShengAudioDiag *sheng_audio_diag(void) __attribute__((weak_import));
 extern volatile uint64_t native_audio_pa __attribute__((weak_import));
 extern char native_adsp_text[96] __attribute__((weak_import));
@@ -1740,6 +1742,19 @@ int amethyst_boot_log_flush(const char *why) {
   IOLog("AmethystBootLog: flush=%s ok=%d msg=%u\n", why ? why : "?", ok, h.msg_bytes);
   IOLockUnlock(export_lock);
   return ok ? 0 : -3;
+}
+
+// gr2f-log: one step of the GPU fault's record into its own block (BootLogFault.h). One caller (the GPU watcher's thread). bytes 0: only write what
+// waits. 0: all on storage; -1: no log in this boot; -2: storage busy, kept in memory; -3: a write failed; -4: not a step.
+int amethyst_boot_log_fault(uint32_t step, const void *data, uint32_t bytes);
+int amethyst_boot_log_fault(uint32_t step, const void *data, uint32_t bytes) {
+  static struct blf_area area;
+  if (!&native_ufs_log_try_write || startup_blocks < LogSlotFirst + LogSlotBlocks + BlfBlocks) return -1;
+  const uint64_t first = startup_blocks - BlfBlocks;
+  if (LogSlotFirst + (startup_blocks - LogSlotFirst) / LogSlotBlocks * LogSlotBlocks > first) return -1;   // a text slot reaches into it
+  const bool sealed = !bytes || blf_seal(&area, step, startup_boot_id, log_ticks(), data, bytes);
+  const int rc = blf_write(&area, first, native_ufs_log_try_write);
+  return sealed ? rc : -4;
 }
 
 // touch3-4 (amethyst-log-preflush=1, default off): called by the kernel (patches/xnu/amethyst-log-preflush.patch) in thread context
