@@ -1,0 +1,70 @@
+NativeMetal 5fceae0 (IOS4Amethyst/NativeMetal, BSD-2-Clause-Patent), for UniXNU-amethyst.
+The iPadOS 17 build has its own names (NativeMetal.bundle, class NativeMetalDevice, marker NativeMetal.publish), so that it can lie beside
+UniXNU-amethyst's Turnip plugin. Only with -DNM_V2_IPADOS17.
+
+diff --git a/objc/NativeAdrenoMetalV2/NMV2IPadOS17.h b/objc/NativeAdrenoMetalV2/NMV2IPadOS17.h
+new file mode 100644
+index 0000000000000000000000000000000000000000..4dc76fb0df95e920a4aee52892745993d71afc01
+--- /dev/null
++++ b/objc/NativeAdrenoMetalV2/NMV2IPadOS17.h
+@@ -0,0 +1,30 @@
++// SPDX-License-Identifier: BSD-2-Clause-Patent
++// The iPadOS 17 build (UniXNU-amethyst, -DNM_V2_IPADOS17). Without that define every name and answer is as before.
++//
++// On that system this plugin lies beside another one that already has the names NativeAdrenoMetal.bundle and NativeAdrenoMetalDevice;
++// the kernel names one of the two to each process. So this one gets a bundle, a class and a marker file of its own.
++#pragma once
++
++#if defined(NM_V2_IPADOS17)
++#define NativeAdrenoMetalDevice NativeMetalDevice
++#define NM_V2_DEVICE_CLASS "NativeMetalDevice"
++#define NM_V2_PUBLISH_MARKER "NativeMetal.publish"
++// Hooks and answers written for iOS 27's SpringBoard, UIKit, Photos, QuartzCore and ANGLE are off.
++#define NM_V2_IOS27_HOOKS 0
++#else
++#define NM_V2_DEVICE_CLASS "NativeAdrenoMetalDevice"
++#define NM_V2_PUBLISH_MARKER "NativeAdrenoMetal.publish"
++#define NM_V2_IOS27_HOOKS 1
++#endif
++
++#include <string.h>
++
++namespace nm_v2_ipados17 {
++
++// QuartzCore's question whether the GPU has the extended range (XR10) formats. In an app NO makes QuartzCore raise CAMetalLayerInvalid,
++// so apps hear YES. backboardd on iPadOS 17 hears NO: it would pick Apple's two-plane formats for its own targets.
++inline bool answersXR10(const char *program, bool ipados17) {
++    return !(ipados17 && program && strcmp(program, "backboardd") == 0);
++}
++
++}  // namespace nm_v2_ipados17
+diff --git a/objc/NativeAdrenoMetalV2/NativeAdrenoMetalV2.mm b/objc/NativeAdrenoMetalV2/NativeAdrenoMetalV2.mm
+index 13ebc7cf1074b5ea65b749edd710f487db79f849..3da573d6db5e2e8bedf800e2ef409b57d887b78c 100644
+--- a/objc/NativeAdrenoMetalV2/NativeAdrenoMetalV2.mm
++++ b/objc/NativeAdrenoMetalV2/NativeAdrenoMetalV2.mm
+@@ -129,6 +129,7 @@ static inline kern_return_t nm_v2_mach_vm_region_recurse(vm_map_read_t target_ta
+ #include <algorithm>
+ #include <atomic>
+ #include "NMV2CompositorYCbCr.h"
++#include "NMV2IPadOS17.h"
+ #include <condition_variable>
+ #include <deque>
+ #include <map>
+@@ -1507,7 +1508,7 @@ static bool nm_v2_trace_steps(void) {
+     static bool sOn = false;
+     static dispatch_once_t once;
+     dispatch_once(&once, ^{
+-        Class device = objc_getClass("NativeAdrenoMetalDevice");
++        Class device = objc_getClass(NM_V2_DEVICE_CLASS);
+         NSString *res = device ? [NSBundle bundleForClass:device].resourcePath : nil;
+         NSString *mark = res ? [res stringByAppendingPathComponent:@"trace-steps"] : nil;
+         sOn = mark && access(mark.fileSystemRepresentation, R_OK) == 0;
+@@ -1930,7 +1931,7 @@ static BOOL nm_check_publish_marker(void) {
+             stringByDeletingLastPathComponent] stringByDeletingLastPathComponent];
+     }
+     NSString *gpuBundlesDir = [bundleDir stringByDeletingLastPathComponent];
+-    NSString *marker = [gpuBundlesDir stringByAppendingPathComponent:@"NativeAdrenoMetal.publish"];
++    NSString *marker = [gpuBundlesDir stringByAppendingPathComponent:@NM_V2_PUBLISH_MARKER];
+     if (access(marker.fileSystemRepresentation, F_OK) == 0) {
+         return YES;
+     }

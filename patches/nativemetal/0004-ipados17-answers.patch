@@ -1,0 +1,72 @@
+NativeMetal 5fceae0 (IOS4Amethyst/NativeMetal, BSD-2-Clause-Patent), for UniXNU-amethyst.
+backboardd hears NO to the XR10 formats; the hooks and code comparisons written for iOS 27 are off. Only with -DNM_V2_IPADOS17.
+
+diff --git a/objc/NativeAdrenoMetalV2/NMV2SpringBoardShape.h b/objc/NativeAdrenoMetalV2/NMV2SpringBoardShape.h
+index 407be17cf749bc59c84833849868cd1bedba33c3..62a882f6708c4a5ae70c7f4cbdfbe73e0640917e 100644
+--- a/objc/NativeAdrenoMetalV2/NMV2SpringBoardShape.h
++++ b/objc/NativeAdrenoMetalV2/NMV2SpringBoardShape.h
+@@ -653,6 +653,7 @@ static void keepRenderBoxOnCpu(void) {
+ 
+ // Earliest point: the bundle's load.
+ __attribute__((constructor)) static void installAtLoad(void) {
++    if (!NM_V2_IOS27_HOOKS) return;
+     installCornerHooks();
+     const char *prog = getprogname();
+     if (prog && !strcmp(prog, "SpringBoard")) {
+diff --git a/objc/NativeAdrenoMetalV2/NativeAdrenoMetalV2.mm b/objc/NativeAdrenoMetalV2/NativeAdrenoMetalV2.mm
+index 3da573d6db5e2e8bedf800e2ef409b57d887b78c..29790987c4d44df261fa3cc0682268d6540d25df 100644
+--- a/objc/NativeAdrenoMetalV2/NativeAdrenoMetalV2.mm
++++ b/objc/NativeAdrenoMetalV2/NativeAdrenoMetalV2.mm
+@@ -38364,6 +38364,7 @@ static BOOL nm_v2_address_in_tungsten(const void *returnAddress) {
+     return nm_v2_address_in_image_of_class("PXGMetalRenderer", sText, returnAddress);
+ }
+ static void nm_v2_photos_make_matrices(void) {
++    if (!NM_V2_IOS27_HOOKS) return;
+     static dispatch_once_t once;
+     dispatch_once(&once, ^{
+         Class renderer = objc_getClass("PXGMetalRenderer");
+@@ -38394,6 +38395,7 @@ static BOOL nm_v2_photos_grid_converts(const void *returnAddress) {
+ 
+ // See NMV2CompositorYCbCr.h: a QuartzCore renderer in an app converts video colours in its shader when it hears NO here.
+ static BOOL nm_v2_renderer_wants_raw_video(const void *returnAddress) {
++    if (!NM_V2_IOS27_HOOKS) return NO;   // it compares iOS 27 code
+ #if defined(__arm64__)
+     if (!nm_v2_ycbcr::rendererAsksForAppleVideoTextures(getprogname(), getenv("NM_V2_CA_YCBCR_SHADER"),
+                                                         ptrauth_strip(returnAddress, ptrauth_key_return_address))) return NO;
+@@ -38411,6 +38413,7 @@ static BOOL nm_v2_renderer_wants_raw_video(const void *returnAddress) {
+ // features and one cap) and those must keep hearing NO, so the question is told by what the caller does with the answer: the
+ // four instructions after the call pick 0x200 or 0x300.
+ static BOOL nm_v2_angle_asks_for_es3(const void *returnAddress) {
++    if (!NM_V2_IOS27_HOOKS) return NO;   // it compares iOS 27 code
+ #if defined(__arm64__)
+     if (!nm_v2_is_webkit_gpu()) return NO;
+     static const uint32_t kPickVersion[4] = {
+@@ -38726,7 +38729,14 @@ static BOOL nm_v2_angle_asks_for_es3(const void *returnAddress) {
+ - (BOOL)supportsBGR10A2 { return YES; }
+ // Stays YES: QuartzCore raises CAMetalLayerInvalid ("unsupported extended range format") on NO when an app gives a layer one of
+ // these formats, and on YES turns its own two-plane 550 target into 552. nm_v2_map_mtl_pixel_format holds the stand-ins.
+-- (BOOL)supportsExtendedXR10Formats { return YES; }
++- (BOOL)supportsExtendedXR10Formats {
++#if defined(NM_V2_IPADOS17)
++    static const BOOL sAnswer = nm_v2_ipados17::answersXR10(getprogname(), true);
++    return sAnswer;
++#else
++    return YES;
++#endif
++}
+ - (BOOL)supportsExtendedYUVFormats { return YES; }
+ - (BOOL)supportsNonUniformThreadgroupSize { return YES; }
+ - (BOOL)supportsBaseVertexInstanceDrawing { return YES; }
+@@ -46915,8 +46925,10 @@ static Class nm_v2_metal_device_class(void) {
+             reinterpret_cast<nm_v2_ycbcr::SetFlags>(dlsym(RTLD_DEFAULT, "CARenderSetGlobalFeatureFlags")));
+         nm_v2_kernel_note_refusal(on ? "video colours: compositor shader on" : "video colours: compositor shader NOT set");
+     });
+-    nm_v2_sbshape::deviceCreated(state->_acceleratorPort);
+-    nm_v2_wallpaper::deviceCreated();
++    if (NM_V2_IOS27_HOOKS) {
++        nm_v2_sbshape::deviceCreated(state->_acceleratorPort);
++        nm_v2_wallpaper::deviceCreated();
++    }
+ #endif
+     return (NativeAdrenoMetalDevice *)deviceObj;
+ }

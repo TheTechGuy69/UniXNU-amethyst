@@ -1,0 +1,217 @@
+NativeMetal 5fceae0 (IOS4Amethyst/NativeMetal, BSD-2-Clause-Patent), for UniXNU-amethyst.
+UniXNU-amethyst's kernel driver answers a submit or a map kIOReturnBusy instead of waiting. NativeMetal took that as a lost command buffer.
+Now it asks again for a bounded time. Only with the cargo feature ipados17.
+
+diff --git a/rust/backend-xnu-adreno/Cargo.toml b/rust/backend-xnu-adreno/Cargo.toml
+index 4b59ebd5b2d8ae8ed5be5f2b44b1e0b12e10f012..02952620cbc3ae5123f9e5f7f4a453d354dbfc7b 100644
+--- a/rust/backend-xnu-adreno/Cargo.toml
++++ b/rust/backend-xnu-adreno/Cargo.toml
+@@ -5,6 +5,11 @@ edition.workspace = true
+ license.workspace = true
+ description = "macOS/XNU NativeAdrenoABI v2 (AGXAccelerator 0x4147 tunnel) backend for NativeMetal"
+ 
++[features]
++default = []
++# iPadOS 17 (UniXNU-amethyst): the kernel driver answers a submit or a map "busy" instead of waiting; ask again, for a bounded time.
++ipados17 = []
++
+ [dependencies]
+ native-metal-schema = { path = "../../schema/rust" }
+ metal-plan = { path = "../metal-plan" }
+diff --git a/rust/backend-xnu-adreno/src/transport.rs b/rust/backend-xnu-adreno/src/transport.rs
+index 38ecd7da5868ece3d7e3bd16a6a09d5fcd452cfe..b626428f8f9c2faec930c41043faad52dfd98d30 100644
+--- a/rust/backend-xnu-adreno/src/transport.rs
++++ b/rust/backend-xnu-adreno/src/transport.rs
+@@ -49,6 +49,58 @@ where
+     None
+ }
+ 
++/// The kernel driver of UniXNU-amethyst never sleeps for long in a submit: while the ring has no room, or another process's
++/// address space must be switched in, it answers `kIOReturnBusy` and has done nothing. Without a retry the command buffer is lost.
++/// It bounds a busy streak itself (2 s without progress, 5 s of waiting for the switch, then a real error), so the limits here
++/// only end a wait that the driver did not end. A map answered busy has already waited up to 500 ms in the driver.
++pub mod busy {
++    use std::time::Duration;
++
++    use crate::abi::method;
++
++    pub const IORETURN_BUSY: i32 = 0xe000_02d5u32 as i32;
++    const FIRST_PAUSE: Duration = Duration::from_micros(100);
++    const LONGEST_PAUSE: Duration = Duration::from_millis(2);
++
++    /// How long a busy answer of this method is asked again; `None`: the answer is final.
++    pub const fn limit(abi_method: u32) -> Option<Duration> {
++        match abi_method {
++            method::SUBMIT | method::SUBMIT_MANIFEST | method::SUBMIT_MANIFEST_FLEX => Some(Duration::from_secs(6)),
++            method::BO_MAP => Some(Duration::from_millis(1500)),
++            _ => None,
++        }
++    }
++
++    /// `call` until it answers something else than busy, or `limit` has passed. `now` is a clock that never goes back.
++    pub fn retry(
++        limit: Option<Duration>,
++        mut call: impl FnMut() -> i32,
++        mut now: impl FnMut() -> Duration,
++        mut sleep: impl FnMut(Duration),
++    ) -> i32 {
++        let mut status = call();
++        let Some(limit) = limit else { return status };
++        if status != IORETURN_BUSY {
++            return status;
++        }
++        let began = now();
++        let mut pause = FIRST_PAUSE;
++        while status == IORETURN_BUSY && now().saturating_sub(began) < limit {
++            sleep(pause);
++            pause = (pause * 2).min(LONGEST_PAUSE);
++            status = call();
++        }
++        status
++    }
++
++    /// The real one: with the feature `ipados17` busy is asked again, without it `call` runs once.
++    pub fn run(abi_method: u32, call: impl FnMut() -> i32) -> i32 {
++        let limit = if cfg!(feature = "ipados17") { limit(abi_method) } else { None };
++        let start = std::time::Instant::now();
++        retry(limit, call, || start.elapsed(), std::thread::sleep)
++    }
++}
++
+ pub trait XnuAdrenoTransport: Send {
+     /// Executes a tunneled `NativeAdrenoABI` v2 method (`magic = 'NTNL', method, input`)
+     /// through an admitted `AGXAccelerator` `0x4147` selector (or `0xC0DE` mailbox fallback).
+@@ -188,7 +240,11 @@ pub mod iokit {
+         } else {
+             (output.as_mut_ptr(), &mut out_len as *mut usize)
+         };
+-        let kr: IoReturn = unsafe {
++        let out_cap = output.len();
++        let kr: IoReturn = busy::run(abi_method, || unsafe {
++            if !out_len_ptr.is_null() {
++                *out_len_ptr = out_cap;
++            }
+             IOConnectCallStructMethod(
+                 connect,
+                 selector,
+@@ -197,7 +253,7 @@ pub mod iokit {
+                 out_ptr,
+                 out_len_ptr,
+             )
+-        };
++        });
+         if kr != KERN_SUCCESS {
+             return Err(XnuAdrenoError::IoKitError {
+                 method: abi_method,
+@@ -565,7 +621,11 @@ pub mod iokit {
+                     } else {
+                         (output.as_mut_ptr(), &mut out_len as *mut usize)
+                     };
+-                    let kr: IoReturn = unsafe {
++                    let out_cap = output.len();
++                    let kr: IoReturn = busy::run(abi_method, || unsafe {
++                        if !out_len_ptr.is_null() {
++                            *out_len_ptr = out_cap;
++                        }
+                         IOConnectCallStructMethod(
+                             self.connect,
+                             *selector,
+@@ -574,7 +634,7 @@ pub mod iokit {
+                             out_ptr,
+                             out_len_ptr,
+                         )
+-                    };
++                    });
+                     if kr != KERN_SUCCESS {
+                         return Err(XnuAdrenoError::IoKitError {
+                             method: abi_method,
+@@ -1448,3 +1508,76 @@ impl XnuAdrenoTransport for MockXnuTransport {
+         }
+     }
+ }
++
++#[cfg(test)]
++mod busy_tests {
++    use std::cell::Cell;
++    use std::time::Duration;
++
++    use super::busy::{limit, retry, run, IORETURN_BUSY};
++    use crate::abi::method;
++
++    /// The driver answers `answers` in turn, the last one for ever. Returns (status, calls, time slept).
++    fn play(limit: Option<Duration>, answers: &[i32]) -> (i32, usize, Duration) {
++        let (calls, clock) = (Cell::new(0usize), Cell::new(Duration::ZERO));
++        let status = retry(
++            limit,
++            || {
++                let at = calls.get();
++                calls.set(at + 1);
++                answers[at.min(answers.len() - 1)]
++            },
++            || clock.get(),
++            |pause| {
++                assert!(pause > Duration::ZERO && pause <= Duration::from_millis(2));
++                clock.set(clock.get() + pause);
++            },
++        );
++        (status, calls.get(), clock.get())
++    }
++
++    #[test]
++    fn busy_is_asked_again_until_the_driver_takes_it() {
++        let six = limit(method::SUBMIT);
++        assert_eq!(play(six, &[0]), (0, 1, Duration::ZERO));
++        let (status, calls, _) = play(six, &[IORETURN_BUSY, IORETURN_BUSY, IORETURN_BUSY, 0]);
++        assert_eq!((status, calls), (0, 4));
++    }
++
++    #[test]
++    fn a_real_error_is_never_asked_again() {
++        let timeout = 0xe000_02d6u32 as i32;
++        let six = limit(method::SUBMIT);
++        assert_eq!(play(six, &[timeout, 0]), (timeout, 1, Duration::ZERO));
++        let (status, calls, _) = play(six, &[IORETURN_BUSY, timeout, 0]);
++        assert_eq!((status, calls), (timeout, 2));
++    }
++
++    #[test]
++    fn busy_for_ever_ends() {
++        for (abi_method, longest) in [(method::SUBMIT, 6000), (method::SUBMIT_MANIFEST_FLEX, 6000), (method::BO_MAP, 1500)] {
++            let (status, _, slept) = play(limit(abi_method), &[IORETURN_BUSY]);
++            assert_eq!(status, IORETURN_BUSY);
++            assert!(slept >= Duration::from_millis(longest) && slept <= Duration::from_millis(longest + 2));
++        }
++    }
++
++    #[test]
++    fn other_calls_keep_the_answer() {
++        for abi_method in [method::BO_FREE, method::BO_ALLOC, method::WAIT_FENCE, method::BO_CPU_MAP] {
++            assert_eq!(limit(abi_method), None);
++        }
++        assert_eq!(play(None, &[IORETURN_BUSY, 0]), (IORETURN_BUSY, 1, Duration::ZERO));
++    }
++
++    #[test]
++    fn only_the_ipados17_build_asks_again() {
++        let calls = Cell::new(0);
++        let status = run(method::SUBMIT, || {
++            calls.set(calls.get() + 1);
++            if calls.get() < 3 { IORETURN_BUSY } else { 0 }
++        });
++        let expected = if cfg!(feature = "ipados17") { (0, 3) } else { (IORETURN_BUSY, 1) };
++        assert_eq!((status, calls.get()), expected);
++    }
++}
+diff --git a/rust/native-metal-v2-ffi/Cargo.toml b/rust/native-metal-v2-ffi/Cargo.toml
+index 723b7793d760b19ea027b8a4b57ea801ca9032b3..bf0bd72f8926706cd552cc9272188c9a479864ac 100644
+--- a/rust/native-metal-v2-ffi/Cargo.toml
++++ b/rust/native-metal-v2-ffi/Cargo.toml
+@@ -14,6 +14,8 @@ default = []
+ # IOKit + in-process PM4 emission, so `tools/run_objc_tests.py` can drive the ObjC++ runtime
+ # on a host Mac without the Adreno kernel extension.
+ host-mock = []
++# The iPadOS 17 build, see backend-xnu-adreno.
++ipados17 = ["backend-xnu-adreno/ipados17"]
+ 
+ [dependencies]
+ native-metal-schema = { path = "../../schema/rust" }
