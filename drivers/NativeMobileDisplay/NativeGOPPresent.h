@@ -90,6 +90,40 @@ static inline int ngq_expired(NgqState *q, int status, int newer) {
     ++q->dropped_expired;
     return 1;
 }
+// sp1 (PLAN-min-boots.md 20): the display waited for a frame's drawing to end before it offered the frame to the GPU copy. The copy goes into the
+// same ring, behind the drawing, and every job there starts after the one before it has ended: that wait only cost time. A frame may go early when
+// all unfinished GPU jobs are the render server's own (tag), at most NGE_JOBS. job: the driver's list of newest jobs {fence, tag}.
+#define NGE_JOBS 8u
+static inline int nge_own(const uint64_t (*job)[2], unsigned n, uint32_t submitted, uint32_t retired, uint64_t tag) {
+    const uint32_t open = submitted - retired;
+    if (!open || open > NGE_JOBS) return 0;
+    for (uint32_t k = 1; k <= open; ++k) {
+        unsigned i = 0;
+        while (i < n && !((uint32_t)job[i][0] == retired + k && job[i][1] == tag)) ++i;
+        if (i == n) return 0;
+    }
+    return 1;
+}
+// The pacing would not hold a ready frame now.
+static inline int nge_paced(const NgqState *q, uint64_t now_us) {
+    return !q->min_interval_us || !q->last_present_us || now_us - q->last_present_us >= q->min_interval_us;
+}
+// Totals since boot. broken: a copy ended before the drawing it shows (the order this rests on is not true): -881, and no frame goes early any more.
+typedef struct {uint64_t frames, wait_us, copy_us, early, refused, unfinished, broken, looks, busy, empty, unknown;} NgeCount;
+static inline int nge_verdict(int on, const NgeCount *c) {return !on ? 0 : c->broken ? -881 : c->early ? 1 : 0;}
+// The [sp1] row: what happened in the last ms; cpu_pct: all cores together in % of one core, core_pct: the busiest. -1 when it does not fit.
+static inline int nge_row(char *out, size_t size, uint64_t uptime_ms, uint32_t ms, int on, const NgeCount *a, const NgeCount *b, uint64_t cpu_frames, unsigned cpu_pct, unsigned core_pct) {
+    const uint64_t g = b->frames - a->frames, all = g + cpu_frames, looks = b->looks - a->looks, d = g ? g : 1, l = looks ? looks : 1, m = ms ? ms : 1;
+    const int n = snprintf(out, size, "[sp1] uptime %llu ms, %u ms: shown %llu frames (GPU %llu CPU %llu), %llu.%llu/s; a frame: every %llu us, waited for drawing %llu us, present %llu us; "
+                           "GPU busy %llu%% (emptying for a switch %llu%%), not known %llu%%; CPU %u%% of a core, busiest %u%%; early %s +%llu refused +%llu late +%llu; verdict %d",
+                           (unsigned long long)uptime_ms, ms, (unsigned long long)all, (unsigned long long)g, (unsigned long long)cpu_frames,
+                           (unsigned long long)(all * 1000u / m), (unsigned long long)(all * 10000u / m % 10u), (unsigned long long)(all ? ms * 1000ull / all : 0),
+                           (unsigned long long)((b->wait_us - a->wait_us) / d), (unsigned long long)((b->copy_us - a->copy_us) / d),
+                           (unsigned long long)((b->busy - a->busy) * 100u / l), (unsigned long long)((b->empty - a->empty) * 100u / l), (unsigned long long)((b->unknown - a->unknown) * 100u / l),
+                           cpu_pct, core_pct, on ? "on" : "off", (unsigned long long)(b->early - a->early), (unsigned long long)(b->refused - a->refused),
+                           (unsigned long long)(b->unfinished - a->unfinished), nge_verdict(on, b));
+    return n < 0 || (size_t)n >= size ? -1 : n;
+}
 // The [g8p] row (totals since boot). -1 when it does not fit.
 static inline int ngq_row(char *out, size_t size, unsigned seconds, const NgqState *q) {
     const int n = snprintf(out, size, "[g8p] t=%u s mode=%s pace=%llu us presented=%llu skipped-running=%llu skipped-mailbox=%llu held=%llu "

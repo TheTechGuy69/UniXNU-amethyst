@@ -100,6 +100,7 @@ public:
     void logRow(unsigned seconds,uint32_t gpuFaults,uint32_t gpuStuck);
     int status(int *on,int *verdict,uint64_t *cpu);
     unsigned lateFrames(unsigned *ago);   // gr2c
+    bool ready();   // sp1
     uint64_t framesSeen();   // G8b-2: frames the display brought (offered or refused), for the -816 rule
     static IOReturn handoffCall(uint32_t op,task_t task,const void *in,size_t inSize,void *out,size_t outSize);
     static IOMemoryDescriptor *handoffMemory();
@@ -271,6 +272,15 @@ void NativeGOPPresenter::sayFall(const NgsFall &f) {
     if(f.say==2)IOLog("AMETHYST G8: [g8e] uptime %llu ms the GPU is back after %llu ms, %llu frames copied by the CPU\n",(unsigned long long)ngsNowMs(),
         (unsigned long long)f.last_ms,(unsigned long long)f.last_frames);
 }
+// sp1: offer() would take a frame now (the display asks before it sends one early; a refusal after all is handled there).
+bool NativeGOPPresenter::ready() {
+    if(!gpuMode || !gate)return false;
+    IOLockLock(gate);
+    const bool yes=st.gpu_mode && !st.disabled && st.online && st.gpu_client && !st.swap.offered;
+    IOLockUnlock(gate);
+    return yes;
+}
+extern "C" bool native_legacy_gpu_ready(void) {NativeGOPPresenter *p=gHandoff;return p && p->ready();}
 // The display driver offers a finished frame. Accepted only while the privileged GPU client is alive and waiting, no swap is pending and
 // the presenter is not off; otherwise the display driver keeps its own path (counted by it as a fallback). An accepted swap has a deadline.
 bool NativeGOPPresenter::offer(void *display,IOMemoryDescriptor *memory,uint64_t stride,uint32_t width,uint32_t height) {

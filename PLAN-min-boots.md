@@ -910,3 +910,81 @@ What happens (gr2d's crash report, proven): CoreAnimation takes a full-screen la
 
 Risks: a full-screen video costs GPU time instead of a free display layer; the colours of a video now come from the GPU path (guessed: right). Scion's licence is not standard: read only, no code copied.
 Commit: pass "OUR tube", fail "the people may not watch".
+
+## 19. sp1a: clocks and measuring. Plan only, 2026-12-27, nothing written or built
+
+### Who sets the clocks today
+| Clock | Ours | Android, 1 fish / 5000 | Set by | Level |
+|---|---|---|---|---|
+| GPU | 763 MHz asked for | 325 / 645 MHz on average | our kernel, vote to the GPU's controller | PROVEN (vote); real clock not logged |
+| Memory | row 5, decoded about 1708 MHz | 2092 / 2066 MHz | our kernel, same vote | PROVEN (vote); the decoding is LIKELY, real clock not logged |
+| CPU 0-3 | 1593 MHz asked for, 1017-1593 seen | 1713 / 1551 MHz | nobody in our build; start-up firmware | values PROVEN (two looks per boot), who GUESS |
+| CPU 4-6 | 2400 MHz | 1498 MHz | same | same |
+| CPU 7 | 2496 MHz, once 1094 | 1642 / 1651 MHz | same | same |
+| L3 cache | not known | not in the samples; max 1708.8 MHz | not known | our device tree has no address for it |
+
+- "Nobody votes for memory speed" is wrong here: we vote, one step below Android.
+- Android's CPU values would slow down cores 4-7. **No CPU vote in sp1a.** No L3 vote either: no proven address.
+- Android draws 1 fish at a lower GPU clock than ours. **A low GPU clock is not our problem with 1 fish** (as long as the real clock is near 763 MHz).
+
+### Where the time goes with 1 fish (gr2b, gr2c; the aquarium windows are GUESSED)
+| Part of a 43.5 ms shown frame | Time |
+|---|---|
+| WebKit on the GPU | at least 4.2-4.4 ms |
+| Other apps on the GPU (backboardd, screen copy) | at least 6.1-7.1 ms |
+| GPU without a job | at least 3.0-3.5 ms |
+| Not known, the driver's lock was taken | 28.6-30.0 ms |
+
+- GPU cycles per frame: at least 8-9 million, at most 31 million. Android: 219 million a second with 1 fish, which is 1.8 million a frame at 120 fps and 3.7 million at 60 fps.
+  Its samples hold no frame rate, so "1.8 million" is true only at 120 fps.
+- Busy GPU time or waiting: **not settled**. The outside clue (25 ms busy per frame) fits our range but is not proven for us.
+- Rounding to screen refreshes: not settled. The panel runs at 120 Hz (8.3 ms), iOS gets 60 Hz (16.7 ms), and no row has the time a frame was shown.
+
+### What sp1a changes: one thing
+Every 30 s the memory vote changes by itself between row 5 (today) and row 7 (top), always at 763 MHz.
+- Row 7 at 763 MHz was accepted in g8d2 (137 us) and ran for a minute, then for over 10 minutes at 895 MHz: PROVEN.
+- The way back, row 7 to row 5, is written as the refusal path but has never run on the phone: NOT PROVEN. The first return is therefore the test:
+  if it is refused, sp1a stays at row 7, logs it and stops changing.
+- The GPU clock stays out: two changes at once could not be told apart, and the climb to 895 MHz is a stage of its own if sp1a shows busy GPU time.
+
+Safety: changes only while the heat guard runs, has not lowered the clock and has not handed over. Every heat action wins and ends the current half minute.
+**The guard's own way back must follow the current half** (today it returns to row 7 whenever the raise was made). A refused vote ends the changes for the boot.
+The first change comes after 120 s, so start-up stays the same as gr2e. A half minute with a heat action or a killed job is marked and not counted.
+
+### Rows, each per half minute with its memory row
+1. GPU time per job and app: the GPU itself writes its 19.2 MHz counter at the start and the end of each job. This replaces the "not known" part.
+   It adds words to our ring block, so it needs the room and wrap proofs, and the hang rules must not mistake it for progress.
+2. GPU time by kind: WebKit, backboardd's drawing, screen copy, others, nobody.
+3. Real GPU clock and busy share from the GPU controller's counter. The select and enable registers are in our tree, **the counter's own address is not**: look it up first, else leave the row out.
+4. Per frame: work done, handed over, shown, with the panel's frame number. Answers the rounding question at 8.3 and 16.7 ms.
+5. CPU clocks and busy share per group every 10 s instead of twice a boot.
+6. Who holds the driver's lock and for how long.
+7. JIT state of the page's process, if it can be read without a new patch.
+
+Not in sp1a: the outside per-pass profiler. It belongs to the other driver, waits for each sampled job and slows it down. If row 2 shows WebKit's own GPU time is the big part, a pass profile in Turnip is the next step.
+
+### Reading the result
+| Result | Then |
+|---|---|
+| Row 7 gives at least 5 % more frames in most pairs of half minutes | keep it for g9 |
+| No difference | leave it out |
+| GPU time per frame over 25 ms | expensive passes: tile memory, compression, extra copies |
+| GPU time per frame under 15 ms | waiting and turn changes: f2 and the lock come first |
+
+The owner notes the time of each change of fish count: no row can see it. One fish needs at least 4 minutes for 4 pairs.
+Switch: own bit or argument. The command line has 15 bytes left, so a free bit in an existing value is the way. Codes from -882 (-881 is sp1).
+Tests before a build: the vote guard accepts exactly the two rows, change, refusal, heat during a change, heat return in each half, ring room with the extra words, and mutants for each.
+
+## 20. sp1: no waiting for the drawing (2026-12-30)
+Base: gr2e-on, the reset before every job stays on. Switch: bit 33 of amethyst-webkit-lc (17173313527). Code -881. Only the display driver changed.
+
+**The wait (measured, old logs).** The display held every frame until the GPU had finished drawing it, polling every 200 us, and only then offered it to the GPU copy.
+gr2c with 1 fish: 5.4 ms and 2.5 ms a frame in two minutes, 62 to 67 % of the frames waited; gr2b 2.0 to 12.8 ms a frame in busy minutes.
+**Why it is not needed (code).** The copy goes into the same ring behind the drawing. With the reset on, each job first waits for the end of the job before it, and flushes the caches.
+In gr2c 2,201 of 13,516 frames already skipped the wait, because the driver's lock was taken.
+**What still waits:** the CPU copy, a frame behind another app's job, a frame the pacing holds, a frame with a newer one behind it, a busy presenter.
+**Guess:** 1 to 5 ms a frame. That alone does not reach Android's 8 ms.
+
+Row `[sp1]`, every 5 s in which a frame was shown: frames and frames/s; per frame the wait and the present time (offer to end of the copy, for an early frame with the rest of its drawing);
+GPU busy and not known from about 90 looks a second; CPU of all cores and the busiest; frames sent early, refused, late.
+-881: a copy ended before its drawing. The display then stops sending frames early by itself.

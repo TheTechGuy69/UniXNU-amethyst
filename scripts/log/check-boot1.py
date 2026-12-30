@@ -4,7 +4,7 @@
 state; gr2: the board part (check-gpu-gr2.cpp with the probe's real g7iTrack) and the driver part (its tests/test_capture.cpp). The old code (git
 BASE, driver OLD_DRIVER) must fail where the change repairs something. driver-old: the driver's earlier tests on the changed driver.
 gr2b: present (the presenter rule), split (the time split), names (the sample's app and the closing app's time). The start-up test of the buffer reader and the 8 channels: check-gpu-chain.py 22 live-gr2b / live-gr2b4.
-usage: check-boot1.py [f0|816|switches|board|gr2|present|split|names|reset|screen|kb13|driver-old ...]   (nothing: all)"""
+usage: check-boot1.py [f0|816|switches|board|gr2|present|split|names|reset|screen|kb13|sp1|driver-old ...]   (nothing: all)"""
 import os, re, shutil, subprocess, sys, tempfile
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
@@ -35,11 +35,17 @@ def f0_source(text):
     if new:
         at = text.index('extern "C" {volatile uint32_t native_legacy_f0['); end = text.index('static void nativeLegacyF0(', at)
         glob = text[at:text.index('\n', end) + 1]
+    early = ''
+    if 'static NgeCount native_legacy_early;' in text:   # sp1
+        at = text.index('extern "C" {extern volatile uint64_t native_adreno_recent'); glob_early = text[at:text.index('\n}\n', at) + 3]
+        at = text.index('    bool gpuEarly=false;'); early = text[at:text.index("    // sp1's row:", at)]
+    else: glob_early = ''
     shown = '    void dropLateShown() {}'
     if 'void gpuStale()' in text:   # kb13: the newest frame shown again after a late GPU copy
         at = text.index('extern "C" {volatile uint32_t native_legacy_repaints;}'); glob += text[at:text.index('\n}\n', at) + 3]
         at = text.index('    OSObject *shown=nullptr;'); shown = '    void dropLateShown() {dropShown();}'
         body = method(text, '    bool lateCopy(OSObject *surface) {') + text[at:text.index('    void lateTick() {', at)].replace('protected:\n', 'public:\n') + body
+    body = early + body; glob += glob_early
     body = re.sub(r'__asm__ volatile\("isb[^;]*\((\w+)\)\);', r'\1=0;', body); body = re.sub(r'__asm__ volatile\([^;]*\);', ';', body)
     t = (KIT / 'check-f0-display.cpp').read_text()
     return t.replace('\nGLOBALS\n', '\n' + glob + '\n').replace('\nMETHODS\n', '\n' + body).replace('\nSHOWN\n', '\n' + shown + '\n').replace('CLEAR}', ('for(auto &v:native_legacy_f0)v=0;' if new else '') + '}')
@@ -118,7 +124,7 @@ KB13_M = [('S', 'an expired frame nobody took stays', '{ngs_evict(s, NGS_EV_UNSE
     ('S', 'the fallback\'s end not said', '++f->rows; f->say = 2;', '++f->rows;'), ('S', 'the wrong reason', 's->swap.offered ? NGS_WHY_BUSY : NGS_WHY_CLIENT', 'NGS_WHY_BUSY'),
     ('D', 'the CPU\'s frame not kept', '        if(!gpuBypass)keepShown(surface);', '        if(0)keepShown(surface);'), ('D', 'the late frame itself kept as the newest', 'if(!gpuBypass)keepShown(surface);', 'keepShown(surface);if(gpuBypass)shown->id=0;'), ('D', 'black not kept', 'G8D_WHOLE();keepShown(nullptr);', 'G8D_WHOLE();'),
     ('D', 'an older frame shown again after a GPU frame', 'gpuLength=length;transferred=true;dropShown();if(', 'gpuLength=length;transferred=true;if('),
-    ('D', 'a delayed older frame kept beside a newer GPU frame', 'if(nativeLegacyEvict())dropLate(12);return;', 'return;'), ('D', 'a CPU frame not counted', '++copiesDone;G8D_WHOLE();native_legacy_cpu_shown=native_legacy_cpu_shown+1;\n        if(!gpuBypass)', '++copiesDone;G8D_WHOLE();\n        if(!gpuBypass)'), ('S', 'the GPU frames of the row not counted', 'n->d_gpu = gpu - n->gpu;', 'n->d_gpu = 0;'),
+    ('D', 'a delayed older frame kept beside a newer GPU frame', 'dropShown();if(nativeLegacyEvict())dropLate(12);\n', 'dropShown();\n'), ('D', 'a CPU frame not counted', '++copiesDone;G8D_WHOLE();native_legacy_cpu_shown=native_legacy_cpu_shown+1;\n        if(!gpuBypass)', '++copiesDone;G8D_WHOLE();\n        if(!gpuBypass)'), ('S', 'the GPU frames of the row not counted', 'n->d_gpu = gpu - n->gpu;', 'n->d_gpu = 0;'),
     ('D', 'a repaint counted as a new frame', 'native_legacy_repaints=native_legacy_repaints+1;G8D_WHOLE();', 'native_legacy_repaints=native_legacy_repaints+1;++copiesDone;G8D_WHOLE();'), ('D', 'a surface kept for ever', 'if(shown)shown->release();shown=nullptr;', 'shown=nullptr;')]
 def kb13(tmp):
     disp, swap = 'drivers/NativeMobileDisplay/NativeLegacyDisplay.cpp', 'drivers/NativeMobileDisplay/NativeGOPSwap.h'
@@ -151,6 +157,30 @@ def kb13(tmp):
     return (f'PASS kb13: the old code stays blocked in gr2c\'s and gr2d\'s frame order and with a slow mapping, and leaves an old frame on the screen; new: later frames go to the GPU, the newest frame is shown, a frame the living client '
             f'holds is never let go, 6000 random orders; switch off = the old code, same trace; mutants {len(KB13_M)}/{len(KB13_M)} caught')
 
+# ---- sp1: a frame goes to the GPU copy while its drawing still runs, only when that is safe ----
+SP1_M = [('D', 'the switch ignored', 'if(!nativeLegacyEarly() || ', 'if('), ('D', 'early after a broken order', ' || native_legacy_early.broken || ', ' || '), ('D', 'early although a newer frame waits', 'if(newer || !nge_paced(', 'if(!nge_paced('),
+    ('D', 'the pacing ignored', 'if(newer || !nge_paced(&presentQueue,nowUs()))', 'if(newer)'), ('D', 'the presenter not asked', ' && native_legacy_gpu_ready();', ';'), ('D', 'the CPU copies an unfinished frame after a refusal', '        if(early) {   // refused after all', '        if(0) {   // refused after all'),
+    ('D', 'a refusal keeps the pacing time', 'refused;presentQueue=before;', 'refused;'), ('D', 'the CPU copy after a lost copy does not wait', 'if(early)wrote=1;', 'if(early || gpuEarly)wrote=1;'), ('D', 'the poll goes on', 'fenceState.request=nullptr;fenceTimer->cancelTimeout();', 'fenceState.request=nullptr;'),
+    ('D', 'a broken order not seen', '(int32_t)(retired-gpuEarlyTarget)<0', '0'), ('D', 'a lost early copy not counted', 'if(gpuEarly)++native_legacy_early.unfinished;', ''), ('D', 'an early mark kept', 'gpuEarly=early;', 'gpuEarly|=early;'), ('P', 'another app\'s job is fine', ' && job[i][1] == tag', ''),
+    ('P', 'only the first job looked at', 'for (uint32_t k = 1; k <= open; ++k)', 'for (uint32_t k = 1; k <= 1; ++k)'), ('P', 'nothing unfinished is early', 'if (!open || open > NGE_JOBS)', 'if (open > NGE_JOBS)'), ('P', 'no limit', ' || open > NGE_JOBS', ''), ('P', 'no code', 'c->broken ? -881 :', '')]
+def sp1(tmp):
+    now, tail = {'D': (NMD / 'NativeLegacyDisplay.cpp').read_text(), 'P': (NMD / 'NativeGOPPresent.h').read_text()}, (KIT / 'check-sp1.cpp').read_text()
+    def build(tag, t):
+        d = tmp / ('sp1-' + tag); d.mkdir()
+        for h in NMD.glob('*.h'): shutil.copy(h, d / h.name)
+        (d / 'NativeGOPPresent.h').write_text(t['P']); src = f0_source(t['D']); (d / 't.cpp').write_text(src[:src.index('// CUT')] + tail)
+        p = subprocess.run(['c++', '-std=c++17', '-w', *SAN, '-I', d, d / 't.cpp', '-o', d / 't'], capture_output=True, text=True); need(not p.returncode, f'sp1 {tag} does not compile: {p.stderr[-2000:]}')
+        return d / 't'
+    def run(exe, on): q = subprocess.run([exe, str(on)], capture_output=True, text=True, timeout=60); return q.returncode == 0, q.stdout.strip() + q.stderr[-1200:]
+    jobs = [('new', now)]
+    for i, (f, what, a, b) in enumerate(SP1_M):
+        need(now[f].count(a) == 1, f'sp1 mutant "{what}": text occurs {now[f].count(a)} times'); jobs.append((f'm{i}', dict(now, **{f: now[f].replace(a, b)})))
+    with ThreadPoolExecutor(6) as pool: exes = list(pool.map(lambda j: build(*j), jobs))
+    for on in (1, 0): ok, out = run(exes[0], on); need(ok, f'sp1 switch {on}: {out}')
+    alive = [m[1] for m, e in zip(SP1_M, exes[1:]) if run(e, 1)[0] and run(e, 0)[0]]; need(not alive, f'sp1 mutants survived: {alive}')
+    return (f'PASS sp1: only the render server\'s own unfinished jobs let a frame go early; another app\'s job, a newer frame, the pacing or a busy presenter keep the wait; the CPU never copies an unfinished frame; '
+            f'a copy that ends before its drawing gives -881 and stops it; switch off = always the wait; mutants {len(SP1_M)}/{len(SP1_M)} caught')
+
 # ---- the switches, and that f0 and f0-816 share nothing ----
 def readers(repo):
     # gr2c: bit 31 is set for the first time. PE_parse_boot_argn reads the number into 64 bits and copies the low 4 bytes: every place that asks for it must use an unsigned 32-bit word.
@@ -161,10 +191,12 @@ def readers(repo):
             if f.name.startswith('check-'): continue
             n += 1; kinds = re.findall(r'([\w ]+?)\b' + m[1] + r'\s*(?:=[^=;]*)?;', text[:m.start()])
             if m[1] == m[2] == 'wide':   # kb13: bit 32 needs all 64 bits, and nothing else may be read that way
-                need(kinds[-1].split()[-1:] == ['uint64_t'] and re.match(r'\)* && \(wide&NATIVE_LEGACY_BIT_EVICT\)', text[m.end():]), f'{f.name}: the 64-bit read asks for more than bit 32'); wide.append(f.name); continue
+                bit = re.match(r'\)* && \(wide&NATIVE_LEGACY_BIT_(EVICT|EARLY)\)', text[m.end():])
+                need(kinds[-1].split()[-1:] == ['uint64_t'] and bit, f'{f.name}: the 64-bit read asks for more than bit 32 or 33'); wide.append((bit[1], f.name)); continue
             need(m[1] == m[2] and kinds and kinds[-1].split()[-1:] in (['uint32_t'], ['unsigned']), f'{f.name}: the switch number is read into {kinds[-1:]}')
     need(n >= 3, f'only {n} readers of the switch number found')
-    need(sorted(wide) == ['NativeGOPPresenter.cpp', 'NativeLegacyDisplay.cpp'], f'bit 32 is read in {wide}')
+    need(sorted(wide) == [('EARLY', 'NativeLegacyDisplay.cpp'), ('EVICT', 'NativeGOPPresenter.cpp'), ('EVICT', 'NativeLegacyDisplay.cpp')], f'bits 32 and 33 are read in {wide}')
+    need('#define NATIVE_LEGACY_BIT_EARLY (1ull<<33)' in (NMD / 'NativeLegacyRequest.h').read_text() and 8583378935 + (1 << 33) == 17173313527, 'sp1 is not bit 33')
     need('#define NATIVE_LEGACY_BIT_EVICT (1ull<<32)' in (NMD / 'NativeLegacyRequest.h').read_text(), 'kb13 is not bit 32')
 def switches(_):
     a, d = defines((KIT / 'AmethystSwitches.h').read_text()), defines((NMD / 'NativeLegacyRequest.h').read_text())
@@ -368,7 +400,7 @@ def screen(tmp):
                      ('a reset row and switch in the probe', probe.count('native_adreno_reset_every = lc & AMS_RESET ? 1u : 0u;') == 1), ('the 65 C row votes nothing', 'agt_warn_step(&warn, hottest, s.seconds)' in probe)): need(ok, 'screen: not true any more: ' + what)
     return out + f'; mutants {len(NOTES_M)}/{len(NOTES_M)} caught\n' + two
 def main():
-    todo = {'f0': f0, '816': b816, 'switches': switches, 'board': board, 'gr2': gr2, 'present': present, 'split': split, 'names': names, 'reset': reset, 'screen': screen, 'kb13': kb13, 'driver-old': driver_old}
+    todo = {'f0': f0, '816': b816, 'switches': switches, 'board': board, 'gr2': gr2, 'present': present, 'split': split, 'names': names, 'reset': reset, 'screen': screen, 'kb13': kb13, 'sp1': sp1, 'driver-old': driver_old}
     want = sys.argv[1:] or list(todo)
     with tempfile.TemporaryDirectory(prefix='boot1-') as t:
         for w in want: need(w in todo, f'unknown part {w}'); print(todo[w](Path(t)), flush=True)

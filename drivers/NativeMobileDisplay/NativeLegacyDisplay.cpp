@@ -12,6 +12,7 @@
 #include <IOKit/IOWorkLoop.h>
 #include <IOKit/IOTimerEventSource.h>
 #include <kern/clock.h>
+#include <kern/thread.h>   // sp1
 #include <IOKit/pwr_mgt/IOPM.h>
 #include <IOKit/pwr_mgt/IOPMpowerState.h>
 #include <libkern/c++/OSData.h>
@@ -124,6 +125,7 @@ extern "C" void native_legacy_vsync_notify(void *display,uint64_t timestamp,uint
 extern "C" bool native_legacy_set_refresh_properties(void *display);
 extern "C" void native_legacy_vsync_observed(unsigned event,unsigned hz);
 extern "C" uint64_t mach_continuous_time(void);
+extern "C" uint64_t sheng_cpu_idle_mach(int cpu) __attribute__((weak));   // sp1 (AmethystCpuIdle.c)
 // G7f-1h (PLAN-gpu-G7f.md section 32): the GPU's fences (NativeAdrenoPublish.cpp; weak: an image without the GPU driver copies at once, as
 // before). The CPU copy waits for the newest fence handed out when the swap reached it (native_legacy_fence_step), polling every 200 us on
 // the work loop, at most sheng-fb-fence=<ms> (G7f-1i default 50, was 500; 0: off). native_legacy_copy_fence: [0] swaps decided, [1] of them
@@ -151,6 +153,15 @@ extern "C" {volatile uint32_t native_legacy_cpu_shown;}   // gr2e: frames the CP
 static bool nativeLegacyEvict() {
     static int on=-1;
     if(on<0) {uint64_t wide=0;on=PE_parse_boot_argn("amethyst-webkit-lc",&wide,sizeof(wide)) && (wide&NATIVE_LEGACY_BIT_EVICT)?1:0;}
+    return on==1;
+}
+// sp1 (NativeGOPPresent.h nge_*): the switch, bit 33; the driver's list of newest jobs; whether the presenter would take a frame now.
+extern "C" {extern volatile uint64_t native_adreno_recent[16][3] __attribute__((weak)),native_adreno_drain[2] __attribute__((weak));}
+extern "C" bool native_legacy_gpu_ready(void);
+static NgeCount native_legacy_early;
+static bool nativeLegacyEarly() {
+    static int on=-1;
+    if(on<0) {uint64_t wide=0;on=PE_parse_boot_argn("amethyst-webkit-lc",&wide,sizeof(wide)) && (wide&NATIVE_LEGACY_BIT_EARLY)?1:0;}
     return on==1;
 }
 // G7f-2c-2 (sections 43-44): native_legacy_lat (NativeLegacyRequest.h) for the probe: [0..7] swap-to-retire latency buckets (ms <16 <33 <50
@@ -222,6 +233,10 @@ class NativeLegacyDisplay : public IOMobileFramebufferLegacy {
             ngq_init(&presentQueue,m,hz);presentOn=true;publishPresent();native_legacy_present_on=1;
             IOLog("AMETHYST G8: [g8p] present mode %s%s, pacing %llu us (%u Hz), skip instead of wait on, expiry drop on\n",m==NGQ_MAILBOX?"mailbox":"fifo",
                   valid?"":" (amethyst-present not mailbox|fifo: fifo)",(unsigned long long)presentQueue.min_interval_us,hz);
+            thread_t thread=nullptr;   // sp1
+            const bool rows=kernel_thread_start(timeThread,nullptr,&thread)==KERN_SUCCESS;
+            if(rows)thread_deallocate(thread);
+            IOLog("AMETHYST G8: [sp1] switch %s: a frame goes to the GPU copy before its drawing ended; time row %s\n",nativeLegacyEarly()?"on":"off",rows?"on":"NOT STARTED");
         }
     }
     NgqState presentQueue={};
@@ -296,7 +311,49 @@ protected:
         c[at]=c[at]+1;
         if(waited>c[6])c[6]=uint32_t(waited>UINT32_MAX?UINT32_MAX:waited);
         c[7]=c[7]+uint32_t(waited/1000);
+        native_legacy_early.wait_us+=waited;   // sp1
         return step==NATIVE_LEGACY_FENCE_GAVE_UP?2:1;
+    }
+    // sp1: this frame's drawing still runs, but its GPU copy can already be queued behind it. Everything else keeps the wait: the CPU copy, a frame
+    // the pacing would hold or a newer one replaces, another app's unfinished job, a presenter that would not take it. Work loop only.
+    bool gpuEarly=false;uint32_t gpuEarlyTarget=0;uint64_t gpuOfferedUs=0;
+    static uint64_t nowUs() {uint64_t ns=0;absolutetime_to_nanoseconds(mach_absolute_time(),&ns);return ns/1000;}
+    bool mayGoEarly(const OriginalLegacySwapRequest *request) {
+        if(!nativeLegacyEarly() || native_legacy_early.broken || !presentOn || gpuBypass || !&native_adreno_recent || fenceState.request!=request || !fenceState.captured)return false;
+        const void *newer=nullptr;memcpy(&newer,reinterpret_cast<const unsigned char *>(request)+2960,sizeof(newer));
+        if(newer || !nge_paced(&presentQueue,nowUs()))return false;
+        uint32_t submitted=0,retired=0;
+        if(!native_adreno_fences(&submitted,&retired) || (int32_t)(fenceState.target-retired)<=0)return false;
+        uint64_t job[16][2],tag=0;
+        for(unsigned i=0;i<16;++i) {job[i][0]=native_adreno_recent[i][0];job[i][1]=native_adreno_recent[i][1];}
+        memcpy(&tag,"backboar",8);   // the driver's tag: the first 8 characters of the process name
+        return nge_own(job,16,submitted,retired,tag) && native_legacy_gpu_ready();
+    }
+    // sp1's row: a short look about 90 times a second (memory only, never waiting for the driver's lock), a row every 5 s in which a frame was shown.
+    static void timeThread(void *,wait_result_t) {
+        NgeCount last=native_legacy_early;uint64_t from=nowUs(),idle[8]={},cpuShown=native_legacy_cpu_shown;
+        const bool cpus=&sheng_cpu_idle_mach!=nullptr;
+        for(unsigned c=0;cpus && c<8;++c)idle[c]=sheng_cpu_idle_mach((int)c);
+        for(unsigned n=0;;++n) {
+            IOSleep(9u+n*3u%5u);
+            uint32_t submitted=0,retired=0;
+            NgeCount &t=native_legacy_early;++t.looks;
+            if(native_adreno_fences(&submitted,&retired)) {if(submitted!=retired)++t.busy;}
+            else if(&native_adreno_drain && native_adreno_drain[0]) {++t.busy;++t.empty;}
+            else ++t.unknown;
+            const uint64_t now=nowUs();
+            if(now-from<5000000)continue;
+            uint64_t sum=0,most=0,span=0;nanoseconds_to_absolutetime((now-from)*1000,&span);
+            for(unsigned c=0;cpus && c<8;++c) {
+                const uint64_t i=sheng_cpu_idle_mach((int)c),was=i-idle[c],busy=was<span?span-was:0;
+                idle[c]=i;sum+=busy;if(busy>most)most=busy;
+            }
+            const NgeCount b=t;const uint64_t shownNow=native_legacy_cpu_shown;char row[480];
+            if((b.frames!=last.frames || shownNow!=cpuShown) &&
+               nge_row(row,sizeof row,now/1000,(uint32_t)((now-from)/1000),nativeLegacyEarly(),&last,&b,shownNow-cpuShown,(unsigned)(sum*100/span),(unsigned)(most*100/span))>0)
+                IOLog("AMETHYST G8: %s\n",row);
+            last=b;from=now;cpuShown=shownNow;
+        }
     }
     // G7f-2c: the late frame (NativeLegacyRequest.h native_legacy_late_step); copiesDone counts frames that reached the scanout.
     native_legacy_late late={};
@@ -618,6 +675,9 @@ public:
         // validation, no scanout claim). The amethyst display-only build has no GPU offer, so every surface frame takes the CPU copy.
         // G8b-3 (NativeGOPPresent.h): with amethyst-present, the policy decides first (not for the CPU copy after a failed GPU copy).
         int wrote=presentOn && !gpuBypass && presentQueue.ready==request?1:gpuWrote(request);
+        const bool early=wrote==0 && mayGoEarly(request);   // sp1
+        const NgqState before=presentQueue;
+        if(early)wrote=1;
         if(presentOn && !gpuBypass) {
             const void *newer=nullptr;memcpy(&newer,reinterpret_cast<const unsigned char *>(request)+2960,sizeof(newer));
             uint64_t ns=0;absolutetime_to_nanoseconds(mach_absolute_time(),&ns);
@@ -677,7 +737,13 @@ public:
         if(!gpuBypass && native_legacy_gpu_offer(this,memory,sourceStride,width,height)) {
             // The GPU writes the scanout memory behind the CPU's back: the differential copy's picture of it is stale from now on.
             native_legacy_swap_stage(1);
-            shadowValid=false;gpuRequest=request;gpuLength=length;transferred=true;dropShown();if(nativeLegacyEvict())dropLate(12);return;
+            shadowValid=false;gpuRequest=request;gpuLength=length;transferred=true;dropShown();if(nativeLegacyEvict())dropLate(12);
+            gpuEarly=early;gpuOfferedUs=nowUs();
+            if(early) {++native_legacy_early.early;gpuEarlyTarget=fenceState.target;fenceState.request=nullptr;fenceTimer->cancelTimeout();}   // a CPU copy later waits anew
+            return;
+        }
+        if(early) {   // refused after all: never the CPU copy of an unfinished frame, wait as before (gpuWrote's 200 us poll is armed)
+            ++native_legacy_early.refused;presentQueue=before;publishPresent();transferred=true;return;
         }
         IOMemoryMap *source=memory->map(kIOMapAnywhere|kIOMapReadOnly);
         if(!source || !source->getVirtualAddress() || source->getLength()<allocation) {
@@ -757,9 +823,14 @@ public:
         if(!request)return;
         gpuRequest=nullptr;
         if(status==0) {
+            ++native_legacy_early.frames;native_legacy_early.copy_us+=nowUs()-gpuOfferedUs;   // sp1
+            uint32_t submitted=0,retired=0;
+            if(gpuEarly && native_adreno_fences(&submitted,&retired) && (int32_t)(retired-gpuEarlyTarget)<0 && !native_legacy_early.broken++)
+                IOLog("AMETHYST G8: [sp1] a copy ended before its drawing (job %u, finished %u): code -881, no frame goes early any more\n",gpuEarlyTarget,retired);
             native_legacy_transfer_observed(kIOReturnSuccess,request,gpuLength);
             finishTransfer(request,true);return;
         }
+        if(gpuEarly)++native_legacy_early.unfinished;   // sp1
         // G8b-3: a copy that only missed the deadline while a newer swap waits is dropped (no CPU copy of an old frame).
         if(presentOn) {
             const void *newer=nullptr;memcpy(&newer,reinterpret_cast<const unsigned char *>(request)+2960,sizeof(newer));

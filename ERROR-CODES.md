@@ -82,6 +82,7 @@ The only source. New error = next free number, always counting up. Never reuse, 
 | -878 | slow, not hung | GR | - | The new hang rule (log only) called a job hung that then finished by itself | Finish the run, restart, pull the log. The new rule must not be switched on as it is | warning | gr2 |
 | -879 | job count | GR | - | Jobs sent are not finished + killed + running | Finish the run, restart, pull the log | failure | gr2 |
 | -880 | capture | GR | - | A buffer of the hung job was mapped but could not be read: the capture's own fault, not the job's | Finish the run, restart, pull the log | failure | gr2b |
+| -881 | early frame | G8 | - | sp1 switch on and a frame's GPU copy ended before the drawing it shows: the screen could show a half-drawn frame. The display stops sending frames early by itself | Finish the run, restart, pull the log | failure | sp1 |
 
 ## Planned on other branches
 

@@ -17,8 +17,9 @@ enum {kIOReturnSuccess=0,kIOReturnNotReady=1,kIOReturnBadArgument=2,kIOReturnNoM
 #define OSSafeReleaseNULL(x) ((x)=nullptr)
 struct OriginalLegacySwapRequest {unsigned char raw[3200];};
 static uint32_t gSwitches;
+static bool gEarly;   // sp1: bit 33
 static bool gEvict;   // kb13: bit 32 of the switch number, seen only by a 64-bit read
-static bool PE_parse_boot_argn(const char *name,void *v,unsigned long n) {if(!strcmp(name,"amethyst-webkit-lc")) {if(n==8)*(uint64_t *)v=gSwitches|(gEvict?1ull<<32:0);else *(uint32_t *)v=gSwitches;return true;}return false;}
+static bool PE_parse_boot_argn(const char *name,void *v,unsigned long n) {if(!strcmp(name,"amethyst-webkit-lc")) {if(n==8)*(uint64_t *)v=gSwitches|(gEvict?1ull<<32:0)|(gEarly?1ull<<33:0);else *(uint32_t *)v=gSwitches;return true;}return false;}
 static unsigned legacyArg(const char *,unsigned preset,unsigned) {return preset;}
 static uint64_t gNow=1000000;
 static uint64_t mach_absolute_time() {return gNow;}
@@ -30,7 +31,7 @@ struct OSObject {int id=0,refs=0;virtual ~OSObject() {} virtual void *metaCast(c
 struct IOMemoryMap : OSObject {unsigned char *p;uint64_t n;uint64_t getPhysicalAddress() {return 4096;}uint64_t getVirtualAddress() {return (uint64_t)p;}uint64_t getLength() {return n;}};
 static unsigned char gScreen[256],gPixels[256];
 struct IOMemoryDescriptor : OSObject {IOMemoryMap *map(int) {static IOMemoryMap m;m.p=gPixels;m.n=256;return &m;}uint64_t getLength() {return 256;}};
-struct Timer {unsigned armed=0;void setTimeoutUS(uint64_t us) {armed=(unsigned)us;}};
+struct Timer {unsigned armed=0;void setTimeoutUS(uint64_t us) {armed=(unsigned)us;} void cancelTimeout() {armed=0;}};
 static IOMemoryDescriptor gMemory;
 static OSObject *gSource;static int gShown;   // kb13: the surface being read, the frame on the screen (0 black)
 static IOMemoryDescriptor *native_legacy_surface_descriptor(OSObject *s) {gSource=s;return &gMemory;}
@@ -49,7 +50,9 @@ static void native_legacy_copy_timing_observed(uint64_t,uint64_t) {}
 static void native_legacy_retirement_observed(void *) {}
 static void native_legacy_gpu_fallback_observed(int) {}
 static void native_legacy_swap_stage(unsigned) {}
-static bool native_adreno_fences(uint32_t *,uint32_t *) {return false;}
+static uint32_t gSent,gEnded;static bool gKnown,gTakes=true;   // sp1: the GPU's jobs, and what the presenter answers when asked first
+static bool native_adreno_fences(uint32_t *s,uint32_t *r) {if(gKnown){*s=gSent;*r=gEnded;}return gKnown;}
+extern "C" {volatile uint64_t native_adreno_recent[16][3],native_adreno_drain[2];bool native_legacy_gpu_ready(void) {return gTakes;}}
 static uint32_t native_legacy_copy_fence[14],native_legacy_frozen;static uint64_t native_legacy_frozen_counts[3];
 static uint32_t amethyst_kb_probe_request,amethyst_kb_probe_done;
 static void amethyst_kb_probe(uint32_t,IOMemoryDescriptor *,OSObject *,uint32_t,uint32_t,uint64_t,uint64_t,const PE_Video &) {}
@@ -71,12 +74,12 @@ struct Display : IOMobileFramebufferLegacy {
     IOMemoryMap boot;IOMemoryMap *bootMapping=&boot;Timer timer;Timer *fenceTimer=&timer;
     uint32_t scanBudget=0;void *shadow=nullptr;uint64_t shadowBytes=0;bool shadowValid=false,primary=true,logicalPM=true,transferred=false,presentOn=false;
     const OriginalLegacySwapRequest *gpuRequest=nullptr;uint64_t gpuLength=0;bool gpuBypass=false;uint32_t copiesDone=0;
-    NgqState presentQueue={};struct {const void *surface;uint32_t target,copies_at,submitted_at;uint64_t since_us;} late={};struct {uint32_t target;const void *request;} fenceState={};
+    NgqState presentQueue={};struct {const void *surface;uint32_t target,copies_at,submitted_at;uint64_t since_us;} late={};struct {uint32_t target;const void *request;int captured;} fenceState={};
     int wrote=1;
     Display() {boot.p=gScreen;boot.n=256;const void *headField=reinterpret_cast<unsigned char *>(this)+5480;memcpy(reinterpret_cast<unsigned char *>(this)+5488,&headField,8);}
     bool isValidated(const OriginalLegacySwapRequest *) {return true;} void removeValidated(const OriginalLegacySwapRequest *) {}
     void getDisplayDimensions(uint32_t *w,uint32_t *h) {*w=8;*h=8;} void armVsync() {} void publishPresent() {} void dropLate(unsigned) {late={};}
-    void lateTick() {} int gpuWrote(const void *) {return wrote;}
+    void lateTick() {} int gpuWrote(const void *r) {if(!wrote) {fenceState={gSent,r,1};timer.armed=200;}return wrote;}
     const OriginalLegacySwapRequest *pendingSwapRequest() {const OriginalLegacySwapRequest *h;memcpy(&h,reinterpret_cast<unsigned char *>(this)+5480,8);return h;}
     void queue(OriginalLegacySwapRequest *r,OSObject *s=nullptr,bool blank=false) {   // the family: a BSD TAILQ insert, then a kick
         memset(r,0,sizeof *r);static OSObject surface;if(!s && !blank)s=&surface;memcpy(r->raw+2624,&s,8);
