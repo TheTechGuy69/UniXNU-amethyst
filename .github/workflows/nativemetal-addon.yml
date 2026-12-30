@@ -1,0 +1,137 @@
+# NativeMetal (IOS4Amethyst/NativeMetal, BSD-2-Clause-Patent) as a Metal plugin for iPadOS 17 on amethyst: PLAN-gpu-G9.md 13.
+# Two jobs, started by hand:
+#   compile   no secrets, no environment, nothing from an IPSW. Its artifact is text only: compile result, imported names, versions.
+#   sign      only with what = signed, and only after compile passed in the same run. The signed bundle, encrypted with
+#             ARTIFACT_PASSPHRASE as in gpu-addon.yml. The add-on with both plugins is put together on the owner's PC
+#             (scripts/log/make-g9a-addon.py), so the Turnip plugin stays byte for byte and Apple's trust list never comes here.
+name: NativeMetal add-on
+
+on:
+  workflow_dispatch:
+    inputs:
+      what:
+        description: compile (no secrets) or signed (compile, then the signed bundle)
+        type: choice
+        options:
+          - compile
+          - signed
+        default: compile
+
+permissions:
+  contents: read
+
+concurrency:
+  group: nativemetal-addon-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  DEVELOPER_DIR: /Applications/Xcode_26.6.app/Contents/Developer
+
+jobs:
+  compile:
+    runs-on: macos-26
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
+        with:
+          python-version: "3.13"
+
+      - name: Host tools
+        run: |
+          [ -d "$DEVELOPER_DIR" ] || { echo "::error::Xcode not found at $DEVELOPER_DIR"; exit 1; }
+          brew install bison glslang
+          echo "$(brew --prefix bison)/bin" >> "$GITHUB_PATH"
+          rustup toolchain install 1.100.1 --profile minimal --target aarch64-apple-ios
+          xcodebuild -version
+
+      # Mesa's compiler libraries, on an exact match of the build script only.
+      - name: Restore Mesa
+        id: mesa
+        uses: actions/cache/restore@v4
+        with:
+          path: |
+            work/mesa-src
+            work/mesa-build
+          key: nativemetal-mesa-xcode26.6-${{ hashFiles('scripts/build-nativemetal.py', 'scripts/nativemetal_source.py') }}
+
+      - name: Mesa's shader compiler for iOS
+        run: python3 scripts/build-nativemetal.py --work work --only-mesa
+
+      - name: Save Mesa
+        if: steps.mesa.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: |
+            work/mesa-src
+            work/mesa-build
+          key: ${{ steps.mesa.outputs.cache-primary-key }}
+
+      - name: Compile and link
+        run: python3 scripts/build-nativemetal.py --work work
+
+      - name: Report
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: nativemetal-report
+          path: work/report
+          if-no-files-found: warn
+          retention-days: 7
+
+  sign:
+    if: inputs.what == 'signed'
+    needs: compile
+    runs-on: macos-26
+    timeout-minutes: 60
+    environment: ARTIFACT_PASSPHRASE
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
+        with:
+          python-version: "3.13"
+
+      - name: Host tools
+        run: |
+          brew install bison glslang
+          echo "$(brew --prefix bison)/bin" >> "$GITHUB_PATH"
+          rustup toolchain install 1.100.1 --profile minimal --target aarch64-apple-ios
+
+      - name: Restore Mesa
+        uses: actions/cache/restore@v4
+        with:
+          path: |
+            work/mesa-src
+            work/mesa-build
+          key: nativemetal-mesa-xcode26.6-${{ hashFiles('scripts/build-nativemetal.py', 'scripts/nativemetal_source.py') }}
+
+      - name: Compile, link and sign
+        run: |
+          python3 scripts/build-nativemetal.py --work work --sign
+          echo "device $(git rev-parse HEAD)" >> work/signed/inputs.txt
+
+      - name: Encrypt
+        env:
+          ARTIFACT_PASSPHRASE: ${{ secrets.ARTIFACT_PASSPHRASE }}
+        run: |
+          [ -n "$ARTIFACT_PASSPHRASE" ] || { echo "::error::No ARTIFACT_PASSPHRASE secret: nothing is uploaded."; exit 1; }
+          mkdir -p "$RUNNER_TEMP/encrypted"
+          cp -R work/report work/signed/report
+          cp work/NativeMetal.unstripped work/signed/
+          tar -C work/signed -czf - . \
+            | openssl enc -aes-256-cbc -pbkdf2 -iter 200000 -salt -pass env:ARTIFACT_PASSPHRASE \
+              -out "$RUNNER_TEMP/encrypted/nativemetal.tar.gz.enc"
+
+      - name: Upload
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: amethyst-nativemetal-encrypted
+          path: ${{ runner.temp }}/encrypted/nativemetal.tar.gz.enc
+          if-no-files-found: error
+          retention-days: 1
