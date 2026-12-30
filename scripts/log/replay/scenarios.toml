@@ -18,7 +18,9 @@ client_close = "8f43f9e26d8b3c06e2bed2d35afc5122b2bdaaa1f5fcef07f4a1a3ea743f89c5
 # GR-1b (0e9fadc): one line more, the completed fence recorded at a hang (the stand-in records it too); re-read 2026-12-24.
 hangcheck = "66801af81c562fe29f9593400eee3de28afe8ba4e86a9885efa524e30b7b73a0"
 # G7f-2b (be9fc24): only the telemetry marker rows changed (48 -> 64); the stand-in models no markers, re-read 2026-12-05.
-new_user_client = "3733c54b6d9daf635de1e155d510a6b13b13d68b2e8b92a7914608a2dc8379ac"
+# g9a (eb91ecd, the second hash): one refusal more, before mount, for processes that are not on NativeMetal's list. Without the switch there is no lock and
+# everyone is let through, and no replayed log has the switch; the stand-in starts after it. Read 2026-12-30. The first hash: the drivers up to gr2f-log.
+new_user_client = ["3733c54b6d9daf635de1e155d510a6b13b13d68b2e8b92a7914608a2dc8379ac", "1ffb7bb7162739d7fb1a108faa9d97077d8017659dba9073725ff257d7f0b48e"]
 # G7f-2j (fe5f340): the teardown (resumes after done steps) and its retry, pinned from now on; the stand-in re-read 2026-12-05.
 teardown = "5c6c0c6d82537eaed75860f8ecc42de52d6fa75af595c11eb4b1c23784f5d00f"
 reap = "1b7358fa47545ee084090abd34d4a33801fd2c0d842fd487a86be1ff980ca1c6"

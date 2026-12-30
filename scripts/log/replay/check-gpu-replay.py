@@ -140,7 +140,7 @@ def main():
     R = chain_engine.load_runner(opt.src)
     adreno = Path(R.cg.ADRENO)
     now = pins(adreno / 'NativeAdrenoPublish.cpp')
-    stale = [k for k, h in plan['standin'].items() if k in now and h != now[k]]
+    stale = [k for k, h in plan['standin'].items() if k in now and now[k] not in ([h] if isinstance(h, str) else h)]   # a list: the texts of several drivers in use, each read against the stand-in
     if stale:
         raise SystemExit(f'FAIL check-gpu-replay: stand-in out of date: {", ".join(stale)} of {adreno.name}/NativeAdrenoPublish.cpp changed since scenarios.toml pinned it.\n'
                          f'Re-read the stand-in in check-gpu-replay.cpp against the new text, then update the hashes in scenarios.toml:\n' +

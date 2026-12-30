@@ -150,7 +150,7 @@ if os.environ.get('AMETHYST_GR1B') == '1':
 # gr2c (AMETHYST_GR2C=1), weak: the lost frames' count and age for the screen (display archive, NativeGOPPresenter.cpp).
 if os.environ.get('AMETHYST_GR2C') == '1': IMAGE_DEFINED |= {'_amethyst_stage_late'}
 if os.environ.get('AMETHYST_GR2F') == '1': IMAGE_DEFINED |= {'_amethyst_boot_log_fault'}   # gr2f-log: BootLog.c, the fault record's own blocks (weak)
-if os.environ.get('AMETHYST_G9A') == '1': IMPORTS |= {'_proc_signal'}   # g9a: AmethystGpuPlugin.h ends a process that still runs NativeMetal after the way back
+if os.environ.get('AMETHYST_G9A') == '1': IMPORTS |= {'_proc_signal', '__ZN12IOUserClient17mapClientMemory64EjP4taskjy', '__ZN8OSString11withCStringEPKc'}   # g9a: ends a process that still runs NativeMetal after the way back; call 0x4d41 maps inside the driver; the plugin's names. All three are in 21H461's kernel
 # gr2b (AMETHYST_GR2B=1), weak: the touch worker's counters (touch archive) and the CPU copy's time (display archive) for the [gr2b] rows; the image script
 # checks all of them in the final kernel. ml_phys_read_word: XNU's own reader of RAM, for the buffers of a hung job.
 if os.environ.get('AMETHYST_GR2B') == '1':

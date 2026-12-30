@@ -13,7 +13,7 @@ int native_adreno_plugin_tick(uint64_t faults, uint64_t hangs, NativeAdrenoPlugi
 extern volatile uint64_t native_gop_gpu_completions __attribute__((weak_import));
 void native_adreno_health(uint32_t out[8]);
 void proc_signal(int pid, int signum);
-void proc_name(int pid, char *buf, int size);
+void proc_name(int pid, char *buf, int size) __attribute__((weak));   // as the probe's exit watch declares it
 }
 static bool gAgnOn;
 static inline const char *agn_why(int code) {
@@ -47,7 +47,7 @@ static inline void agn_second(unsigned t, uint64_t faults) {
                                  static_cast<unsigned long long>(native_gop_gpu_completions), static_cast<unsigned long long>(faults), h[6]);
     for (unsigned i = 0; i < victims; ++i) {   // the id could belong to another process by now
         char is[20] = {};
-        proc_name(pid[i], is, sizeof is);
+        if (proc_name) proc_name(pid[i], is, sizeof is);   // without a name nobody is ended
         const bool same = !strcmp(is, name[i]);
         IOLog("AMETHYST GPU-GR: [g9a] t=%u s %s (%d) %s\n", t, name[i], pid[i], same ? "is ended so that it starts again with Turnip" : "is gone already");
         if (same) proc_signal(pid[i], 9);

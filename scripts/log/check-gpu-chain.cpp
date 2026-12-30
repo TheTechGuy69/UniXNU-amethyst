@@ -1078,6 +1078,8 @@ extern "C" void amethyst_gpu_g7g_hang(ag7g_hang *h) {
 static std::string gG7hFault;
 #if __has_include("NativeAdrenoPluginChoice.h")   // g9a's driver: the add-on also holds NativeMetal
 static const int kG9aFiles = AG7H_FILES_G9A;
+extern "C" void native_adreno_health(uint32_t *) {CHECK(!"the plugin choice ran without its switch");}
+extern "C" void proc_signal(int, int) {CHECK(!"a process ended without the switch");}
 #else
 static const int kG9aFiles = 0;
 #endif
