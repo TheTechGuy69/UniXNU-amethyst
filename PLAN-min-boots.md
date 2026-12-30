@@ -972,7 +972,7 @@ Not in sp1a: the outside per-pass profiler. It belongs to the other driver, wait
 | GPU time per frame under 15 ms | waiting and turn changes: f2 and the lock come first |
 
 The owner notes the time of each change of fish count: no row can see it. One fish needs at least 4 minutes for 4 pairs.
-Switch: own bit or argument. The command line has 15 bytes left, so a free bit in an existing value is the way. Codes from -882 (-881 is sp1).
+Switch: own bit or argument. The command line has 15 bytes left, so a free bit in an existing value is the way. Codes from the next free number (-881 is sp1, -882 planned for log1).
 Tests before a build: the vote guard accepts exactly the two rows, change, refusal, heat during a change, heat return in each half, ring room with the extra words, and mutants for each.
 
 ## 20. sp1: no waiting for the drawing (2026-12-30)
@@ -988,3 +988,17 @@ In gr2c 2,201 of 13,516 frames already skipped the wait, because the driver's lo
 Row `[sp1]`, every 5 s in which a frame was shown: frames and frames/s; per frame the wait and the present time (offer to end of the copy, for an early frame with the rest of its drawing);
 GPU busy and not known from about 90 looks a second; CPU of all cores and the busiest; frames sent early, refused, late.
 -881: a copy ended before its drawing. The display then stops sending frames early by itself.
+
+## 21. log1: the log keeps its start (plan 2026-12-30, for the image after sp1, nothing built)
+**Measured.** The kernel's text buffer holds 4096 KB. gr2c filled it in 23.1 min (177 KB/min) and lost its first 87 s; gr2e wrote 1192 KB in 8.4 min (142 KB/min, 173 in its busy minutes).
+So 24 to 29 min fit at gr2e's rate, 23 at gr2c's; sp1's row adds at most about 4 KB/min (estimate): 23 to 28 and 22 to 23 min.
+**Who fills it.** One message: Sandbox "com.apple.WebKit.GPU deny(1) syscall-mig" = 2076 KB of 4096 in gr2c (29,392 times), 1406 of 2901 in gr2b, 1517 of 3064 in gr2d, 252 of 1192 in gr2e.
+
+1. **Keep the start (BootLog.c, log writer only).** The first round at uptime >= 120 s, or earlier when the text reaches 512 KB, writes the text so far once into its own 512 KB and never again. The first 2 minutes were at most 274 KB.
+   Room: the last 8 of 447 text slots (439 stay, 14.6 min at one per 2 s); nothing else moves. Header version 5 with the place and length, 0 until written, so an old boot's start is never shown.
+   Both places that work out slot_count must change. The pull tool writes it as start.txt and still reads version 4.
+2. **Shorten the one message.** Print each kind (process, call, number) the first 5 times, then a count once a minute. Only WebKit.GPU's syscall-mig; every other refusal stays whole. The refusal itself does not change.
+   Open: where this text enters the buffer (Apple's own sandbox code). Find that first; if it cannot be done in our kernel code cleanly, do only step 1.
+   Expected: about 35 min at gr2e's rate, 45 at gr2c's.
+**Order:** step 1 can go into the next image. Step 2 takes work off the CPU and could change the frame rate, so not together with a speed change that is being measured.
+**Tests:** start written once, before a wrap, at the 512 KB limit, not at all in a boot under 2 min; a failed write tried again; old and new header read; slots never touch the start; mutants. Code -882 if the start could not be written.
