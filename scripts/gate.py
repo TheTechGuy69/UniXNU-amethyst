@@ -77,7 +77,13 @@ def ram_ok(builder):
     return False, 'no gate pass for this state'
 
 
+def G9A():
+    """Was the archive on disk made by a g9a builder? Its tests then need the same driver pin."""
+    try: return 'AMETHYST_G9A' in (KIT / json.loads(ai.RECORD.read_text())['builder']).read_text()
+    except (OSError, ValueError, KeyError): return False
+
+
 def run_area(cmd, env):
     e = dict(env)
-    if cmd[1:] == ['checks']: e.update(AMETHYST_LANE='checks', AMETHYST_GR2D='1', AMETHYST_GR2F='1')
+    if cmd[1:] == ['checks']: e.update(AMETHYST_LANE='checks', AMETHYST_GR2D='1', AMETHYST_GR2F='1', **({'AMETHYST_G9A': '1'} if G9A() else {}))
     p = subprocess.run([sys.executable, str(KIT / cmd[0])], capture_output=True, text=True, env=e); return cmd, p.returncode, p.stdout + p.stderr

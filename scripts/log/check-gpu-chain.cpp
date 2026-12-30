@@ -1076,6 +1076,11 @@ extern "C" void amethyst_gpu_g7g_hang(ag7g_hang *h) {
 // ---- G7f-0: the host's stand-in for AmethystGpuTrust.cpp (the kernel's trust cache lookup and add-on counters). Called once, by the probe,
 // after the rounds and before IOGPUFamily's load; gG7hFault selects what the kernel reports. ----
 static std::string gG7hFault;
+#if __has_include("NativeAdrenoPluginChoice.h")   // g9a's driver: the add-on also holds NativeMetal
+static const int kG9aFiles = AG7H_FILES_G9A;
+#else
+static const int kG9aFiles = 0;
+#endif
 static unsigned gG7hCalls;
 extern "C" void amethyst_gpu_g7h_trust(ag7h_trust *t) {
     CHECK(amethyst_gpu_g7f.stop == AG7F_OK && !gG7dHolding && !gG7gLoads && !gG7hCalls && t->ran == 0);
@@ -1088,7 +1093,7 @@ extern "C" void amethyst_gpu_g7h_trust(ag7h_trust *t) {
     t->absent = gG7hFault == "absent" ? 0x20001u : 0u;
     // "files": one file neither written nor equal (the sum rule); "failed": a write failure counted (the failure rule)
     // W4b: "w4" = the W4 add-on (8 files) with amethyst-wifi=7; "w4-short" = only M1's 6 with =7; "w4-unset" = 8 files without =7
-    const int n = gG7hFault == "w4" || gG7hFault == "w4-unset" ? AG7H_FILES_W4 : AG7H_FILES;
+    const int n = (gG7hFault == "w4" || gG7hFault == "w4-unset" ? AG7H_FILES_W4 : AG7H_FILES) + kG9aFiles;
     t->files = n; t->written = gG7hFault == "files" ? n - 1 : n; t->same = 0; t->failed = gG7hFault == "failed" ? 1 : 0;
     t->error = gG7hFault == "failed" ? 28 : 0;
     t->stage = gG7hFault == "mount" ? 3 : 5; t->status = gG7hFault == "mount" ? 1 : 0;
@@ -1622,11 +1627,11 @@ int main(int argc, char **argv) {
             CHECK(gLog.find(line) != std::string::npos);
             CHECK(gLog.find("g7e1 before the hold: submit timeouts") < gLog.find("g7f0 trust: apple ") &&
                   gLog.find("g7f0 trust: apple ") < gLog.find("g7e1 loading com.apple.iokit.IOGPUFamily next"));
-            if (v11 == 1) CHECK(gLog.find(gG7hFault == "w4" ?
-                                          "g7f0 trust: apple 20001 vulkan 20001 metal 20001 absent 0; addon files 8 (expected 8) written 8 same 0 failed 0 error 0; "
-                                          "mounts extensions 5/0 daemons 1/2 wallpaper 1/2\n" :
-                                          "g7f0 trust: apple 20001 vulkan 20001 metal 20001 absent 0; addon files 6 (expected 6) written 6 same 0 failed 0 error 0; "
-                                          "mounts extensions 5/0 daemons 1/2 wallpaper 1/2\n") != std::string::npos);
+            const int addonFiles = (gG7hFault == "w4" ? 8 : 6) + kG9aFiles;
+            char trustRow[256];
+            std::snprintf(trustRow, sizeof trustRow, "g7f0 trust: apple 20001 vulkan 20001 metal 20001 absent 0; addon files %d (expected %d) written %d same 0 failed 0 error 0; "
+                          "mounts extensions 5/0 daemons 1/2 wallpaper 1/2\n", addonFiles, addonFiles, addonFiles);
+            if (v11 == 1) CHECK(gLog.find(trustRow) != std::string::npos);
             std::snprintf(l1, sizeof l1, "G7E %s CODE %d T %d", v10 == 1 && v11 == 1 ? "OK" : "FAIL", v10, v11);
             std::snprintf(l2, sizeof l2, "ACCEL R %u HC %u", registered ? 7u : 0u, gG7gTicks);
             check_screen(l1, l2);

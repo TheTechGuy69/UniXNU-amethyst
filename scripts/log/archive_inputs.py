@@ -80,7 +80,7 @@ def short(p):
 
 def now(builder, commands, digest=sha, reads=compiler_reads, env=None, started=None):
     """{'made': {name: hash}, 'read': {name: hash}} of this moment."""
-    env = os.environ if env is None else env; pin = (KIT / 'gpu-gr2f-pin.txt').read_text().strip() if 'GR2F' in Path(builder).read_text() else None
+    env = os.environ if env is None else env; text = Path(builder).read_text(); pin = next(((KIT / f).read_text().strip() for mark, f in (('AMETHYST_G9A', 'gpu-g9a-pin.txt'), ('GR2F', 'gpu-gr2f-pin.txt')) if mark in text), None)
     if not pin: raise CannotTell(f'{Path(builder).name} does not say which driver pin it uses')
     made, read = set(), set()
     for t in (SRC / f'NativeAdreno-{pin[:7]}', SRC / 'ArmSmmu4K', PROJECT / '.scratch/sm7635-reference/kits/Sm7635Platform', PROJECT / '.scratch/gmu-gen/build/sheng-gmu',

@@ -34,7 +34,10 @@ def rules(tmp):
         d = tmp / f'r{i}'; (d / 'tests').mkdir(parents=True); (d / H).write_text(t); (d / 'tests/t.cpp').write_text((D / 'tests/test_map_here.cpp').read_text())
         c = subprocess.run(['clang++', '-std=c++20', '-O1', '-Wall', '-Wextra', '-Werror', *b1.SAN, 'tests/t.cpp', '-o', 't'], cwd=d, capture_output=True, text=True)
         need(not c.returncode, f'rules, {name}: does not compile: {c.stderr[-600:]}')
-        return name, subprocess.run([d / 't'], capture_output=True, text=True, timeout=60)
+        for last in (False, True):   # the test has no threads; its memory checker once hung at the end on a busy PC (2026-12-30). Hung twice = failed
+            try: return name, subprocess.run([d / 't'], capture_output=True, text=True, timeout=20)
+            except subprocess.TimeoutExpired:
+                need(not last, f'rules, {name}: hung twice'); print(f'rules, {name}: hung for 20 s, once more')
     with ThreadPoolExecutor(4) as p: res = list(p.map(go, enumerate([('real', '', ''), *RULES])))
     need(not res[0][1].returncode, f'rules: {res[0][1].stdout}{res[0][1].stderr[-600:]}')
     for n, r in res[1:]: need(r.returncode, f'rules: planted bug not caught: {n}')

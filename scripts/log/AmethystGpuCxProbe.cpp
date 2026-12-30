@@ -2466,6 +2466,9 @@ void g7hTrust() {
     uint32_t wifiMode = 0;
     if (!PE_parse_boot_argn("amethyst-wifi", &wifiMode, sizeof wifiMode)) wifiMode = 0;
     t.expected = wifiMode == 7 ? AG7H_FILES_W4 : AG7H_FILES;   // W4's add-on also carries the supplicant and its config
+#ifdef AGN_BUNDLE
+    t.expected += AG7H_FILES_G9A;   // g9a: with the switch off too, the image's add-on is the same
+#endif
     if (ags_stage_is(gAgStage, "g8d")) t.expected += AG7H_FILES_G8D;   // G8d boot 1: + addons/NativeAdrenoMetal.cacheexport (the export at 540 s)
     gG7hVerdict = ag7h_verdict(&t);
     IOLog("AMETHYST GPU-CX: g7f0 trust: apple %x vulkan %x metal %x absent %x; addon files %d (expected %d) written %d same %d failed %d error %d; "
