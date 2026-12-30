@@ -422,6 +422,7 @@ static inline int native_legacy_take_head(unsigned char *queue, const void *requ
 #define NATIVE_LEGACY_BIT_EVICT (1ull<<32)
 // sp1: bit 33, 8589934592 more = the first number with 11 digits (17173313527 = gr2e-on's 8583378935 + it). Read with 64 bits, display only.
 #define NATIVE_LEGACY_BIT_EARLY (1ull<<33)
+// gr2f: bit 36 (34 and 35 are log1's and sp2-ask's) is the GPU driver's tree of mappings; the probe sets it, the display only names it in the [vmf] row.
 // native_legacy_f0: queue kicks that came while the GPU still copied a frame, frames taken a second time (offer or CPU copy) while the GPU
 // still copied them, refused retirements, refused retirements after which the queue was let go on.
 enum {NATIVE_LEGACY_F0_KICKS=0,NATIVE_LEGACY_F0_TWICE=1,NATIVE_LEGACY_F0_REFUSED=2,NATIVE_LEGACY_F0_RELEASED=3,NATIVE_LEGACY_F0_WORDS=4};

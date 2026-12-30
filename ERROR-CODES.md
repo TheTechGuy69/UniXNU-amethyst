@@ -4,7 +4,7 @@ The only source. New error = next free number, always counting up. Never reuse, 
 `python3 scripts/errorcodes.py check` runs before every image build; boot tables come from `errorcodes.py table <codes>`.
 
 - Ranges: -8xx GPU, screen, GR. -16xx 16 KB pages. -17xx battery. -18xx saving. -19xx page flips.
-- **Next free: -881** (GPU, screen, GR).
+- **Next free: -885** (GPU, screen, GR).
 - Kinds: failure, not judged, warning, planned (number taken, in no image yet), reserved (planned once, never used), retired.
 - First cause wins; a follow-up is shown after it: `-861 (then -804)`.
 - Old logs keep their old meaning: up to and including gr1b, and in images built from gr1b without a GR change (hb1, w6-fast), -851, -858
@@ -15,7 +15,7 @@ The only source. New error = next free number, always counting up. Never reuse, 
 | code | name | stage | step | meaning | what to do | kind | first image |
 |---|---|---|---|---|---|---|---|
 | -801 | no gpu frame | G8a | - | No GPU frame finished by 180 s | Finish the run, restart, pull the log | failure | g8a boot 1 |
-| -802 | presenter off | G8a | - | GPU presenter switched itself off after 3 failures; the CPU copies frames | Finish the run, restart, pull the log | failure | g8a boot 1 |
+| -802 | presenter off | G8a | - | Presenter off: after 3 failures the CPU copies the frames. Not a GPU fault (that is -804) | Finish the run, restart, pull the log | failure | g8a boot 1 |
 | -803 | frame lost | G8a | - | A frame neither finished nor expired in 1000 ms (since g8a boot 4 also: expired and never finished) | Finish the run, restart, pull the log | failure | g8a boot 1 |
 | -804 | gpu fault | G8a | - | The GPU touched memory it may not (SMMU fault) | Finish the run, restart, pull the log | failure | g8a boot 1 |
 | -805 | stuck job | G8a | - | GPU work outstanding and nothing finished for 10 s | Finish the run, restart, pull the log | failure | g8a boot 1 |
@@ -83,11 +83,14 @@ The only source. New error = next free number, always counting up. Never reuse, 
 | -879 | job count | GR | - | Jobs sent are not finished + killed + running | Finish the run, restart, pull the log | failure | gr2 |
 | -880 | capture | GR | - | A buffer of the hung job was mapped but could not be read: the capture's own fault, not the job's | Finish the run, restart, pull the log | failure | gr2b |
 | -881 | early frame | G8 | - | sp1 switch on and a frame's GPU copy ended before the drawing it shows: the screen could show a half-drawn frame. The display stops sending frames early by itself | Finish the run, restart, pull the log | failure | sp1 |
+| -884 | lost mapping | GPU | - | gr2f switch on and the GPU driver's list of mappings did not hold a buffer it was asked to free. Refused before the page tables changed, no memory given back; that app loses its GPU | Finish the run, restart, pull the log | failure | gr2f |
 
 ## Planned on other branches
 
 | code | name | stage | step | meaning | what to do | kind | first image |
 |---|---|---|---|---|---|---|---|
+| -882 | planned | log1 | - | The start of the log could not be kept | - | planned | none (log1-sp2-ask) |
+| -883 | planned | sp2 | - | Safari's GPU process was still refused a question about itself | - | planned | none (log1-sp2-ask) |
 | -1601 | planned | 16 KB | - | A CPU has no 16 KB pages | - | planned | none (plan-16k) |
 | -1610 | planned | 16 KB | - | Pass marker: planned stop reached | - | planned | none (plan-16k) |
 | -1611 | planned | 16 KB | - | Page setup is not 16 KB | - | planned | none (plan-16k) |

@@ -115,7 +115,7 @@ static inline int ngi_row(char *out, size_t size, unsigned seconds, NgrInterval 
 
 // G8a boot 1 judge (PLAN-gpu-G8.md §13, owner 2026-12-11): judge only, it changes nothing the presenter does. Run at each [g8] row (every 60 s);
 // the first failure is the verdict and is logged once ("g8a fail"); at NGJ_VERDICT_S the verdict line. Codes:
-//  -801 no completed GPU swap by 180 s (presenter never attached); -802 presenter switched off (3 failures);
+//  -801 no completed GPU swap by 180 s (presenter never attached); -802 presenter off (after 3 failures; not a GPU fault);
 //  -803 an offered swap neither completed nor expired after 1000 ms (the 100 ms deadline did not fire: the display got no fallback);
 //  -804 a GPU SMMU fault (the GPU watcher's fault close; any GPU fault, not only on a scanout page);
 //  -805 a stuck GPU job (the watcher's: work outstanding, no completion for 10 s); -806 swap offer->done p95 > 100 ms over a 60 s window
@@ -140,7 +140,7 @@ static inline uint64_t ngj_cpu_after_warmup(const NgrCounters *c) {const uint64_
 static inline int ngj_coverage_ok(const NgrCounters *c) {return ngj_cpu_after_warmup(c) * 100u <= ngj_frames(c) * NGJ_CPU_PCT;}
 typedef struct {uint32_t gpu_faults, gpu_stuck; uint64_t pending_ms;} NgjGpu;   // pending_ms: age of a live swap, expired or not (0 = none)
 typedef struct {int verdict, final; unsigned at; uint32_t prev[NGR_BUCKETS], prev_count; uint32_t window_p95; int stopped;} NgrJudge;   // stopped: verdict is a GPU stop code (ngj_gr)
-static const char *const ngj_text[] = {"no completed GPU swap by 180 s", "presenter off after 3 failures", "an offered swap neither done nor expired after 1000 ms",
+static const char *const ngj_text[] = {"no completed GPU swap by 180 s", "presenter off", "an offered swap neither done nor expired after 1000 ms",
                                        "GPU SMMU fault", "stuck GPU job (no completion for 10 s)", "swap p95 > 100 ms over 60 s", "fewer than 300 offers or more than 2% CPU copies by 600 s",
                                        "a presenter failure (GPU error, client death or no completion in 1000 ms) by 600 s"};
 static inline const char *ngj_reason(int code) {return code <= -801 && code >= -808 ? ngj_text[-801 - code] : "";}

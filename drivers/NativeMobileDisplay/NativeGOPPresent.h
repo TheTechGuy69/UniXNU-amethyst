@@ -124,6 +124,16 @@ static inline int nge_row(char *out, size_t size, uint64_t uptime_ms, uint32_t m
                            (unsigned long long)(b->unfinished - a->unfinished), nge_verdict(on, b));
     return n < 0 || (size_t)n >= size ? -1 : n;
 }
+// gr2f (PLAN-min-boots.md 23): what the GPU driver's frees cost. Totals since boot; longest: since the last row. bad: the driver's tree of mappings did
+// not hold one it was asked to free (-884: refused before a page-table entry changed, that address space is closed). spaces: address spaces on the tree.
+typedef struct {uint64_t frees, us, mib; uint32_t calls, call_us, spaces, bad;} NveCount;
+static inline int nve_verdict(int on, const NveCount *c) {return c->bad ? -884 : on && c->spaces ? 1 : 0;}
+static inline int nve_row(char *out, size_t size, uint64_t uptime_ms, uint32_t ms, int on, const NveCount *a, const NveCount *b, uint64_t longest_us) {
+    const int n = snprintf(out, size, "[vmf] uptime %llu ms, %u ms: %llu GPU buffers freed (%llu MiB), total %llu us, longest %llu us; free calls %u held the driver lock %u us; tree %s, address spaces %u; verdict %d",
+                           (unsigned long long)uptime_ms, ms, (unsigned long long)(b->frees - a->frees), (unsigned long long)(b->mib - a->mib), (unsigned long long)(b->us - a->us),
+                           (unsigned long long)longest_us, b->calls - a->calls, b->call_us - a->call_us, on ? "on" : "off", b->spaces, nve_verdict(on, b));
+    return n < 0 || (size_t)n >= size ? -1 : n;
+}
 // The [g8p] row (totals since boot). -1 when it does not fit.
 static inline int ngq_row(char *out, size_t size, unsigned seconds, const NgqState *q) {
     const int n = snprintf(out, size, "[g8p] t=%u s mode=%s pace=%llu us presented=%llu skipped-running=%llu skipped-mailbox=%llu held=%llu "

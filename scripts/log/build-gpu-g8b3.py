@@ -54,15 +54,23 @@ G8D2 = os.environ.get('AMETHYST_G8D2') == '1'
 if G8D2 and not G8D: raise SystemExit('AMETHYST_G8D2 needs AMETHYST_G8D')
 
 
+AFTER_W5C = ['amethyst-sp2-ask.patch']
 def series_text():
     # The older series-end proofs read the series without G8c boot 2's last patch (which must be last when G8C2 is on), and without
     # G8d boot 2's lookup watch after it (last when G8D2 is on).
     text = (DEV / 'patches/xnu/series').read_text().rstrip()
-    w5c = '\namethyst-w5c.patch'   # W5c (PLAN-wifi.md 51): last, after the lookup watch; the GPU side is G8d boot 2's unchanged
+    # Kernel patches that came after W5c's, in their order. A new one goes here, or the build stops and names it. (sp2-ask was not here on
+    # 2026-12-30: the archive build stopped with "amethyst-w5c.patch is not last in the series".)
+    lines = text.split('\n')
+    if 'amethyst-w5c.patch' in lines:
+        at = lines.index('amethyst-w5c.patch') + 1; after = lines[at:]
+        if after != [p for p in AFTER_W5C if p in after]: raise SystemExit(f'source proof failed: after amethyst-w5c.patch the series has {after}; known, in this order: {AFTER_W5C}')
+        text = '\n'.join(lines[:at])
+    w5c = '\namethyst-w5c.patch'   # W5c (PLAN-wifi.md 51): after the lookup watch; the GPU side is G8d boot 2's unchanged
     if text.endswith(w5c):
         if os.environ.get('AMETHYST_W5C') != '1': raise SystemExit('source proof failed: amethyst-w5c.patch is in the series without AMETHYST_W5C')
         text = text[:-len(w5c)]
-    elif os.environ.get('AMETHYST_W5C') == '1': raise SystemExit('source proof failed: amethyst-w5c.patch is not last in the series')
+    elif os.environ.get('AMETHYST_W5C') == '1': raise SystemExit('source proof failed: amethyst-w5c.patch is not in the series')
     watch = '\namethyst-lookup-watch.patch'
     if text.endswith(watch):
         if not G8D2: raise SystemExit('source proof failed: amethyst-lookup-watch.patch is in the series without AMETHYST_G8D2')
@@ -82,7 +90,7 @@ W5B = os.environ.get('AMETHYST_W5B') == '1' or H1
 W5 = os.environ.get('AMETHYST_W5') == '1' or W5B
 B4 = os.environ.get('AMETHYST_G8B4') == '1' or B5
 B = os.environ.get('AMETHYST_G8B3B') == '1' or B4
-REV = (KIT / ('gpu-gr2c-pin.txt' if os.environ.get('AMETHYST_GR2C') == '1' else 'gpu-gr2b-pin.txt' if os.environ.get('AMETHYST_GR2B') == '1' else 'gpu-gr2-pin.txt' if os.environ.get('AMETHYST_GR2') == '1' else 'gpu-gr1b-pin.txt' if os.environ.get('AMETHYST_GR1B') == '1' else 'gpu-gr1a2-pin.txt' if os.environ.get('AMETHYST_GR1A2') == '1' else 'gpu-gr1a-pin.txt' if os.environ.get('AMETHYST_GR1A') == '1' else 'gpu-g8b5-pin.txt' if B5 else 'gpu-g8b4-pin.txt' if B4 else 'gpu-g8b3b-pin.txt' if B else 'gpu-g8b3-pin.txt')).read_text().strip()
+REV = (KIT / ('gpu-gr2f-pin.txt' if os.environ.get('AMETHYST_GR2F') == '1' else 'gpu-gr2c-pin.txt' if os.environ.get('AMETHYST_GR2C') == '1' else 'gpu-gr2b-pin.txt' if os.environ.get('AMETHYST_GR2B') == '1' else 'gpu-gr2-pin.txt' if os.environ.get('AMETHYST_GR2') == '1' else 'gpu-gr1b-pin.txt' if os.environ.get('AMETHYST_GR1B') == '1' else 'gpu-gr1a2-pin.txt' if os.environ.get('AMETHYST_GR1A2') == '1' else 'gpu-gr1a-pin.txt' if os.environ.get('AMETHYST_GR1A') == '1' else 'gpu-g8b5-pin.txt' if B5 else 'gpu-g8b4-pin.txt' if B4 else 'gpu-g8b3b-pin.txt' if B else 'gpu-g8b3-pin.txt')).read_text().strip()
 TREE = PROJECT / f'.scratch/gpu-src/NativeAdreno-{REV[:7]}'
 SAN = ['-fsanitize=address,undefined', '-fno-sanitize-recover=all', '-g']
 if len(REV) != 40 or not (TREE / 'NativeAdrenoBusy.h').is_file(): raise SystemExit(f'no pinned tree {TREE}')

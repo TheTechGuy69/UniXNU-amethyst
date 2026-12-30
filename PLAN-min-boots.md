@@ -1028,3 +1028,21 @@ Rows, once a minute: both calls let through, still refused, time spent in a refu
 **Judge:** Safari's maps a frame go down and no picture is wrong. Risk: a live import is now really shared, so old pixels would show as a stale picture in the page.
 **NOTE for the next Metal add-on build (CI, not now):** remove the useless thread_info call in the plugin itself: `threadCpuUs()` in NativeBridgeMetalFrontend.mm must ask only when the trace is on.
 **Order:** after sp1 is judged. Letting the calls through also ends the log flood, so log1 step 2 is left out for now.
+
+## 23. gr2f: a free no longer stops the driver (owner 2026-12-30)
+**Why (gr2e-on's log, proven):** all three late frames that switched the presenter off fell into bursts of frees after iOS had killed Safari for memory: 210 to 272 buffers in 2 s, 1.2 to 2.1 MiB each, 6 to 9 ms per
+free, all of it with the driver's lock held (up to 99 % of 2 s). 94 to 99 % of the unmap time was one memmove, `NativeAdrenoVm::erase()`: the driver kept one sorted array with an entry per 4 KiB page of every mapping and moved
+everything behind the freed buffer. gr2d (late frame 2) and gr2e (late frame 1) show the same; so not KB-13 and not "newest frame shown again". -802 in gr2e-on = presenter off, there was no GPU fault.
+**Image:** sp1's code + this, the reset before every job stays on. amethyst-webkit-lc = 85892790263 = sp1's 17173313527 + bit 36. log1 (34) and sp2-ask (35) stay out.
+**Change (GPU driver only, NativeAdrenoVm):** one entry per mapping, in a balanced tree (treap). Nothing splits an entry: this driver maps and unmaps whole buffers only, before and now; an overlap is refused as before.
+The page-table code is untouched. Order of a free as before: page-table entries cleared and read back, TLB flushed and waited for, then the entry leaves the list, then the memory may go. The lock is still held for the whole call:
+what is left inside it is needed there. The array with the old code stays, chosen by the switch when an address space starts.
+**Row:** [vmf] every 5 s with a free: buffers, MiB, total and longest time, the lock time of the free calls, verdict. Code -884: the tree did not hold a mapping it was asked to free.
+**Separate symptoms:** tree wrong = GPU fault (-804) or -884. sp1 wrong = half-drawn picture or -881.
+| Result | Means |
+|---|---|
+| no presenter off, longest free under about 2 ms, no -804/-884 | the frees were the cause; next: why backboardd holds over 3 GiB |
+| frees short, frames still late | another holder of the lock; the [gpu methods] row names it |
+| -804 or -884 | the tree: boot again with 17173313527 (tree off, sp1 on) |
+| half-drawn picture or -881 | sp1: 77302855671 (tree on, sp1 off) |
+**Open, its own bug:** gr2e's GPU fault at 0x0bd55000 (read of an address without a mapping, 14 ms after a free by backboardd, 5 jobs outstanding). This change is not meant to fix it and must not be judged by it alone.

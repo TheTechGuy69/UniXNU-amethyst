@@ -67,6 +67,7 @@ extern "C" {
 #include "AmethystGpuG6b.h"
 #include "AmethystGpuG6c.h"
 #include "AmethystGpuG7d.h"
+extern "C" {extern volatile uint32_t native_adreno_vm_tree __attribute__((weak));}   // gr2f (NativeAdrenoVm.cpp)
 #include "AmethystGpuGR.h"   // GR-1a: the planned reset (amethyst-webkit-lc bits 1048576 + 2097152)
 #include "ArmSmmu4KMmio.h"
 #include "ShengGmuCommandDb.h"
@@ -924,6 +925,12 @@ unsigned g5bContext() {
     NativeAdrenoGmuContextReport q = {};
     if (g5bwWrite32(nullptr, AG5C_CB + 0x004, AG5C_ACTLR) || g5bwBarrier(nullptr)) r.status = kIOReturnIOError;
     else {
+        {   // gr2f: before the first GPU address space exists; each keeps what it started with
+            uint64_t wide = 0;
+            const bool on = PE_parse_boot_argn("amethyst-webkit-lc", &wide, sizeof wide) && (wide & AMS_TREE);
+            if (&native_adreno_vm_tree) native_adreno_vm_tree = on;
+            IOLog("AMETHYST GPU-GR: [vmf] switch: the driver's mappings are a tree %d%s\n", on, &native_adreno_vm_tree ? "" : " (NOT IN THIS DRIVER)");
+        }
         context = new NativeAdrenoGpuContext;   // lives for the rest of the boot: the bank points at its tables
         gGpuContext = context;
         const unsigned slots[2] = {AG5C_SLOT, 0};

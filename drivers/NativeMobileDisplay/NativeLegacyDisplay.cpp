@@ -157,6 +157,9 @@ static bool nativeLegacyEvict() {
 }
 // sp1 (NativeGOPPresent.h nge_*): the switch, bit 33; the driver's list of newest jobs; whether the presenter would take a frame now.
 extern "C" {extern volatile uint64_t native_adreno_recent[16][3] __attribute__((weak)),native_adreno_drain[2] __attribute__((weak));}
+// gr2f: the GPU driver's own counters of its frees (NativeAdrenoVm.cpp, NativeAdrenoUserClient.cpp).
+extern "C" {extern volatile uint64_t native_adreno_vm_phase_us[2][8] __attribute__((weak)),native_adreno_vm_unmap_longest __attribute__((weak));
+    extern volatile uint32_t native_adreno_vm_tree __attribute__((weak)),native_adreno_vm_tree_state[2] __attribute__((weak)),native_adreno_method_stats[20][4] __attribute__((weak));}
 extern "C" bool native_legacy_gpu_ready(void);
 static NgeCount native_legacy_early;
 static bool nativeLegacyEarly() {
@@ -329,10 +332,25 @@ protected:
         memcpy(&tag,"backboar",8);   // the driver's tag: the first 8 characters of the process name
         return nge_own(job,16,submitted,retired,tag) && native_legacy_gpu_ready();
     }
+    // gr2f's row, by the same thread: every 5 s in which the GPU driver freed something.
+    static bool freeCount(NveCount *c) {
+        if(!&native_adreno_vm_phase_us || !&native_adreno_vm_tree_state || !&native_adreno_method_stats)return false;
+        const volatile uint64_t *p=native_adreno_vm_phase_us[1];
+        *c={p[0],p[1]+p[2]+p[3]+p[4]+p[5],p[7]>>20,native_adreno_method_stats[4][0],native_adreno_method_stats[4][3],native_adreno_vm_tree_state[0],native_adreno_vm_tree_state[1]};
+        return true;
+    }
+    static void freeRow(NveCount *last,uint64_t now,uint64_t from) {
+        NveCount c={};char row[320];
+        if(!freeCount(&c) || (c.frees==last->frees && c.bad==last->bad))return;
+        const uint64_t longest=&native_adreno_vm_unmap_longest?__atomic_exchange_n(&native_adreno_vm_unmap_longest,0,__ATOMIC_RELAXED):0;
+        if(nve_row(row,sizeof row,now/1000,(uint32_t)((now-from)/1000),&native_adreno_vm_tree && native_adreno_vm_tree,last,&c,longest)>0)IOLog("AMETHYST G8: %s\n",row);
+        *last=c;
+    }
     // sp1's row: a short look about 90 times a second (memory only, never waiting for the driver's lock), a row every 5 s in which a frame was shown.
     static void timeThread(void *,wait_result_t) {
         NgeCount last=native_legacy_early;uint64_t from=nowUs(),idle[8]={},cpuShown=native_legacy_cpu_shown;
         const bool cpus=&sheng_cpu_idle_mach!=nullptr;
+        NveCount freed={};freeCount(&freed);   // gr2f
         for(unsigned c=0;cpus && c<8;++c)idle[c]=sheng_cpu_idle_mach((int)c);
         for(unsigned n=0;;++n) {
             IOSleep(9u+n*3u%5u);
@@ -352,6 +370,7 @@ protected:
             if((b.frames!=last.frames || shownNow!=cpuShown) &&
                nge_row(row,sizeof row,now/1000,(uint32_t)((now-from)/1000),nativeLegacyEarly(),&last,&b,shownNow-cpuShown,(unsigned)(sum*100/span),(unsigned)(most*100/span))>0)
                 IOLog("AMETHYST G8: %s\n",row);
+            freeRow(&freed,now,from);   // gr2f
             last=b;from=now;cpuShown=shownNow;
         }
     }

@@ -241,6 +241,8 @@ def cmd_build(a):
     builder = os.path.join(repo(), st["builder"]) if st.get("builder") else None
     archive_log = xp(st["archive_log"]) if builder else blog
     c1 = f"python3 {q(builder)} > {q(archive_log)} 2>&1" if builder else None
+    if builder and st.get("loud_archive"):   # run-archive.py: a red banner when a check stops the builder; the .ok file the image script asks for exists only after a success
+        c1 = f"python3 {q(os.path.join(HERE, 'log/run-archive.py'))} {q(builder)} {q(archive_log)}"
     c2 = q(script) if os.access(script, os.X_OK) else f"bash {q(script)}"
     if not a.apply:
         print(f"Dry run (use --apply to build). Would run, in order, stopping at the first failure:")
