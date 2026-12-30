@@ -16,6 +16,12 @@ extern "C" {
 }
 
 extern "C" void native_adreno_note_property_read(const char *);
+#if __has_include("NativeAdrenoPluginChoice.h")   // g9a (absent in the driver trees of earlier stages): this process's own plugin name (retained), or nullptr
+extern "C" OSObject *native_adreno_plugin_property(const char *);
+#define OWN_ANSWER(key) if (OSObject *own = native_adreno_plugin_property(key)) return own;
+#else
+#define OWN_ANSWER(key)
+#endif
 extern "C" IOReturn native_adreno_new_user_client(IOService *, task_t, void *, UInt32, OSDictionary *, IOUserClient **, unsigned);
 extern "C" void proc_selfname(char *, int);
 extern "C" int proc_selfpid(void);
@@ -79,16 +85,19 @@ IOReturn AGXAccelerator::newUserClient(task_t owningTask, void *securityID, UInt
 OSObject *AGXAccelerator::copyProperty(const OSSymbol *key) const
 {
     native_adreno_note_property_read(key ? key->getCStringNoCopy() : nullptr);
+    OWN_ANSWER(key ? key->getCStringNoCopy() : nullptr)
     return IORegistryEntry::copyProperty(key);
 }
 OSObject *AGXAccelerator::copyProperty(const OSString *key) const
 {
     native_adreno_note_property_read(key ? key->getCStringNoCopy() : nullptr);
+    OWN_ANSWER(key ? key->getCStringNoCopy() : nullptr)
     return IORegistryEntry::copyProperty(key);
 }
 OSObject *AGXAccelerator::copyProperty(const char *key) const
 {
     native_adreno_note_property_read(key);
+    OWN_ANSWER(key)
     return IORegistryEntry::copyProperty(key);
 }
 extern "C" IOService *amethyst_accel_allocate(void) {return new AGXAccelerator;}

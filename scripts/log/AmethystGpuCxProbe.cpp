@@ -104,6 +104,10 @@ extern "C" {
 #define AMETHYST_HAVE_FLT 1
 #endif
 #endif
+#if __has_include("NativeAdrenoPluginChoice.h")   // g9a: absent in the driver trees of earlier stages
+#include "AmethystGpuPlugin.h"
+#define AMETHYST_HAVE_NPC 1
+#endif
 #include "AmethystStageScreen.h"
 #include "AmethystDigitGuide.h"   // W5c A6 bit 4096
 
@@ -936,6 +940,9 @@ unsigned g5bContext() {
             if (&native_adreno_vm_tree) native_adreno_vm_tree = on;
             IOLog("AMETHYST GPU-GR: [vmf] switch: the driver's mappings are a tree %d%s\n", on, &native_adreno_vm_tree ? "" : " (NOT IN THIS DRIVER)");
         }
+#ifdef AMETHYST_HAVE_NPC
+        agn_setup();   // g9a: before the accelerator is published
+#endif
         context = new NativeAdrenoGpuContext;   // lives for the rest of the boot: the bank points at its tables
         gGpuContext = context;
         const unsigned slots[2] = {AG5C_SLOT, 0};
@@ -3774,6 +3781,9 @@ unsigned g7iHold() {
         if (gGrBits && !gGrStop) for (unsigned i = 0; i < 10 && !gGrStop; ++i) {IOSleep(100); if (!l.closed || gGrPlan.state > AGY_WAIT) grPoll(); if (!l.closed) {g2Poll(s.seconds); if (g2FaultSeen(s.seconds)) break;}}   // GR-1b; gr2; gr2f-log: a fault is handled now, not up to 1 s later
         else IOSleep(1000);
         ++s.seconds;
+#ifdef AMETHYST_HAVE_NPC
+        agn_second(s.seconds, l.faults);   // g9a: also after the service closed
+#endif
         if (gGrStop && !gGrRestarted) grCountdown(s.seconds);
         if (gGrStop && !(s.seconds % 10u) && !gGrRestarted) grSinkRow(s.seconds);              // GR-1a2: what the sink answered
         if (gGrRestartAt && !gGrRestarted && s.seconds >= gGrRestartAt) grRestartPhone(s.seconds);
