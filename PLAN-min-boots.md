@@ -5,6 +5,26 @@ Marks: **PROVEN** = read in a log or in code. **LIKELY** = best reading of it. *
 Short names: Ring / Submit / Publish = `drivers/Adreno740/NativeAdreno{Ring,Submit,Publish}.cpp`, Probe = `scripts/log/AmethystGpuCxProbe.cpp`,
 Display = `drivers/NativeMobileDisplay/NativeLegacyDisplay.cpp`. `t` = the log's GPU test clock.
 
+## 0. Order now (owner, 2026-12-30). This table wins over every older order in the PLAN files
+
+| # | Stage | Goal | Notes |
+|--:|---|---|---|
+| 1 | g9a | Lock Screen and Home with NativeMetal | archive built, waits for the CI's plugin. Here first: mem1's question, does KB-16 (3 GiB in backboardd) come back; the GPU fault and the hangs too |
+| 2 | g9b | Safari and the fish page | 1 fish at 50 fps or more (Turnip: 25 to 36). The hangs only ever came with Safari, so the hang check really happens here |
+| 3 | g9c | nm-gmem on, fewer waits | one switch each |
+| 4 | tube1 | Video (KB-15) | section 18 |
+| 5 | f2 | No tearing (KB-9) and 120 Hz | was f2-flip and G8e; the panel already runs at 120 Hz, iOS gets 60 |
+| 6 | th1 | Clock steps from the official table, and heat | was th1 and sp2-clocks; only levels Android uses, no overclock, no voltage change |
+| - | mem1 | Memory rows | only what g9a leaves open |
+| - | log1 | The log keeps its start | goes along when it needs no boot of its own (section 21) |
+| 7 | after the GPU | sound, persistence, Bluetooth, sensors, LTE, slot1 | in this order |
+
+- **slot1** = iPadOS in slot b. First a read-only check of both slots. Any write needs its own OK from the owner: today's rule is no flashing.
+- **gr series closed** with gr2f-log. Open from it, both checked again with NativeMetal, no more work on the Turnip side: (1) the GPU memory fault below 4 GiB (gr2e 0x0bd55000, gr2f 0x0f44e180; none in gr2f-log's 22 min), (2) KB-2, WebKit hangs although every job begins with a reset (gr2f-log, t=881 and 949 s).
+- **Dropped:** G8e as a stage (now in f2), sp2-ask (section 22), 16 KB pages (UniXNU uses 4 KB for iPadOS 17). Their error codes stay reserved.
+- `[g8e]` rows keep their name and have nothing to do with 120 Hz: they say who shows the frames, GPU or CPU, when and why the CPU took over ("fallback starts", "the GPU is back") and which lost frames were let go (kb13, section 17).
+- **Not placed by the owner yet, kept here so they are not lost:** ap1 (missing apps, section 5) and web1 (slow pages, KB-14).
+
 ## 1. Result
 
 - The A9 hang is real. The cause cannot be settled from the logs we have: the stuck job's commands were overwritten. The next boot must capture them.
@@ -115,6 +135,8 @@ All six: 1832951 + 528482304 = **530315255**. Without them the same image behave
 A hang-free boot is no proof of a fix: f0 may change the timing.
 
 ## 5. Boot table
+**Old order (2026-12-25), kept as a record; section 0 is valid.**
+
 Codes: next free is -881 (ERROR-CODES.md). The numbers below are reserved only when built, in this order.
 
 | Boot | Image | Changes and switches | Pass | Fail codes | What we learn |
@@ -990,7 +1012,8 @@ Row `[sp1]`, every 5 s in which a frame was shown: frames and frames/s; per fram
 GPU busy and not known from about 90 looks a second; CPU of all cores and the busiest; frames sent early, refused, late.
 -881: a copy ended before its drawing. The display then stops sending frames early by itself.
 
-## 21. log1: the log keeps its start (plan 2026-12-30, for the image after sp1, nothing built)
+## 21. log1: the log keeps its start (plan 2026-12-30, nothing built)
+**Owner 2026-12-30: goes into an image that is built anyway, no boot of its own.**
 **Measured.** The kernel's text buffer holds 4096 KB. gr2c filled it in 23.1 min (177 KB/min) and lost its first 87 s; gr2e wrote 1192 KB in 8.4 min (142 KB/min, 173 in its busy minutes).
 So 24 to 29 min fit at gr2e's rate, 23 at gr2c's; sp1's row adds at most about 4 KB/min (estimate): 23 to 28 and 22 to 23 min.
 **Who fills it.** One message: Sandbox "com.apple.WebKit.GPU deny(1) syscall-mig" = 2076 KB of 4096 in gr2c (29,392 printed messages; the refusals behind them are far more, section 22), 1406 of 2901 in gr2b, 1517 of 3064 in gr2d, 252 of 1192 in gr2e.
@@ -1004,7 +1027,8 @@ So 24 to 29 min fit at gr2e's rate, 23 at gr2c's; sp1's row adds at most about 4
 **Order:** step 1 can go into the next image. Step 2 takes work off the CPU and could change the frame rate, so not together with a speed change that is being measured.
 **Tests:** start written once, before a wrap, at the 512 KB limit, not at all in a boot under 2 min; a failed write tried again; old and new header read; slots never touch the start; mutants. Code -882 if the start could not be written.
 
-## 22. sp2-ask: Safari's GPU process is refused two harmless questions (plan 2026-12-30, nothing built)
+## 22. sp2-ask: DROPPED (owner 2026-12-30). Safari's GPU process is refused two harmless questions
+**Record only. Both questions come from the Turnip side's plugin; -883 stays reserved.**
 Name (owner 2026-12-30): sp2-ask; the GPU clocks stay sp2-clocks. **Next image after sp1: log1 + sp2-ask, two switches, two log rows.** It is built only after "gr2e-on pulled" and "sp1 pulled".
 
 **Measured** from the kernel's own counter of refusals (amethyst-mig-deny), not from the glued Sandbox text:

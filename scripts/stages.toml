@@ -8,6 +8,11 @@
 #   expect / forbid (g7d1 has no "(clock set)": it booted unstamped and the RTC was refused -158) exact substrings of the log's msgbuf.txt (from the stage's REPORT "Expected log" and the PLAN files)
 # Never weaken an expect line to make a log pass.
 
+# Order (owner 2026-12-30, PLAN-min-boots.md section 0): g9a, g9b, g9c, tube1, f2 (tearing + 120 Hz), th1 (clock steps + heat); then sound, persistence,
+# Bluetooth, sensors, LTE, slot1. mem1: first what g9a shows about KB-16. log1: only along with another image. Only g9a has a table here so far.
+# No stage g8e (120 Hz is in f2), no sp2-ask, no 16 KB pages. The log rows named [g8e] stay: who shows the frames (GPU or CPU), fallbacks, lost frames let go.
+# The gr series (gr2 .. gr2f-log) is closed; its tables stay for reading old logs.
+
 current = "g7d3"
 # The NativeAdreno tree (a folder under ~/unixnu/.scratch/gpu-src) the chain gate hashes and compile-gpu.py compiles (AMETHYST_ADRENO_SRC); a stage may set its own.
 adreno_src = "NativeAdreno-26c1da7"

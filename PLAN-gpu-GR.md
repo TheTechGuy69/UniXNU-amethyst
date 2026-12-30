@@ -1,5 +1,7 @@
 # PLAN-gpu-GR: GPU hang recovery (2026-12-23, plan only, nothing built)
 
+**CLOSED (owner 2026-12-30), last boot gr2f-log.** Open: the GPU memory fault below 4 GiB, and hangs despite the reset before every job. Both are checked again with NativeMetal (PLAN-min-boots.md section 0). The kernel parts (hang recovery, capture, fault record) stay in.
+
 Base: A9 tree (w5c 1ff03cc, image boot-m5-w5c-a9.img 55ae1a87 stays untouched). Driver used by A9: NativeAdreno ba74198.
 Log: logs/m5-w5c-a9/untagged-72455544/msgbuf.txt (L = line). Linux = torvalds master drivers/gpu/drm/msm, Turnip = mesa main.
 GOAL: a stuck WebKit GPU job costs only that page. No respring, no -802, the home screen keeps working.
