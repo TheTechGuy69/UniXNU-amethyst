@@ -1087,3 +1087,19 @@ the other buffers, the end. Every block has its own checksum and the boot's id. 
 | ZERO UPPER HALF in another buffer | a descriptor or constant: half written, stale or null |
 | not found anywhere, the address + 4 GiB is a live buffer | the shader computed it, or the word changed after the read |
 | no buffer at + 1 to 7 x 4 GiB | the low half is wrong too: not a lost upper half |
+
+### Result of gr2f-log (booted 2026-12-30, 22 min): milestone "the toilet is free", for the lock fix only
+| | gr2e-on (before) | gr2f-log (after) |
+|---|---|---|
+| GPU jobs | 8,756 in 8 min | 32,957 in 22 min |
+| Safari's GPU process ended by iOS | 2 times | 11 times |
+| Longest free of one buffer | 35.7 ms | 6.9 ms |
+| Average free call, waiting inside included | 2.9 ms | 0.44 ms |
+| Most lock time of free calls | 1.98 s in about 2 s | 0.25 s in 5 s |
+| Frames over 1 s late | 3 | 0 |
+| Presenter off (-802) | yes, stayed off | never |
+
+- At the first kill (window at t=515 s): 2,522 MiB freed in 5 s, all processes together; free calls held the lock 64 ms.
+- Limits: the longest single free is 6.9 ms, the goal was 2 (50 of 151 windows above it). sp1 was on too. Boot check FAIL on 3 missing rows.
+  The GPU fault was not seen, that is not a fix. 2 real hangs with the reset on, both recovered (KB-2). 1 fish = 25 fps (owner). KB-16 is open.
+- sp1 (owner's name: "fed the wrong food") stays in, no milestone.

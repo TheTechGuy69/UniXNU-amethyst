@@ -15432,7 +15432,7 @@ image = "~/unixnu/boot-m5-sp1.img"
 logdir = "~/unixnu/logs/m5-sp1"
 boot = "stamped"
 report = "~/unixnu/REPORT-boot-m5-sp1.md"
-milestone_name = "sp1-no-wait-for-drawing"
+# Owner 2026-12-30: sp1 = "fed the wrong food". It stays in, it gets no milestone.
 not_tested = [
   "whether the new vertex buffer sizes are THE fix: a boot without a hang does not prove it",
   "whether the reset is THE fix: a boot without a hang does not prove it",
@@ -15611,8 +15611,11 @@ image = "~/unixnu/boot-m5-gr2f-log.img"
 logdir = "~/unixnu/logs/m5-gr2f-log"
 boot = "stamped"
 report = "~/unixnu/REPORT-boot-m5-gr2f-log.md"
-milestone_name = "gr2f-log-fault-record"
+# Owner 2026-12-30: the milestone is for the lock fix (KB-17) only, not for the whole boot (check FAIL, 3 rows missing).
+milestone_name = "gr2f-toilet-is-free"
 not_tested = [
+  "the lock fix alone: sp1 was on too, so the calm screen is not proven to come from the fix alone",
+  "how long a dying process holds the driver lock in total (KB-7): only logged with a late frame, and there was none",
   "gr2e's GPU fault at 0x0bd55000: its own bug, a boot without it proves nothing",
   "whether the new vertex buffer sizes are THE fix: a boot without a hang does not prove it",
   "whether the reset is THE fix: a boot without a hang does not prove it",
