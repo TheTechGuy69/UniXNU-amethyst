@@ -267,7 +267,7 @@ def main():
         shutil.rmtree(tmp, ignore_errors=True)
 
 if __name__ == '__main__':
-    main()
+    if os.environ.get('AMETHYST_LANE') != 'build': main()   # run-archive.py's two halves: 'checks' runs these, 'build' the rest
     if os.environ.get('AMETHYST_GR1A_TESTS_ONLY') == '1': sys.exit(0)
     env = dict(os.environ, AMETHYST_GR1A='1')   # with AMETHYST_GR1A2=1 too, the chain reads gpu-gr1a2-pin.txt
     env.pop('AMETHYST_ADRENO_SRC', None)   # the chain takes the tree from gpu-gr1a-pin.txt (build-gpu-g7f2k.py passes it on), as A9 from its pin

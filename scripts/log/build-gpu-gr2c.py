@@ -7,5 +7,5 @@ import os, subprocess, sys
 from pathlib import Path
 KIT = Path(__file__).resolve().parent
 env = dict(os.environ, AMETHYST_GR1A2='1', AMETHYST_GR1B='1', AMETHYST_GR2='1', AMETHYST_GR2B='1', AMETHYST_GR2C='1')
-if subprocess.run([sys.executable, str(KIT / 'check-boot1.py')], env=env).returncode: raise SystemExit('build-gpu-gr2c: check-boot1 did not pass')
+if env.get('AMETHYST_LANE') != 'build' and subprocess.run([sys.executable, str(KIT / 'check-boot1.py')], env=env).returncode: raise SystemExit('build-gpu-gr2c: check-boot1 did not pass')
 os.execve(sys.executable, [sys.executable, str(KIT / 'build-gpu-gr1a.py')], env)

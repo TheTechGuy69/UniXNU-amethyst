@@ -95,6 +95,13 @@ TREE = PROJECT / f'.scratch/gpu-src/NativeAdreno-{REV[:7]}'
 SAN = ['-fsanitize=address,undefined', '-fno-sanitize-recover=all', '-g']
 if len(REV) != 40 or not (TREE / 'NativeAdrenoBusy.h').is_file(): raise SystemExit(f'no pinned tree {TREE}')
 
+LANE = os.environ.get('AMETHYST_LANE')   # run-archive.py runs two halves at the same time: 'checks' stops before the next stage, 'build' starts there
+def hand_over():
+    rc = subprocess.run([sys.executable, KIT / 'build-gpu-g8b2.py'], env=dict(os.environ, AMETHYST_G8B3='1', AMETHYST_G8B2='1', **({'AMETHYST_G8B3B': '1'} if B else {}), **({'AMETHYST_G8B4': '1'} if B4 else {}), **({'AMETHYST_G8B5': '1'} if B5 else {}))).returncode
+    if rc: raise SystemExit(f'build-gpu-g8b2.py (AMETHYST_G8B3=1) failed: {rc}')
+    print('PASS G8b-3 gate', flush=True)
+if LANE == 'build': hand_over(); sys.exit(0)
+
 BUSY_MUTANTS = [
     ('NativeAdrenoBusy.h', 'hang after 1 s', '#define NATIVE_ADRENO_BUSY_HANG_US 2000000u', '#define NATIVE_ADRENO_BUSY_HANG_US 1000000u'),
     ('NativeAdrenoBusy.h', 'GPU progress ignored', '    if (completed != b->completed) {b->completed = completed;', '    if (completed != b->completed && 0) {b->completed = completed;'),
@@ -865,6 +872,5 @@ if G8D:
     ])
 
 # 5
-rc = subprocess.run([sys.executable, KIT / 'build-gpu-g8b2.py'], env=dict(os.environ, AMETHYST_G8B3='1', AMETHYST_G8B2='1', **({'AMETHYST_G8B3B': '1'} if B else {}), **({'AMETHYST_G8B4': '1'} if B4 else {}), **({'AMETHYST_G8B5': '1'} if B5 else {}))).returncode
-if rc: raise SystemExit(f'build-gpu-g8b2.py (AMETHYST_G8B3=1) failed: {rc}')
-print('PASS G8b-3 gate', flush=True)
+if LANE == 'checks': print('PASS G8b-3 checks (the build half goes on by itself)', flush=True); sys.exit(0)
+hand_over()

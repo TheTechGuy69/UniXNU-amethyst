@@ -14,6 +14,7 @@ two files with -DXNU_BOOT_PROGRESS=1 against the osfmk startup recipe. We build
 only the log, not sheng's console renderer: BootLog.c reads the renderer's
 buffers through weak symbols, so it links and simply logs empty rows.
 """
+import os
 import importlib.util
 import json
 from pathlib import Path
@@ -51,6 +52,8 @@ def compile_command(record, source, obj, extra, drop_own_define):
         elif not arg.startswith('-W') and not (own and arg.startswith('-DXNU_BOOT_PROGRESS=')):
             command.append(arg)
         i += 1
+    if os.environ.get('AMETHYST_COMMANDS'):   # run-archive.py: what was compiled and how (archive_inputs.py)
+        with open(os.environ['AMETHYST_COMMANDS'], 'a') as f: f.write(json.dumps(dict(src=str(source), obj=str(obj), cwd=record['directory'], argv=command + extra)) + '\n')
     result = subprocess.run(command + extra, cwd=record['directory'], capture_output=True, text=True)
     (KIT / (obj.stem + '-compile.log')).write_text(result.stdout + result.stderr)
     if result.returncode:
