@@ -979,11 +979,12 @@ Tests before a build: the vote guard accepts exactly the two rows, change, refus
 Base: gr2e-on, the reset before every job stays on. Switch: bit 33 of amethyst-webkit-lc (17173313527). Code -881. Only the display driver changed.
 
 **The wait (measured, old logs).** The display held every frame until the GPU had finished drawing it, polling every 200 us, and only then offered it to the GPU copy.
-gr2c with 1 fish: 5.4 ms and 2.5 ms a frame in two minutes, 62 to 67 % of the frames waited; gr2b 2.0 to 12.8 ms a frame in busy minutes.
+gr2b with 1 fish: 10.5 ms a frame (50 s, 1,299 frames). gr2c 5.4 and 2.5 ms a frame in two busy minutes, NOT its 1-fish part (corrected 2026-12-30: the snapshots run about 76 s behind the text log and start after it).
+The wait counts every app's unfinished job; sp1 only removes it when just backboardd's own are left, so not all of it goes.
 **Why it is not needed (code).** The copy goes into the same ring behind the drawing. With the reset on, each job first waits for the end of the job before it, and flushes the caches.
 In gr2c 2,201 of 13,516 frames already skipped the wait, because the driver's lock was taken.
 **What still waits:** the CPU copy, a frame behind another app's job, a frame the pacing holds, a frame with a newer one behind it, a busy presenter.
-**Guess:** 1 to 5 ms a frame. That alone does not reach Android's 8 ms.
+**Guess:** 1 to 5 ms a frame, more if most waits are for backboardd alone (the [sp1] row will say). That alone does not reach Android's 8 ms.
 
 Row `[sp1]`, every 5 s in which a frame was shown: frames and frames/s; per frame the wait and the present time (offer to end of the copy, for an early frame with the rest of its drawing);
 GPU busy and not known from about 90 looks a second; CPU of all cores and the busiest; frames sent early, refused, late.
@@ -992,7 +993,7 @@ GPU busy and not known from about 90 looks a second; CPU of all cores and the bu
 ## 21. log1: the log keeps its start (plan 2026-12-30, for the image after sp1, nothing built)
 **Measured.** The kernel's text buffer holds 4096 KB. gr2c filled it in 23.1 min (177 KB/min) and lost its first 87 s; gr2e wrote 1192 KB in 8.4 min (142 KB/min, 173 in its busy minutes).
 So 24 to 29 min fit at gr2e's rate, 23 at gr2c's; sp1's row adds at most about 4 KB/min (estimate): 23 to 28 and 22 to 23 min.
-**Who fills it.** One message: Sandbox "com.apple.WebKit.GPU deny(1) syscall-mig" = 2076 KB of 4096 in gr2c (29,392 times), 1406 of 2901 in gr2b, 1517 of 3064 in gr2d, 252 of 1192 in gr2e.
+**Who fills it.** One message: Sandbox "com.apple.WebKit.GPU deny(1) syscall-mig" = 2076 KB of 4096 in gr2c (29,392 printed messages; the refusals behind them are far more, section 22), 1406 of 2901 in gr2b, 1517 of 3064 in gr2d, 252 of 1192 in gr2e.
 
 1. **Keep the start (BootLog.c, log writer only).** The first round at uptime >= 120 s, or earlier when the text reaches 512 KB, writes the text so far once into its own 512 KB and never again. The first 2 minutes were at most 274 KB.
    Room: the last 8 of 447 text slots (439 stay, 14.6 min at one per 2 s); nothing else moves. Header version 5 with the place and length, 0 until written, so an old boot's start is never shown.
@@ -1002,3 +1003,28 @@ So 24 to 29 min fit at gr2e's rate, 23 at gr2c's; sp1's row adds at most about 4
    Expected: about 35 min at gr2e's rate, 45 at gr2c's.
 **Order:** step 1 can go into the next image. Step 2 takes work off the CPU and could change the frame rate, so not together with a speed change that is being measured.
 **Tests:** start written once, before a wrap, at the 512 KB limit, not at all in a boot under 2 min; a failed write tried again; old and new header read; slots never touch the start; mutants. Code -882 if the start could not be written.
+
+## 22. sp2-ask: Safari's GPU process is refused two harmless questions (plan 2026-12-30, nothing built)
+Name (owner 2026-12-30): sp2-ask; the GPU clocks stay sp2-clocks. **Next image after sp1: log1 + sp2-ask, two switches, two log rows.** It is built only after "gr2e-on pulled" and "sp1 pulled".
+
+**Measured** from the kernel's own counter of refusals (amethyst-mig-deny), not from the glued Sandbox text:
+| Call | About itself | gr2c, 1 fish | For each shown frame |
+|---|---|---|---|
+| 3612 thread_info | own CPU time | 256/s | about 11 |
+| 4815 mach_vm_region_recurse | own memory | 43/s | about 2 |
+
+They follow Safari's GPU work, not the clock: few when the page rests. Not exactly once a frame.
+**Who asks (code):** our own Metal plugin, inside com.apple.WebKit.GPU. Both calls are imported by the shipped plugin.
+- thread_info: `threadCpuUs()`, when a command buffer is made, committed and waited for. Only for a trace that is off. After the no: returns 0 and goes on. No wait, no retry.
+- mach_vm_region_recurse: `pages_identity()`, before and after each buffer made over existing memory (2 a buffer, so about 1 such buffer a frame). After the no the bridge cannot know whether the memory
+  changed, so it calls `host_range_remapped` EVERY time: an import that is still alive is not shared, the memory is mapped for the GPU again. That is a slower path.
+
+**Cost.** One refusal itself: not measured, no row times it. The slower path, gr2b with 1 fish: 2.25 maps a frame at 1.29 ms and as many frees at 1.44 ms = 6.1 ms a frame for ALL apps, waiting for the driver's lock included.
+Safari's share is about a quarter to a third (estimate). How many of its maps would be saved is unknown: only those whose earlier import is still alive. The runtime's source is not on this PC.
+
+**The change (kernel only, no CI).** Let these two calls through for exactly WebKit's GPU process (the check of amethyst_w5c_gpu_pass), and only when the port is its own task or a thread of its own task. Everything else stays refused.
+It opens Safari's sandbox a little: the process may read its own memory layout and thread times. Own switch, on by default, next free code.
+Rows, once a minute: both calls let through, still refused, time spent in a refusal (measured with the switch off), Safari's maps and frees with their time, apart from the other apps.
+**Judge:** Safari's maps a frame go down and no picture is wrong. Risk: a live import is now really shared, so old pixels would show as a stale picture in the page.
+**NOTE for the next Metal add-on build (CI, not now):** remove the useless thread_info call in the plugin itself: `threadCpuUs()` in NativeBridgeMetalFrontend.mm must ask only when the trace is on.
+**Order:** after sp1 is judged. Letting the calls through also ends the log flood, so log1 step 2 is left out for now.
