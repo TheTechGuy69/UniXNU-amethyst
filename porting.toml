@@ -43,6 +43,7 @@ findings = [
   "Sm7635Platform is not selected: board services are provided by board-package code and test kernels instead.",
   "The board ADT keeps arm_io_base 0x01000000; a zero parent base made pe_identify_machine return early and skip clock-frequency initialisation.",
   "drivers/Adreno740 is fetched from IOS4Amethyst/NativeAdreno (main = 38227e7, the A810 branch of rootstockos/NativeAdreno); the add-on and seed workflows run by hand from main.",
+  "Homebrew has no ready glslang or cmake package for Intel Macs (checked 2026-12-31), so .github/workflows/nativemetal-addon.yml builds glslang 16.7.0 from its commit on macos-26-intel; Mesa's configure step requires it for the freedreno Vulkan option.",
 ]
 completion = [
   "All source pins resolve; every selected component has a record; status shows the intended overrides and patch order.",
@@ -55,6 +56,7 @@ next_action = [
 ]
 evidence = [
   { kind = "source", reference = "board.toml", result = "Board identity, component selection, payload and ADT settings." },
+  { kind = "source", reference = ".github/workflows/nativemetal-addon.yml", result = "NativeMetal add-on workflow with a choice of macos-26 or macos-26-intel for both jobs, 180 minutes, and the runner's architecture in the Mesa cache key. As of 2026-12-31 no run of it has completed on a Mac: GitHub gave the earlier runs no runner." },
   { kind = "device", reference = "scripts/log/WORKING-BOOT.md", result = "V52 (staging amethyst-addon2-v52, SHA-256 b1a1c8ab...; kernel kernel-swapdiag-v49, add-on c8d14d93...): iPadOS 17.7.11 reaches the home screen without the lock screen; GPU-composited UI renders correctly; swaps every ~15 ms, done in 10-11 ms; 326 s, 162 log rounds, 0 write errors.", command = "fastboot -s <serial> boot <image>.img (RAM only); in LineageOS Recovery: python3 scripts/log/pull-log.py --out <result-dir> --serial <serial>", revision = "8bd7b0d9f312ac5ade7fcacd1404a6e5b4acb7fa" },
 ]
 

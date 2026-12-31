@@ -16,6 +16,13 @@ on:
           - compile
           - signed
         default: compile
+      runner:
+        description: Hosted runner for both jobs (macos-26 is arm64; macos-26-intel when the arm64 pool has no capacity)
+        type: choice
+        options:
+          - macos-26
+          - macos-26-intel
+        default: macos-26
 
 permissions:
   contents: read
@@ -26,11 +33,14 @@ concurrency:
 
 env:
   DEVELOPER_DIR: /Applications/Xcode_26.6.app/Contents/Developer
+  # Homebrew has no ready glslang (nor the cmake to build it) for Intel Macs, so there it is made from this commit (16.7.0) with the image's
+  # own cmake. Mesa's configure step asks for it; none of the libraries we link use it.
+  GLSLANG_COMMIT: d1af4663be4afac702c852479b233a93272165b9
 
 jobs:
   compile:
-    runs-on: macos-26
-    timeout-minutes: 60
+    runs-on: ${{ inputs.runner || 'macos-26' }}
+    timeout-minutes: 180
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -43,7 +53,19 @@ jobs:
       - name: Host tools
         run: |
           [ -d "$DEVELOPER_DIR" ] || { echo "::error::Xcode not found at $DEVELOPER_DIR"; exit 1; }
-          brew install bison glslang
+          if [ "$RUNNER_ARCH" = X64 ]; then
+            brew install bison
+            git init -q "$RUNNER_TEMP/glslang"
+            git -C "$RUNNER_TEMP/glslang" fetch -q --depth 1 https://github.com/KhronosGroup/glslang "$GLSLANG_COMMIT"
+            git -C "$RUNNER_TEMP/glslang" -c advice.detachedHead=false checkout -q FETCH_HEAD
+            cmake -S "$RUNNER_TEMP/glslang" -B "$RUNNER_TEMP/glslang/build" -DCMAKE_BUILD_TYPE=Release -DENABLE_OPT=OFF -DGLSLANG_TESTS=OFF \
+              -DCMAKE_INSTALL_PREFIX="$RUNNER_TEMP/tools" > "$RUNNER_TEMP/glslang.log"
+            cmake --build "$RUNNER_TEMP/glslang/build" --parallel 4 --target install >> "$RUNNER_TEMP/glslang.log"
+            echo "$RUNNER_TEMP/tools/bin" >> "$GITHUB_PATH"
+            "$RUNNER_TEMP/tools/bin/glslangValidator" --version | head -1
+          else
+            brew install bison glslang
+          fi
           echo "$(brew --prefix bison)/bin" >> "$GITHUB_PATH"
           rustup toolchain install 1.100.1 --profile minimal --target aarch64-apple-ios
           xcodebuild -version
@@ -56,7 +78,7 @@ jobs:
           path: |
             work/mesa-src
             work/mesa-build
-          key: nativemetal-mesa-xcode26.6-${{ hashFiles('scripts/build-nativemetal.py', 'scripts/nativemetal_source.py') }}
+          key: nativemetal-mesa-${{ runner.arch }}-xcode26.6-${{ hashFiles('scripts/build-nativemetal.py', 'scripts/nativemetal_source.py') }}
 
       - name: Mesa's shader compiler for iOS
         run: python3 scripts/build-nativemetal.py --work work --only-mesa
@@ -85,8 +107,8 @@ jobs:
   sign:
     if: inputs.what == 'signed'
     needs: compile
-    runs-on: macos-26
-    timeout-minutes: 60
+    runs-on: ${{ inputs.runner || 'macos-26' }}
+    timeout-minutes: 180
     environment: ARTIFACT_PASSPHRASE
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -99,7 +121,19 @@ jobs:
 
       - name: Host tools
         run: |
-          brew install bison glslang
+          if [ "$RUNNER_ARCH" = X64 ]; then
+            brew install bison
+            git init -q "$RUNNER_TEMP/glslang"
+            git -C "$RUNNER_TEMP/glslang" fetch -q --depth 1 https://github.com/KhronosGroup/glslang "$GLSLANG_COMMIT"
+            git -C "$RUNNER_TEMP/glslang" -c advice.detachedHead=false checkout -q FETCH_HEAD
+            cmake -S "$RUNNER_TEMP/glslang" -B "$RUNNER_TEMP/glslang/build" -DCMAKE_BUILD_TYPE=Release -DENABLE_OPT=OFF -DGLSLANG_TESTS=OFF \
+              -DCMAKE_INSTALL_PREFIX="$RUNNER_TEMP/tools" > "$RUNNER_TEMP/glslang.log"
+            cmake --build "$RUNNER_TEMP/glslang/build" --parallel 4 --target install >> "$RUNNER_TEMP/glslang.log"
+            echo "$RUNNER_TEMP/tools/bin" >> "$GITHUB_PATH"
+            "$RUNNER_TEMP/tools/bin/glslangValidator" --version | head -1
+          else
+            brew install bison glslang
+          fi
           echo "$(brew --prefix bison)/bin" >> "$GITHUB_PATH"
           rustup toolchain install 1.100.1 --profile minimal --target aarch64-apple-ios
 
@@ -109,7 +143,7 @@ jobs:
           path: |
             work/mesa-src
             work/mesa-build
-          key: nativemetal-mesa-xcode26.6-${{ hashFiles('scripts/build-nativemetal.py', 'scripts/nativemetal_source.py') }}
+          key: nativemetal-mesa-${{ runner.arch }}-xcode26.6-${{ hashFiles('scripts/build-nativemetal.py', 'scripts/nativemetal_source.py') }}
 
       - name: Compile, link and sign
         run: |
