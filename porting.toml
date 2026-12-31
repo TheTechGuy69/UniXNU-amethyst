@@ -356,6 +356,10 @@ paths = [
   "scripts/log/*gpu*",
   "scripts/log/*Gmu*",
   "scripts/log/GPU-BRINGUP.md",
+  "scripts/log/AmethystSwitches.h",
+  "scripts/log/*shader-log*",
+  "scripts/log/*nativemetal*",
+  "patches/nativemetal/**",
   "drivers/Adreno740",
   "package/*Metal*",
   "scripts/shader_tools.py",
@@ -397,6 +401,7 @@ evidence = [
   { kind = "device", reference = "scripts/log/WORKING-BOOT.md", result = "V52 (staging amethyst-addon2-v52, SHA-256 b1a1c8ab...; kernel kernel-swapdiag-v49, add-on c8d14d93...): iPadOS 17.7.11 reaches the home screen without the lock screen; GPU-composited UI renders correctly; swaps every ~15 ms, done in 10-11 ms; 326 s, 162 log rounds, 0 write errors.", command = "fastboot -s <serial> boot <image>.img (RAM only); in LineageOS Recovery: python3 scripts/log/pull-log.py --out <result-dir> --serial <serial>", revision = "8bd7b0d9f312ac5ade7fcacd1404a6e5b4acb7fa" },
   { kind = "device", reference = "scripts/log/WORKING-BOOT.md", result = "V58: 1638 freed BOs deferred and all reaped, 16 maps waited for one, no SMMU fault and no hang in 7 minutes of use including repeated Spotlight.", command = "fastboot -s <serial> boot <image>.img (RAM only); in LineageOS Recovery: python3 scripts/log/pull-log.py --out <result-dir> --serial <serial>", revision = "b2a18ee8dd69c2db5781b6af82b2d2b1bd54c063" },
   { kind = "source", reference = "scripts/log/check-shader-log.py", result = "NativeAdreno 84263d3 and the board keep a log of the shaders compiled on the phone (switch bit 40, log only): PC tests and planted bugs pass, the changed kernel files compile; no image, not run on the phone." },
+  { kind = "source", reference = "scripts/log/check-nativemetal-start.py", result = "PC only: with patch 0007 NativeMetal builds all 24 pipelines of backboardd's start and 305 later ones; without it 16 of the 24 are refused at pixel format 550, as in boot g9a (-887)." },
   { kind = "source", reference = "scripts/log/check-nativemetal-imports.py", result = "NativeMetal for iPadOS 17 asks for nothing that 21H461 lacks: compile run 52897883940, 501 imports, 0 missing (see diagnostics)." },
 ]
 
