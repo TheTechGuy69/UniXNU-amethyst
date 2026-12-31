@@ -10,7 +10,7 @@ Display = `drivers/NativeMobileDisplay/NativeLegacyDisplay.cpp`. `t` = the log's
 | # | Stage | Goal | Notes |
 |--:|---|---|---|
 | 1 | g9a | Lock Screen and Home with NativeMetal | archive built, waits for the CI's plugin. Here first: mem1's question, does KB-16 (3 GiB in backboardd) come back; the GPU fault and the hangs too |
-| 2 | g9b | Safari and the fish page | 1 fish at 50 fps or more (Turnip: 25 to 36). The hangs only ever came with Safari, so the hang check really happens here |
+| 2 | g9b | Safari and the fish page | 1 fish at 50 fps or more (Turnip: 25 to 36). The hangs only ever came with Safari, so the hang check really happens here. Ships a private pack of 1,040 system shaders (about 3 MiB); g9a before it only logs hits, misses and compile times |
 | 3 | g9c | nm-gmem on, fewer waits | one switch each |
 | 4 | tube1 | Video (KB-15) | section 18 |
 | 5 | f2 | No tearing (KB-9) and 120 Hz | was f2-flip and G8e; the panel already runs at 120 Hz, iOS gets 60 |
