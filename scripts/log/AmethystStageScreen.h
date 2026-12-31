@@ -10,8 +10,10 @@
 #include <stdint.h>
 #ifdef KERNEL
 #include <libkern/libkern.h>
+#include <string.h>
 #else
 #include <stdio.h>
+#include <string.h>
 #endif
 
 #define AGS_NAME_MAX 8u
@@ -56,6 +58,22 @@ static inline void ags_lines(char *l1, size_t n1, char *l2, size_t n2, const cha
         snprintf(l1, n1, "%s LIVE T=%u", stage, seconds);
         snprintf(l2, n2, hot ? "GPU %s C %s C HOT" : "GPU %s C %s C", t1, t2);
     }
+}
+// g9a: line 2 begins with the driver whose frames backboardd shows: "NM" NativeMetal, "TP" Turnip, "NO" none has finished a frame yet; after the way back
+// the code follows ("TP-886"). drawn: a frame finished since backboardd opened the GPU. NULL or "" = the lines of the stages before.
+static inline void ags_driver(char out[8], int native, int drawn, int trip) {
+    const char *d = !drawn ? "NO" : native ? "NM" : "TP";
+    if (trip) snprintf(out, 8, "%s-%u", d, (trip < 0 ? 0u - (unsigned)trip : (unsigned)trip) % 10000u);
+    else snprintf(out, 8, "%s", d);
+}
+// With a code there is room for one temperature: the higher one ("9.5" < "63.5" < "100.0": longer, or the same length and later in order).
+static inline void ags_driver_line(char *l2, size_t n2, const char *tag, int have, uint64_t cpu, const char *t1, const char *t2, int hot, unsigned late, unsigned last_t) {
+    const size_t a = strlen(t1), b = strlen(t2);
+    const char *high = a > b || (a == b && strcmp(t1, t2) > 0) ? t1 : t2;
+    if (late) snprintf(l2, n2, "%s 803 X%u T=%u", tag, late, last_t);
+    else if (have && strlen(tag) <= 2) snprintf(l2, n2, "%s CPU=%llu %s %s%s", tag, (unsigned long long)cpu, t1, t2, hot ? " HOT" : "");
+    else if (have) snprintf(l2, n2, "%s CPU=%llu %s%s", tag, (unsigned long long)cpu, high, hot ? " HOT" : "");
+    else snprintf(l2, n2, "%s GPU %s C%s", tag, high, hot ? " HOT" : "");
 }
 // gr2c: every other draw once frames were lost (-803), so an old one is never taken for a new one: how many, and the second of the last.
 static inline void ags_late_line(char *l2, size_t n2, unsigned count, unsigned last_t) {snprintf(l2, n2, "803 X%u LAST T=%u", count, last_t);}

@@ -32,6 +32,17 @@ int main(void) {
     ags_late_line(l2, sizeof l2, 2, 253); CHECK(!strcmp(l2, "803 X2 LAST T=253"));   // gr2c: how many lost frames, and when the last one
     ags_late_line(l2, sizeof l2, 99999, 86400); CHECK(strlen(l2) <= 25 && !strcmp(l2, "803 X99999 LAST T=86400"));
     ags_late_line(l2, sizeof l2, 4294967295u, 4294967295u); CHECK(strlen(l2) <= 25);   // cut, never overrun
+    // g9a: the driver in front of line 2
+    char d[8];
+    ags_driver(d, 1, 1, 0); CHECK(!strcmp(d, "NM")); ags_driver(d, 0, 1, 0); CHECK(!strcmp(d, "TP")); ags_driver(d, 1, 0, 0); CHECK(!strcmp(d, "NO"));
+    ags_driver(d, 0, 1, -886); CHECK(!strcmp(d, "TP-886")); ags_driver(d, 0, 0, -888); CHECK(!strcmp(d, "NO-888")); ags_driver(d, 1, 1, -2147483647 - 1); CHECK(strlen(d) <= 7);
+    ags_driver_line(l2, sizeof l2, "NM", 1, 1911, "63.5", "64.3", 1, 0, 0); CHECK(!strcmp(l2, "NM CPU=1911 63.5 64.3 HOT") && strlen(l2) == 25);
+    ags_driver_line(l2, sizeof l2, "TP-886", 1, 1911, "63.5", "64.3", 1, 0, 0); CHECK(!strcmp(l2, "TP-886 CPU=1911 64.3 HOT"));
+    ags_driver_line(l2, sizeof l2, "TP-887", 1, 0, "64.4", "64.3", 0, 0, 0); CHECK(!strcmp(l2, "TP-887 CPU=0 64.4"));
+    ags_driver_line(l2, sizeof l2, "TP-887", 1, 0, "9.5", "64.3", 0, 0, 0); CHECK(!strcmp(l2, "TP-887 CPU=0 64.3"));
+    ags_driver_line(l2, sizeof l2, "TP-889", 0, 0, "100.0", "64.3", 1, 0, 0); CHECK(!strcmp(l2, "TP-889 GPU 100.0 C HOT"));
+    ags_driver_line(l2, sizeof l2, "TP-889", 1, 7, "50.0", "51.0", 0, 12, 1253); CHECK(!strcmp(l2, "TP-889 803 X12 T=1253"));
+    ags_driver_line(l2, sizeof l2, "TP-889", 1, ~0ull, "100.0", "100.0", 1, 4294967295u, 4294967295u); CHECK(strlen(l2) == 25);   // cut, never overrun
     if (fails) {printf("check-stage-screen: %d failures\n", fails); return 1;}
     printf("PASS check-stage-screen: stage name (case, length 1-8, characters), status lines (on/off, live verdict, CPU fallbacks, HOT), "
            "no-status lines, 25-column fit\n");

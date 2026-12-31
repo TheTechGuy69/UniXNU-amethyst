@@ -7,6 +7,6 @@ import os, subprocess, sys
 from pathlib import Path
 KIT = Path(__file__).resolve().parent
 env = dict(os.environ, AMETHYST_GR2D='1', AMETHYST_GR2F='1', AMETHYST_G9A='1')
-for check in () if env.get('AMETHYST_LANE') == 'build' else ('check-map-here.py', 'check-plugin-choice.py', 'check-shader-log.py', 'check-fault.py'):
+for check in () if env.get('AMETHYST_LANE') == 'build' else ('check-map-here.py', 'check-plugin-choice.py', 'check-g9a-fallback.py', 'check-shader-log.py', 'check-fault.py'):
     if subprocess.run([sys.executable, str(KIT / check)], env=env).returncode: raise SystemExit(f'build-gpu-g9a: {check} did not pass')
 os.execve(sys.executable, [sys.executable, str(KIT / 'build-gpu-gr2f.py')], env)

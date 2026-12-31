@@ -3,6 +3,7 @@
 // end of the processes that still run NativeMetal after the way back. Without the bit agn_setup only prints a row: today's answers stay.
 #ifndef AMETHYST_GPU_PLUGIN_H
 #define AMETHYST_GPU_PLUGIN_H
+#include "AmethystStageScreen.h"
 #include "AmethystSwitches.h"
 #include "NativeAdrenoPluginChoice.h"
 #define AGN_BUNDLE "NativeMetal"          // its own bundle beside Turnip's NativeAdrenoMetal.bundle (PLAN-gpu-G9.md section 13)
@@ -16,6 +17,7 @@ void proc_signal(int pid, int signum);
 void proc_name(int pid, char *buf, int size) __attribute__((weak));   // as the probe's exit watch declares it
 }
 static bool gAgnOn;
+static NativeAdrenoPluginChoice gAgnSeen;   // the state of the last second
 static inline const char *agn_why(int code) {
     return code == NPC_NO_FRAME ? "no frame in 30 s" : code == NPC_EXITS ? "two exits in 120 s" : code == NPC_GPU ? "a GPU fault or 3 hangs" : code == NPC_NO_OPEN ? "it never opened the GPU" : "none";
 }
@@ -27,7 +29,7 @@ static inline void agn_setup() {
 }
 // Once a second. A row at every change, one a minute, the verdict at 600 s. faults: memory faults the board saw. The hang count is the driver's own.
 static inline void agn_second(unsigned t, uint64_t faults) {
-    static NativeAdrenoPluginChoice last;
+    NativeAdrenoPluginChoice &last = gAgnSeen;
     static bool said;
     if (!gAgnOn) return;
     uint32_t h[8] = {};
@@ -54,5 +56,14 @@ static inline void agn_second(unsigned t, uint64_t faults) {
     }
     if (t >= 600 && !said) {said = true; IOLog("AMETHYST GPU-GR: [g9a] t=%u s verdict %d: %s\n", t, why ? why : 1, why ? agn_why(why) : "NativeMetal the whole time");}
     last = now;
+}
+// The driver on the screen's line 2 (ags_driver), false = the choice is off. A process the board has just ended still stands in the list, not native any
+// more: it was started before the way back, so it is not Turnip's.
+static inline bool agn_screen(char out[8]) {
+    if (!gAgnOn) return false;
+    const NativeAdrenoPluginProcess &d = gAgnSeen.p[0];
+    const bool ended = !d.native && d.asked_ms < gAgnSeen.trip_ms;
+    ags_driver(out, d.native, d.opened && !ended && native_gop_gpu_completions > d.frames, gAgnSeen.trip);
+    return true;
 }
 #endif

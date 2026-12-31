@@ -3928,7 +3928,12 @@ unsigned g7iHold() {
                 ags_lines(line1, sizeof line1, line2, sizeof line2, gAgStage, have, on, verdict, cpu, s.seconds, a, b, thermal.throttled);
                 unsigned ago = 0;
                 const unsigned late = amethyst_stage_late ? amethyst_stage_late(&ago) : 0;
-                if (late && s.seconds / AG7D_SCREEN_EVERY % 2u) ags_late_line(line2, sizeof line2, late, s.seconds > ago ? s.seconds - ago : 0u);
+                const bool lateNow = late && s.seconds / AG7D_SCREEN_EVERY % 2u;
+                if (lateNow) ags_late_line(line2, sizeof line2, late, s.seconds > ago ? s.seconds - ago : 0u);
+#ifdef AMETHYST_HAVE_NPC
+                char driver[8];   // g9a: NM or TP, and why it went back
+                if (agn_screen(driver)) ags_driver_line(line2, sizeof line2, driver, have, cpu, a, b, thermal.throttled, lateNow ? late : 0u, s.seconds > ago ? s.seconds - ago : 0u);
+#endif
             } else {
                 if (l.verdict_at) snprintf(line1, sizeof line1, "G7F1 %s CODE %d T+%u", gG7iVerdict == 1 ? "OK" : "FAIL", gG7iVerdict, s.seconds);
                 else snprintf(line1, sizeof line1, "G7F1 LIVE T+%u S", s.seconds);

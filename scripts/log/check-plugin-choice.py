@@ -24,7 +24,8 @@ RULES = [('on is ignored for the name', 'if(!c->on || i<0 || pid<=0)return false
     ('ended before the record', ' || now-c->trip_ms<NPC_GRACE_MS', ''), ('ended again and again', 'c->p[i].native=false;', ''), ('a Turnip process is ended', 'if(c->p[i].native) {', '{')]
 BOARD = [('bit 37', 'AMS_NATIVE)', 'AMS_FAULT)'), ('32 bits read', 'uint64_t wide = 0;', 'uint32_t wide = 0;'), ('a missing driver is hidden', 'want && !gAgnOn ? ', 'false ? '), ('off is ignored', '    if (!gAgnOn) return;\n', ''),
     ('reason every second', 'if (why && !last.trip)', 'if (why)'), ('another process is ended', 'if (same) proc_signal', 'proc_signal'), ('nobody is ended', 'if (same) proc_signal(pid[i], 9);', ''),
-    ('verdict always good', 't, why ? why : 1,', 't, 1,'), ('verdict again and again', 'said = true; ', ''), ('hangs not passed on', 'native_adreno_plugin_tick(faults, h[6],', 'native_adreno_plugin_tick(faults, h[5],')]
+    ('verdict always good', 't, why ? why : 1,', 't, 1,'), ('verdict again and again', 'said = true; ', ''), ('the ended process draws', ' && !ended', ''), ('ended is never seen', 'd.asked_ms < gAgnSeen.trip_ms', 'false'), ('open is enough for the screen', ' && native_gop_gpu_completions > d.frames', ''),
+    ('a frame without a connection', 'd.opened && !ended', '!ended'), ('the reason is not shown', 'd.frames, gAgnSeen.trip)', 'd.frames, 0)'), ('driver shown when off', '    if (!gAgnOn) return false;\n', ''), ('hangs not passed on', 'native_adreno_plugin_tick(faults, h[6],', 'native_adreno_plugin_tick(faults, h[5],')]
 CASES = ('off', 'missing', 'good', 'noframe', 'reused', 'fault', 'hangs')
 def variants(text, muts):
     yield 'real', text
