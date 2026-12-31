@@ -1,0 +1,304 @@
+NativeMetal 5fceae0 (IOS4Amethyst/NativeMetal, BSD-2-Clause-Patent), for UniXNU-amethyst.
+The two-plane formats 550 and 551 are drawn as Rgba16Float in memory of the driver's own and stay refused on an IOSurface or a buffer; a refused
+pipeline or texture is told to the kernel driver (call 0x4d42). Only with -DNM_V2_IPADOS17 / the feature ipados17.
+
+diff --git a/objc/NativeAdrenoMetalV2/NMV2IPadOS17.h b/objc/NativeAdrenoMetalV2/NMV2IPadOS17.h
+index 9230e1bde359a60a8c081e0c2782fd8e519ce4f7..e31ab859d41688385683e388c61ce42c85fe30cd 100644
+--- a/objc/NativeAdrenoMetalV2/NMV2IPadOS17.h
++++ b/objc/NativeAdrenoMetalV2/NMV2IPadOS17.h
+@@ -31,4 +31,11 @@ inline bool answersXR10(const char *program, bool ipados17) {
+     return !(ipados17 && program && strcmp(program, "backboardd") == 0);
+ }
+ 
++// 550 and 551 (RGB10A8_2P_XR10) keep the colour in one plane (4 bytes) and the alpha in another (1 byte). Here the iPadOS 17 build draws them as
++// Rgba16Float, 8 bytes in one plane: right for memory only this driver writes and reads. On memory that others see too (an IOSurface, a buffer) the
++// texture is refused, because the bytes would be read wrong and run past the plane. In the default build both formats are unknown everywhere.
++inline bool standInNeedsOwnMemory(unsigned long long mtlPixelFormat) {
++    return mtlPixelFormat == 550 || mtlPixelFormat == 551;
++}
++
+ }  // namespace nm_v2_ipados17
+diff --git a/objc/NativeAdrenoMetalV2/NMV2RefusalNote.h b/objc/NativeAdrenoMetalV2/NMV2RefusalNote.h
+new file mode 100644
+index 0000000000000000000000000000000000000000..bebd8bb752a899296e376dc270ab47105155879b
+--- /dev/null
++++ b/objc/NativeAdrenoMetalV2/NMV2RefusalNote.h
+@@ -0,0 +1,69 @@
++// SPDX-License-Identifier: BSD-2-Clause-Patent
++// The iPadOS 17 build tells the kernel driver which pipeline or texture it refused, before the caller gets nil: many callers end their process then, and
++// the row is all that is left. Numbers only: what, why, the format (or other value) and where. The same call as a shader note (NMV2ShaderNote.h), 0x4d42.
++// The same refusal is told once per process, at most kMost different ones. Drawing never depends on it.
++#pragma once
++#include <atomic>
++#include <cstdint>
++
++#include "NMV2ShaderNote.h"
++
++namespace nm_v2_refusal {
++
++constexpr uint32_t kPipeline = 3, kTexture = 4;                                        // Note.kind
++enum Why : uint32_t {                                                                  // Note.us; the value is in Note.hash, the place in Note.bytes
++    kColour = 1,    // pipeline: colour attachment `where` has a pixel format that is not known
++    kVertex = 2,    // pipeline: vertex attribute `where` has a vertex format that is not known
++    kSamples = 3,   // pipeline: that many samples per pixel
++    kShader = 4,    // pipeline: no compiled shader (where 0 vertex, 1 fragment, 2 compute); the value is the error
++    kOther = 5,     // pipeline: anything else; the value is the error
++    kPlain = 6,     // texture of its own memory: pixel format not known
++    kBuffer = 7,    // texture on a buffer: pixel format not known, or its bytes differ from Apple's
++    kSurface = 8,   // texture on an IOSurface: the same
++};
++struct Refusal {uint32_t why, value, where;};
++
++struct Pipeline {                                                                      // what the descriptor asks for; 0: not used
++    uint64_t colour[8];
++    bool colourKnown[8];
++    uint32_t vertex[31];
++    bool vertexKnown[31];
++    uint32_t samples;
++    bool shader[2];                                                                    // compiled: vertex, fragment
++    int32_t error;
++};
++
++inline uint32_t word(uint64_t v) {return v > UINT32_MAX ? UINT32_MAX : (uint32_t)v;}
++
++inline Refusal why(const Pipeline &p) {
++    for (uint32_t i = 0; i < 2; ++i) if (!p.shader[i]) return {kShader, (uint32_t)p.error, i};
++    for (uint32_t i = 0; i < 31; ++i) if (p.vertex[i] && !p.vertexKnown[i]) return {kVertex, p.vertex[i], i};
++    for (uint32_t i = 0; i < 8; ++i) if (p.colour[i] && !p.colourKnown[i]) return {kColour, word(p.colour[i]), i};
++    if (p.samples != 1 && p.samples != 2 && p.samples != 4) return {kSamples, p.samples, 0};
++    return {kOther, (uint32_t)p.error, 0};
++}
++
++class Teller {
++public:
++    static constexpr uint32_t kMost = 32;
++    // True: send *out.
++    bool tell(uint32_t kind, const Refusal &r, nm_v2_shader_note::Note *out) {
++        if (off_.load(std::memory_order_relaxed)) return false;
++        const uint64_t mark = 1ull << 63 | (uint64_t)(r.why & 15u) << 40 | (uint64_t)(r.where & 255u) << 32 | r.value;
++        for (auto &place : told_) {
++            uint64_t was = place.load(std::memory_order_relaxed);
++            if (was == 0 && place.compare_exchange_strong(was, mark, std::memory_order_relaxed)) {
++                *out = {kind, r.value, r.why, r.where, 0, 0};
++                return true;
++            }
++            if (was == mark) return false;
++        }
++        return false;
++    }
++    void answered(int32_t status) {if (status != 0) off_.store(true, std::memory_order_relaxed);}
++private:
++    std::atomic<bool> off_{false};
++    std::atomic<uint64_t> told_[kMost] = {};
++};
++
++}  // namespace nm_v2_refusal
+diff --git a/objc/NativeAdrenoMetalV2/NativeAdrenoMetalV2.mm b/objc/NativeAdrenoMetalV2/NativeAdrenoMetalV2.mm
+index f9d6dfa0689d328a9f002275fe85763fbd071639..4420c2541a7c45f18d5df2ab231735d27e70bcda 100644
+--- a/objc/NativeAdrenoMetalV2/NativeAdrenoMetalV2.mm
++++ b/objc/NativeAdrenoMetalV2/NativeAdrenoMetalV2.mm
+@@ -130,6 +130,7 @@ static inline kern_return_t nm_v2_mach_vm_region_recurse(vm_map_read_t target_ta
+ #include <atomic>
+ #include "NMV2CompositorYCbCr.h"
+ #include "NMV2IPadOS17.h"
++#include "NMV2RefusalNote.h"
+ #include <condition_variable>
+ #include <deque>
+ #include <map>
+@@ -9758,6 +9759,7 @@ static inline NMV2DeviceState *nm_v2_state(id device) {
+     return (NMV2DeviceState *)objc_getAssociatedObject(device, &kNMV2DeviceStateKey);
+ }
+ 
++static void nm_v2_note_refused_texture(NmV2Device *dev, uint64_t mtlPixelFormat, nm_v2_refusal::Why why);
+ static inline NmV2Device *nm_v2_dev_ptr(id device, NMV2BackendBox *box) {
+     if (box && box->_dev) return box->_dev;
+     NMV2DeviceState *st = nm_v2_state(device);
+@@ -14092,8 +14094,9 @@ static void nm_v2_buffer_register_child_view(NMV2Buffer *buf, uint64_t viewTok)
+                         (unsigned long)_length);
+         return nil;
+     }
+-    const uint16_t fmt = nm_v2_map_mtl_pixel_format((uint64_t)desc.pixelFormat);
++    const uint16_t fmt = nm_v2_ipados17::standInNeedsOwnMemory(desc.pixelFormat) ? (uint16_t)NM_FMT_NONE : nm_v2_map_mtl_pixel_format((uint64_t)desc.pixelFormat);
+     if (fmt == NM_FMT_NONE) {
++        nm_v2_note_refused_texture(dev, desc.pixelFormat, nm_v2_refusal::kBuffer);
+         nm_v2_oslog_err("buf.newLinearTex -> nil (unmapped_fmt mtlFmt=%lu type=%lu %lux%lu off=%lu bpr=%lu bpi=%lu len=%lu)",
+                         (unsigned long)desc.pixelFormat, (unsigned long)desc.textureType,
+                         (unsigned long)desc.width, (unsigned long)desc.height,
+@@ -15961,7 +15964,8 @@ static void nm_v2_decode_pvrtc1_rgba8(const uint8_t *src, uint32_t width, uint32
+                           : (isPvrtcView
+                              ? (uint16_t)(nm_v2_pvrtc_is_srgb(pixelFormat) ? NM_FMT_RGBA8_UNORM_SRGB : NM_FMT_RGBA8_UNORM)
+                              : nm_v2_map_mtl_pixel_format((uint64_t)pixelFormat)));
+-    if (viewFmt == NM_FMT_NONE || parentFmt == NM_FMT_NONE) {
++    if (viewFmt == NM_FMT_NONE || parentFmt == NM_FMT_NONE ||
++        nm_v2_ipados17::standInNeedsOwnMemory(pixelFormat) != nm_v2_ipados17::standInNeedsOwnMemory(_desc.pixelFormat)) {
+         nm_v2_oslog_err("newTextureView:%lu -> nil (unmapped_fmt view=%u parent=%u parentMtl=%lu)",
+                         (unsigned long)pixelFormat, (unsigned)viewFmt, (unsigned)parentFmt,
+                         (unsigned long)_desc.pixelFormat);
+@@ -19259,7 +19263,6 @@ struct AirLinkedCompileBundle {
+ };
+ 
+ #include "NMV2ShaderRows.h"
+-#include "NMV2ShaderNote.h"
+ 
+ #if defined(NM_V2_IPADOS17) && TARGET_OS_IPHONE && !defined(NM_V2_HOST_TEST)
+ static nm_v2_shader_note::Counter gNmV2ShaderNotes;
+@@ -19274,7 +19277,44 @@ static void nm_v2_note_shader_miss(NmV2Device *dev, const uint8_t *key, uint64_t
+     nm_v2_shader_note::Note note;
+     if (dev && gNmV2ShaderNotes.miss(nm_v2_uptime_ns(), key, compileNs, bytes, (uint32_t)status, &note)) nm_v2_send_shader_note(dev, note);
+ }
++static nm_v2_refusal::Teller gNmV2Refusals;
++static void nm_v2_send_refusal(NmV2Device *dev, uint32_t kind, const nm_v2_refusal::Refusal &refusal) {
++    nm_v2_shader_note::Note note;
++    if (dev && gNmV2Refusals.tell(kind, refusal, &note)) {
++        gNmV2Refusals.answered(nm_v2_device_note_shader(dev, &note.kind, sizeof(note) / sizeof(uint32_t)));
++    }
++}
++static void nm_v2_note_refused_texture(NmV2Device *dev, uint64_t mtlPixelFormat, nm_v2_refusal::Why why) {
++    nm_v2_send_refusal(dev, nm_v2_refusal::kTexture, {why, nm_v2_refusal::word(mtlPixelFormat), 0});
++}
++static void nm_v2_note_refused_compute(NMV2DeviceState *st, NSError *error) {
++    if (st) nm_v2_send_refusal(st->_dev, nm_v2_refusal::kPipeline, {nm_v2_refusal::kShader, (uint32_t)error.code, 2});
++}
++static bool nm_v2_function_is_compiled(id function) {
++    return [function isKindOfClass:[NMV2Function class]] && ((NMV2Function *)function)->_ir3Bytecode.length != 0;
++}
++static void nm_v2_note_refused_pipeline(NMV2DeviceState *st, MTLRenderPipelineDescriptor *descriptor, NSError *error) {
++    if (!st || !descriptor) return;
++    nm_v2_refusal::Pipeline asked{};
++    for (NSUInteger i = 0; i < 8; ++i) {
++        asked.colour[i] = (uint64_t)descriptor.colorAttachments[i].pixelFormat;
++        asked.colourKnown[i] = nm_v2_map_mtl_pixel_format(asked.colour[i]) != NM_FMT_NONE;
++    }
++    MTLVertexDescriptor *vertex = descriptor.vertexDescriptor;
++    for (NSUInteger i = 0; vertex && i < 31; ++i) {
++        asked.vertex[i] = (uint32_t)vertex.attributes[i].format;
++        asked.vertexKnown[i] = nm_v2_map_vertex_format(vertex.attributes[i].format) != NM_VTX_FMT_NONE;
++    }
++    asked.samples = descriptor.rasterSampleCount ? (uint32_t)descriptor.rasterSampleCount : 1u;
++    asked.shader[0] = nm_v2_function_is_compiled(descriptor.vertexFunction);
++    asked.shader[1] = !descriptor.fragmentFunction || nm_v2_function_is_compiled(descriptor.fragmentFunction);
++    asked.error = (int32_t)error.code;
++    nm_v2_send_refusal(st->_dev, nm_v2_refusal::kPipeline, nm_v2_refusal::why(asked));
++}
+ #else
++static void nm_v2_note_refused_texture(NmV2Device *, uint64_t, nm_v2_refusal::Why) {}
++static void nm_v2_note_refused_compute(NMV2DeviceState *, NSError *) {}
++static void nm_v2_note_refused_pipeline(NMV2DeviceState *, MTLRenderPipelineDescriptor *, NSError *) {}
+ static void nm_v2_note_shader_hit(NmV2Device *) {}
+ static void nm_v2_note_shader_miss(NmV2Device *, const uint8_t *, uint64_t, uint64_t, NmAirStatus) {}
+ #endif
+@@ -39617,6 +39657,7 @@ static void nm_v2_log_nil_tex(const char *method, const char *reason,
+ 
+     const uint16_t fmt = nm_v2_map_mtl_pixel_format((uint64_t)desc.pixelFormat);
+     if (fmt == NM_FMT_NONE) {
++        nm_v2_note_refused_texture(st->_dev, desc.pixelFormat, nm_v2_refusal::kPlain);
+         nm_v2_log_nil_tex("newTextureWithDescriptor:", "unmapped_fmt", desc, fmt, 0);
+         return nil;
+     }
+@@ -40222,8 +40263,9 @@ static void nm_v2_log_nil_tex(const char *method, const char *reason,
+     if (reqSampleCount != 1 && reqSampleCount != 2 && reqSampleCount != 4) return nil;
+     const uint32_t chipId = nm_v2_state_chip_id(st);
+     const NSUInteger sampleCount = nm_v2_effective_sample_count(reqSampleCount, chipId);
+-    const uint16_t fmt = nm_v2_map_mtl_pixel_format((uint64_t)desc.pixelFormat);
++    const uint16_t fmt = nm_v2_ipados17::standInNeedsOwnMemory(desc.pixelFormat) ? (uint16_t)NM_FMT_NONE : nm_v2_map_mtl_pixel_format((uint64_t)desc.pixelFormat);
+     if (fmt == NM_FMT_NONE || (nm_v2_is_bc_format(fmt) != 0u && sampleCount > 1)) {
++        if (fmt == NM_FMT_NONE) nm_v2_note_refused_texture(st->_dev, desc.pixelFormat, nm_v2_refusal::kBuffer);
+         nm_v2_log_nil_tex("newLinearTextureWithDescriptor:", "unmapped_fmt", desc, fmt, 0);
+         return nil;
+     }
+@@ -40433,7 +40475,7 @@ static inline BOOL nm_v2_validate_iosurface_plane_rows(size_t pBpr,
+         desc.mipmapLevelCount > 1 || desc.sampleCount > 1 || desc.arrayLength > 1 || desc.depth > 1) {
+         return nil;
+     }
+-    const uint16_t fmt = nm_v2_map_mtl_pixel_format((uint64_t)desc.pixelFormat);
++    const uint16_t fmt = nm_v2_ipados17::standInNeedsOwnMemory(desc.pixelFormat) ? (uint16_t)NM_FMT_NONE : nm_v2_map_mtl_pixel_format((uint64_t)desc.pixelFormat);
+     if (fmt == NM_FMT_NONE || nm_v2_is_bc_format(fmt) != 0u) {
+         return nil;
+     }
+@@ -40613,7 +40655,9 @@ static inline BOOL nm_v2_validate_iosurface_plane_rows(size_t pBpr,
+         return nil;
+     }
+ 
+-    const uint16_t fmt = bindBiPlanarYCbCr ? ycbcrFmt : nm_v2_map_mtl_pixel_format(rawMtlFmt);
++    const uint16_t fmt = bindBiPlanarYCbCr ? ycbcrFmt
++        : nm_v2_ipados17::standInNeedsOwnMemory(rawMtlFmt) ? (uint16_t)NM_FMT_NONE : nm_v2_map_mtl_pixel_format(rawMtlFmt);
++    if (fmt == NM_FMT_NONE) nm_v2_note_refused_texture(st->_dev, rawMtlFmt, nm_v2_refusal::kSurface);
+     const uint32_t surfId = IOSurfaceGetID(iosurface);
+     const uint64_t fallbackPtr = (surfId == 0u) ? (uint64_t)(uintptr_t)iosurface : 0ULL;
+     const NMV2PhysRange p0PhysRange =
+@@ -44720,11 +44764,15 @@ static NMV2Function *nm_v2_make_empty_depth_only_fs(id<MTLDevice> device) {
+ 
+ - (id<MTLComputePipelineState>)newComputePipelineStateWithFunction:(id<MTLFunction>)computeFunction
+                                                              error:(NSError **)error {
+-    return [self _newComputePipelineStateWithFunction:computeFunction
+-                                      linkedFunctions:nil
+-                                   preloadedLibraries:nil
+-                                                label:nil
+-                                                error:error];
++    NSError *own = nil;
++    id<MTLComputePipelineState> pso = [self _newComputePipelineStateWithFunction:computeFunction
++                                                                 linkedFunctions:nil
++                                                              preloadedLibraries:nil
++                                                                           label:nil
++                                                                           error:&own];
++    if (error && own) *error = own;
++    if (!pso) nm_v2_note_refused_compute(nm_v2_state(self), own);
++    return pso;
+ }
+ 
+ - (id<MTLComputePipelineState>)newComputePipelineStateWithFunction:(id<MTLFunction>)computeFunction
+@@ -44779,11 +44827,14 @@ static NMV2Function *nm_v2_make_empty_depth_only_fs(id<MTLDevice> device) {
+         if (error) *error = nm_make_error(NM_V2_ERR_INVALID_ARG, @"compute pipeline descriptor is nil");
+         return nil;
+     }
++    NSError *own = nil;
+     id<MTLComputePipelineState> pso = [self _newComputePipelineStateWithFunction:descriptor.computeFunction
+                                                                  linkedFunctions:descriptor.linkedFunctions
+                                                               preloadedLibraries:descriptor.preloadedLibraries
+                                                                            label:descriptor.label
+-                                                                           error:error];
++                                                                           error:&own];
++    if (error && own) *error = own;
++    if (!pso) nm_v2_note_refused_compute(nm_v2_state(self), own);
+     if (pso && reflection) *reflection = ((NMV2ComputePipelineState *)pso).reflection;
+     return pso;
+ }
+@@ -44816,7 +44867,10 @@ static NMV2Function *nm_v2_make_empty_depth_only_fs(id<MTLDevice> device) {
+     static std::atomic<bool> sTold{false};
+     NMV2WebStep step("pipeline", sTold, gNmV2WebSourceLibraries.load(std::memory_order_relaxed) != 0u);
+     NMV2WebTotal total("pipelines");
+-    id<MTLRenderPipelineState> made = [self _nmV2RenderPipelineStateWithDescriptor:descriptor error:error];
++    NSError *own = nil;
++    id<MTLRenderPipelineState> made = [self _nmV2RenderPipelineStateWithDescriptor:descriptor error:&own];
++    if (error && own) *error = own;
++    if (!made) nm_v2_note_refused_pipeline(nm_v2_state(self), descriptor, own);
+     step.done(made != nil);
+     return made;
+ }
+diff --git a/rust/native-metal-v2-ffi/src/lib.rs b/rust/native-metal-v2-ffi/src/lib.rs
+index 4e00976a9f5213cc9ece3e01ec473e189cbe8670..517aa2c38c2c7284dbf938d8f0c3fc4894c51114 100644
+--- a/rust/native-metal-v2-ffi/src/lib.rs
++++ b/rust/native-metal-v2-ffi/src/lib.rs
+@@ -12907,6 +12907,10 @@ pub extern "C" fn nm_v2_map_mtl_pixel_format(mtl_fmt: u64) -> u16 {
+         // bytes per pixel, so an IOSurface's row pitch still fits. The bits differ from Apple's: right for what this driver
+         // both writes and reads, wrong for a surface the CPU filled. 554/555 clamp to 0..1 and 553/555 store linear values.
+         552 | 553 => PixelFormat::Rgba16Float as u16,   // MTLPixelFormatBGRA10_XR(_sRGB), 8 bytes
++        // iPadOS 17's QuartzCore makes pipelines and private targets of 550 whatever it hears, and ends backboardd when one is refused. Only for
++        // memory of the driver's own: the callers refuse it on an IOSurface or a buffer (NMV2IPadOS17.h, standInNeedsOwnMemory).
++        #[cfg(feature = "ipados17")]
++        550 | 551 => PixelFormat::Rgba16Float as u16, // RGB10A8_2P_XR10(_sRGB), Apple: 4 + 1 bytes in two planes
+         554 | 555 => PixelFormat::Bgr10A2Unorm as u16,  // MTLPixelFormatBGR10_XR(_sRGB), 4 bytes
+         _ => PixelFormat::None as u16,
+     }
+@@ -14647,7 +14651,10 @@ mod tests {
+             assert_eq!(nm_v2_format_block_info(fmt, &mut bw, &mut bh, &mut bpb), 1, "XR10 format {mtl}");
+             assert_eq!((bw, bh, bpb), (1, 1, bytes), "XR10 format {mtl}");
+         }
+-        assert_eq!(nm_v2_map_mtl_pixel_format(551), PixelFormat::None as u16);
++        let two_planes = if cfg!(feature = "ipados17") { PixelFormat::Rgba16Float } else { PixelFormat::None };
++        assert_eq!(nm_v2_map_mtl_pixel_format(550), two_planes as u16);
++        assert_eq!(nm_v2_map_mtl_pixel_format(551), two_planes as u16);
++        assert_eq!(nm_v2_map_mtl_pixel_format(549), PixelFormat::None as u16);
+         assert_eq!(nm_v2_map_mtl_pixel_format(556), PixelFormat::None as u16);
+         let mut dev: *mut NmV2Device = core::ptr::null_mut();
+         assert_eq!(nm_v2_device_create(0, &mut dev), NM_V2_OK);

@@ -18,11 +18,11 @@ PATCHES = Path(__file__).resolve().parents[1] / 'patches/nativemetal'
 
 def patches():
     found = sorted(PATCHES.glob('*.patch'))
-    if len(found) != 6: sys.exit(f"{PATCHES}: {len(found)} patches, expected 6")
+    if len(found) != 7: sys.exit(f"{PATCHES}: {len(found)} patches, expected 7")
     return found
 
 
-def export(clone, target):
+def export(clone, target, without=None):   # without: the number of a patch to leave out (tests only)
     have = subprocess.run(['git', '-C', str(clone), 'rev-parse', f'{COMMIT}^{{commit}}'], capture_output=True, text=True).stdout.strip()
     if have != COMMIT: sys.exit(f'{clone}: the pinned NativeMetal {COMMIT[:7]} is not there')
     target = Path(target)
@@ -33,5 +33,6 @@ def export(clone, target):
     # Not a repository of its own: git apply would otherwise look for one above it and skip files outside of it.
     subprocess.run(['git', 'init', '-q', str(target)], check=True)
     for p in patches():
+        if without and p.name.startswith(without): continue
         subprocess.run(['git', '-C', str(target), 'apply', '--whitespace=nowarn', str(p)], check=True)
     return target
