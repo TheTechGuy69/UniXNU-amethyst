@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: BSD-2-Clause-Patent
-"""g9a (owner 2026-12-30, PLAN-gpu-G9.md 13): gr2f-log's archive + NativeMetal for backboardd and SpringBoard with the way back to Turnip (bit 38), driver pin
+"""g9a and g9a-color (owner 2026-12-30 and 31, PLAN-gpu-G9.md 13 and 17): gr2f-log's archive + NativeMetal for backboardd and SpringBoard with the way back to Turnip (bit 38), driver pin
 gpu-g9a-pin.txt (AMETHYST_G9A). Shaders compiled on the phone are logged (bit 40). Gates: check-map-here.py, check-plugin-choice.py, check-shader-log.py, check-fault.py, then everything build-gpu-gr2f.py checks. The plugin itself and
 the add-on are not part of the archive: check-nativemetal.py, make-g9a-addon.py. Start it through run-archive.py."""
 import os, subprocess, sys

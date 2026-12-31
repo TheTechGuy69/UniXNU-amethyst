@@ -89,6 +89,7 @@ The only source. New error = next free number, always counting up. Never reuse, 
 | -887 | restarts | G9 | - | NativeMetal: backboardd or SpringBoard ended twice within 120 s, back to Turnip | Finish the run, restart, pull the log | failure | g9a |
 | -888 | fault or hangs | G9 | - | NativeMetal: a GPU memory fault or three hangs, back to Turnip (after a fault the GPU stays closed until the next start) | Finish the run, restart, pull the log | failure | g9a |
 | -889 | not loaded | G9 | - | NativeMetal: backboardd was told its name but never opened the GPU within 60 s, back to Turnip | Finish the run, restart, pull the log | failure | g9a |
+| -890 | refused | G9 | - | NativeMetal refused a pipeline; the row says which number it did not know. The process that asked mostly ends right after it; if that happens twice, -887 follows | Finish the run, restart, pull the log | failure | g9a-color |
 
 ## Planned on other branches
 

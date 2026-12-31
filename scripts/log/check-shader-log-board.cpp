@@ -30,13 +30,23 @@ int main(int argc, char **argv) {
     need(has("[g9s] t=2 s backboardd: 1a2b3c4d 12345us 2048B 00000005 6us 0B !4\n") && has("[g9s] t=2 s SpringBoard: ffffffff 7us 8B\n") && lines("\n") == 2, "rows, one process each"); out.clear();
     for (unsigned t = 3; t < 60; ++t) asl_second(t);
     need(out.empty(), "nothing new, no row"); asl_second(60);
-    need(has("t=60 s last minute: compiled 3 in 12 ms, from a cache 30, rows lost 0; since the start: 3 in 12 ms, 30, 0\n"), "the minute"); out.clear();
+    need(has("t=60 s last minute: compiled 3 in 12 ms, from a cache 30, rows lost 0; since the start: 3 in 12 ms, 30, 0, refused 0\n"), "the minute"); out.clear();
     asl_second(120); need(out.empty(), "a quiet minute");
+    const auto refuse = [](const char *who, uint32_t kind, uint32_t value, uint32_t why, uint32_t where) {const NativeAdrenoAbiShaderNote q = {kind, value, why, where, 0, 0}; return nsl_note(&gL, who, &q, sizeof q);};
+    note("backboardd", 1, 1, 1); refuse("backboardd", NSL_PIPELINE, 550, 1, 0); note("backboardd", 2, 1, 1); refuse("SpringBoard", NSL_TEXTURE, 551, 8, 0); refuse("x", NSL_PIPELINE, 54, 2, 3);
+    refuse("x", NSL_PIPELINE, 0xfffffffbu, 4, 1); refuse("x", NSL_PIPELINE, 8, 3, 0); refuse("x", NSL_PIPELINE, 0xfffffffeu, 5, 0); refuse("x", NSL_TEXTURE, 166, 6, 0); refuse("x", NSL_TEXTURE, 550, 7, 0); refuse("x", NSL_TEXTURE, 7, 77, 5);
+    asl_second(121); asl_second(122);
+    need(has("t=122 s backboardd: NativeMetal REFUSED a pipeline, code -890: colour 0 has pixel format 550, not known\n") && has("SpringBoard: NativeMetal refused a texture: pixel format 551 on a surface\n"), "refused: the two that matter");
+    need(has("backboardd: 00000001 1us 1B\n") && has("backboardd: 00000002 1us 1B\n") && lines("\n") == 11 && lines("-890") == 5, "refused: a row of its own");
+    need(has(": vertex attribute 3 has vertex format 54, not known\n") && has(": its fragment shader was not compiled, error -5\n") && has(": 8 samples per pixel\n") && has(": another reason, error -2\n") && has("texture: pixel format 166, not known\n")
+        && has(": pixel format 550 on a buffer\n") && has(": reason 77, number 7, place 5\n"), "refused: every reason"); out.clear();
+    asl_second(180); need(has("since the start: 5 in 12 ms, 30, 0, refused 9\n"), "refused: the minute"); out.clear();
+    refuse("x", NSL_PIPELINE, 1, 1, 1); asl_second(181); asl_second(182); out.clear(); asl_second(240); need(has("compiled 0 in 0 ms") && has("refused 10\n"), "refused alone: the minute"); out.clear();
     for (unsigned i = 0; i < 7; ++i) note("backboardd", i, 1, 1);
-    asl_second(121); asl_second(122); need(lines("\n") == 2 && lines("uB") == 0 && lines("us 1B") == 7, "six in a row, the seventh in the next"); out.clear(); asl_second(180); out.clear();
+    asl_second(241); asl_second(242); need(lines("\n") == 2 && lines("uB") == 0 && lines("us 1B") == 7, "six in a row, the seventh in the next"); out.clear(); asl_second(300); out.clear();
     for (unsigned i = 0; i < 2000; ++i) note("SpringBoard", 0xfffffff0u, 0xffffffffu, 0xffffffffu, 0xffffffffu);
-    for (unsigned t = 181; t < 240; ++t) {const unsigned n = lines(" fffffff0 "); asl_second(t); need(lines(" fffffff0 ") - n <= ASL_MOST, "at most so many a second");}
-    need(lines(" fffffff0 4294967295us 4294967295B !4294967295") == NSL_ROWS && longest < 300, "a storm: the ring's rows, whole, no longer line than the log takes"); asl_second(240);
-    need(has("compiled 2000 in ") && has("rows lost 1488; since the start: 2010 in "), "a storm: the rest is counted");
+    for (unsigned t = 301; t < 360; ++t) {const unsigned n = lines(" fffffff0 "); asl_second(t); need(lines(" fffffff0 ") - n <= ASL_MOST, "at most so many a second");}
+    need(lines(" fffffff0 4294967295us 4294967295B !2147483647") == NSL_ROWS && longest < 300, "a storm: the ring's rows, whole, no longer line than the log takes"); asl_second(360);
+    need(has("compiled 2000 in ") && has("rows lost 1488; since the start: 2012 in "), "a storm: the rest is counted");
     puts("ok");
 }

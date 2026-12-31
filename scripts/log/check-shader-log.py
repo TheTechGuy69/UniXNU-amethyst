@@ -13,14 +13,16 @@ if '--driver' in sys.argv: D = Path(sys.argv[sys.argv.index('--driver') + 1])
 H = 'NativeAdrenoShaderLog.h'; B = 'AmethystGpuShaderLog.h'
 def need(ok, what):
     if not ok: raise SystemExit(f'check-shader-log: {what}')
-RING = [('off is ignored', '    if(!__atomic_load_n(&l->on,__ATOMIC_ACQUIRE))return NSL_OFF;\n', ''), ('any size', 'if(!input || size!=sizeof q)', 'if(!input || size<sizeof q)'), ('any kind', 'if(q.kind!=NSL_MISS && q.kind!=NSL_HITS)return NSL_ARGUMENT;', ''),
+RING = [('off is ignored', '    if(!__atomic_load_n(&l->on,__ATOMIC_ACQUIRE))return NSL_OFF;\n', ''), ('any size', 'if(!input || size!=sizeof q)', 'if(!input || size<sizeof q)'), ('any kind', 'if(q.kind<NSL_MISS || q.kind>NSL_TEXTURE)return NSL_ARGUMENT;', ''), ('refused counts as compiled', 'const bool refused=q.kind!=NSL_MISS;', 'const bool refused=false;'),
+    ('a compiled one can look refused', 'q.status&~NSL_REFUSED', 'q.status'), ('pipeline and texture mixed', 'NSL_REFUSED|q.kind', 'NSL_REFUSED|NSL_PIPELINE'), ('refused is not counted', 'if(refused)__atomic_fetch_add(&l->refused,1u,__ATOMIC_RELAXED);', 'if(refused){}'),
     ('hits make a row', 'if(q.kind==NSL_HITS)return NSL_OK;', ''), ('hits only from hit notes', '__atomic_fetch_add(&l->hits,q.hits,__ATOMIC_RELAXED);\n    if(q.kind==NSL_HITS)', 'if(q.kind==NSL_HITS)__atomic_fetch_add(&l->hits,q.hits,__ATOMIC_RELAXED);\n    if(q.kind==NSL_HITS)'),
     ('the name has no end', 'sizeof r.name-1', 'sizeof r.name'), ('a taken place is written', '(was&1) || ', ''), ('an old row over a new one', 'was>busy || ', ''), ('this second counts already', 'limit=l->ready;', 'limit=head;'),
     ('overwritten rows are not counted', 'l->lost+=head-NSL_ROWS-l->next;', ''), ('rows in work are shown', 'before!=want || __atomic_load_n(&at.stamp,__ATOMIC_RELAXED)!=want', 'before==0'), ('given up rows are not counted', '{++l->lost;continue;}', '{continue;}'),
     ('one place too many', 'l->row[n%NSL_ROWS]', 'l->row[n%(NSL_ROWS+1)]')]
 BOARD = [('bit 38', 'AMS_SHADERS)', 'AMS_NATIVE)'), ('32 bits read', 'uint64_t wide = 0;', 'uint32_t wide = 0;'), ('a missing driver is hidden', 'want && !gAslOn ? ', 'false ? '), ('off is ignored', '    if (!gAslOn) return;\n', ''),
     ('never switched on', '    if (gAslOn) native_adreno_shader_log_setup();\n', ''), ('processes mixed', ' && !strncmp(r[i].name, r[first].name, sizeof r[i].name)', ''), ('the line is cut', ' && at < sizeof line - 48', ' && at < sizeof line'), ('six are too many', 'i < first + 6', 'i < first + 60'),
-    ('a failed one looks good', 'r[i].status ? snprintf', 'false ? snprintf'), ('a row every minute', '(now.misses != last.misses || now.hits != last.hits || now.lost != last.lost || t == 600)', 'true'), ('the minute is the total', '        last = now;\n', '')]
+    ('a failed one looks good', 'r[i].status ? snprintf', 'false ? snprintf'), ('a row every minute', '(now.misses != last.misses || now.hits != last.hits || now.lost != last.lost || now.refused != last.refused || t == 600)', 'true'), ('refused looks compiled', 'if (r[i].status & NSL_REFUSED) {asl_refused(t, r[i++]); continue;}', ''),
+    ('refused hides in a row', ' && !(r[i].status & NSL_REFUSED) &&', ' &&'), ('a texture looks like a pipeline', 'r.status == (NSL_REFUSED | NSL_PIPELINE)', 'r.status'), ('number and place swapped', 'not known", r.bytes, r.hash); break;\n        case 2', 'not known", r.hash, r.bytes); break;\n        case 2'), ('refused alone gives no minute', ' || now.refused != last.refused', ''), ('the minute is the total', '        last = now;\n', '')]
 def variants(text, muts):
     yield 'real', text
     for n, a, b in muts:
