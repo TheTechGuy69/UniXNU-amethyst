@@ -61,11 +61,32 @@ with tempfile.TemporaryDirectory() as tmp:
         else: print('  NOT caught:', name, repr(old[:60]))
     say(caught == len(MUTANTS), f'planted bugs caught {caught} of {len(MUTANTS)}')
 
+    # 0006: what is told to the driver, against the driver's own header.
+    def notes(folder):
+        exe = Path(tmp) / 'notes'
+        r = run(['clang++', '-std=c++20', '-Wall', '-Wextra', '-Werror', '-fsanitize=undefined', '-fno-sanitize-recover=all', '-I', folder, '-I', KIT.parents[1] / 'drivers/Adreno740', KIT / 'check-nativemetal-notes.cpp', '-o', exe])
+        return run([exe]) if not r.returncode else r
+    r = notes(objc); say(r.returncode == 0, 'shader notes: numbers only, hits once a minute, refused once = never again' + ('' if not r.returncode else ': ' + (r.stdout + r.stderr)[:600]))
+    note = (objc / 'NMV2ShaderNote.h').read_text(); caught = 0
+    NOTE = [('if (off_.load(std::memory_order_relaxed)) return false;\n        hits_', 'hits_'), ('if (off_.load(std::memory_order_relaxed)) return false;\n        sentNs_', 'sentNs_'), ('if (status != 0) off_', 'if (status > 0) off_'), ('nowNs < last + kMinuteNs || ', ''),
+            ('compileNs / 1000u', 'compileNs / 1000000u'), ('us > UINT32_MAX ? UINT32_MAX : ', ''), ('sentNs_.store(nowNs, ', 'sentNs_.store(nowNs * 0, '), ('kMiss = 1, kHits = 2', 'kMiss = 2, kHits = 1'), ('key[2] << 8 | key[3]', 'key[3] << 8 | key[2]')]
+    for old, new in NOTE:
+        mut = Path(tmp) / 'mut'
+        if note.count(old) != 1: say(False, f'planted bug does not fit: {old[:50]!r}'); continue
+        (mut / 'NMV2ShaderNote.h').write_text(note.replace(old, new)); r = notes(mut)
+        if r.returncode and 'FAIL line' in r.stdout: caught += 1
+        else: print('  NOT caught:', repr(old[:60]), r.stderr[:200])
+    say(caught == len(NOTE), f'planted bugs in the shader notes caught {caught} of {len(NOTE)}')
+
     # The spots only the Mac compiles: that each patch really reached them.
     mm = (objc / 'NativeAdrenoMetalV2.mm').read_text(); server = (objc / 'NMV2ScanoutServer.h').read_text(); shape = (objc / 'NMV2SpringBoardShape.h').read_text()
     say('"NativeAdrenoMetalDevice"' not in mm and '@"NativeAdrenoMetal.publish"' not in mm and mm.index('#include "NMV2IPadOS17.h"') < mm.index('@interface NativeAdrenoMetalDevice'),
         'names: no old name left in a string of the plugin')
     say(mm.count('NM_V2_IOS27_HOOKS') == 4 and 'installAtLoad(void) {\n    if (!NM_V2_IOS27_HOOKS) return;' in shape, 'iOS 27 hooks: five switches (Photos, video, WebGL, SpringBoard twice)')
+    ours = (objc / 'NMV2IPadOS17.h').read_text().split('#else')[0]; ffi = (tree / 'rust/native-metal-v2-ffi/src/lib.rs').read_text(); ffi = ffi[ffi.index('fn nm_v2_device_note_shader('):]; ffi = ffi[:ffi.index('\n}\n')]
+    say('#define NM_V2_FUNCTION_REFLECTION_BASE NSObject' in ours and mm.count(' : MTLFunctionReflection {') == 0 and 'if (!refl) return nil;' in mm, 'reflection: no class on top of one that iPadOS 17.7.11 does not export')
+    say(mm.count('nm_v2_note_shader_hit(st->_dev);') == 1 and mm.count('nm_v2_note_shader_miss(st->_dev, ') == 1 and mm.index('NMV2_AIR_COMPILER_LOCK(st) {') < mm.index('nm_v2_kernel_note_shader(req, ast, compileNs);') < mm.index('nm_v2_note_shader_miss(st->_dev, ')
+        and '.lock()' not in ffi and 'function_name' not in note, 'shader notes: one place each, after the compiler lock, without the device lock, no names')
     say(server.count('goOn(') == 4 and 'AnswerRule rule_{true};' in server, 'hand-off thread: asks the rule after every wait and completion')
 
     if not args.quick:

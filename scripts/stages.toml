@@ -15790,11 +15790,11 @@ forbid = [
 ]
 
 [g9a]
-# Owner 2026-12-30 (PLAN-gpu-G9.md 13): gr2f-log + NativeMetal for backboardd and SpringBoard with the way back to Turnip (bit 38), sp1 off (bit 33): 489619716087. Needs ~/unixnu/gpu-addon-g9a (make-g9a-addon.py, from the owner's nativemetal-addon.yml run). Lock Screen and Home only: other processes have no GPU.
+# Owner 2026-12-30 (PLAN-gpu-G9.md 13): gr2f-log + NativeMetal for backboardd and SpringBoard with the way back to Turnip (bit 38), sp1 off (bit 33), + the log of shaders compiled on the phone (bit 40): 1589131343863. Needs ~/unixnu/gpu-addon-g9a (make-g9a-addon.py, from the owner's nativemetal-addon.yml run). Lock Screen and Home only: other processes have no GPU.
 builder = "scripts/log/build-gpu-g9a.py"
 loud_archive = true
 archive_log = "~/unixnu/verify-g9a/archive-build.log"
-adreno_src = "NativeAdreno-eb91ecd"
+adreno_src = "NativeAdreno-84263d3"
 script = "~/unixnu/verify-g9a/build-g9a.sh"
 build_log = "~/unixnu/log-m5-g9a-build.log"
 image = "~/unixnu/boot-m5-g9a.img"
@@ -15842,6 +15842,7 @@ expect = [
   "AMETHYST GPU-GR: [vmf] switch: the driver's mappings are a tree 1\n",
   "AMETHYST G8: [sp1] switch off: a frame goes to the GPU copy",
   "AMETHYST GPU-GR: [g9a] switch: NativeMetal for backboardd and SpringBoard 1\n",
+  "AMETHYST GPU-GR: [g9s] switch: shaders compiled on the phone are logged 1\n",
   "s verdict 1: NativeMetal the whole time",
   "AMETHYST WIFI: w3 done verdict=1 step=pass ",
 ]

@@ -191,14 +191,15 @@ def readers(repo):
             if f.name.startswith('check-'): continue
             n += 1; kinds = re.findall(r'([\w ]+?)\b' + m[1] + r'\s*(?:=[^=;]*)?;', text[:m.start()])
             if m[1] == m[2] == 'wide':   # kb13: bit 32 needs all 64 bits, and nothing else may be read that way
-                bit = re.match(r'\)* && \(wide&NATIVE_LEGACY_BIT_(EVICT|EARLY|FAULT)\)', text[m.end():]) or re.match(r'\)* && \(wide & AMS_(TREE|FAULT|NATIVE)\)', text[m.end():])
-                need(kinds[-1].split()[-1:] == ['uint64_t'] and bit, f'{f.name}: the 64-bit read asks for more than bits 32, 33 and 36 to 38'); wide.append((bit[1], f.name)); continue
+                bit = re.match(r'\)* && \(wide&NATIVE_LEGACY_BIT_(EVICT|EARLY|FAULT)\)', text[m.end():]) or re.match(r'\)* && \(wide & AMS_(TREE|FAULT|NATIVE|SHADERS)\)', text[m.end():])
+                need(kinds[-1].split()[-1:] == ['uint64_t'] and bit, f'{f.name}: the 64-bit read asks for more than bits 32, 33, 36 to 38 and 40'); wide.append((bit[1], f.name)); continue
             need(m[1] == m[2] and kinds and kinds[-1].split()[-1:] in (['uint32_t'], ['unsigned']), f'{f.name}: the switch number is read into {kinds[-1:]}')
     need(n >= 3, f'only {n} readers of the switch number found')
-    need(sorted(wide) == [('EARLY', 'NativeLegacyDisplay.cpp'), ('EVICT', 'NativeGOPPresenter.cpp'), ('EVICT', 'NativeLegacyDisplay.cpp'), ('FAULT', 'AmethystGpuCxProbe.cpp'), ('FAULT', 'NativeGOPPresenter.cpp'), ('NATIVE', 'AmethystGpuPlugin.h'), ('TREE', 'AmethystGpuCxProbe.cpp')], f'bits 32, 33 and 36 to 38 are read in {wide}')
+    need(sorted(wide) == [('EARLY', 'NativeLegacyDisplay.cpp'), ('EVICT', 'NativeGOPPresenter.cpp'), ('EVICT', 'NativeLegacyDisplay.cpp'), ('FAULT', 'AmethystGpuCxProbe.cpp'), ('FAULT', 'NativeGOPPresenter.cpp'), ('NATIVE', 'AmethystGpuPlugin.h'), ('SHADERS', 'AmethystGpuShaderLog.h'), ('TREE', 'AmethystGpuCxProbe.cpp')], f'bits 32, 33 and 36 to 38 are read in {wide}')
     need('#define AMS_TREE (1ull << 36)' in (KIT / 'AmethystSwitches.h').read_text() and 17173313527 + (1 << 36) == 85892790263, 'gr2f is not bit 36')
     need('#define AMS_FAULT (1ull << 37)' in (KIT / 'AmethystSwitches.h').read_text() and '#define NATIVE_LEGACY_BIT_FAULT (1ull<<37)' in (NMD / 'NativeLegacyRequest.h').read_text() and 85892790263 + (1 << 37) == 223331743735, 'gr2f-log is not bit 37')
     need('#define AMS_NATIVE (1ull << 38)' in (KIT / 'AmethystSwitches.h').read_text() and 223331743735 + (1 << 38) - (1 << 33) == 489619716087, 'g9a is not gr2f-log + bit 38 without sp1 (bit 33)')
+    need('#define AMS_SHADERS (1ull << 40)' in (KIT / 'AmethystSwitches.h').read_text() and 489619716087 + (1 << 40) == 1589131343863, 'the shader log is not bit 40')
     need('#define NATIVE_LEGACY_BIT_EARLY (1ull<<33)' in (NMD / 'NativeLegacyRequest.h').read_text() and 8583378935 + (1 << 33) == 17173313527, 'sp1 is not bit 33')
     need('#define NATIVE_LEGACY_BIT_EVICT (1ull<<32)' in (NMD / 'NativeLegacyRequest.h').read_text(), 'kb13 is not bit 32')
 def switches(_):

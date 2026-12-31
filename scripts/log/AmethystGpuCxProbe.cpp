@@ -108,6 +108,10 @@ extern "C" {
 #include "AmethystGpuPlugin.h"
 #define AMETHYST_HAVE_NPC 1
 #endif
+#if __has_include("NativeAdrenoShaderLog.h")   // g9a: the same
+#include "AmethystGpuShaderLog.h"
+#define AMETHYST_HAVE_NSL 1
+#endif
 #include "AmethystStageScreen.h"
 #include "AmethystDigitGuide.h"   // W5c A6 bit 4096
 
@@ -942,6 +946,9 @@ unsigned g5bContext() {
         }
 #ifdef AMETHYST_HAVE_NPC
         agn_setup();   // g9a: before the accelerator is published
+#endif
+#ifdef AMETHYST_HAVE_NSL
+        asl_setup();
 #endif
         context = new NativeAdrenoGpuContext;   // lives for the rest of the boot: the bank points at its tables
         gGpuContext = context;
@@ -3786,6 +3793,9 @@ unsigned g7iHold() {
         ++s.seconds;
 #ifdef AMETHYST_HAVE_NPC
         agn_second(s.seconds, l.faults);   // g9a: also after the service closed
+#endif
+#ifdef AMETHYST_HAVE_NSL
+        asl_second(s.seconds);
 #endif
         if (gGrStop && !gGrRestarted) grCountdown(s.seconds);
         if (gGrStop && !(s.seconds % 10u) && !gGrRestarted) grSinkRow(s.seconds);              // GR-1a2: what the sink answered
