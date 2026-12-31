@@ -17,16 +17,16 @@ RULES = [('on is ignored for the name', 'if(!c->on || i<0 || pid<=0)return false
     ('everybody gets the GPU', 'if(c->trip)return true;', 'return true;'), ('nobody after the way back', 'if(c->trip)return true;', ''),
     ('name part is enough', '!strcmp(name,kNpcNames[i])', '!strncmp(name,kNpcNames[i],9)'), ('NativeMetal again after the way back', 'p.native=!c->trip;', 'p.native=true;'),
     ('name and class of two plugins', 'if(p.pid==pid)return p.native;', 'if(p.pid==pid)return p.native && !c->trip;'), ('one exit is enough', 'starts>=3', 'starts>=2'),
-    ('exits any time apart', ' && now-before<=NPC_EXIT_MS', ''), ('a second connection restarts the clock', 'p.pid==pid && !p.opened', 'p.pid==pid'),
-    ('frames of before count', 'p.frames=frames;', 'p.frames=0;'), ('still screen counts as no frame', 'frames==d.frames && ', ''), ('one more second', 'now-d.opened_ms>=NPC_FRAME_MS', 'now-d.opened_ms>NPC_FRAME_MS'),
-    ('never opened is not seen', 'npc_trip(c,NPC_NO_OPEN,now);', '{}'), ('SpringBoard is the display', 'd=c->p[0];', 'd=c->p[1];'), ('old faults count', 'c->faults=faults;', ''), ('old hangs count', 'c->hangs=hangs;', ''),
+    ('exits any time apart', ' && now<=before+NPC_EXIT_MS', ''), ('a second connection restarts the clock', 'p.pid==pid && !p.opened', 'p.pid==pid'),
+    ('frames of before count', 'p.frames=frames;', 'p.frames=0;'), ('still screen counts as no frame', 'frames==d.frames && ', ''), ('one more second', 'now>=d.opened_ms+NPC_FRAME_MS', 'now>d.opened_ms+NPC_FRAME_MS'),
+    ('never opened is not seen', 'npc_trip(c,NPC_NO_OPEN,now);', '{}'), ('SpringBoard is the display', 'd=c->p[0];', 'd=c->p[1];'), ('old faults count', 'c->faults=faults;', ''), ('old hangs count', 'c->faults=faults;c->hangs=hangs;', 'c->faults=faults;'), ('one stuck job counts again and again', '!c->stuck || hang_fence!=c->stuck_fence', 'true'), ('the 30 s of g9a', 'NPC_FRAME_MS=90000', 'NPC_FRAME_MS=30000'), ('times are subtracted', 'now>=d.opened_ms+NPC_FRAME_MS', 'now-d.opened_ms>=NPC_FRAME_MS'),
     ('two hangs', 'NPC_HANGS=3', 'NPC_HANGS=2'), ('a fault is ignored', 'faults>c->faults || ', ''), ('the reason changes', 'if(!c->trip) {c->trip=why;c->trip_ms=now;}', '{c->trip=why;c->trip_ms=now;}'),
     ('ended before the record', ' || now-c->trip_ms<NPC_GRACE_MS', ''), ('ended again and again', 'c->p[i].native=false;', ''), ('a Turnip process is ended', 'if(c->p[i].native) {', '{')]
 BOARD = [('bit 37', 'AMS_NATIVE)', 'AMS_FAULT)'), ('32 bits read', 'uint64_t wide = 0;', 'uint32_t wide = 0;'), ('a missing driver is hidden', 'want && !gAgnOn ? ', 'false ? '), ('off is ignored', '    if (!gAgnOn) return;\n', ''),
-    ('reason every second', 'if (why && !last.trip)', 'if (why)'), ('another process is ended', 'if (same) proc_signal', 'proc_signal'), ('nobody is ended', 'if (same) proc_signal(pid[i], 9);', ''),
-    ('verdict always good', 't, why ? why : 1,', 't, 1,'), ('verdict again and again', 'said = true; ', ''), ('the ended process draws', ' && !ended', ''), ('ended is never seen', 'd.asked_ms < gAgnSeen.trip_ms', 'false'), ('open is enough for the screen', ' && native_gop_gpu_completions > d.frames', ''),
+    ('reason every second', 'if (why && !last.trip) IOLog(', 'if (why) IOLog('), ('another process is ended', 'if (same) proc_signal', 'proc_signal'), ('nobody is ended', 'if (same) proc_signal(pid[i], 9);', ''),
+    ('verdict always good', 't, why ? why : 1,', 't, 1,'), ('verdict again and again', 'said = true; ', ''), ('the ended process draws', ' && !ended', ''), ('ended is never seen', 'd.asked_ms < gAgnSeen.trip_ms', 'false'), ('open is enough for the screen', ' && native_gop_gpu_last_done > d.frames', ''), ('no step row', 'agn_steps_row(t, why);', '(void)0;'), ('the self-test counts as a job', 's.base = before;', 's.base = {};'), ('first frame every second', 's.first = true;', ''), ('late frames are not seen', 'AGN_CLASS, &native_gop_gpu_last_done', 'AGN_CLASS, &native_gop_gpu_offers'),
     ('a frame without a connection', 'd.opened && !ended', '!ended'), ('the reason is not shown', 'd.frames, gAgnSeen.trip)', 'd.frames, 0)'), ('driver shown when off', '    if (!gAgnOn) return false;\n', ''), ('hangs not passed on', 'native_adreno_plugin_tick(faults, h[6],', 'native_adreno_plugin_tick(faults, h[5],')]
-CASES = ('off', 'missing', 'good', 'noframe', 'reused', 'fault', 'hangs')
+CASES = ('off', 'missing', 'good', 'noframe', 'reused', 'fault', 'hangs', 'steps')
 def variants(text, muts):
     yield 'real', text
     for n, a, b in muts:

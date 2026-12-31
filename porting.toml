@@ -359,6 +359,8 @@ paths = [
   "scripts/log/AmethystSwitches.h",
   "scripts/log/*shader-log*",
   "scripts/log/*nativemetal*",
+  "scripts/log/*g9a*",
+  "scripts/log/check-plugin-*",
   "patches/nativemetal/**",
   "drivers/Adreno740",
   "package/*Metal*",

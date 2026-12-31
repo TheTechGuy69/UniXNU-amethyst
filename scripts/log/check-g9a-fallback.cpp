@@ -22,7 +22,8 @@ static void IOLockUnlock(IOLock *l) {if (--l->held) {puts("FAIL lock given back 
 static uint64_t mach_absolute_time() {return gMs * 1000000u;}
 static void absolutetime_to_nanoseconds(uint64_t t, uint64_t *ns) {*ns = t;}
 extern "C" {
-volatile uint64_t native_gop_gpu_completions;
+volatile uint64_t native_gop_gpu_last_done;
+volatile uint32_t native_adreno_hang_fence;
 int proc_selfpid(void) {return gPid;}
 void proc_selfname(char *b, int size) {snprintf(b, size, "%s", gName);}
 void native_adreno_health(uint32_t o[8]) {o[6] = 0;}
@@ -49,7 +50,7 @@ static void step(Job &j) {
     const uint64_t age = gMs - j.start; const What w = j.turnip ? RUNS : j.what;
     if (w == DIES && age >= j.dies_ms) {end(j); return;}
     if (!j.open && age >= 3000 && w != STAYS) {gPid = j.pid; gName = j.name; j.open = native_adreno_plugin_open(j.name); need(j.open, "a listed process gets the GPU");}
-    if (j.open && w != NO_FRAME && &j == job && !(gMs % 1000)) native_gop_gpu_completions = native_gop_gpu_completions + 1;
+    if (j.open && w != NO_FRAME && &j == job && !(gMs % 1000)) native_gop_gpu_last_done = native_gop_gpu_last_done + 1;
 }
 int main(int argc, char **argv) {   // <backboardd> <ms> <SpringBoard> <ms> <code, 0 = NativeMetal stays>
     if (argc != 6) return 2;
@@ -71,7 +72,7 @@ int main(int argc, char **argv) {   // <backboardd> <ms> <SpringBoard> <ms> <cod
     if (!code) {need(!strcmp(d, "NM"), "NativeMetal stays"); puts("NM"); return 0;}
     need(picture && !strcmp(d, want), "ends with Turnip's picture and the code on the screen");
     need(job[1].pid && job[1].turnip && job[1].open, "SpringBoard with Turnip and the GPU");
-    const uint64_t n = native_gop_gpu_completions; need(n > 100, "frames go on");
+    const uint64_t n = native_gop_gpu_last_done; need(n > 100, "frames go on");
     gPid = 999; gName = "maild"; need(!told("MetalPluginName", "NativeMetal") && native_adreno_plugin_open("maild"), "after the way back everybody gets the GPU");
     const std::string row = "(code " + std::to_string(code) + ")", verdict = "verdict " + std::to_string(code) + ":";
     need(out.find(row) != std::string::npos && out.find(row) == out.rfind(row) && out.find(verdict) != std::string::npos, "reason once, verdict");

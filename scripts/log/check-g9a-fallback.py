@@ -12,12 +12,12 @@ if '--driver' in sys.argv: D = Path(sys.argv[sys.argv.index('--driver') + 1])
 CASES = [('1 plugin missing, both live on without a device', 'stays 0 stays 0 -889'), ('1 plugin missing, backboardd ends', 'dies 1000 stays 0 -887'), ('1 plugin missing, SpringBoard ends', 'runs 0 dies 1000 -887'),
          ('2 wrong signature, loading is refused', 'stays 0 stays 0 -889'), ('2 wrong signature, iOS ends both', 'dies 400 dies 400 -887'),
          ('3 crash at load, backboardd', 'dies 200 runs 0 -887'), ('3 crash at load, SpringBoard', 'runs 0 dies 200 -887'), ('3 crash at load, both', 'dies 200 dies 200 -887'),
-         ('4 no frame in 30 s', 'noframe 0 runs 0 -886'), ('4 no frame, SpringBoard ends too', 'noframe 0 dies 45000 -886'),
+         ('4 no frame in 90 s', 'noframe 0 runs 0 -886'), ('4 no frame, SpringBoard ends once too', 'noframe 0 dies 85000 -886'), ('4 no frame, SpringBoard ends every 45 s: its rule is first', 'noframe 0 dies 45000 -887'),
          ('5 two exits in 120 s, backboardd', 'dies 40000 runs 0 -887'), ('5 two exits in 120 s, SpringBoard', 'runs 0 dies 55000 -887'),
          ('control: all well', 'runs 0 runs 0 0'), ('control: an exit every 200 s is not the rule', 'runs 0 dies 200000 0')]
 H, B, P = 'NativeAdrenoPluginChoice.h', 'AmethystGpuPlugin.h', 'driver.inc'
 MUTS = [('nobody is ended', B, 'if (same) proc_signal(pid[i], 9);', ''), ('NativeMetal again', H, 'p.native=!c->trip;', 'p.native=true;'), ('others stay locked out', H, 'if(c->trip)return true;', ''),
-        ('no 60 s rule', H, 'npc_trip(c,NPC_NO_OPEN,now);', '{}'), ('no 30 s rule', H, 'npc_trip(c,NPC_NO_FRAME,now);', '{}'), ('exits not counted', H, 'starts>=3', 'starts>=99'),
+        ('no 60 s rule', H, 'npc_trip(c,NPC_NO_OPEN,now);', '{}'), ('no 90 s rule', H, 'npc_trip(c,NPC_NO_FRAME,now);', '{}'), ('exits not counted', H, 'starts>=3', 'starts>=99'),
         ('the driver never answers', P, 'if(!native)return nullptr;', 'return nullptr;'), ('the lock is kept', P, 'const bool yes=npc_open(&gPlugin,name,pid,now,frames);\n    IOLockUnlock(lock);', 'const bool yes=npc_open(&gPlugin,name,pid,now,frames);')]
 def need(ok, what):
     if not ok: raise SystemExit(f'check-g9a-fallback: FAIL {what}')
