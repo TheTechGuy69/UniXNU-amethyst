@@ -45,6 +45,7 @@ MUTANTS = [
 ]
 WORLDS = {}
 
+def at_once(n): return max(1, min(n, int(os.environ.get('AMETHYST_JOBS', n))))   # AMETHYST_JOBS: fewer test programs at once, for a PC that is short of memory (up to 0.4 GB each); the tests are the same
 def tree_copy(d, edit=None, on=False):
     (d / 'tests').mkdir(parents=True)
     for f in ADRENO.iterdir():
@@ -61,7 +62,7 @@ def tree_copy(d, edit=None, on=False):
 def kit_objs(d, flags):
     d.mkdir()
     def one(c): o = d / (c.stem + '.o'); subprocess.run(['cc', '-std=gnu11', '-w', *flags, '-I', SMMU, '-c', c, '-o', o], check=True); return o
-    with ThreadPoolExecutor(8) as p: return list(p.map(one, KIT_C))
+    with ThreadPoolExecutor(at_once(8)) as p: return list(p.map(one, KIT_C))
 # Stand-ins for what a test does not bring itself (weak: its own win).
 STANDINS = """#include "XnuMemoryFixture.h"
 #include "NativeAdrenoVm.h"
@@ -88,7 +89,7 @@ def world(tmp):
     return WORLDS['san']
 def same(tmp):
     d, _ = world(tmp)
-    with ThreadPoolExecutor(12) as p: res = list(p.map(lambda s: run(d, 'random', s, STEPS), range(1, SEEDS + 1)))
+    with ThreadPoolExecutor(at_once(12)) as p: res = list(p.map(lambda s: run(d, 'random', s, STEPS), range(1, SEEDS + 1)))
     for ok, out in res: need(ok, 'same: ' + out)
     return '\n'.join(o for _, o in res) + f'\nPASS same: {SEEDS * STEPS} random steps, old and new code give the same answers, page tables and TLB orders (ASan, UBSan)'
 def faults(tmp):
@@ -103,7 +104,7 @@ def mut(tmp):
         i, (what, a, b) = im; d = tree_copy(tmp / f'm{i}', (a, b)); e = build(d, SANO, objs)
         if e: return what, None, e
         ok = run(d, 'faults', t=120)[0] and all(run(d, 'random', s, 12000, t=120)[0] for s in (1, 2, 3)); shutil.rmtree(d); return what, ok, ''
-    with ThreadPoolExecutor(8) as p: res = list(p.map(one, enumerate(MUTANTS)))
+    with ThreadPoolExecutor(at_once(8)) as p: res = list(p.map(one, enumerate(MUTANTS)))
     for what, ok, e in res: need(ok is not None, f'mutant "{what}" does not compile: {e}')
     alive = [w for w, ok, _ in res if ok]; need(not alive, f'mutants survived: {alive}')
     return f'PASS mutants: {len(MUTANTS)}/{len(MUTANTS)} caught'
@@ -118,7 +119,7 @@ def old(tmp):
         exe = kit / c.stem; p = subprocess.run(['cc', '-std=gnu11', '-w', *SANO, '-Wl,--allow-multiple-definition', '-DSOURCE_ORACLE', '-I', SMMU, c, *KIT_C, kit / 'mmio.c', *oracle, '-o', exe], capture_output=True, text=True)
         if p.returncode: return c.stem, False, p.stderr[-1500:]
         r = subprocess.run([exe], capture_output=True, text=True, timeout=600); return c.stem, r.returncode == 0, (r.stdout + r.stderr)[-600:].strip()
-    with ThreadPoolExecutor(8) as p:
+    with ThreadPoolExecutor(at_once(8)) as p:
         for n, ok, out in p.map(kit_test, sorted(SMMU.glob('test_*.c'))): need(ok, f'page-table kit {n}: {out}'); rows.append(n)
     objs = world(tmp)[1]; mem = [VM, 'NativeAdrenoMemory.cpp', 'NativeAdrenoSmmuMemory.cpp']
     drv = b1.driver_objs(tmp)
@@ -136,7 +137,7 @@ def old(tmp):
     def big(x):
         n, on = x; a = 'volatile uint32_t native_adreno_vm_tree;'; ok, out = b1.driver_run(tmp, f'{n}-{on}', n, drv, (VM, a, a[:-1] + ('=1;' if on else '=0;')))
         return n, on, ok, out
-    with ThreadPoolExecutor(8) as p: res = [*p.map(small, [(n, on) for n in names for on in (False, True)]), *p.map(big, [(n, on) for n in client for on in (False, True)])]
+    with ThreadPoolExecutor(at_once(8)) as p: res = [*p.map(small, [(n, on) for n in names for on in (False, True)]), *p.map(big, [(n, on) for n in client for on in (False, True)])]
     for n, on, ok, out in res: need(ok, f'{n}, tree {"on" if on else "off"}: {out}')
     return f'PASS earlier tests: page-table kit {len(rows)} ({", ".join(rows)}); driver, switch off and on: {", ".join(names + client)} (test_memory without its outdated 256 MiB line)'
 ROW = r'''#include <stdint.h>
@@ -190,7 +191,7 @@ def board(tmp):
 def main():
     todo = {'same': same, 'faults': faults, 'worst': worst, 'mut': mut, 'board': board, 'old': old}
     if not sys.argv[1:]:   # all: the independent parts at the same time, then the timing alone
-        with ThreadPoolExecutor(3) as p: res = list(p.map(lambda a: subprocess.run([sys.executable, __file__, *a], capture_output=True, text=True), (['same', 'board'], ['faults', 'mut'], ['old'])))
+        with ThreadPoolExecutor(at_once(3)) as p: res = list(p.map(lambda a: subprocess.run([sys.executable, __file__, *a], capture_output=True, text=True), (['same', 'board'], ['faults', 'mut'], ['old'])))
         for r in res: print(r.stdout + r.stderr, end='', flush=True)
         need(not any(r.returncode for r in res), 'vm-tree: a part failed'); sys.argv.append('worst')
     with tempfile.TemporaryDirectory(prefix='vm-tree-', dir=os.environ.get('AMETHYST_SCRATCH')) as t:
