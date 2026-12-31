@@ -18,6 +18,7 @@ Display = `drivers/NativeMobileDisplay/NativeLegacyDisplay.cpp`. `t` = the log's
 | - | mem1 | Memory rows | only what g9a leaves open |
 | - | log1 | The log keeps its start | goes along when it needs no boot of its own (section 21) |
 | 7 | after the GPU | sound, persistence, Bluetooth, sensors, LTE, slot1 | in this order |
+| - | wd1 (idea only, nothing built) | A small watchdog of our own: backboardd gives no sign of life for 60 s = log who is blocking, then restart only backboardd, not the phone | after GPU and persistence; off by default while debugging. Apple's watchdogd is off in our seed |
 
 - **slot1** = iPadOS in slot b. First a read-only check of both slots. Any write needs its own OK from the owner: today's rule is no flashing.
 - **gr series closed** with gr2f-log. Open from it, both checked again with NativeMetal, no more work on the Turnip side: (1) the GPU memory fault below 4 GiB (gr2e 0x0bd55000, gr2f 0x0f44e180; none in gr2f-log's 22 min), (2) KB-2, WebKit hangs although every job begins with a reset (gr2f-log, t=881 and 949 s).
