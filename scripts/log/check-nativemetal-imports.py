@@ -6,8 +6,9 @@ exports of the system cache on this PC. The cache and any list made from it are 
   check-nativemetal-imports.py REPORT_DIR | --macho FILE     (needs ~/unixnu/ipsw-dl/cache; --macho reads a binary with llvm-nm and llvm-otool)
 
 A name must be exported by the library it is bound to, or by one that library re-exports. Missing = FAIL, except a weak one: that is null at run time and
-only listed (its call must be behind a check, see the CI's newer-than-17.txt)."""
-import mmap, re, struct, subprocess, sys
+only listed (its call must be behind a check). newer-than-17.txt, the compiler's list of calls without a check, is sorted too: each name must be in LATE
+below, and what LATE calls missing must really be missing, or somebody could ask for it."""
+import mmap, multiprocessing, re, struct, subprocess, sys
 from pathlib import Path
 
 CACHE = Path.home() / 'unixnu/ipsw-dl/cache/System/Library/Caches/com.apple.dyld'
@@ -73,6 +74,31 @@ class Cache:
         return name in names or any(self.has(x, name, seen) for x in again)
 
 
+# Read one by one 2026-12-31 (run 52897883940). here: iPadOS 17.7.11 has it. asked: the selectors through which the system would come to this code; as long
+# as no library of 17.7.11 has them, nobody can. A name that is not here is new: read the code first.
+SETS = ('addResidencySet:', 'addResidencySets:count:', 'removeResidencySet:', 'removeResidencySets:count:', 'useResidencySet:', 'useResidencySets:count:', 'newResidencySetWithDescriptor:error:')
+LATE = {'allocatedSize': 'here', 'reflection': 'here', **{n: SETS for n in ('MTLAllocation', 'MTLResidencySet', 'MTLResidencySetDescriptor', *SETS)},
+        'MTLBufferSparseTier': ('sparseBufferTier',), 'MTLBufferSparseTierNone': ('sparseBufferTier',), 'MTLTextureSparseTier': ('sparseTextureTier',), 'MTLTextureSparseTierNone': ('sparseTextureTier',),
+        'MTLShaderValidation': ('shaderValidation',), 'MTLShaderValidationDefault': ('shaderValidation',), 'setDepthStencilState:atIndex:': ('setDepthStencilState:atIndex:', 'setDepthStencilStates:withRange:')}
+
+
+def in_cache(name):
+    want = b'\0' + name.encode() + b'\0'
+    return name, any(m.find(want, o, o + s) >= 0 for _, s, m, o in SHARED.maps)
+
+
+def late(text, cache):
+    """(exists, missing and nobody can ask, open)"""
+    global SHARED
+    names = re.findall(r"^line \d+: '([^']+)' is only available", text, re.M); SHARED = cache
+    look = sorted({s for n in names if n in LATE for s in ((n,) if LATE[n] == 'here' else LATE[n])})
+    with multiprocessing.get_context('fork').Pool(6) as pool: found = dict(pool.map(in_cache, look, 1))
+    here = [n for n in names if LATE.get(n) == 'here' and found[n]]
+    never = [n for n in names if n in LATE and LATE[n] != 'here' and not any(found[s] for s in LATE[n])]
+    if len(names) != len([l for l in text.splitlines() if l.strip()]): sys.exit('newer-than-17.txt: a line that is not understood')
+    return here, never, sorted(set(names) - set(here) - set(never))
+
+
 def short(path):
     """nm -m's name of a library: IOKit, libSystem, libc++, libz, libobjc."""
     return Path(path).name.split('.')[0]
@@ -115,4 +141,8 @@ if __name__ == '__main__':
     if len(sys.argv) == 3 and sys.argv[1] == '--macho': pair = macho(sys.argv[2])
     elif len(sys.argv) == 2: pair = tuple((Path(sys.argv[1]) / n).read_text() for n in ('imports.txt', 'libraries.txt'))
     else: sys.exit(__doc__)
-    sys.exit(0 if report(*pair) else 1)
+    cache = Cache(); ok = report(*pair, cache); more = Path(sys.argv[1]) / 'newer-than-17.txt'
+    if len(sys.argv) == 2 and more.exists():
+        here, never, open_ = late(more.read_text(), cache)
+        print(f'{"FAIL" if open_ else "PASS"} newer than 17.0 without a check: {len(here)} exist, {len(never)} missing and nobody can ask for them, {len(open_)} open', *open_); ok = ok and not open_
+    sys.exit(0 if ok else 1)

@@ -1,0 +1,222 @@
+NativeMetal 5fceae0 (IOS4Amethyst/NativeMetal, BSD-2-Clause-Patent), for UniXNU-amethyst.
+Shaders compiled on the phone are told to the kernel driver (call 0x4d42): number, time, size, status; hits are counted. Only with -DNM_V2_IPADOS17.
+
+diff --git a/objc/NativeAdrenoMetalV2/NMV2ShaderNote.h b/objc/NativeAdrenoMetalV2/NMV2ShaderNote.h
+new file mode 100644
+index 0000000000000000000000000000000000000000..e1a4192617536c7725b97fc0f02d8d5b8630175f
+--- /dev/null
++++ b/objc/NativeAdrenoMetalV2/NMV2ShaderNote.h
+@@ -0,0 +1,49 @@
++// SPDX-License-Identifier: BSD-2-Clause-Patent
++// The iPadOS 17 build tells the kernel driver which shaders this process had to compile itself: a number made from the cache key, the time, the size and
++// the status. No shader text, no names. Hits are only counted and travel with the next note, or alone at most once a minute.
++// Call 0x4d42 (NativeAdrenoShaderLog.h in the driver). It waits for nothing. The first answer that is not 0 ends it for this process; drawing never
++// depends on it. The hits after the last note of a process are never told.
++#pragma once
++#include <atomic>
++#include <cstdint>
++
++namespace nm_v2_shader_note {
++
++constexpr uint32_t kMiss = 1, kHits = 2;
++constexpr uint64_t kMinuteNs = 60000000000ull;
++
++struct Note {uint32_t kind, hash, us, bytes, status, hits;};   // the call's input, 24 bytes
++static_assert(sizeof(Note) == 24, "driver ABI, call 0x4d42");
++
++inline uint32_t shortHash(const uint8_t *key) {   // the first eight digits of the cache file's name; 0: no key
++    return key ? (uint32_t)key[0] << 24 | (uint32_t)key[1] << 16 | (uint32_t)key[2] << 8 | key[3] : 0;
++}
++
++class Counter {
++public:
++    // One shader from the cache. True: send *out.
++    bool hit(uint64_t nowNs, Note *out) {
++        if (off_.load(std::memory_order_relaxed)) return false;
++        hits_.fetch_add(1, std::memory_order_relaxed);
++        uint64_t last = sentNs_.load(std::memory_order_relaxed);
++        if (nowNs < last + kMinuteNs || !sentNs_.compare_exchange_strong(last, nowNs, std::memory_order_relaxed)) return false;
++        *out = {kHits, 0, 0, 0, 0, hits_.exchange(0, std::memory_order_relaxed)};
++        return true;
++    }
++    // One compiled here. True: send *out.
++    bool miss(uint64_t nowNs, const uint8_t *key, uint64_t compileNs, uint64_t bytes, uint32_t status, Note *out) {
++        if (off_.load(std::memory_order_relaxed)) return false;
++        sentNs_.store(nowNs, std::memory_order_relaxed);
++        const uint64_t us = compileNs / 1000u;
++        *out = {kMiss, shortHash(key), us > UINT32_MAX ? UINT32_MAX : (uint32_t)us, bytes > UINT32_MAX ? UINT32_MAX : (uint32_t)bytes, status,
++                hits_.exchange(0, std::memory_order_relaxed)};
++        return true;
++    }
++    void answered(int32_t status) {if (status != 0) off_.store(true, std::memory_order_relaxed);}
++private:
++    std::atomic<bool> off_{false};
++    std::atomic<uint32_t> hits_{0};
++    std::atomic<uint64_t> sentNs_{0};
++};
++
++}  // namespace nm_v2_shader_note
+diff --git a/objc/NativeAdrenoMetalV2/NativeAdrenoMetalV2.mm b/objc/NativeAdrenoMetalV2/NativeAdrenoMetalV2.mm
+index d0af474313e48eef7adb0ac4da323aa75e2ab3bb..f9d6dfa0689d328a9f002275fe85763fbd071639 100644
+--- a/objc/NativeAdrenoMetalV2/NativeAdrenoMetalV2.mm
++++ b/objc/NativeAdrenoMetalV2/NativeAdrenoMetalV2.mm
+@@ -19259,6 +19259,26 @@ struct AirLinkedCompileBundle {
+ };
+ 
+ #include "NMV2ShaderRows.h"
++#include "NMV2ShaderNote.h"
++
++#if defined(NM_V2_IPADOS17) && TARGET_OS_IPHONE && !defined(NM_V2_HOST_TEST)
++static nm_v2_shader_note::Counter gNmV2ShaderNotes;
++static void nm_v2_send_shader_note(NmV2Device *dev, const nm_v2_shader_note::Note &note) {
++    gNmV2ShaderNotes.answered(nm_v2_device_note_shader(dev, &note.kind, sizeof(note) / sizeof(uint32_t)));
++}
++static void nm_v2_note_shader_hit(NmV2Device *dev) {
++    nm_v2_shader_note::Note note;
++    if (dev && gNmV2ShaderNotes.hit(nm_v2_uptime_ns(), &note)) nm_v2_send_shader_note(dev, note);
++}
++static void nm_v2_note_shader_miss(NmV2Device *dev, const uint8_t *key, uint64_t compileNs, uint64_t bytes, NmAirStatus status) {
++    nm_v2_shader_note::Note note;
++    if (dev && gNmV2ShaderNotes.miss(nm_v2_uptime_ns(), key, compileNs, bytes, (uint32_t)status, &note)) nm_v2_send_shader_note(dev, note);
++}
++#else
++static void nm_v2_note_shader_hit(NmV2Device *) {}
++static void nm_v2_note_shader_miss(NmV2Device *, const uint8_t *, uint64_t, uint64_t, NmAirStatus) {}
++#endif
++
+ // With the file log-shaders in the driver's bundle, every shader an iOS process compiled itself goes to the kernel's boot log, one row each:
+ // program|function|ms|flags[r=error][w=local size][g=address mask][u=UBO specs][l=linked+stitched+tables+missing]|index:type:hex,... The rows feed nm_air_precompile's
+ // --fc-manifest, so the next seed pack holds these too, and they show what the pack missed. Rows with g, u or l cannot be precompiled.
+@@ -19524,6 +19544,8 @@ static BOOL nm_v2_compile_air_function_ex(NMV2DeviceState *st, NMV2Function *fn,
+         }
+         if (!cacheHit) {
+             sAirCacheColdMisses.fetch_add(1u, std::memory_order_relaxed);
++        } else {
++            nm_v2_note_shader_hit(st->_dev);
+         }
+         {
+             const uint32_t q = sAirCacheTotalQueries.fetch_add(1u, std::memory_order_relaxed) + 1u;
+@@ -19567,6 +19589,7 @@ static BOOL nm_v2_compile_air_function_ex(NMV2DeviceState *st, NMV2Function *fn,
+                     }
+                 }
+                 nm_v2_kernel_note_shader(req, ast, compileNs);
++                nm_v2_note_shader_miss(st->_dev, haveKey ? cacheKey.bytes : nullptr, compileNs, ast == NM_AIR_OK ? compiled.ir3_byte_count : 0u, ast);
+                 if (ast == NM_AIR_OK && haveKey && cacheDir) {
+                     // Persist cold-compiled shaders into writable cacheDir only (never touch read-only seedDir).
+                     (void)nm_air_cache_store(cacheDir, &cacheKey, &compiled);
+diff --git a/objc/NativeAdrenoMetalV2/NativeMetalV2FFI.h b/objc/NativeAdrenoMetalV2/NativeMetalV2FFI.h
+index ae25276af514f0cc591801826781c55befb19ce1..6d941eb8bb7942f423f0f58947f60da9afd88615 100644
+--- a/objc/NativeAdrenoMetalV2/NativeMetalV2FFI.h
++++ b/objc/NativeAdrenoMetalV2/NativeMetalV2FFI.h
+@@ -100,6 +100,8 @@ int32_t nm_v2_resource_wait_idle(NmV2Device *, uint64_t, uint32_t, uint16_t, uin
+ uint32_t nm_v2_batch_import_roots(NmV2Device *, const NmV2CommandBatch *, uint64_t *, uint32_t);
+ int32_t nm_v2_device_wait_idle(NmV2Device *dev, uint64_t timeout_ns);
+ int32_t nm_v2_device_set_priority(NmV2Device *dev, uint32_t foreground, uint32_t background);
++// iPadOS 17 build: one shader note (NMV2ShaderNote.h) to the kernel, without the device lock. Not 0: the driver does not take them.
++int32_t nm_v2_device_note_shader(NmV2Device *dev, const uint32_t *words, uint32_t count);
+ int32_t nm_v2_device_purge_pools(NmV2Device *dev);
+ int32_t nm_v2_device_sweep_idle_pools(NmV2Device *dev, uint64_t max_idle_ms, uint64_t *out_next_retry_ms);
+ int32_t nm_v2_device_fence_state(NmV2Device *dev, uint64_t *out_submitted, uint64_t *out_completed);
+diff --git a/rust/backend-xnu-adreno/src/transport.rs b/rust/backend-xnu-adreno/src/transport.rs
+index b626428f8f9c2faec930c41043faad52dfd98d30..2e309ebf5a24c8e1dc662c6915ac521f6e515c7a 100644
+--- a/rust/backend-xnu-adreno/src/transport.rs
++++ b/rust/backend-xnu-adreno/src/transport.rs
+@@ -101,6 +101,19 @@ pub mod busy {
+     }
+ }
+ 
++/// The driver's call for one shader note (NativeAdrenoShaderLog.h).
++pub const SHADER_NOTE: u32 = 0x4d42;
++
++/// A shader note as the tunnel wants it: magic, call number, six words.
++pub fn shader_note(words: &[u32; 6]) -> [u8; 32] {
++    let mut buf = [0u8; 32];
++    let head = [crate::abi::NATIVE_ADRENO_TUNNEL_MAGIC, SHADER_NOTE];
++    for (to, word) in buf.chunks_exact_mut(4).zip(head.iter().chain(words)) {
++        to.copy_from_slice(&word.to_le_bytes());
++    }
++    buf
++}
++
+ pub trait XnuAdrenoTransport: Send {
+     /// Executes a tunneled `NativeAdrenoABI` v2 method (`magic = 'NTNL', method, input`)
+     /// through an admitted `AGXAccelerator` `0x4147` selector (or `0xC0DE` mailbox fallback).
+@@ -378,6 +391,29 @@ pub mod iokit {
+         Ok(())
+     }
+ 
++    /// iPadOS 17 build: one shader note (call 0x4d42) on a connection, asked once, never again when it is refused.
++    #[cfg(feature = "ipados17")]
++    pub fn note_shader_tunnel_raw(connect: IoConnect, selector: u32, words: &[u32; 6]) -> Result<(), XnuAdrenoError> {
++        let buf = super::shader_note(words);
++        let kr: IoReturn = unsafe {
++            IOConnectCallStructMethod(
++                connect,
++                selector,
++                buf.as_ptr(),
++                buf.len(),
++                core::ptr::null_mut(),
++                core::ptr::null_mut(),
++            )
++        };
++        if kr != KERN_SUCCESS {
++            return Err(XnuAdrenoError::IoKitError {
++                method: super::SHADER_NOTE,
++                status: kr,
++            });
++        }
++        Ok(())
++    }
++
+     impl IoKitAdrenoTransport {
+         /// Opens an `AGXAccelerator` user client with open type `0x4147` (`'AG'`),
+         /// probes sandbox-admitted selectors `0..256` with `{0x4e544e4c, 0xffffffff}`,
+@@ -1509,6 +1545,15 @@ impl XnuAdrenoTransport for MockXnuTransport {
+     }
+ }
+ 
++#[cfg(test)]
++mod shader_note_tests {
++    #[test]
++    fn magic_call_and_words_in_order() {
++        let got: Vec<u32> = super::shader_note(&[1, 2, 3, 4, 5, 6]).chunks_exact(4).map(|b| u32::from_le_bytes(b.try_into().unwrap())).collect();
++        assert_eq!(got, [0x4e54_4e4c, 0x4d42, 1, 2, 3, 4, 5, 6]);
++    }
++}
++
+ #[cfg(test)]
+ mod busy_tests {
+     use std::cell::Cell;
+diff --git a/rust/native-metal-v2-ffi/src/lib.rs b/rust/native-metal-v2-ffi/src/lib.rs
+index 9daebca3f333bc8ecfb67889040119cc670eb580..4e00976a9f5213cc9ece3e01ec473e189cbe8670 100644
+--- a/rust/native-metal-v2-ffi/src/lib.rs
++++ b/rust/native-metal-v2-ffi/src/lib.rs
+@@ -2046,6 +2046,28 @@ pub extern "C" fn nm_v2_device_set_priority(
+     })
+ }
+ 
++/// iPadOS 17 build: one shader note (six words, `NMV2ShaderNote.h`) to the kernel driver, on the connection itself: neither the device lock nor the
++/// submit lock is taken. Anything but `NM_V2_OK` means that the driver does not take them; the caller then stops.
++#[unsafe(no_mangle)]
++pub extern "C" fn nm_v2_device_note_shader(dev: *mut NmV2Device, words: *const u32, count: u32) -> i32 {
++    guard_ffi(|| {
++        if dev.is_null() || words.is_null() || count != 6 {
++            return NM_V2_ERR_INVALID_ARG;
++        }
++        #[cfg(all(feature = "ipados17", any(target_os = "macos", target_os = "ios"), not(test), not(feature = "host-mock")))]
++        {
++            let note = unsafe { *words.cast::<[u32; 6]>() };
++            if let Some((connect, selector)) = unsafe { &*dev }.wait_fence_handle {
++                return match backend_xnu_adreno::transport::iokit::note_shader_tunnel_raw(connect, selector, &note) {
++                    Ok(()) => NM_V2_OK,
++                    Err(_) => NM_V2_ERR_BACKEND,
++                };
++            }
++        }
++        NM_V2_ERR_UNSUPPORTED
++    })
++}
++
+ /// Immediately purges cached/retired IB BOs, idle non-WS PM4 ring, and idle LRZ BO in the backend
+ /// pool (e.g. on macOS memory pressure or `-[unloadShaderCaches]`).
+ #[unsafe(no_mangle)]

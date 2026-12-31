@@ -1,0 +1,43 @@
+NativeMetal 5fceae0 (IOS4Amethyst/NativeMetal, BSD-2-Clause-Patent), for UniXNU-amethyst.
+iPadOS 17.7.11 does not export MTLFunctionReflection: the class on top of it stands on NSObject there. Only with -DNM_V2_IPADOS17.
+
+diff --git a/objc/NativeAdrenoMetalV2/NMV2IPadOS17.h b/objc/NativeAdrenoMetalV2/NMV2IPadOS17.h
+index 4dc76fb0df95e920a4aee52892745993d71afc01..9230e1bde359a60a8c081e0c2782fd8e519ce4f7 100644
+--- a/objc/NativeAdrenoMetalV2/NMV2IPadOS17.h
++++ b/objc/NativeAdrenoMetalV2/NMV2IPadOS17.h
+@@ -11,10 +11,14 @@
+ #define NM_V2_PUBLISH_MARKER "NativeMetal.publish"
+ // Hooks and answers written for iOS 27's SpringBoard, UIKit, Photos, QuartzCore and ANGLE are off.
+ #define NM_V2_IOS27_HOOKS 0
++// iPadOS 17.7.11's Metal has MTLFunctionReflection but does not export it. A class on top of it would not exist there, and the first store
++// into the nil object would end the process.
++#define NM_V2_FUNCTION_REFLECTION_BASE NSObject
+ #else
+ #define NM_V2_DEVICE_CLASS "NativeAdrenoMetalDevice"
+ #define NM_V2_PUBLISH_MARKER "NativeAdrenoMetal.publish"
+ #define NM_V2_IOS27_HOOKS 1
++#define NM_V2_FUNCTION_REFLECTION_BASE MTLFunctionReflection
+ #endif
+ 
+ #include <string.h>
+diff --git a/objc/NativeAdrenoMetalV2/NativeAdrenoMetalV2.mm b/objc/NativeAdrenoMetalV2/NativeAdrenoMetalV2.mm
+index 29790987c4d44df261fa3cc0682268d6540d25df..d0af474313e48eef7adb0ac4da323aa75e2ab3bb 100644
+--- a/objc/NativeAdrenoMetalV2/NativeAdrenoMetalV2.mm
++++ b/objc/NativeAdrenoMetalV2/NativeAdrenoMetalV2.mm
+@@ -10640,7 +10640,7 @@ static BOOL nm_v2_struct_has_indirect_resource(MTLStructType *st, uint32_t depth
+ - (NSData *)pluginReturnData { return _pluginReturnData; }
+ @end
+ 
+-@interface NMV2FunctionReflection : MTLFunctionReflection {
++@interface NMV2FunctionReflection : NM_V2_FUNCTION_REFLECTION_BASE {
+ @public
+     NSArray<NMV2Argument *> *_bindings;
+ }
+@@ -20646,6 +20646,7 @@ struct NMV2ReflectionObjectBuilder {
+ - (id)reflectionWithOptions:(MTLPipelineOption)options {
+     (void)options;
+     NMV2FunctionReflection *refl = [[NMV2FunctionReflection alloc] init];
++    if (!refl) return nil;
+     refl->_bindings = [self _airReflectionArguments];
+     return refl;
+ }
