@@ -1,0 +1,246 @@
+amethyst g9a-nm-fix-2 (PLAN-gpu-G9.md 22.2, owner 2027-01-01): which process made a picture that backboardd shows. amethyst-webkit-lc bit 49
+(64-bit read), rows only; off = one compare per IOKit call. Applied after amethyst-fault-exit.patch. Host test: scripts/log/check-surface-maker.py.
+diff -ruN a/iokit/Kernel/IOUserClient.cpp b/iokit/Kernel/IOUserClient.cpp
+--- a/iokit/Kernel/IOUserClient.cpp
++++ b/iokit/Kernel/IOUserClient.cpp
+@@ -4385,6 +4385,8 @@
+ 	return amethyst_w5c_is_agx(OSDynamicCast(IOUserClient, (OSObject *) client)) ? 1 : 0;
+ }
+ extern "C" uint32_t amethyst_w5c_mask(void);
++extern "C" int amethyst_surface_maker_wants(uint32_t selector);
++extern "C" void amethyst_surface_maker_note(uint32_t selector, const void * out, uint32_t out_size);
+ extern "C" void amethyst_w5c_call_row(int agx, uint32_t selector, const void * in, uint32_t in_size, const void * out,
+     uint32_t out_size, int result);
+ static bool
+@@ -5171,6 +5173,12 @@
+ 		}
+ 	}
+ 
++	/* amethyst g9a-nm-fix-2 (bit 49): who made the pictures that backboardd shows (security/amethyst_surface_maker.h). Read only. */
++	if (ret == kIOReturnSuccess && amethyst_surface_maker_wants(selector)
++	    && strcmp(client->getMetaClass()->getClassName(), "IOSurfaceRootUserClient") == 0) {
++		amethyst_surface_maker_note(selector, inband_output, *inband_outputCnt);
++	}
++
+ 	if (inputMD) {
+ 		inputMD->release();
+ 	}
+diff -ruN a/security/amethyst_surface_maker.h b/security/amethyst_surface_maker.h
+--- /dev/null
++++ b/security/amethyst_surface_maker.h
+@@ -0,0 +1,156 @@
++/*
++ * amethyst g9a-nm-fix-2 (PLAN-gpu-G9.md 22.2, owner 2027-01-01), amethyst-webkit-lc bit 49 (64-bit read): which process made a picture that
++ * backboardd shows. Rows only: nothing is allowed, refused or changed. A surface is made and looked up by calls of IOSurfaceRootUserClient; they
++ * pass is_io_connect_method (iokit/Kernel/IOUserClient.cpp), and the answer, read after the call, describes the surface. Read from 21H461's own
++ * IOSurface.framework: selector 0 makes one (_IOSurfaceClientCreateChild), 7 makes one around the caller's memory (_IOSurfaceClientWrapClientMemory),
++ * 4 looks one up by number (_IOSurfaceClientLookup), 34 by port (_IOSurfaceClientLookupFromMachPort); all answer 3176 bytes: first word -1 = this
++ * process has it already (only the number is valid), number at 24, width 40, height 48, format 72, planes 88 (__ioSurfaceClientCreateWithLockResult
++ * copies them to its own + 104; IOSurfaceClientGetID, ...Width, ...Height, ...PixelFormat and ...PlaneCount read them there).
++ * NOT seen: surfaces that a driver makes inside the kernel; they are told as "maker not seen". The maker need not be the one who painted: the other
++ * processes that took the surface before backboardd are in the row too. No content, no surface names.
++ * This part has no kernel calls: scripts/log/check-surface-maker.py runs it as it is.
++ */
++#ifndef AMETHYST_SURFACE_MAKER_H
++#define AMETHYST_SURFACE_MAKER_H
++#define ASM_ANSWER 3176
++#define ASM_MANY   256
++#define ASM_TOLD   40
++#define ASM_NAME   24
++#define ASM_ALSO   3
++#define ASM_LARGE  1000000ull   /* pixels, as in NMV2Picture.h */
++struct asm_surface {
++	uint32_t id, format, planes, width, height;
++};
++struct asm_entry {
++	struct asm_surface s;
++	int      pid;
++	char     maker[ASM_NAME], also[ASM_ALSO][ASM_NAME];
++};
++struct asm_table {
++	struct asm_entry entry[ASM_MANY];
++	struct asm_entry told[ASM_TOLD];
++	uint32_t next, tolds, made, taken, unknown, untold;
++};
++static inline int
++asm_makes(uint32_t selector)
++{
++	return selector == 0 || selector == 7;
++}
++static inline int
++asm_wanted(uint32_t selector)
++{
++	return asm_makes(selector) || selector == 4 || selector == 34;
++}
++/* 1: the whole answer, 0: nothing to read, or only the number of a surface that this process has already */
++static inline int
++asm_read(const uint8_t *out, uint32_t size, struct asm_surface *s)
++{
++	uint64_t first, width, height;
++	if (out == NULL || size != ASM_ANSWER) {
++		return 0;
++	}
++	memcpy(&first, out, 8);
++	if (first == ~0ull) {
++		return 0;
++	}
++	memcpy(&s->id, out + 24, 4);
++	memcpy(&width, out + 40, 8);
++	memcpy(&height, out + 48, 8);
++	memcpy(&s->format, out + 72, 4);
++	memcpy(&s->planes, out + 88, 4);
++	if (s->id == 0 || width > 65535 || height > 65535) {
++		return 0;
++	}
++	s->width = (uint32_t)width;
++	s->height = (uint32_t)height;
++	return 1;
++}
++static inline int
++asm_worth(const struct asm_surface *s)
++{
++	return s->planes >= 2 || (uint64_t)s->width * s->height >= ASM_LARGE;
++}
++static inline void
++asm_name(char *to, const char *from)
++{
++	uint32_t i = 0;
++	for (; from != NULL && i < ASM_NAME - 1 && from[i] != 0; ++i) {
++		to[i] = from[i];
++	}
++	to[i] = 0;
++}
++static inline int
++asm_alike(const struct asm_surface *a, const struct asm_surface *b)
++{
++	return a->format == b->format && a->planes == b->planes && a->width == b->width && a->height == b->height;
++}
++/* One call that went well, under the caller's lock. 1: *row is to be told: backboardd has a picture of a kind, maker and company not told before. */
++static inline int
++asm_note(struct asm_table *t, uint32_t selector, const uint8_t *out, uint32_t size, int pid, const char *name, struct asm_entry *row)
++{
++	struct asm_surface s;
++	struct asm_entry *e = NULL;
++	const int shows = name != NULL && strncmp(name, "backboardd", 11) == 0;
++	if (!asm_wanted(selector) || !asm_read(out, size, &s)) {
++		return 0;
++	}
++	for (uint32_t i = 0; i < ASM_MANY; ++i) {
++		if (t->entry[i].s.id == s.id) {
++			e = &t->entry[i];
++		}
++	}
++	if (asm_makes(selector)) {
++		if (!asm_worth(&s)) {
++			if (e != NULL) {
++				e->s.id = 0;   /* the number belongs to a small one now */
++			}
++			return 0;
++		}
++		if (e == NULL) {
++			e = &t->entry[t->next++ % ASM_MANY];
++		}
++		memset(e, 0, sizeof(*e));
++		e->s = s;
++		e->pid = pid;
++		asm_name(e->maker, name);
++		++t->made;
++	} else if (!asm_worth(&s)) {
++		return 0;
++	}
++	if (e != NULL && !asm_alike(&e->s, &s)) {
++		e = NULL;   /* the number was given again, by someone we did not see */
++	}
++	if (!shows) {
++		for (uint32_t i = 0; e != NULL && !asm_makes(selector) && i < ASM_ALSO && pid != e->pid; ++i) {
++			if (e->also[i][0] == 0) {
++				asm_name(e->also[i], name);
++				break;
++			}
++			if (name == NULL || strncmp(e->also[i], name, ASM_NAME - 1) == 0) {
++				break;
++			}
++		}
++		return 0;
++	}
++	++t->taken;
++	memset(row, 0, sizeof(*row));
++	if (e != NULL) {
++		*row = *e;
++	} else {
++		row->s = s;
++		++t->unknown;
++	}
++	for (uint32_t i = 0; i < t->tolds; ++i) {
++		const struct asm_entry *o = &t->told[i];
++		if (asm_alike(&o->s, &row->s) && o->pid == row->pid && memcmp(o->also, row->also, sizeof(o->also)) == 0) {
++			return 0;
++		}
++	}
++	if (t->tolds == ASM_TOLD) {
++		++t->untold;
++		return 0;
++	}
++	t->told[t->tolds++] = *row;
++	return 1;
++}
++#endif
+diff -ruN a/security/mac_process.c b/security/mac_process.c
+--- a/security/mac_process.c
++++ b/security/mac_process.c
+@@ -1726,3 +1726,55 @@
+ 
+ 	return error;
+ }
++
++/* amethyst g9a-nm-fix-2: who made the pictures that backboardd shows. amethyst-webkit-lc bit 49, read once; off = one compare per call. */
++#include <security/amethyst_surface_maker.h>
++static LCK_GRP_DECLARE(amethyst_asm_grp, "amethyst_surface_maker");
++static LCK_MTX_DECLARE(amethyst_asm_lock, &amethyst_asm_grp);
++static struct asm_table amethyst_asm_table;
++int amethyst_surface_maker_wants(uint32_t selector);
++int
++amethyst_surface_maker_wants(uint32_t selector)
++{
++	static int on = -1;
++	if (on < 0) {
++		uint64_t wide = 0;
++		on = PE_parse_boot_argn("amethyst-webkit-lc", &wide, sizeof(wide)) && (wide & (1ull << 49)) ? 1 : 0;
++	}
++	return on && asm_wanted(selector);
++}
++/* For the row at T=120 (scripts/log/AmethystGpuPicture.h): pictures made, taken by backboardd, of those without a maker, kinds told, not told. */
++void amethyst_surface_maker_counts(uint32_t out[5]);
++void
++amethyst_surface_maker_counts(uint32_t out[5])
++{
++	lck_mtx_lock(&amethyst_asm_lock);
++	out[0] = amethyst_asm_table.made;
++	out[1] = amethyst_asm_table.taken;
++	out[2] = amethyst_asm_table.unknown;
++	out[3] = amethyst_asm_table.tolds;
++	out[4] = amethyst_asm_table.untold;
++	lck_mtx_unlock(&amethyst_asm_lock);
++}
++void amethyst_surface_maker_note(uint32_t selector, const void *out, uint32_t out_size);
++void
++amethyst_surface_maker_note(uint32_t selector, const void *out, uint32_t out_size)
++{
++	struct asm_entry row;
++	char f[5];
++	proc_t p = current_proc();
++	lck_mtx_lock(&amethyst_asm_lock);
++	const int tell = asm_note(&amethyst_asm_table, selector, out, out_size, proc_getpid(p), proc_best_name(p), &row);
++	lck_mtx_unlock(&amethyst_asm_lock);
++	if (!tell) {
++		return;
++	}
++	for (int i = 0; i < 4; ++i) {
++		const char c = (char)(row.s.format >> (24 - 8 * i));
++		f[i] = c > 32 && c < 127 ? c : '?';
++	}
++	f[4] = 0;
++	printf("AMETHYST GPU-GR: [nms] backboardd shows %u x %u '%s', planes %u: made by %s (pid %d)%s%s%s%s%s%s\n", row.s.width, row.s.height, f,
++	    row.s.planes, row.maker[0] ? row.maker : "MAKER NOT SEEN", row.pid, row.also[0][0] ? ", taken before by " : "", row.also[0],
++	    row.also[1][0] ? ", " : "", row.also[1], row.also[2][0] ? ", " : "", row.also[2]);
++}

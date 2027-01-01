@@ -4663,11 +4663,11 @@ flags = 5
 
 [[script]]
 name = "run-archive.py"
-args = ["--serial", "--no-reuse", "scripts/log/build-gpu-g9a.py", "project:work/build-measure/wp2/archive-build.log"]
+args = ["--serial", "--no-reuse", "scripts/log/build-gpu-g9a.py", "project:work/build-measure/wp3/archive-build.log"]
 started_by = ""
-seconds = 1023.2
-cpu_seconds = 3436.2
-largest_program_mb = 1610
+seconds = 1054.0
+cpu_seconds = 3579.2
+largest_program_mb = 1608
 compiler_runs = 71
 archives = [
   "gpu-w3-build/libAmethystGpuW3.a",
@@ -4684,9 +4684,9 @@ reads = []
 name = "preflight.py"
 args = ["--pinned", "--builder", "build-gpu-g9a.py"]
 started_by = "run-archive.py"
-seconds = 10.4
-cpu_seconds = 49.1
-largest_program_mb = 229
+seconds = 10.5
+cpu_seconds = 48.8
+largest_program_mb = 230
 compiler_runs = 81
 archives = ["BootLog.o", "BootLogStandins.o", "AmethystCpuIdle.o", "BootLogMonitor.o", "BootCrashExport.o"]
 reads = [
@@ -4763,6 +4763,7 @@ reads = [
   "kit:scripts/log/AmethystSpmiRead.h",
   "kit:scripts/log/AmethystSpmiWrite.h",
   "kit:scripts/log/AmethystStageScreen.h",
+  "kit:scripts/log/AmethystSurfaceMaker.h",
   "kit:scripts/log/AmethystSwitches.h",
   "kit:scripts/log/AmethystTouchClock.h",
   "kit:scripts/log/AmethystTouchDfs.h",
@@ -5994,9 +5995,9 @@ reads = [
 name = "build-gpu-g9a.py"
 args = []
 started_by = "run-archive.py"
-seconds = 166.3
-cpu_seconds = 642.5
-largest_program_mb = 638
+seconds = 178.5
+cpu_seconds = 692.1
+largest_program_mb = 670
 compiler_runs = 0
 archives = []
 reads = [
@@ -6009,14 +6010,15 @@ reads = [
   "kit:scripts/log/check-map-here.py",
   "kit:scripts/log/check-plugin-choice.py",
   "kit:scripts/log/check-shader-log.py",
+  "kit:scripts/log/check-surface-maker.py",
 ]
 
 [[script]]
 name = "check-map-here.py"
 args = []
 started_by = "build-gpu-g9a.py"
-seconds = 8.1
-cpu_seconds = 46.2
+seconds = 8.8
+cpu_seconds = 50.5
 largest_program_mb = 183
 compiler_runs = 25
 archives = []
@@ -6137,6 +6139,7 @@ reads = [
   "kit:drivers/Adreno740/tests/test_vm_alias.cpp",
   "kit:drivers/Adreno740/tests/test_vm_tree.cpp",
   "kit:scripts/log/__pycache__/check-boot1.cpython-314.pyc",
+  "kit:scripts/log/check-boot1.py",
   "kit:scripts/log/check-map-here.py",
   "project:.scratch/gpu-src/ArmSmmu4K/ArmSmmu4K.c",
   "project:.scratch/gpu-src/ArmSmmu4K/ArmSmmu4KAudit.c",
@@ -6152,8 +6155,8 @@ reads = [
 name = "check-plugin-choice.py"
 args = []
 started_by = "build-gpu-g9a.py"
-seconds = 6.6
-cpu_seconds = 35.4
+seconds = 6.3
+cpu_seconds = 34.3
 largest_program_mb = 174
 compiler_runs = 48
 archives = []
@@ -6175,9 +6178,9 @@ reads = [
 name = "check-g9a-fallback.py"
 args = []
 started_by = "build-gpu-g9a.py"
-seconds = 2.4
-cpu_seconds = 10.7
-largest_program_mb = 174
+seconds = 2.3
+cpu_seconds = 10.1
+largest_program_mb = 173
 compiler_runs = 9
 archives = []
 reads = [
@@ -6194,8 +6197,8 @@ reads = [
 name = "check-g9a-frame.py"
 args = []
 started_by = "build-gpu-g9a.py"
-seconds = 4.8
-cpu_seconds = 13.6
+seconds = 4.7
+cpu_seconds = 13.3
 largest_program_mb = 189
 compiler_runs = 9
 archives = []
@@ -6229,8 +6232,8 @@ reads = [
 name = "check-shader-log.py"
 args = []
 started_by = "build-gpu-g9a.py"
-seconds = 31.2
-cpu_seconds = 177.7
+seconds = 31.1
+cpu_seconds = 177.1
 largest_program_mb = 193
 compiler_runs = 150
 archives = []
@@ -6241,6 +6244,7 @@ reads = [
   "kit:scripts/log/AmethystGpuCxProbe.cpp",
   "kit:scripts/log/AmethystGpuPicture.h",
   "kit:scripts/log/AmethystGpuShaderLog.h",
+  "kit:scripts/log/AmethystSurfaceMaker.h",
   "kit:scripts/log/AmethystSwitches.h",
   "kit:scripts/log/check-shader-log-board.cpp",
   "kit:scripts/log/check-shader-log.py",
@@ -6250,9 +6254,9 @@ reads = [
 name = "check-fault.py"
 args = []
 started_by = "build-gpu-g9a.py"
-seconds = 59.0
-cpu_seconds = 270.2
-largest_program_mb = 638
+seconds = 63.9
+cpu_seconds = 292.8
+largest_program_mb = 670
 compiler_runs = 75
 archives = []
 reads = [
@@ -6399,8 +6403,8 @@ reads = [
 name = "check-long-wait.py"
 args = []
 started_by = "build-gpu-g9a.py"
-seconds = 41.1
-cpu_seconds = 39.9
+seconds = 41.4
+cpu_seconds = 41.1
 largest_program_mb = 218
 compiler_runs = 35
 archives = []
@@ -6540,9 +6544,9 @@ reads = [
 name = "check-hold.py"
 args = []
 started_by = "build-gpu-g9a.py"
-seconds = 12.9
-cpu_seconds = 48.7
-largest_program_mb = 170
+seconds = 14.6
+cpu_seconds = 55.3
+largest_program_mb = 168
 compiler_runs = 21
 archives = []
 reads = [
@@ -6568,12 +6572,31 @@ reads = [
 ]
 
 [[script]]
+name = "check-surface-maker.py"
+args = []
+started_by = "build-gpu-g9a.py"
+seconds = 5.2
+cpu_seconds = 17.4
+largest_program_mb = 171
+compiler_runs = 47
+archives = []
+reads = [
+  "kit:patches/xnu/amethyst-surface-maker.patch",
+  "kit:patches/xnu/amethyst-w5c.patch",
+  "kit:patches/xnu/series",
+  "kit:scripts/log/AmethystGpuShaderLog.h",
+  "kit:scripts/log/AmethystSurfaceMaker.h",
+  "kit:scripts/log/AmethystSwitches.h",
+  "kit:scripts/log/check-surface-maker.py",
+]
+
+[[script]]
 name = "build-gpu-gr2f.py"
 args = []
 started_by = "build-gpu-g9a.py"
-seconds = 131.6
-cpu_seconds = 560.9
-largest_program_mb = 638
+seconds = 134.6
+cpu_seconds = 589.9
+largest_program_mb = 670
 compiler_runs = 0
 archives = []
 reads = ["kit:scripts/log/build-gpu-gr2f.py", "kit:scripts/log/check-vm-tree.py"]
@@ -6582,9 +6605,9 @@ reads = ["kit:scripts/log/build-gpu-gr2f.py", "kit:scripts/log/check-vm-tree.py"
 name = "check-vm-tree.py"
 args = []
 started_by = "build-gpu-gr2f.py"
-seconds = 131.6
-cpu_seconds = 560.9
-largest_program_mb = 442
+seconds = 134.5
+cpu_seconds = 589.9
+largest_program_mb = 444
 compiler_runs = 8
 archives = []
 reads = [
@@ -6716,11 +6739,288 @@ reads = [
 
 [[script]]
 name = "check-vm-tree.py"
+args = ["faults", "mut"]
+started_by = "check-vm-tree.py"
+seconds = 92.3
+cpu_seconds = 251.8
+largest_program_mb = 348
+compiler_runs = 32
+archives = []
+reads = [
+  "kit:drivers/Adreno740/NativeAdrenoA740HwInit.h",
+  "kit:drivers/Adreno740/NativeAdrenoA810HwInit.h",
+  "kit:drivers/Adreno740/NativeAdrenoABI.h",
+  "kit:drivers/Adreno740/NativeAdrenoAccelerator.cpp",
+  "kit:drivers/Adreno740/NativeAdrenoBoard.cpp",
+  "kit:drivers/Adreno740/NativeAdrenoBoard.h",
+  "kit:drivers/Adreno740/NativeAdrenoBusy.h",
+  "kit:drivers/Adreno740/NativeAdrenoCapture.h",
+  "kit:drivers/Adreno740/NativeAdrenoClient.cpp",
+  "kit:drivers/Adreno740/NativeAdrenoClient.h",
+  "kit:drivers/Adreno740/NativeAdrenoCpInit.cpp",
+  "kit:drivers/Adreno740/NativeAdrenoCpInit.h",
+  "kit:drivers/Adreno740/NativeAdrenoCpu.cpp",
+  "kit:drivers/Adreno740/NativeAdrenoDiag.h",
+  "kit:drivers/Adreno740/NativeAdrenoFault.h",
+  "kit:drivers/Adreno740/NativeAdrenoFirmware.cpp",
+  "kit:drivers/Adreno740/NativeAdrenoFirmware.h",
+  "kit:drivers/Adreno740/NativeAdrenoFirmwareDefaults.cpp",
+  "kit:drivers/Adreno740/NativeAdrenoGmuConfig.cpp",
+  "kit:drivers/Adreno740/NativeAdrenoGmuConfig.h",
+  "kit:drivers/Adreno740/NativeAdrenoGmuContext.cpp",
+  "kit:drivers/Adreno740/NativeAdrenoGmuContext.h",
+  "kit:drivers/Adreno740/NativeAdrenoGmuMemory.cpp",
+  "kit:drivers/Adreno740/NativeAdrenoGmuMemory.h",
+  "kit:drivers/Adreno740/NativeAdrenoGmuPlatform.cpp",
+  "kit:drivers/Adreno740/NativeAdrenoGmuPlatform.h",
+  "kit:drivers/Adreno740/NativeAdrenoGmuService.cpp",
+  "kit:drivers/Adreno740/NativeAdrenoGmuService.h",
+  "kit:drivers/Adreno740/NativeAdrenoGpu.cpp",
+  "kit:drivers/Adreno740/NativeAdrenoGpu.h",
+  "kit:drivers/Adreno740/NativeAdrenoGpuContext.cpp",
+  "kit:drivers/Adreno740/NativeAdrenoGpuContext.h",
+  "kit:drivers/Adreno740/NativeAdrenoHandleIndex.h",
+  "kit:drivers/Adreno740/NativeAdrenoHang.h",
+  "kit:drivers/Adreno740/NativeAdrenoIrq.cpp",
+  "kit:drivers/Adreno740/NativeAdrenoIrq.h",
+  "kit:drivers/Adreno740/NativeAdrenoKernelTime.cpp",
+  "kit:drivers/Adreno740/NativeAdrenoKernelTime.h",
+  "kit:drivers/Adreno740/NativeAdrenoLongWait.h",
+  "kit:drivers/Adreno740/NativeAdrenoMapHere.h",
+  "kit:drivers/Adreno740/NativeAdrenoMemory.cpp",
+  "kit:drivers/Adreno740/NativeAdrenoMemory.h",
+  "kit:drivers/Adreno740/NativeAdrenoPluginChoice.h",
+  "kit:drivers/Adreno740/NativeAdrenoProfile.cpp",
+  "kit:drivers/Adreno740/NativeAdrenoProfile.h",
+  "kit:drivers/Adreno740/NativeAdrenoPublish.cpp",
+  "kit:drivers/Adreno740/NativeAdrenoPwrup.cpp",
+  "kit:drivers/Adreno740/NativeAdrenoPwrup.h",
+  "kit:drivers/Adreno740/NativeAdrenoPwrupRegs.h",
+  "kit:drivers/Adreno740/NativeAdrenoRegisters.h",
+  "kit:drivers/Adreno740/NativeAdrenoRing.cpp",
+  "kit:drivers/Adreno740/NativeAdrenoRing.h",
+  "kit:drivers/Adreno740/NativeAdrenoService.cpp",
+  "kit:drivers/Adreno740/NativeAdrenoSha256.cpp",
+  "kit:drivers/Adreno740/NativeAdrenoSha256.h",
+  "kit:drivers/Adreno740/NativeAdrenoShaderLog.h",
+  "kit:drivers/Adreno740/NativeAdrenoSink.h",
+  "kit:drivers/Adreno740/NativeAdrenoSmmuContext.cpp",
+  "kit:drivers/Adreno740/NativeAdrenoSmmuContext.h",
+  "kit:drivers/Adreno740/NativeAdrenoSmmuMemory.cpp",
+  "kit:drivers/Adreno740/NativeAdrenoSmmuMemory.h",
+  "kit:drivers/Adreno740/NativeAdrenoSmmuService.cpp",
+  "kit:drivers/Adreno740/NativeAdrenoSmmuService.h",
+  "kit:drivers/Adreno740/NativeAdrenoStatus.h",
+  "kit:drivers/Adreno740/NativeAdrenoStatusLog.h",
+  "kit:drivers/Adreno740/NativeAdrenoSubmit.cpp",
+  "kit:drivers/Adreno740/NativeAdrenoSubmit.h",
+  "kit:drivers/Adreno740/NativeAdrenoTimer.cpp",
+  "kit:drivers/Adreno740/NativeAdrenoTimer.h",
+  "kit:drivers/Adreno740/NativeAdrenoTurn.h",
+  "kit:drivers/Adreno740/NativeAdrenoUserClient.cpp",
+  "kit:drivers/Adreno740/NativeAdrenoUserClient.h",
+  "kit:drivers/Adreno740/NativeAdrenoVm.cpp",
+  "kit:drivers/Adreno740/NativeAdrenoVm.h",
+  "kit:drivers/Adreno740/NativeAdrenoVmAlias.h",
+  "kit:drivers/Adreno740/tests/XnuMemoryFixture.h",
+  "kit:drivers/Adreno740/tests/sink_host.h",
+  "kit:drivers/Adreno740/tests/sink_stubs.cpp",
+  "kit:drivers/Adreno740/tests/test_a810_hwinit.cpp",
+  "kit:drivers/Adreno740/tests/test_bo_live.cpp",
+  "kit:drivers/Adreno740/tests/test_board.cpp",
+  "kit:drivers/Adreno740/tests/test_capture.cpp",
+  "kit:drivers/Adreno740/tests/test_client.cpp",
+  "kit:drivers/Adreno740/tests/test_cpinit.cpp",
+  "kit:drivers/Adreno740/tests/test_fault.cpp",
+  "kit:drivers/Adreno740/tests/test_gen8.cpp",
+  "kit:drivers/Adreno740/tests/test_gmuconfig.cpp",
+  "kit:drivers/Adreno740/tests/test_gmuctx.cpp",
+  "kit:drivers/Adreno740/tests/test_gmumap.cpp",
+  "kit:drivers/Adreno740/tests/test_gmumem.cpp",
+  "kit:drivers/Adreno740/tests/test_gmuplatform.cpp",
+  "kit:drivers/Adreno740/tests/test_gpu.cpp",
+  "kit:drivers/Adreno740/tests/test_gpuctx.cpp",
+  "kit:drivers/Adreno740/tests/test_hang.cpp",
+  "kit:drivers/Adreno740/tests/test_irq.cpp",
+  "kit:drivers/Adreno740/tests/test_map_here.cpp",
+  "kit:drivers/Adreno740/tests/test_memory.cpp",
+  "kit:drivers/Adreno740/tests/test_plugin_choice.cpp",
+  "kit:drivers/Adreno740/tests/test_pool.cpp",
+  "kit:drivers/Adreno740/tests/test_profile.cpp",
+  "kit:drivers/Adreno740/tests/test_pwrup.cpp",
+  "kit:drivers/Adreno740/tests/test_reset.cpp",
+  "kit:drivers/Adreno740/tests/test_ring.cpp",
+  "kit:drivers/Adreno740/tests/test_sha256.cpp",
+  "kit:drivers/Adreno740/tests/test_shader_log.cpp",
+  "kit:drivers/Adreno740/tests/test_sink.cpp",
+  "kit:drivers/Adreno740/tests/test_smmu_memory.cpp",
+  "kit:drivers/Adreno740/tests/test_smmuctx.cpp",
+  "kit:drivers/Adreno740/tests/test_submit.cpp",
+  "kit:drivers/Adreno740/tests/test_system_memory.cpp",
+  "kit:drivers/Adreno740/tests/test_timer.cpp",
+  "kit:drivers/Adreno740/tests/test_userclient.cpp",
+  "kit:drivers/Adreno740/tests/test_vm.cpp",
+  "kit:drivers/Adreno740/tests/test_vm_alias.cpp",
+  "kit:drivers/Adreno740/tests/test_vm_tree.cpp",
+  "kit:scripts/log/__pycache__/check-boot1.cpython-314.pyc",
+  "kit:scripts/log/check-vm-tree.py",
+  "project:.scratch/gpu-src/ArmSmmu4K/ArmSmmu4K.c",
+  "project:.scratch/gpu-src/ArmSmmu4K/ArmSmmu4KAudit.c",
+  "project:.scratch/gpu-src/ArmSmmu4K/ArmSmmu4KContext.c",
+  "project:.scratch/gpu-src/ArmSmmu4K/ArmSmmu4KLive.c",
+  "project:.scratch/gpu-src/ArmSmmu4K/ArmSmmu4KProgram.c",
+  "project:.scratch/gpu-src/ArmSmmu4K/ArmSmmu4KStreams.c",
+  "project:.scratch/gpu-src/ArmSmmu4K/ArmSmmu4KTableMemory.c",
+]
+
+[[script]]
+name = "check-vm-tree.py"
+args = ["same", "board"]
+started_by = "check-vm-tree.py"
+seconds = 34.0
+cpu_seconds = 75.0
+largest_program_mb = 444
+compiler_runs = 9
+archives = []
+reads = [
+  "kit:drivers/Adreno740/NativeAdrenoA740HwInit.h",
+  "kit:drivers/Adreno740/NativeAdrenoA810HwInit.h",
+  "kit:drivers/Adreno740/NativeAdrenoABI.h",
+  "kit:drivers/Adreno740/NativeAdrenoAccelerator.cpp",
+  "kit:drivers/Adreno740/NativeAdrenoBoard.cpp",
+  "kit:drivers/Adreno740/NativeAdrenoBoard.h",
+  "kit:drivers/Adreno740/NativeAdrenoBusy.h",
+  "kit:drivers/Adreno740/NativeAdrenoCapture.h",
+  "kit:drivers/Adreno740/NativeAdrenoClient.cpp",
+  "kit:drivers/Adreno740/NativeAdrenoClient.h",
+  "kit:drivers/Adreno740/NativeAdrenoCpInit.cpp",
+  "kit:drivers/Adreno740/NativeAdrenoCpInit.h",
+  "kit:drivers/Adreno740/NativeAdrenoCpu.cpp",
+  "kit:drivers/Adreno740/NativeAdrenoDiag.h",
+  "kit:drivers/Adreno740/NativeAdrenoFault.h",
+  "kit:drivers/Adreno740/NativeAdrenoFirmware.cpp",
+  "kit:drivers/Adreno740/NativeAdrenoFirmware.h",
+  "kit:drivers/Adreno740/NativeAdrenoFirmwareDefaults.cpp",
+  "kit:drivers/Adreno740/NativeAdrenoGmuConfig.cpp",
+  "kit:drivers/Adreno740/NativeAdrenoGmuConfig.h",
+  "kit:drivers/Adreno740/NativeAdrenoGmuContext.cpp",
+  "kit:drivers/Adreno740/NativeAdrenoGmuContext.h",
+  "kit:drivers/Adreno740/NativeAdrenoGmuMemory.cpp",
+  "kit:drivers/Adreno740/NativeAdrenoGmuMemory.h",
+  "kit:drivers/Adreno740/NativeAdrenoGmuPlatform.cpp",
+  "kit:drivers/Adreno740/NativeAdrenoGmuPlatform.h",
+  "kit:drivers/Adreno740/NativeAdrenoGmuService.cpp",
+  "kit:drivers/Adreno740/NativeAdrenoGmuService.h",
+  "kit:drivers/Adreno740/NativeAdrenoGpu.cpp",
+  "kit:drivers/Adreno740/NativeAdrenoGpu.h",
+  "kit:drivers/Adreno740/NativeAdrenoGpuContext.cpp",
+  "kit:drivers/Adreno740/NativeAdrenoGpuContext.h",
+  "kit:drivers/Adreno740/NativeAdrenoHandleIndex.h",
+  "kit:drivers/Adreno740/NativeAdrenoHang.h",
+  "kit:drivers/Adreno740/NativeAdrenoIrq.cpp",
+  "kit:drivers/Adreno740/NativeAdrenoIrq.h",
+  "kit:drivers/Adreno740/NativeAdrenoKernelTime.cpp",
+  "kit:drivers/Adreno740/NativeAdrenoKernelTime.h",
+  "kit:drivers/Adreno740/NativeAdrenoLongWait.h",
+  "kit:drivers/Adreno740/NativeAdrenoMapHere.h",
+  "kit:drivers/Adreno740/NativeAdrenoMemory.cpp",
+  "kit:drivers/Adreno740/NativeAdrenoMemory.h",
+  "kit:drivers/Adreno740/NativeAdrenoPluginChoice.h",
+  "kit:drivers/Adreno740/NativeAdrenoProfile.cpp",
+  "kit:drivers/Adreno740/NativeAdrenoProfile.h",
+  "kit:drivers/Adreno740/NativeAdrenoPublish.cpp",
+  "kit:drivers/Adreno740/NativeAdrenoPwrup.cpp",
+  "kit:drivers/Adreno740/NativeAdrenoPwrup.h",
+  "kit:drivers/Adreno740/NativeAdrenoPwrupRegs.h",
+  "kit:drivers/Adreno740/NativeAdrenoRegisters.h",
+  "kit:drivers/Adreno740/NativeAdrenoRing.cpp",
+  "kit:drivers/Adreno740/NativeAdrenoRing.h",
+  "kit:drivers/Adreno740/NativeAdrenoService.cpp",
+  "kit:drivers/Adreno740/NativeAdrenoSha256.cpp",
+  "kit:drivers/Adreno740/NativeAdrenoSha256.h",
+  "kit:drivers/Adreno740/NativeAdrenoShaderLog.h",
+  "kit:drivers/Adreno740/NativeAdrenoSink.h",
+  "kit:drivers/Adreno740/NativeAdrenoSmmuContext.cpp",
+  "kit:drivers/Adreno740/NativeAdrenoSmmuContext.h",
+  "kit:drivers/Adreno740/NativeAdrenoSmmuMemory.cpp",
+  "kit:drivers/Adreno740/NativeAdrenoSmmuMemory.h",
+  "kit:drivers/Adreno740/NativeAdrenoSmmuService.cpp",
+  "kit:drivers/Adreno740/NativeAdrenoSmmuService.h",
+  "kit:drivers/Adreno740/NativeAdrenoStatus.h",
+  "kit:drivers/Adreno740/NativeAdrenoStatusLog.h",
+  "kit:drivers/Adreno740/NativeAdrenoSubmit.cpp",
+  "kit:drivers/Adreno740/NativeAdrenoSubmit.h",
+  "kit:drivers/Adreno740/NativeAdrenoTimer.cpp",
+  "kit:drivers/Adreno740/NativeAdrenoTimer.h",
+  "kit:drivers/Adreno740/NativeAdrenoTurn.h",
+  "kit:drivers/Adreno740/NativeAdrenoUserClient.cpp",
+  "kit:drivers/Adreno740/NativeAdrenoUserClient.h",
+  "kit:drivers/Adreno740/NativeAdrenoVm.cpp",
+  "kit:drivers/Adreno740/NativeAdrenoVm.h",
+  "kit:drivers/Adreno740/NativeAdrenoVmAlias.h",
+  "kit:drivers/Adreno740/tests/XnuMemoryFixture.h",
+  "kit:drivers/Adreno740/tests/sink_host.h",
+  "kit:drivers/Adreno740/tests/sink_stubs.cpp",
+  "kit:drivers/Adreno740/tests/test_a810_hwinit.cpp",
+  "kit:drivers/Adreno740/tests/test_bo_live.cpp",
+  "kit:drivers/Adreno740/tests/test_board.cpp",
+  "kit:drivers/Adreno740/tests/test_capture.cpp",
+  "kit:drivers/Adreno740/tests/test_client.cpp",
+  "kit:drivers/Adreno740/tests/test_cpinit.cpp",
+  "kit:drivers/Adreno740/tests/test_fault.cpp",
+  "kit:drivers/Adreno740/tests/test_gen8.cpp",
+  "kit:drivers/Adreno740/tests/test_gmuconfig.cpp",
+  "kit:drivers/Adreno740/tests/test_gmuctx.cpp",
+  "kit:drivers/Adreno740/tests/test_gmumap.cpp",
+  "kit:drivers/Adreno740/tests/test_gmumem.cpp",
+  "kit:drivers/Adreno740/tests/test_gmuplatform.cpp",
+  "kit:drivers/Adreno740/tests/test_gpu.cpp",
+  "kit:drivers/Adreno740/tests/test_gpuctx.cpp",
+  "kit:drivers/Adreno740/tests/test_hang.cpp",
+  "kit:drivers/Adreno740/tests/test_irq.cpp",
+  "kit:drivers/Adreno740/tests/test_map_here.cpp",
+  "kit:drivers/Adreno740/tests/test_memory.cpp",
+  "kit:drivers/Adreno740/tests/test_plugin_choice.cpp",
+  "kit:drivers/Adreno740/tests/test_pool.cpp",
+  "kit:drivers/Adreno740/tests/test_profile.cpp",
+  "kit:drivers/Adreno740/tests/test_pwrup.cpp",
+  "kit:drivers/Adreno740/tests/test_reset.cpp",
+  "kit:drivers/Adreno740/tests/test_ring.cpp",
+  "kit:drivers/Adreno740/tests/test_sha256.cpp",
+  "kit:drivers/Adreno740/tests/test_shader_log.cpp",
+  "kit:drivers/Adreno740/tests/test_sink.cpp",
+  "kit:drivers/Adreno740/tests/test_smmu_memory.cpp",
+  "kit:drivers/Adreno740/tests/test_smmuctx.cpp",
+  "kit:drivers/Adreno740/tests/test_submit.cpp",
+  "kit:drivers/Adreno740/tests/test_system_memory.cpp",
+  "kit:drivers/Adreno740/tests/test_timer.cpp",
+  "kit:drivers/Adreno740/tests/test_userclient.cpp",
+  "kit:drivers/Adreno740/tests/test_vm.cpp",
+  "kit:drivers/Adreno740/tests/test_vm_alias.cpp",
+  "kit:drivers/Adreno740/tests/test_vm_tree.cpp",
+  "kit:drivers/NativeMobileDisplay/NativeLegacyDisplay.cpp",
+  "kit:patches/xnu/series",
+  "kit:scripts/log/AmethystGpuCxProbe.cpp",
+  "kit:scripts/log/__pycache__/check-boot1.cpython-314.pyc",
+  "kit:scripts/log/build-gpu-g8b3.py",
+  "kit:scripts/log/check-vm-tree.py",
+  "kit:scripts/log/run-archive.py",
+  "project:.scratch/gpu-src/ArmSmmu4K/ArmSmmu4K.c",
+  "project:.scratch/gpu-src/ArmSmmu4K/ArmSmmu4KAudit.c",
+  "project:.scratch/gpu-src/ArmSmmu4K/ArmSmmu4KContext.c",
+  "project:.scratch/gpu-src/ArmSmmu4K/ArmSmmu4KLive.c",
+  "project:.scratch/gpu-src/ArmSmmu4K/ArmSmmu4KProgram.c",
+  "project:.scratch/gpu-src/ArmSmmu4K/ArmSmmu4KStreams.c",
+  "project:.scratch/gpu-src/ArmSmmu4K/ArmSmmu4KTableMemory.c",
+]
+
+[[script]]
+name = "check-vm-tree.py"
 args = ["old"]
 started_by = "check-vm-tree.py"
-seconds = 81.6
-cpu_seconds = 206.0
-largest_program_mb = 348
+seconds = 86.5
+cpu_seconds = 220.8
+largest_program_mb = 346
 compiler_runs = 54
 archives = []
 reads = [
@@ -6865,289 +7165,12 @@ reads = [
 ]
 
 [[script]]
-name = "check-vm-tree.py"
-args = ["faults", "mut"]
-started_by = "check-vm-tree.py"
-seconds = 86.6
-cpu_seconds = 235.8
-largest_program_mb = 349
-compiler_runs = 32
-archives = []
-reads = [
-  "kit:drivers/Adreno740/NativeAdrenoA740HwInit.h",
-  "kit:drivers/Adreno740/NativeAdrenoA810HwInit.h",
-  "kit:drivers/Adreno740/NativeAdrenoABI.h",
-  "kit:drivers/Adreno740/NativeAdrenoAccelerator.cpp",
-  "kit:drivers/Adreno740/NativeAdrenoBoard.cpp",
-  "kit:drivers/Adreno740/NativeAdrenoBoard.h",
-  "kit:drivers/Adreno740/NativeAdrenoBusy.h",
-  "kit:drivers/Adreno740/NativeAdrenoCapture.h",
-  "kit:drivers/Adreno740/NativeAdrenoClient.cpp",
-  "kit:drivers/Adreno740/NativeAdrenoClient.h",
-  "kit:drivers/Adreno740/NativeAdrenoCpInit.cpp",
-  "kit:drivers/Adreno740/NativeAdrenoCpInit.h",
-  "kit:drivers/Adreno740/NativeAdrenoCpu.cpp",
-  "kit:drivers/Adreno740/NativeAdrenoDiag.h",
-  "kit:drivers/Adreno740/NativeAdrenoFault.h",
-  "kit:drivers/Adreno740/NativeAdrenoFirmware.cpp",
-  "kit:drivers/Adreno740/NativeAdrenoFirmware.h",
-  "kit:drivers/Adreno740/NativeAdrenoFirmwareDefaults.cpp",
-  "kit:drivers/Adreno740/NativeAdrenoGmuConfig.cpp",
-  "kit:drivers/Adreno740/NativeAdrenoGmuConfig.h",
-  "kit:drivers/Adreno740/NativeAdrenoGmuContext.cpp",
-  "kit:drivers/Adreno740/NativeAdrenoGmuContext.h",
-  "kit:drivers/Adreno740/NativeAdrenoGmuMemory.cpp",
-  "kit:drivers/Adreno740/NativeAdrenoGmuMemory.h",
-  "kit:drivers/Adreno740/NativeAdrenoGmuPlatform.cpp",
-  "kit:drivers/Adreno740/NativeAdrenoGmuPlatform.h",
-  "kit:drivers/Adreno740/NativeAdrenoGmuService.cpp",
-  "kit:drivers/Adreno740/NativeAdrenoGmuService.h",
-  "kit:drivers/Adreno740/NativeAdrenoGpu.cpp",
-  "kit:drivers/Adreno740/NativeAdrenoGpu.h",
-  "kit:drivers/Adreno740/NativeAdrenoGpuContext.cpp",
-  "kit:drivers/Adreno740/NativeAdrenoGpuContext.h",
-  "kit:drivers/Adreno740/NativeAdrenoHandleIndex.h",
-  "kit:drivers/Adreno740/NativeAdrenoHang.h",
-  "kit:drivers/Adreno740/NativeAdrenoIrq.cpp",
-  "kit:drivers/Adreno740/NativeAdrenoIrq.h",
-  "kit:drivers/Adreno740/NativeAdrenoKernelTime.cpp",
-  "kit:drivers/Adreno740/NativeAdrenoKernelTime.h",
-  "kit:drivers/Adreno740/NativeAdrenoLongWait.h",
-  "kit:drivers/Adreno740/NativeAdrenoMapHere.h",
-  "kit:drivers/Adreno740/NativeAdrenoMemory.cpp",
-  "kit:drivers/Adreno740/NativeAdrenoMemory.h",
-  "kit:drivers/Adreno740/NativeAdrenoPluginChoice.h",
-  "kit:drivers/Adreno740/NativeAdrenoProfile.cpp",
-  "kit:drivers/Adreno740/NativeAdrenoProfile.h",
-  "kit:drivers/Adreno740/NativeAdrenoPublish.cpp",
-  "kit:drivers/Adreno740/NativeAdrenoPwrup.cpp",
-  "kit:drivers/Adreno740/NativeAdrenoPwrup.h",
-  "kit:drivers/Adreno740/NativeAdrenoPwrupRegs.h",
-  "kit:drivers/Adreno740/NativeAdrenoRegisters.h",
-  "kit:drivers/Adreno740/NativeAdrenoRing.cpp",
-  "kit:drivers/Adreno740/NativeAdrenoRing.h",
-  "kit:drivers/Adreno740/NativeAdrenoService.cpp",
-  "kit:drivers/Adreno740/NativeAdrenoSha256.cpp",
-  "kit:drivers/Adreno740/NativeAdrenoSha256.h",
-  "kit:drivers/Adreno740/NativeAdrenoShaderLog.h",
-  "kit:drivers/Adreno740/NativeAdrenoSink.h",
-  "kit:drivers/Adreno740/NativeAdrenoSmmuContext.cpp",
-  "kit:drivers/Adreno740/NativeAdrenoSmmuContext.h",
-  "kit:drivers/Adreno740/NativeAdrenoSmmuMemory.cpp",
-  "kit:drivers/Adreno740/NativeAdrenoSmmuMemory.h",
-  "kit:drivers/Adreno740/NativeAdrenoSmmuService.cpp",
-  "kit:drivers/Adreno740/NativeAdrenoSmmuService.h",
-  "kit:drivers/Adreno740/NativeAdrenoStatus.h",
-  "kit:drivers/Adreno740/NativeAdrenoStatusLog.h",
-  "kit:drivers/Adreno740/NativeAdrenoSubmit.cpp",
-  "kit:drivers/Adreno740/NativeAdrenoSubmit.h",
-  "kit:drivers/Adreno740/NativeAdrenoTimer.cpp",
-  "kit:drivers/Adreno740/NativeAdrenoTimer.h",
-  "kit:drivers/Adreno740/NativeAdrenoTurn.h",
-  "kit:drivers/Adreno740/NativeAdrenoUserClient.cpp",
-  "kit:drivers/Adreno740/NativeAdrenoUserClient.h",
-  "kit:drivers/Adreno740/NativeAdrenoVm.cpp",
-  "kit:drivers/Adreno740/NativeAdrenoVm.h",
-  "kit:drivers/Adreno740/NativeAdrenoVmAlias.h",
-  "kit:drivers/Adreno740/tests/XnuMemoryFixture.h",
-  "kit:drivers/Adreno740/tests/sink_host.h",
-  "kit:drivers/Adreno740/tests/sink_stubs.cpp",
-  "kit:drivers/Adreno740/tests/test_a810_hwinit.cpp",
-  "kit:drivers/Adreno740/tests/test_bo_live.cpp",
-  "kit:drivers/Adreno740/tests/test_board.cpp",
-  "kit:drivers/Adreno740/tests/test_capture.cpp",
-  "kit:drivers/Adreno740/tests/test_client.cpp",
-  "kit:drivers/Adreno740/tests/test_cpinit.cpp",
-  "kit:drivers/Adreno740/tests/test_fault.cpp",
-  "kit:drivers/Adreno740/tests/test_gen8.cpp",
-  "kit:drivers/Adreno740/tests/test_gmuconfig.cpp",
-  "kit:drivers/Adreno740/tests/test_gmuctx.cpp",
-  "kit:drivers/Adreno740/tests/test_gmumap.cpp",
-  "kit:drivers/Adreno740/tests/test_gmumem.cpp",
-  "kit:drivers/Adreno740/tests/test_gmuplatform.cpp",
-  "kit:drivers/Adreno740/tests/test_gpu.cpp",
-  "kit:drivers/Adreno740/tests/test_gpuctx.cpp",
-  "kit:drivers/Adreno740/tests/test_hang.cpp",
-  "kit:drivers/Adreno740/tests/test_irq.cpp",
-  "kit:drivers/Adreno740/tests/test_map_here.cpp",
-  "kit:drivers/Adreno740/tests/test_memory.cpp",
-  "kit:drivers/Adreno740/tests/test_plugin_choice.cpp",
-  "kit:drivers/Adreno740/tests/test_pool.cpp",
-  "kit:drivers/Adreno740/tests/test_profile.cpp",
-  "kit:drivers/Adreno740/tests/test_pwrup.cpp",
-  "kit:drivers/Adreno740/tests/test_reset.cpp",
-  "kit:drivers/Adreno740/tests/test_ring.cpp",
-  "kit:drivers/Adreno740/tests/test_sha256.cpp",
-  "kit:drivers/Adreno740/tests/test_shader_log.cpp",
-  "kit:drivers/Adreno740/tests/test_sink.cpp",
-  "kit:drivers/Adreno740/tests/test_smmu_memory.cpp",
-  "kit:drivers/Adreno740/tests/test_smmuctx.cpp",
-  "kit:drivers/Adreno740/tests/test_submit.cpp",
-  "kit:drivers/Adreno740/tests/test_system_memory.cpp",
-  "kit:drivers/Adreno740/tests/test_timer.cpp",
-  "kit:drivers/Adreno740/tests/test_userclient.cpp",
-  "kit:drivers/Adreno740/tests/test_vm.cpp",
-  "kit:drivers/Adreno740/tests/test_vm_alias.cpp",
-  "kit:drivers/Adreno740/tests/test_vm_tree.cpp",
-  "kit:scripts/log/__pycache__/check-boot1.cpython-314.pyc",
-  "kit:scripts/log/check-vm-tree.py",
-  "project:.scratch/gpu-src/ArmSmmu4K/ArmSmmu4K.c",
-  "project:.scratch/gpu-src/ArmSmmu4K/ArmSmmu4KAudit.c",
-  "project:.scratch/gpu-src/ArmSmmu4K/ArmSmmu4KContext.c",
-  "project:.scratch/gpu-src/ArmSmmu4K/ArmSmmu4KLive.c",
-  "project:.scratch/gpu-src/ArmSmmu4K/ArmSmmu4KProgram.c",
-  "project:.scratch/gpu-src/ArmSmmu4K/ArmSmmu4KStreams.c",
-  "project:.scratch/gpu-src/ArmSmmu4K/ArmSmmu4KTableMemory.c",
-]
-
-[[script]]
-name = "check-vm-tree.py"
-args = ["same", "board"]
-started_by = "check-vm-tree.py"
-seconds = 33.2
-cpu_seconds = 74.0
-largest_program_mb = 442
-compiler_runs = 9
-archives = []
-reads = [
-  "kit:drivers/Adreno740/NativeAdrenoA740HwInit.h",
-  "kit:drivers/Adreno740/NativeAdrenoA810HwInit.h",
-  "kit:drivers/Adreno740/NativeAdrenoABI.h",
-  "kit:drivers/Adreno740/NativeAdrenoAccelerator.cpp",
-  "kit:drivers/Adreno740/NativeAdrenoBoard.cpp",
-  "kit:drivers/Adreno740/NativeAdrenoBoard.h",
-  "kit:drivers/Adreno740/NativeAdrenoBusy.h",
-  "kit:drivers/Adreno740/NativeAdrenoCapture.h",
-  "kit:drivers/Adreno740/NativeAdrenoClient.cpp",
-  "kit:drivers/Adreno740/NativeAdrenoClient.h",
-  "kit:drivers/Adreno740/NativeAdrenoCpInit.cpp",
-  "kit:drivers/Adreno740/NativeAdrenoCpInit.h",
-  "kit:drivers/Adreno740/NativeAdrenoCpu.cpp",
-  "kit:drivers/Adreno740/NativeAdrenoDiag.h",
-  "kit:drivers/Adreno740/NativeAdrenoFault.h",
-  "kit:drivers/Adreno740/NativeAdrenoFirmware.cpp",
-  "kit:drivers/Adreno740/NativeAdrenoFirmware.h",
-  "kit:drivers/Adreno740/NativeAdrenoFirmwareDefaults.cpp",
-  "kit:drivers/Adreno740/NativeAdrenoGmuConfig.cpp",
-  "kit:drivers/Adreno740/NativeAdrenoGmuConfig.h",
-  "kit:drivers/Adreno740/NativeAdrenoGmuContext.cpp",
-  "kit:drivers/Adreno740/NativeAdrenoGmuContext.h",
-  "kit:drivers/Adreno740/NativeAdrenoGmuMemory.cpp",
-  "kit:drivers/Adreno740/NativeAdrenoGmuMemory.h",
-  "kit:drivers/Adreno740/NativeAdrenoGmuPlatform.cpp",
-  "kit:drivers/Adreno740/NativeAdrenoGmuPlatform.h",
-  "kit:drivers/Adreno740/NativeAdrenoGmuService.cpp",
-  "kit:drivers/Adreno740/NativeAdrenoGmuService.h",
-  "kit:drivers/Adreno740/NativeAdrenoGpu.cpp",
-  "kit:drivers/Adreno740/NativeAdrenoGpu.h",
-  "kit:drivers/Adreno740/NativeAdrenoGpuContext.cpp",
-  "kit:drivers/Adreno740/NativeAdrenoGpuContext.h",
-  "kit:drivers/Adreno740/NativeAdrenoHandleIndex.h",
-  "kit:drivers/Adreno740/NativeAdrenoHang.h",
-  "kit:drivers/Adreno740/NativeAdrenoIrq.cpp",
-  "kit:drivers/Adreno740/NativeAdrenoIrq.h",
-  "kit:drivers/Adreno740/NativeAdrenoKernelTime.cpp",
-  "kit:drivers/Adreno740/NativeAdrenoKernelTime.h",
-  "kit:drivers/Adreno740/NativeAdrenoLongWait.h",
-  "kit:drivers/Adreno740/NativeAdrenoMapHere.h",
-  "kit:drivers/Adreno740/NativeAdrenoMemory.cpp",
-  "kit:drivers/Adreno740/NativeAdrenoMemory.h",
-  "kit:drivers/Adreno740/NativeAdrenoPluginChoice.h",
-  "kit:drivers/Adreno740/NativeAdrenoProfile.cpp",
-  "kit:drivers/Adreno740/NativeAdrenoProfile.h",
-  "kit:drivers/Adreno740/NativeAdrenoPublish.cpp",
-  "kit:drivers/Adreno740/NativeAdrenoPwrup.cpp",
-  "kit:drivers/Adreno740/NativeAdrenoPwrup.h",
-  "kit:drivers/Adreno740/NativeAdrenoPwrupRegs.h",
-  "kit:drivers/Adreno740/NativeAdrenoRegisters.h",
-  "kit:drivers/Adreno740/NativeAdrenoRing.cpp",
-  "kit:drivers/Adreno740/NativeAdrenoRing.h",
-  "kit:drivers/Adreno740/NativeAdrenoService.cpp",
-  "kit:drivers/Adreno740/NativeAdrenoSha256.cpp",
-  "kit:drivers/Adreno740/NativeAdrenoSha256.h",
-  "kit:drivers/Adreno740/NativeAdrenoShaderLog.h",
-  "kit:drivers/Adreno740/NativeAdrenoSink.h",
-  "kit:drivers/Adreno740/NativeAdrenoSmmuContext.cpp",
-  "kit:drivers/Adreno740/NativeAdrenoSmmuContext.h",
-  "kit:drivers/Adreno740/NativeAdrenoSmmuMemory.cpp",
-  "kit:drivers/Adreno740/NativeAdrenoSmmuMemory.h",
-  "kit:drivers/Adreno740/NativeAdrenoSmmuService.cpp",
-  "kit:drivers/Adreno740/NativeAdrenoSmmuService.h",
-  "kit:drivers/Adreno740/NativeAdrenoStatus.h",
-  "kit:drivers/Adreno740/NativeAdrenoStatusLog.h",
-  "kit:drivers/Adreno740/NativeAdrenoSubmit.cpp",
-  "kit:drivers/Adreno740/NativeAdrenoSubmit.h",
-  "kit:drivers/Adreno740/NativeAdrenoTimer.cpp",
-  "kit:drivers/Adreno740/NativeAdrenoTimer.h",
-  "kit:drivers/Adreno740/NativeAdrenoTurn.h",
-  "kit:drivers/Adreno740/NativeAdrenoUserClient.cpp",
-  "kit:drivers/Adreno740/NativeAdrenoUserClient.h",
-  "kit:drivers/Adreno740/NativeAdrenoVm.cpp",
-  "kit:drivers/Adreno740/NativeAdrenoVm.h",
-  "kit:drivers/Adreno740/NativeAdrenoVmAlias.h",
-  "kit:drivers/Adreno740/tests/XnuMemoryFixture.h",
-  "kit:drivers/Adreno740/tests/sink_host.h",
-  "kit:drivers/Adreno740/tests/sink_stubs.cpp",
-  "kit:drivers/Adreno740/tests/test_a810_hwinit.cpp",
-  "kit:drivers/Adreno740/tests/test_bo_live.cpp",
-  "kit:drivers/Adreno740/tests/test_board.cpp",
-  "kit:drivers/Adreno740/tests/test_capture.cpp",
-  "kit:drivers/Adreno740/tests/test_client.cpp",
-  "kit:drivers/Adreno740/tests/test_cpinit.cpp",
-  "kit:drivers/Adreno740/tests/test_fault.cpp",
-  "kit:drivers/Adreno740/tests/test_gen8.cpp",
-  "kit:drivers/Adreno740/tests/test_gmuconfig.cpp",
-  "kit:drivers/Adreno740/tests/test_gmuctx.cpp",
-  "kit:drivers/Adreno740/tests/test_gmumap.cpp",
-  "kit:drivers/Adreno740/tests/test_gmumem.cpp",
-  "kit:drivers/Adreno740/tests/test_gmuplatform.cpp",
-  "kit:drivers/Adreno740/tests/test_gpu.cpp",
-  "kit:drivers/Adreno740/tests/test_gpuctx.cpp",
-  "kit:drivers/Adreno740/tests/test_hang.cpp",
-  "kit:drivers/Adreno740/tests/test_irq.cpp",
-  "kit:drivers/Adreno740/tests/test_map_here.cpp",
-  "kit:drivers/Adreno740/tests/test_memory.cpp",
-  "kit:drivers/Adreno740/tests/test_plugin_choice.cpp",
-  "kit:drivers/Adreno740/tests/test_pool.cpp",
-  "kit:drivers/Adreno740/tests/test_profile.cpp",
-  "kit:drivers/Adreno740/tests/test_pwrup.cpp",
-  "kit:drivers/Adreno740/tests/test_reset.cpp",
-  "kit:drivers/Adreno740/tests/test_ring.cpp",
-  "kit:drivers/Adreno740/tests/test_sha256.cpp",
-  "kit:drivers/Adreno740/tests/test_shader_log.cpp",
-  "kit:drivers/Adreno740/tests/test_sink.cpp",
-  "kit:drivers/Adreno740/tests/test_smmu_memory.cpp",
-  "kit:drivers/Adreno740/tests/test_smmuctx.cpp",
-  "kit:drivers/Adreno740/tests/test_submit.cpp",
-  "kit:drivers/Adreno740/tests/test_system_memory.cpp",
-  "kit:drivers/Adreno740/tests/test_timer.cpp",
-  "kit:drivers/Adreno740/tests/test_userclient.cpp",
-  "kit:drivers/Adreno740/tests/test_vm.cpp",
-  "kit:drivers/Adreno740/tests/test_vm_alias.cpp",
-  "kit:drivers/Adreno740/tests/test_vm_tree.cpp",
-  "kit:drivers/NativeMobileDisplay/NativeLegacyDisplay.cpp",
-  "kit:patches/xnu/series",
-  "kit:scripts/log/AmethystGpuCxProbe.cpp",
-  "kit:scripts/log/__pycache__/check-boot1.cpython-314.pyc",
-  "kit:scripts/log/build-gpu-g8b3.py",
-  "kit:scripts/log/check-vm-tree.py",
-  "kit:scripts/log/run-archive.py",
-  "project:.scratch/gpu-src/ArmSmmu4K/ArmSmmu4K.c",
-  "project:.scratch/gpu-src/ArmSmmu4K/ArmSmmu4KAudit.c",
-  "project:.scratch/gpu-src/ArmSmmu4K/ArmSmmu4KContext.c",
-  "project:.scratch/gpu-src/ArmSmmu4K/ArmSmmu4KLive.c",
-  "project:.scratch/gpu-src/ArmSmmu4K/ArmSmmu4KProgram.c",
-  "project:.scratch/gpu-src/ArmSmmu4K/ArmSmmu4KStreams.c",
-  "project:.scratch/gpu-src/ArmSmmu4K/ArmSmmu4KTableMemory.c",
-]
-
-[[script]]
 name = "run-archive.py"
-args = ["project:.scratch/tests/vm-tree-_ev7hqlx/good.py", "project:.scratch/tests/vm-tree-_ev7hqlx/good.log"]
+args = ["project:.scratch/tests/vm-tree-_m0s49jc/good.py", "project:.scratch/tests/vm-tree-_m0s49jc/good.log"]
 started_by = "check-vm-tree.py"
 seconds = 0.5
 cpu_seconds = 0.1
-largest_program_mb = 21
+largest_program_mb = 20
 compiler_runs = 0
 archives = []
 reads = []
@@ -7165,11 +7188,11 @@ reads = []
 
 [[script]]
 name = "run-archive.py"
-args = ["project:.scratch/tests/vm-tree-_ev7hqlx/stopped.py", "project:.scratch/tests/vm-tree-_ev7hqlx/stopped.log"]
+args = ["project:.scratch/tests/vm-tree-_m0s49jc/stopped.py", "project:.scratch/tests/vm-tree-_m0s49jc/stopped.log"]
 started_by = "check-vm-tree.py"
 seconds = 0.5
 cpu_seconds = 0.1
-largest_program_mb = 21
+largest_program_mb = 20
 compiler_runs = 0
 archives = []
 reads = []
@@ -7187,11 +7210,11 @@ reads = []
 
 [[script]]
 name = "run-archive.py"
-args = ["project:.scratch/tests/vm-tree-_ev7hqlx/nothing.py", "project:.scratch/tests/vm-tree-_ev7hqlx/nothing.log"]
+args = ["project:.scratch/tests/vm-tree-_m0s49jc/nothing.py", "project:.scratch/tests/vm-tree-_m0s49jc/nothing.log"]
 started_by = "check-vm-tree.py"
 seconds = 0.5
 cpu_seconds = 0.1
-largest_program_mb = 21
+largest_program_mb = 20
 compiler_runs = 0
 archives = []
 reads = []
@@ -7209,11 +7232,11 @@ reads = []
 
 [[script]]
 name = "run-archive.py"
-args = ["project:.scratch/tests/vm-tree-_ev7hqlx/late.py", "project:.scratch/tests/vm-tree-_ev7hqlx/late.log"]
+args = ["project:.scratch/tests/vm-tree-_m0s49jc/late.py", "project:.scratch/tests/vm-tree-_m0s49jc/late.log"]
 started_by = "check-vm-tree.py"
 seconds = 0.5
 cpu_seconds = 0.1
-largest_program_mb = 21
+largest_program_mb = 20
 compiler_runs = 0
 archives = []
 reads = []
@@ -7233,9 +7256,9 @@ reads = []
 name = "build-gpu-gr2c.py"
 args = []
 started_by = "build-gpu-gr2f.py"
-seconds = 145.9
-cpu_seconds = 1246.3
-largest_program_mb = 638
+seconds = 148.4
+cpu_seconds = 1308.3
+largest_program_mb = 670
 compiler_runs = 0
 archives = []
 reads = ["kit:scripts/log/build-gpu-gr2c.py", "kit:scripts/log/check-boot1.py"]
@@ -7244,8 +7267,8 @@ reads = ["kit:scripts/log/build-gpu-gr2c.py", "kit:scripts/log/check-boot1.py"]
 name = "check-boot1.py"
 args = []
 started_by = "build-gpu-gr2c.py"
-seconds = 145.8
-cpu_seconds = 603.8
+seconds = 148.4
+cpu_seconds = 616.2
 largest_program_mb = 183
 compiler_runs = 199
 archives = []
@@ -7458,6 +7481,7 @@ reads = [
   "kit:package/AsteroidsMetalPlugin.mm",
   "kit:package/BootScanoutOwnership.c",
   "kit:package/ShengPlatformPower.cpp",
+  "kit:patches/xnu/amethyst-surface-maker.patch",
   "kit:scripts/log/AmethystBacklight.cpp",
   "kit:scripts/log/AmethystButtons.cpp",
   "kit:scripts/log/AmethystButtons.h",
@@ -7518,6 +7542,7 @@ reads = [
   "kit:scripts/log/AmethystSpmiRead.h",
   "kit:scripts/log/AmethystSpmiWrite.h",
   "kit:scripts/log/AmethystStageScreen.h",
+  "kit:scripts/log/AmethystSurfaceMaker.h",
   "kit:scripts/log/AmethystSwitches.h",
   "kit:scripts/log/AmethystTouchClock.h",
   "kit:scripts/log/AmethystTouchDfs.h",
@@ -7702,9 +7727,9 @@ reads = [
 name = "build-gpu-gr1a.py"
 args = []
 started_by = "build-gpu-gr2c.py"
-seconds = 60.7
-cpu_seconds = 813.1
-largest_program_mb = 638
+seconds = 63.9
+cpu_seconds = 858.3
+largest_program_mb = 670
 compiler_runs = 113
 archives = []
 reads = [
@@ -7856,8 +7881,8 @@ name = "build-gpu-w5c.py"
 args = []
 started_by = "build-gpu-gr1a.py"
 seconds = 0.0
-cpu_seconds = 1246.3
-largest_program_mb = 638
+cpu_seconds = 1308.3
+largest_program_mb = 670
 compiler_runs = 0
 archives = []
 reads = ["kit:scripts/log/build-gpu-w5c.py"]
@@ -7867,8 +7892,8 @@ name = "build-gpu-g8d2.py"
 args = []
 started_by = "build-gpu-w5c.py"
 seconds = 0.0
-cpu_seconds = 813.1
-largest_program_mb = 638
+cpu_seconds = 858.3
+largest_program_mb = 670
 compiler_runs = 0
 archives = []
 reads = ["kit:scripts/log/build-gpu-g8d2.py"]
@@ -7877,9 +7902,9 @@ reads = ["kit:scripts/log/build-gpu-g8d2.py"]
 name = "build-gpu-g8b3.py"
 args = []
 started_by = "build-gpu-g8d2.py"
-seconds = 504.5
-cpu_seconds = 2565.7
-largest_program_mb = 1610
+seconds = 514.1
+cpu_seconds = 2663.4
+largest_program_mb = 1608
 compiler_runs = 140
 archives = []
 reads = [
@@ -7964,6 +7989,7 @@ reads = [
   "kit:scripts/log/AmethystSpmiRead.h",
   "kit:scripts/log/AmethystSpmiWrite.h",
   "kit:scripts/log/AmethystStageScreen.h",
+  "kit:scripts/log/AmethystSurfaceMaker.h",
   "kit:scripts/log/AmethystSwitches.h",
   "kit:scripts/log/AmethystTouchClock.h",
   "kit:scripts/log/AmethystTouchDfs.h",
@@ -8214,9 +8240,9 @@ reads = [
 name = "build-gpu-g8b2.py"
 args = []
 started_by = "build-gpu-g8b3.py"
-seconds = 479.2
-cpu_seconds = 1294.6
-largest_program_mb = 1610
+seconds = 489.0
+cpu_seconds = 1330.4
+largest_program_mb = 1608
 compiler_runs = 48
 archives = []
 reads = [
@@ -8281,6 +8307,7 @@ reads = [
   "kit:scripts/log/AmethystSpmiRead.h",
   "kit:scripts/log/AmethystSpmiWrite.h",
   "kit:scripts/log/AmethystStageScreen.h",
+  "kit:scripts/log/AmethystSurfaceMaker.h",
   "kit:scripts/log/AmethystSwitches.h",
   "kit:scripts/log/AmethystTouchClock.h",
   "kit:scripts/log/AmethystTouchDfs.h",
@@ -8389,9 +8416,9 @@ reads = [
 name = "build-gpu-g8a.py"
 args = []
 started_by = "build-gpu-g8b2.py"
-seconds = 451.7
-cpu_seconds = 1263.0
-largest_program_mb = 1610
+seconds = 460.6
+cpu_seconds = 1297.8
+largest_program_mb = 1608
 compiler_runs = 68
 archives = []
 reads = [
@@ -8422,9 +8449,9 @@ reads = [
 name = "build-gpu-w4.py"
 args = []
 started_by = "build-gpu-g8a.py"
-seconds = 415.1
-cpu_seconds = 1226.8
-largest_program_mb = 1610
+seconds = 422.3
+cpu_seconds = 1260.1
+largest_program_mb = 1608
 compiler_runs = 100
 archives = ["touch-build-w4/libAmethystTouch.a"]
 reads = [
@@ -8485,9 +8512,9 @@ reads = [
 name = "build-gpu-w3.py"
 args = []
 started_by = "build-gpu-w4.py"
-seconds = 352.1
-cpu_seconds = 1166.0
-largest_program_mb = 1610
+seconds = 358.7
+cpu_seconds = 1198.5
+largest_program_mb = 1608
 compiler_runs = 53
 archives = ["gpu-w3-build/libAmethystGpuW3.a", "touch-build-w4/libAmethystTouch.a"]
 reads = [
@@ -8617,8 +8644,8 @@ reads = [
 name = "build-ath11k-wifi.py"
 args = ["kit:vendor/asteroids-wifi/drivers/Ath11kWifi", "kit:scripts/log/wifi-w3-module-build"]
 started_by = "build-gpu-w3.py"
-seconds = 9.2
-cpu_seconds = 9.4
+seconds = 8.9
+cpu_seconds = 9.3
 largest_program_mb = 101
 compiler_runs = 1
 archives = []
@@ -9301,7 +9328,7 @@ name = "fetch-sources.py"
 args = []
 started_by = "build-ath11k-wifi.py"
 seconds = 1.2
-cpu_seconds = 1.2
+cpu_seconds = 1.1
 largest_program_mb = 37
 compiler_runs = 0
 archives = []
@@ -9467,7 +9494,7 @@ name = "prepare-mac80211.py"
 args = []
 started_by = "a shell script"
 seconds = 0.6
-cpu_seconds = 0.7
+cpu_seconds = 0.6
 largest_program_mb = 37
 compiler_runs = 0
 archives = []
@@ -9605,7 +9632,7 @@ name = "prepare-mac80211.py"
 args = ["--subsystem", "cfg80211"]
 started_by = "a shell script"
 seconds = 0.6
-cpu_seconds = 0.6
+cpu_seconds = 0.7
 largest_program_mb = 37
 compiler_runs = 0
 archives = []
@@ -9652,7 +9679,7 @@ name = "fetch-sources.py"
 args = ["--check"]
 started_by = "prepare-mac80211.py"
 seconds = 0.4
-cpu_seconds = 0.4
+cpu_seconds = 0.5
 largest_program_mb = 37
 compiler_runs = 0
 archives = []
@@ -9694,7 +9721,7 @@ args = []
 started_by = "a shell script"
 seconds = 0.5
 cpu_seconds = 0.5
-largest_program_mb = 38
+largest_program_mb = 37
 compiler_runs = 0
 archives = []
 reads = [
@@ -9709,7 +9736,7 @@ args = ["--check"]
 started_by = "prepare-crypto.py"
 seconds = 0.4
 cpu_seconds = 0.4
-largest_program_mb = 38
+largest_program_mb = 37
 compiler_runs = 0
 archives = []
 reads = [
@@ -9748,7 +9775,7 @@ reads = [
 name = "prepare-cfg80211-native.py"
 args = []
 started_by = "a shell script"
-seconds = 0.5
+seconds = 0.4
 cpu_seconds = 0.5
 largest_program_mb = 37
 compiler_runs = 0
@@ -9811,7 +9838,7 @@ args = []
 started_by = "a shell script"
 seconds = 1.2
 cpu_seconds = 1.3
-largest_program_mb = 37
+largest_program_mb = 38
 compiler_runs = 0
 archives = []
 reads = [
@@ -9829,7 +9856,7 @@ args = ["--check"]
 started_by = "prepare-cfg80211-events.py"
 seconds = 0.4
 cpu_seconds = 0.4
-largest_program_mb = 37
+largest_program_mb = 38
 compiler_runs = 0
 archives = []
 reads = [
@@ -9868,9 +9895,9 @@ reads = [
 name = "build-gpu-w2.py"
 args = []
 started_by = "build-gpu-w3.py"
-seconds = 326.0
-cpu_seconds = 1140.0
-largest_program_mb = 1610
+seconds = 332.4
+cpu_seconds = 1172.3
+largest_program_mb = 1608
 compiler_runs = 59
 archives = ["BootLog.o"]
 reads = [
@@ -9900,9 +9927,9 @@ reads = [
 name = "build-log.py"
 args = []
 started_by = "build-gpu-w2.py"
-seconds = 3.9
-cpu_seconds = 3.4
-largest_program_mb = 143
+seconds = 3.4
+cpu_seconds = 3.3
+largest_program_mb = 149
 compiler_runs = 5
 archives = ["BootLog.o", "BootLogStandins.o", "AmethystCpuIdle.o", "BootLogMonitor.o", "BootCrashExport.o"]
 reads = [
@@ -10694,9 +10721,9 @@ reads = ["kit:scripts/log/BootLog.c", "kit:scripts/log/check-msg-write.py"]
 name = "build-gpu-w1.py"
 args = []
 started_by = "build-gpu-w2.py"
-seconds = 285.2
-cpu_seconds = 1101.3
-largest_program_mb = 1610
+seconds = 291.7
+cpu_seconds = 1133.4
+largest_program_mb = 1608
 compiler_runs = 24
 archives = ["gpu-w3-build/libAmethystGpuW3.a"]
 reads = [
@@ -10729,9 +10756,9 @@ reads = [
 name = "build-gpu-n3b.py"
 args = []
 started_by = "build-gpu-w1.py"
-seconds = 270.2
-cpu_seconds = 1086.5
-largest_program_mb = 1610
+seconds = 276.4
+cpu_seconds = 1118.3
+largest_program_mb = 1608
 compiler_runs = 24
 archives = []
 reads = [
@@ -10766,18 +10793,18 @@ reads = ["kit:configs/wifi-fw-pins.txt", "kit:scripts/log/AmethystWifiFwPins.h",
 
 [[script]]
 name = "make-wifi-fat-image.py"
-args = ["project:.scratch/tests/tmp02ey8as7/fat16", "fat16"]
+args = ["project:.scratch/tests/tmp6w_x7oxz/fat16", "fat16"]
 started_by = "build-gpu-n3b.py"
 seconds = 0.3
-cpu_seconds = 0.3
-largest_program_mb = 38
+cpu_seconds = 0.4
+largest_program_mb = 37
 compiler_runs = 0
 archives = []
 reads = ["kit:configs/wifi-fw-pins.txt", "kit:scripts/log/make-wifi-fat-image.py"]
 
 [[script]]
 name = "make-wifi-fat-image.py"
-args = ["project:.scratch/tests/tmp02ey8as7/fat32", "fat32"]
+args = ["project:.scratch/tests/tmp6w_x7oxz/fat32", "fat32"]
 started_by = "build-gpu-n3b.py"
 seconds = 0.4
 cpu_seconds = 0.4
@@ -10791,8 +10818,8 @@ name = "build-touch.py"
 args = []
 started_by = "build-gpu-n3b.py"
 seconds = 10.6
-cpu_seconds = 10.6
-largest_program_mb = 122
+cpu_seconds = 10.7
+largest_program_mb = 124
 compiler_runs = 24
 archives = ["touch-build-w4/libAmethystTouch.a"]
 reads = [
@@ -11573,9 +11600,9 @@ reads = [
 name = "build-gpu-g7f2k.py"
 args = []
 started_by = "build-gpu-n3b.py"
-seconds = 246.9
-cpu_seconds = 1063.4
-largest_program_mb = 1610
+seconds = 252.1
+cpu_seconds = 1094.2
+largest_program_mb = 1608
 compiler_runs = 3
 archives = ["gpu-w3-build/libAmethystGpuW3.a"]
 reads = [
@@ -11826,9 +11853,9 @@ reads = [
 name = "build-gpu-g7d3.py"
 args = []
 started_by = "build-gpu-g7f2k.py"
-seconds = 246.3
-cpu_seconds = 1062.9
-largest_program_mb = 1610
+seconds = 251.6
+cpu_seconds = 1093.8
+largest_program_mb = 1608
 compiler_runs = 67
 archives = ["gpu-w3-build/libAmethystGpuW3.a"]
 reads = [
@@ -11888,6 +11915,7 @@ reads = [
   "kit:scripts/log/AmethystSmc.c",
   "kit:scripts/log/AmethystSpmiRead.h",
   "kit:scripts/log/AmethystStageScreen.h",
+  "kit:scripts/log/AmethystSurfaceMaker.h",
   "kit:scripts/log/AmethystSwitches.h",
   "kit:scripts/log/GpuPowerBoard.h",
   "kit:scripts/log/GpuPowerMode.h",
@@ -12489,9 +12517,9 @@ reads = [
 name = "check-gpu-chain.py"
 args = ["--no-cache"]
 started_by = "build-gpu-g7d3.py"
-seconds = 177.6
-cpu_seconds = 994.9
-largest_program_mb = 1610
+seconds = 182.8
+cpu_seconds = 1025.5
+largest_program_mb = 1608
 compiler_runs = 224
 archives = []
 reads = [
@@ -12549,6 +12577,7 @@ reads = [
   "kit:scripts/log/AmethystSpmiRead.h",
   "kit:scripts/log/AmethystSpmiWrite.h",
   "kit:scripts/log/AmethystStageScreen.h",
+  "kit:scripts/log/AmethystSurfaceMaker.h",
   "kit:scripts/log/AmethystSwitches.h",
   "kit:scripts/log/AmethystTouchClock.h",
   "kit:scripts/log/AmethystTouchDfs.h",
@@ -12900,8 +12929,8 @@ reads = [
 name = "check-rtc.py"
 args = []
 started_by = "build-gpu-g7d3.py"
-seconds = 44.1
-cpu_seconds = 43.6
+seconds = 44.2
+cpu_seconds = 43.8
 largest_program_mb = 188
 compiler_runs = 30
 archives = []
@@ -12979,9 +13008,9 @@ lines = [
   "PASS screen: -804 before -802, -803, -810, -812 and -816, at once; a stop code of the GPU reset stays; the switch off changes nothing; mutants 4/4 caught",
   "PASS sources: first record takes no lock and no memory and comes before every row; other storage writes unchanged; the record before the close; backboardd rows only with bit 37",
   "PASS sources: the hang check has its own thread and time, a reset is announced before it touches the GPU, start-up waits keep their 50 ms",
-  "PASS job 20: ok: 19 ms, other calls meanwhile #, none waited over # us",
-  "PASS job 95: ok: # ms, other calls meanwhile #, none waited over # us",
-  "PASS job 379: ok: # ms, other calls meanwhile #, none waited over # us",
+  "PASS job 20: ok: 19 ms, other calls meanwhile 36, none waited over # us",
+  "PASS job 95: ok: 94 ms, other calls meanwhile 171, none waited over # us",
+  "PASS job 379: ok: 378 ms, other calls meanwhile #, none waited over # us",
   "PASS job 2000: ok: 2000 ms, other calls meanwhile #, none waited over # us",
   "PASS time: ok",
   "PASS reset: ok: both waits ended # us after the reset began (it took 120 ms)",
@@ -13000,6 +13029,9 @@ lines = [
   "PASS lock on: changes after the off in g9a-wait's order: 1; random orders 3000, 1388 of them went off",
   "PASS lock off: the same trace as f8edf85 (c0b9533d855177a1); there the screen changes 91 times after the off",
   "PASS check-hold: planted bugs 18/18 caught",
+  "PASS sources: after the call, only IOSurface, no row under the lock, bit 49",
+  "PASS table: maker, earlier takers, numbers given again, maker not seen; planted bugs 35/35 caught",
+  "PASS board: bit 49 alone, one verdict at T=120, 1 or -897, an old kernel says so; planted bugs 9/9 caught",
   "PASS same: 1200000 random steps, old and new code give the same answers, page tables and TLB orders (ASan, UBSan)",
   "PASS board: [vmf] uptime 628000 ms, 5000 ms: 272 GPU buffers freed (583 MiB), total 4000 us, longest 90 us; free calls 272 held the driver lock 6000 us; tree on, address spaces 7; verdict 1",
   "PASS board: switch before the first address space, one row per 5 s, memory last in every free, run-archive.py loud in 3 of 3 failures, patch order 2 right and 4 wrong",
@@ -13730,8 +13762,8 @@ lines = [
   "PASS check-gpu-g4a",
   "PASS handover: __ZL17board_gpu_context global in NativeAdrenoGpuContext.o, nothing else changed",
   "PASS bindings: 3 IOAcceleratorES addresses and IOGPUFamily text equal the audited base in native-owner-mobile-graphics-candidate.macho",
-  "PASS: 364 imports all present in the kernel",
-  "PASS build-gpu-w3 (NativeAdreno-2f09394): kit:scripts/log/gpu-w3-build/libAmethystGpuW3.a e152f7777f952ebf, 43 objects, 364 imports",
+  "PASS: # imports all present in the kernel",
+  "PASS build-gpu-w3 (NativeAdreno-2f09394): kit:scripts/log/gpu-w3-build/libAmethystGpuW3.a bd499c73c4ade1d7, 43 objects, 365 imports",
   "PASS exports: libAmethystGpuW3.a defines _native_adreno_fences, _native_adreno_fences_detail",
   "PASS survey: libAmethystGpuW3.a defines _amethyst_dram_survey (gated by amethyst-dram-map=1)",
   "PASS g7f2a: libAmethystGpuW3.a defines _native_adreno_map_outer, _native_adreno_map_slow_ms",

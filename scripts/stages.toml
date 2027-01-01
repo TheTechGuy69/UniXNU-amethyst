@@ -16235,7 +16235,7 @@ forbid = [
 ]
 
 [g9a-nm-fix-2]
-# Owner 2027-01-01 (PLAN-gpu-G9.md 22): g9a-nm-fix-1 + rows about video colours (bit 43: 8186201110519 -> 16982294132727), a new signed NativeMetal (patch 0008). Wallpaper only, about 2 minutes, verdict T=120. -3, -4 and -5 are this image with fix A, B or proof C in the same argument.
+# Owner 2027-01-01 (PLAN-gpu-G9.md 22): g9a-nm-fix-1 + rows about video colours (bit 43) + which process made the pictures that backboardd shows (bit 49, kernel only): 8186201110519 -> 579932247554039, a new signed NativeMetal (patch 0008). Wallpaper only, about 2 minutes, verdict T=120. -3, -4 and -5 are this image with fix A, B or proof C in the same argument.
 builder = "scripts/log/build-gpu-g9a.py"
 loud_archive = true
 archive_log = "~/unixnu/verify-g9a-nm-fix-2/archive-build.log"
@@ -16294,12 +16294,14 @@ expect = [
   "AMETHYST GPU-GR: [nmw] switch: a GPU wait lasts as long as it was asked for 1\n",
   "AMETHYST G8: [nmh] switch: a presenter that goes off leaves one still picture 1\n",
   "AMETHYST GPU-GR: [nmp] switch: video colours: rows 1, A aligned copy 0, B fresh buffer 0, C built-in BT.709 0 (16 to 235: 0)\n",
+  "AMETHYST GPU-GR: [nms] switch: who made the pictures that backboardd shows 1\n",
   "s NativeMetal's FIRST FRAME is finished, ",
   "AMETHYST WIFI: w3 done verdict=1 step=pass ",
 ]
 # -893 (no video drawn from two planes) is an answer here, not a failure, as long as the plugin told a surface.
 # The verdict is at T=120 (one question per boot): the minute rows of 60 and 120 s count; what needs a hang or ten minutes is not asked for.
 expect_re = [
+  "\\[nms\\] t=120 s large or video pictures made [0-9]+, taken by backboardd [1-9][0-9]* .*, verdict (1|-897)\\n",
   "\\[nmp\\] t=120 s video surfaces [0-9]+, one-texture video surfaces [0-9]+, large others [0-9]+, draws told [0-9]+ .*, verdict (1|-893)\\n",
   "\\[nmp\\] t=[0-9]+ s [A-Za-z]+ #[0-9]+ (video surface|ONE-TEXTURE VIDEO surface|large surface, no video format,) ",
   "\\[nmw\\] t=(60|120) s waits [1-9][0-9]*, longest .*; wrong 0, (code|verdict) 1\\n",

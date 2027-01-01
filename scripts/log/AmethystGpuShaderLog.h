@@ -9,6 +9,7 @@
 #include "AmethystSwitches.h"
 #include "NativeAdrenoShaderLog.h"
 #include "AmethystGpuPicture.h"   // g9a-nm-fix-2: rows about videos come through the same ring
+#include "AmethystSurfaceMaker.h"
 #define ASL_MOST 24u
 extern "C" {
 void native_adreno_shader_log_setup(void) __attribute__((weak));
@@ -22,6 +23,7 @@ static inline void asl_setup() {
     if (gAslOn) native_adreno_shader_log_setup();
     IOLog("AMETHYST GPU-GR: [g9s] switch: shaders compiled on the phone are logged %d%s\n", gAslOn, want && !gAslOn ? " (WANTED, BUT NOT IN THIS DRIVER)" : "");
     agp_setup();
+    nms_setup();
 }
 // The words for NMV2RefusalNote.h's Why (patches/nativemetal 0007); check-nativemetal-notes.cpp holds the two together.
 static inline void asl_refused(unsigned t, const NativeAdrenoShaderRow &r) {
@@ -44,6 +46,7 @@ static inline void asl_refused(unsigned t, const NativeAdrenoShaderRow &r) {
 static inline void asl_second(unsigned t) {
     static NativeAdrenoShaderRow r[ASL_MOST];
     static NativeAdrenoShaderTotals last;
+    nms_second(t);
     if (!gAslOn && !gAgpOn) {agp_second(t); return;}
     NativeAdrenoShaderTotals now = {};
     const unsigned n = native_adreno_shader_log_read(r, ASL_MOST, &now);

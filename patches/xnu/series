@@ -26,3 +26,4 @@ amethyst-ca-env.patch
 amethyst-lookup-watch.patch
 amethyst-w5c.patch
 amethyst-fault-exit.patch
+amethyst-surface-maker.patch
