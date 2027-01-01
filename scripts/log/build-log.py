@@ -53,7 +53,7 @@ def compile_command(record, source, obj, extra, drop_own_define):
             command.append(arg)
         i += 1
     if os.environ.get('AMETHYST_COMMANDS'):   # run-archive.py: what was compiled and how (archive_inputs.py)
-        with open(os.environ['AMETHYST_COMMANDS'], 'a') as f: f.write(json.dumps(dict(src=str(source), obj=str(obj), cwd=record['directory'], argv=command + extra)) + '\n')
+        with open(os.environ['AMETHYST_COMMANDS'], 'a') as f: f.write(json.dumps(dict(src=str(source), obj=str(obj), cwd=record['directory'], argv=command + extra, env={k: v for k, v in os.environ.items() if k.startswith('AMETHYST_') and k not in ('AMETHYST_COMMANDS', 'AMETHYST_LANE', 'AMETHYST_SCRATCH', 'AMETHYST_JOBS')})) + '\n')
     result = subprocess.run(command + extra, cwd=record['directory'], capture_output=True, text=True)
     (KIT / (obj.stem + '-compile.log')).write_text(result.stdout + result.stderr)
     if result.returncode:
@@ -79,5 +79,6 @@ if __name__ == '__main__':
     print('PASS: compiled BootCrashExport.c (bsd recipe)')
     # Both must resolve their XNU symbols; check the log object's own imports.
     undefined = subprocess.check_output(['llvm-nm', '-u', str(KIT / 'BootLog.o')], text=True)
-    (KIT / 'BootLog-undefined.txt').write_text(undefined)
+    listed = KIT / 'BootLog-undefined.txt'   # in git: written only when it differs, or archive_inputs.py sees a source that changed during the build
+    if not listed.is_file() or listed.read_text() != undefined: listed.write_text(undefined)
     print('BootLog.o imports', len(undefined.splitlines()), 'symbols')

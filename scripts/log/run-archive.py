@@ -2,6 +2,7 @@
 # SPDX-License-Identifier: BSD-2-Clause-Patent
 """Runs a GPU archive builder and says whether it worked. The exit code is the builder's; nothing can hide it (2026-12-30: a job whose last command was
 "df" reported success although a check had stopped the builder, and the old archive was still there).
+First preflight.py: would it compile and link? If not, the build does not start.
 usage: run-archive.py [--no-reuse] [--serial] <builder.py> <log file>
 Reuse: when nothing that goes into the outputs changed since the last run in which every check passed (archive_inputs.py), nothing is built; changed files that only
 tests read are named, their tests are the gate's business. --no-reuse: milestones, or a doubt.
@@ -55,6 +56,7 @@ def main():
     args = [a for a in sys.argv[1:] if not a.startswith('--')]; opts = {a for a in sys.argv[1:] if a.startswith('--')}
     if len(args) != 2 or opts - {'--no-reuse', '--serial'}: raise SystemExit(__doc__)
     builder, log = Path(args[0]).resolve(), Path(args[1]).expanduser().resolve(); ok = Path(str(ARCHIVE) + '.ok'); real = 'AMETHYST_ARCHIVE' not in os.environ
+    pre = KIT / 'preflight.py' if real else os.environ.get('AMETHYST_TEST_PREFLIGHT')   # a test names its own, a real build cannot
     if real:
         sys.path.insert(0, str(KIT)); import archive_inputs as ai
         if '--no-reuse' not in opts:
@@ -65,9 +67,13 @@ def main():
                 if why: print(f'{len(why)} files that only tests read changed; their tests must still run (unixnu_build.py gate):\n  ' + '\n  '.join(why))
                 return 0
             print(f'ARCHIVE REBUILD, {len(why)} reasons:\n  ' + '\n  '.join(why[:40]) + ('\n  ...' if len(why) > 40 else ''), flush=True)
+    ok.unlink(missing_ok=True)   # before anything can fail: an old archive cannot pass
+    if pre and subprocess.run([sys.executable, str(pre), '--pinned', '--builder', builder.name]).returncode not in (0, 2):   # seconds instead of minutes (owner 2027-01-01)
+        print(f'{"!" * 70}\nARCHIVE BUILD NOT STARTED: {builder.name}: preflight says it would fail (above). Nothing was built.\n{"!" * 70}', file=sys.stderr, flush=True); return 1
+    if real:
         ai.COMMANDS.parent.mkdir(exist_ok=True); ai.NOT_GOOD.write_text(f'{builder.name}, started {time.strftime("%Y-%m-%d %H:%M:%S")}: not finished, or a check failed. Never reuse what is here; only a full run that passes removes this file.\n')
         ai.RECORD.unlink(missing_ok=True); ai.COMMANDS.unlink(missing_ok=True); os.environ['AMETHYST_COMMANDS'] = str(ai.COMMANDS)
-    ok.unlink(missing_ok=True); before = ARCHIVE.stat().st_mtime_ns if ARCHIVE.is_file() else 0; t = time.time()
+    before = ARCHIVE.stat().st_mtime_ns if ARCHIVE.is_file() else 0; t = time.time()
     rc, peak, how = run(builder, log, (real or 'AMETHYST_TEST_HALVES' in os.environ) and '--serial' not in opts and "AMETHYST_LANE" in builder.read_text())
     why = f'the builder stopped with exit code {rc}' if rc else 'the builder wrote no archive' if not ARCHIVE.is_file() or ARCHIVE.stat().st_mtime_ns == before else ''
     if why:
@@ -78,6 +84,7 @@ def main():
         ai.NOT_GOOD.unlink(missing_ok=True)
         try: ai.save(builder, t)
         except ai.CannotTell as e: ai.RECORD.unlink(missing_ok=True); print(f'note: no reuse next time: {e}')
+        import preflight; preflight.save(builder)
     sha = hashlib.sha256(ARCHIVE.read_bytes()).hexdigest(); ok.write_text(f'{builder.name} {sha}\n')
     print(f'ARCHIVE BUILD OK: {builder.name}, {time.time() - t:.0f} s, {how}, peak RAM of the PC {peak / 1e9:.1f} GB, sha256 {sha}', flush=True); return 0
 if __name__ == '__main__':

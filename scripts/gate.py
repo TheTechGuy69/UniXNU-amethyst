@@ -18,7 +18,8 @@ FULL = [   # first match decides, before AREAS
 AREAS = [   # area, files, its tests (scripts/log/...); every part of them, no cache
     ('GPU memory', ('*NativeAdreno/NativeAdreno[VM]*', '*NativeAdreno/tests/test_vm*', '*NativeAdreno/tests/test_*mem*', '*ArmSmmu4K*', '*check-vm-tree.py', '*gpu-*-pin.txt'), (['check-vm-tree.py'],)),
     ('display and presenter', ('kit:drivers/NativeMobileDisplay/*', '*check-f0-display*', '*check-sp1*', '*check-boot1.py', '*build-native-legacy-display.py', '*check-gop*', '*check-stage-screen*'), (['check-boot1.py'], ['build-gpu-gr2c.py', 'checks'])),
-    ('archive tools', ('*archive_inputs.py', '*run-archive.py', '*scripts/gate.py'), (['test_archive_inputs.py'], ['test_gate.py'])),
+    ('archive tools', ('*archive_inputs.py', '*run-archive.py', '*scripts/gate.py'), (['test_archive_inputs.py'], ['test_gate.py'], ['test_preflight.py'])),
+    ('preflight', ('*scripts/log/preflight.py', '*test_preflight.py'), (['test_preflight.py'],)),
     ('log1 and sp2-ask', ('*AmethystAsk.h', '*check-log1-sp2.py'), (['check-log1-sp2.py'],)),
 ]
 NO_TESTS = ('switches (AMETHYST_*)', 'builder', 'command and flags: *', '*.gitignore')   # follow from other files, or are recorded with the archive

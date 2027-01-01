@@ -53,7 +53,8 @@ def main():
         c = copy.deepcopy(d['commands']); c[0]['argv'].append('-I/none'); c[0]['src'] = c[0]['argv'][-1]; c[0]['argv'].append('/none.c')
         try: ai.compiler_reads(c); need(False, 'a compile that fails')
         except ai.CannotTell: pass
-        try: ai.now(builder, d['commands'], started=0); need(False, 'a file changed during the build')
+        ai.now(builder, d['commands'], started=time.time())   # nothing is newer than this moment: accepted
+        try: ai.now(builder, d['commands'], started=1); need(False, 'a file changed during the build')
         except ai.CannotTell: pass
         # the two halves: each can fail, the RAM limit repeats the checks alone
         b = tmp / 'b.py'; arc = tmp / 'a.a'
@@ -67,6 +68,6 @@ def main():
         rc, t, ok = go('if L=="checks":time.sleep(1);sys.exit("late no")\nA.write_text("x")\n'); need(rc and not ok and 'late no' in t, f'the checks half failed after the archive: {rc} {t}')
         rc, t, ok = go('if L=="build":A.write_text("x");sys.exit("build no")\ntime.sleep(3)\n'); need(rc and not ok and 'build no' in t, f'the build half failed: {rc} {t}')
         rc, t, ok = go('Path(sys.argv[0]+"."+L).open("a").write("x")\nif L=="build":time.sleep(2);A.write_text("x")\nelse:time.sleep(1)\n', AMETHYST_MAX_RAM_GB='0.1'); need(rc == 0 and ok and 'again alone' in t, f'RAM limit: {rc} {t}')
-        rc, t, ok = go('f=Path(sys.argv[0]+".n")\nif L=="build":time.sleep(2);A.write_text("x")\nelif f.exists():sys.exit("second time no")\nelse:f.write_text("");time.sleep(9)\n', AMETHYST_MAX_RAM_GB='0.1'); need(rc and not ok, f'RAM limit, then a failure: {rc} {t}')
+        rc, t, ok = go('f=Path(sys.argv[0]+".n")\nif L=="build":time.sleep(2);f.write_text("");A.write_text("x")\nelif f.exists():sys.exit("second time no")\nelse:time.sleep(9)\n', AMETHYST_MAX_RAM_GB='0.1'); need(rc and not ok and 'second time no' in t, f'RAM limit, then a failure: {rc} {t}')
     print('PASS a flag, a switch, the builder, each output, a hiding header, 6 bad records, a file changed during the build, the two halves (3 failures, RAM limit twice)')
 if __name__ == '__main__': main()
