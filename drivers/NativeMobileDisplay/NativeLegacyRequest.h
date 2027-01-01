@@ -425,6 +425,9 @@ static inline int native_legacy_take_head(unsigned char *queue, const void *requ
 // gr2f: bit 36 (34 and 35 are log1's and sp2-ask's) is the GPU driver's tree of mappings; the probe sets it, the display only names it in the [vmf] row.
 // gr2f-log: bit 37, a GPU fault's -804 before the presenter's own codes. 64 bits, display only (the probe has its own copy, AMS_FAULT).
 #define NATIVE_LEGACY_BIT_FAULT (1ull<<37)
+// g9a-nm-fix-1: bit 42 (41 is the long wait, the GPU driver's), the flicker lock. Only together with NativeMetal (38) and kb13 (32).
+#define NATIVE_LEGACY_BIT_HOLD (1ull<<42)
+#define NATIVE_LEGACY_HOLD_NEEDS (NATIVE_LEGACY_BIT_HOLD|(1ull<<38)|NATIVE_LEGACY_BIT_EVICT)
 // native_legacy_f0: queue kicks that came while the GPU still copied a frame, frames taken a second time (offer or CPU copy) while the GPU
 // still copied them, refused retirements, refused retirements after which the queue was let go on.
 enum {NATIVE_LEGACY_F0_KICKS=0,NATIVE_LEGACY_F0_TWICE=1,NATIVE_LEGACY_F0_REFUSED=2,NATIVE_LEGACY_F0_RELEASED=3,NATIVE_LEGACY_F0_WORDS=4};

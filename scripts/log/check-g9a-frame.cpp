@@ -39,7 +39,7 @@ bool native_adreno_fences(uint32_t *s, uint32_t *r) {*s = *r = 75 + (gMs > 27000
 volatile uint32_t native_adreno_hang_fence, native_legacy_cpu_shown, native_gop_overdue_rows, native_legacy_backlog;
 volatile uint64_t native_gop_gpu_offers, native_gop_gpu_completions, native_gop_gpu_failures, native_gop_gpu_abandoned, native_gop_gpu_expired, native_gop_gpu_refused_off, native_gop_gpu_refused, native_gop_gpu_stale,
     native_gop_gpu_last_done, native_gop_gpu_counted_failures, native_gop_handoff_refused, native_gop_wait_stats[7];
-volatile uint32_t native_gop_gpu_off;
+volatile uint32_t native_gop_gpu_off, native_gop_held, native_gop_copy_out;
 extern volatile uint64_t native_adreno_busy[16] __attribute__((weak));
 int native_adreno_turn_snapshot(char *, unsigned, unsigned) __attribute__((weak));
 extern volatile uint32_t native_adreno_teardown[8] __attribute__((weak));

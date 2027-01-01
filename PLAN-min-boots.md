@@ -396,7 +396,7 @@ Set by nobody: `native_adreno_cached_read32`, `native_adreno_line_audit`.
 
 The shader cache is made new once after the change, so first openings are slower in this boot.
 Not part of this value and not changed: level 3 bank swizzle. Our GPU and Turnip both say off; today's Linux and Qualcomm's driver have it on. Both sides agree, so it garbles nothing.
-The bank bit (15) assumes LPDDR5; the memory type is not proven.
+The bank bit (15) assumes LPDDR5. Corrected 2027-01-01: the phone reports LPDDR4X (ddr_device_type 7, WORKING-BOOT.md), so 15 is probably wrong and 14 right; not tested on the phone.
 
 ### Presenter rule
 - A frame that is late when a hang is called is set aside. It is dropped only if the recovery worked and the hung job was another app's. Else it counts.
@@ -944,10 +944,10 @@ Commit: pass "OUR tube", fail "the people may not watch".
 | CPU 0-3 | 1593 MHz asked for, 1017-1593 seen | 1713 / 1551 MHz | nobody in our build; start-up firmware | values PROVEN (two looks per boot), who GUESS |
 | CPU 4-6 | 2400 MHz | 1498 MHz | same | same |
 | CPU 7 | 2496 MHz, once 1094 | 1642 / 1651 MHz | same | same |
-| L3 cache | not known | not in the samples; max 1708.8 MHz | not known | our device tree has no address for it |
+| L3 cache | not known | not in the samples; max 1708.8 MHz | not known | our device tree has no address for it; mainline milos.dtsi has: 0x17d90000 (qcom,milos-epss-l3), read on bluekyeet's phone, not yet on ours |
 
 - "Nobody votes for memory speed" is wrong here: we vote, one step below Android.
-- Android's CPU values would slow down cores 4-7. **No CPU vote in sp1a.** No L3 vote either: no proven address.
+- Android's CPU values would slow down cores 4-7. **No CPU vote in sp1a.** No L3 vote either: the address is known (0x17d90000, corrected 2027-01-01), but bluekyeet's phone already ran it at 1497 of 1708 MHz, so there is little to gain. Read only, lowest priority.
 - Android draws 1 fish at a lower GPU clock than ours. **A low GPU clock is not our problem with 1 fish** (as long as the real clock is near 763 MHz).
 
 ### Where the time goes with 1 fish (gr2b, gr2c; the aquarium windows are GUESSED)

@@ -4,7 +4,7 @@ The only source. New error = next free number, always counting up. Never reuse, 
 `python3 scripts/errorcodes.py check` runs before every image build; boot tables come from `errorcodes.py table <codes>`.
 
 - Ranges: -8xx GPU, screen, GR. -16xx 16 KB pages. -17xx battery. -18xx saving. -19xx page flips.
-- **Next free: -890** (GPU, screen, GR).
+- **Next free: -893** (GPU, screen, GR).
 - Kinds: failure, not judged, warning, planned (number taken, in no image yet), reserved (planned once, never used), retired.
 - First cause wins; a follow-up is shown after it: `-861 (then -804)`.
 - Old logs keep their old meaning: up to and including gr1b, and in images built from gr1b without a GR change (hb1, w6-fast), -851, -858
@@ -90,6 +90,8 @@ The only source. New error = next free number, always counting up. Never reuse, 
 | -888 | fault or hangs | G9 | - | NativeMetal: a GPU memory fault or three different stuck jobs, back to Turnip (after a fault the GPU stays closed until the next start) | Finish the run, restart, pull the log | failure | g9a |
 | -889 | not loaded | G9 | - | NativeMetal: backboardd was told its name but never opened the GPU within 60 s, back to Turnip | Finish the run, restart, pull the log | failure | g9a |
 | -890 | refused | G9 | - | NativeMetal refused a pipeline; the row says which number it did not know. The process that asked mostly ends right after it; if that happens twice, -887 follows | Finish the run, restart, pull the log | failure | g9a-color |
+| -891 | picture held | G9 | - | The presenter is off (three late or failed frames in this start): the screen keeps one still picture until the restart, on purpose, so that nothing can flicker. Sound, power and volume go on | Hold the power button until the phone restarts, pull the log | failure | g9a-nm-fix-1 |
+| -892 | wait ended wrongly | G9 | - | A GPU wait said "time up" before its caller's time, or its clock stood still; the row [nmw] counts them. NativeMetal may take that for a broken GPU | Finish the run, restart, pull the log | failure | g9a-nm-fix-1 |
 
 ## Planned on other branches
 

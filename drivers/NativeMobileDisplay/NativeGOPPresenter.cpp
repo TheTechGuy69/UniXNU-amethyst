@@ -49,6 +49,9 @@ volatile uint64_t native_gop_gpu_offers,native_gop_gpu_completions,native_gop_gp
 // otherwise (no waiting client / one pending), stale completions; native_gop_gpu_off = 1 once 3 failures switched the presenter off.
 volatile uint64_t native_gop_gpu_expired,native_gop_gpu_refused_off,native_gop_gpu_refused,native_gop_gpu_stale;
 volatile uint32_t native_gop_gpu_off;
+// g9a-nm-fix-1, for the display's flicker lock, written under gate before anybody is told: the presenter is off and the picture is to be held; a copy
+// the display gave up at its deadline may still land on the screen.
+volatile uint32_t native_gop_held,native_gop_copy_out;
 volatile uint64_t native_gop_gpu_last_done,native_gop_gpu_counted_failures;   // GR-1b: the newest finished swap's number (late ones too); the failures the 3-failure limit counts
 volatile uint64_t native_gop_handoff_refused;   // G8a: hand-off calls from a process other than backboardd
 /* waitSwap: [0] calls, [1] timeouts, [2] the requested timeout of the last call (ms), [3] time the last timed-out call really waited (ns), [4] the shortest
@@ -180,6 +183,8 @@ bool NativeGOPPresenter::start(IOService *provider) {
     IOLockLock(gate);st.gpu_mode=gpuMode;st.online=1;st.warmup_swaps=NGS_WARMUP_SWAPS;
     {uint32_t sw=0;st.rule=PE_parse_boot_argn("amethyst-webkit-lc",&sw,sizeof sw) && (sw&NATIVE_LEGACY_BIT_PRESENT);}   // gr2b
     {uint64_t wide=0;st.evict=PE_parse_boot_argn("amethyst-webkit-lc",&wide,sizeof wide) && (wide&NATIVE_LEGACY_BIT_EVICT);}   // kb13
+    {uint64_t wide=0;st.hold=PE_parse_boot_argn("amethyst-webkit-lc",&wide,sizeof wide) && (wide&NATIVE_LEGACY_HOLD_NEEDS)==NATIVE_LEGACY_HOLD_NEEDS;}
+    IOLog("AMETHYST G8: [nmh] switch: a presenter that goes off leaves one still picture %d\n",st.hold);   // g9a-nm-fix-1
     {uint64_t wide=0;faultFirst=PE_parse_boot_argn("amethyst-webkit-lc",&wide,sizeof wide) && (wide&NATIVE_LEGACY_BIT_FAULT);}   // gr2f-log
    
 #if AMETHYST_G8D
@@ -244,12 +249,13 @@ void NativeGOPPresenter::publish() {
     native_gop_gpu_offers=st.offers;native_gop_gpu_completions=st.completions;native_gop_gpu_abandoned=st.abandoned;
     native_gop_gpu_expired=st.expired;native_gop_gpu_refused_off=st.refused_off;native_gop_gpu_refused=st.refused;native_gop_gpu_stale=st.stale;
     native_gop_gpu_off=st.disabled?1:0;
+    native_gop_copy_out=st.swap.offered && st.swap.expired?1:0;native_gop_held=st.hold && st.disabled?1:0;
     native_gop_gpu_last_done=st.last_done;native_gop_gpu_counted_failures=st.failures;
 }
 // gr2b: how long an off lasts (the switch-off row); racy reads of two words, a log text only.
 const char *NativeGOPPresenter::retryText() {
     const NativeGOPPresenter *p=gHandoff;
-    return p && p->st.rule && !p->st.no_retry && p->st.retries<NGS_RETRIES?"a calm time has passed":"reboot";
+    return p && p->st.hold?"never: the picture is held still, code -891":p && p->st.rule && !p->st.no_retry && p->st.retries<NGS_RETRIES?"a calm time has passed":"reboot";
 }
 // A transition's consequences, outside gate: release the frame's mapping and descriptor, tell the display (0 = retire the swap, else it takes
 // the CPU copy), and log the switch-off once.
@@ -261,7 +267,7 @@ void NativeGOPPresenter::act(const NgsAction &a) {
     if(a.notify && a.status)__atomic_fetch_add(&native_gop_gpu_failures,1,__ATOMIC_RELAXED);
     if(a.x_row){char line[200];if(ngr_x_row(line,sizeof line,&a.x)>0)IOLog("AMETHYST G8: %s\n",line);}   // G8a boot 4
     if(a.switched_off)IOLog("AMETHYST G8: [g8o] uptime %llu ms presenter OFF\n",(unsigned long long)ngsNowMs());
-    if(a.switched_off)IOLog("g8 presenter off: %u failures in this boot; every frame takes the CPU copy until %s\n",NGS_FAILURE_LIMIT,NativeGOPPresenter::retryText());
+    if(a.switched_off)IOLog("g8 presenter off: %u failures in this boot; %s until %s\n",NGS_FAILURE_LIMIT,native_gop_held?"no new frame":"every frame takes the CPU copy",NativeGOPPresenter::retryText());
     if(a.evicted)IOLog("AMETHYST G8: [g8e] uptime %llu ms frame %llu let go: %s\n",(unsigned long long)ngsNowMs(),(unsigned long long)a.evicted_frame,
                        a.evicted==NGS_EV_UNSEEN?"nobody picked it up in 100 ms":a.evicted==NGS_EV_NOMAP?"it could not be mapped in time":"the process that held it is gone");
     if(a.notify)native_legacy_gpu_complete(a.display,a.status);

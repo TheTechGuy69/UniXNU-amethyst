@@ -99,6 +99,7 @@ typedef struct {
     int evict;                           // kb13's switch
     uint64_t client, evicted[NGS_EV_KINDS];   // client: the process of the newest WAIT
     NgsFall fall;
+    int hold;                            // g9a-nm-fix-1 (the flicker lock): off stays off until the restart, the display holds its picture
 } NgsState;
 #define NGS_CALM_MS 60000u
 #define NGS_RETRIES 3u
@@ -141,7 +142,7 @@ static inline void ngs_window(NgsState *s, int open, int failed, NgsAction *a) {
         if (!s->window) s->window_overdue = s->overdue;
         if (!s->window && s->rule && s->swap.offered && s->swap.overdue && s->swap.sequence > s->warmup_swaps && s->failures && s->overdue) {
             s->held = 1; --s->failures; --s->window_overdue;
-            if (s->swap.switched_off) {s->swap.switched_off = 0; s->disabled = 0; ++s->ons;}
+            if (s->swap.switched_off && !s->hold) {s->swap.switched_off = 0; s->disabled = 0; ++s->ons;}
         }
         s->window = 1; s->off_seen_ms = 0;
         return;
@@ -170,6 +171,7 @@ static inline void ngs_x(NgsState *s, const NgsSwap *w, int outcome, int status,
 
 // gr2b: may a switched-off presenter take this frame? Every condition of an ordinary offer first; the calm time runs from the first refused frame.
 static inline int ngs_retry(NgsState *s, uint64_t now_ms) {
+    if (s->hold) return 0;   // g9a-nm-fix-1
     if (!s->rule || s->no_retry || s->retries >= NGS_RETRIES) return 0;
     if (s->window || !s->online || !s->gpu_client || s->swap.offered) {s->off_seen_ms = 0; return 0;}
     if (!s->off_seen_ms) {s->off_seen_ms = now_ms ? now_ms : 1; return 0;}

@@ -51,4 +51,20 @@ static inline void ag5s_draw(volatile uint32_t *fb, uint64_t row_bytes, uint32_t
         }
     }
 }
+// g9a-nm-fix-1: the same picture without the clearing first: every pixel gets its last value once, so text drawn over the same text does not blink.
+static inline int ag5s_lit(uint32_t x, uint32_t y, uint32_t x0, const char *line1, const char *line2) {
+    if (y < 2u * AG5S_SCALE || x < x0) return 0;
+    y -= 2u * AG5S_SCALE; x -= x0;
+    const uint32_t l = y / AG5S_LINE, row = y % AG5S_LINE / AG5S_SCALE, n = x / (6u * AG5S_SCALE), col = x / AG5S_SCALE % 6u;
+    if (l > 1u || row > 6u || col > 4u || n >= AG5S_COLS) return 0;
+    const char *s = l ? line2 : line1;
+    for (uint32_t i = 0; i <= n; ++i) if (!s[i]) return 0;
+    return ag5s_glyph(s[n])[col] >> row & 1u;
+}
+static inline void ag5s_draw_steady(volatile uint32_t *fb, uint64_t row_bytes, uint32_t width, const char *line1, const char *line2) {
+    const uint64_t stride = row_bytes / 4u;
+    const uint32_t x0 = (width - AG5S_WIDTH) / 2u;
+    for (uint32_t y = 0; y < AG5S_HEIGHT; ++y)
+        for (uint32_t x = 0; x < width; ++x) fb[(AG5S_Y + y) * stride + x] = ag5s_lit(x, y, x0, line1, line2) ? 0xffffffffu : 0u;
+}
 #endif

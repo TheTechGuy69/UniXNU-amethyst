@@ -155,6 +155,17 @@ static bool nativeLegacyEvict() {
     if(on<0) {uint64_t wide=0;on=PE_parse_boot_argn("amethyst-webkit-lc",&wide,sizeof(wide)) && (wide&NATIVE_LEGACY_BIT_EVICT)?1:0;}
     return on==1;
 }
+// g9a-nm-fix-1, the flicker lock (PLAN-gpu-G9.md 21, bit 42): the screen only ever goes forward, and once the presenter is off it changes at most once more
+// and then stands still until the restart. native_legacy_hold: 0 live, 1 the presenter is off and the last change is still allowed, 2 still.
+// Counts: [0] frames kept while a given-up GPU copy could still land, [1] frames retired unseen while still, [2] what the last change was (HOLD_*).
+extern "C" {volatile uint32_t native_legacy_hold,native_legacy_hold_counts[3];extern volatile uint32_t native_gop_held,native_gop_copy_out;
+    void amethyst_hold_text(void) __attribute__((weak));}
+enum {HOLD_NONE=0,HOLD_COPIED=1,HOLD_LANDED=2,HOLD_AS_IT_WAS=3};
+static bool nativeLegacyHoldOn() {
+    static int on=-1;
+    if(on<0) {uint64_t wide=0;on=PE_parse_boot_argn("amethyst-webkit-lc",&wide,sizeof(wide)) && (wide&NATIVE_LEGACY_HOLD_NEEDS)==NATIVE_LEGACY_HOLD_NEEDS?1:0;}
+    return on==1;
+}
 // sp1 (NativeGOPPresent.h nge_*): the switch, bit 33; the driver's list of newest jobs; whether the presenter would take a frame now.
 extern "C" {extern volatile uint64_t native_adreno_recent[16][3] __attribute__((weak)),native_adreno_drain[2] __attribute__((weak));}
 // gr2f: the GPU driver's own counters of its frees (NativeAdrenoVm.cpp, NativeAdrenoUserClient.cpp).
@@ -288,7 +299,7 @@ protected:
         OSSafeReleaseNULL(fenceTimer);fenceState={};dropLate(13);dropShown();
     }
     static void fenceFired(OSObject *owner,IOTimerEventSource *) {static_cast<NativeLegacyDisplay *>(owner)->fenceTick();}
-    void fenceTick() {lateTick();transferred=false;kickSwapQueue();}
+    void fenceTick() {staleTick();lateTick();transferred=false;kickSwapQueue();}
     // 1: copy now. 0: the swap's GPU work is still running; polled again in 200 us (transferred holds the queue meanwhile). G7f-2c: 2 = the
     // bound passed (GAVE_UP): skip the copy. No reading or a stalled GPU still copies at once (owner decision 3).
     int gpuWrote(const OriginalLegacySwapRequest *request) {
@@ -422,11 +433,49 @@ protected:
         if(surface)surface->retain();
         dropShown();shown=surface;shownBlank=!surface;shownNewer=true;
     }
+    // The flicker lock. Work loop only. outShown: the frame of a given-up GPU copy is on the screen (the CPU put it there), so its landing changes nothing.
+    bool outShown=false,stalePending=false;
+    unsigned holdPicture() {
+        if(!nativeLegacyHoldOn())return 0;
+        if(!native_legacy_hold && native_gop_held) {
+            native_legacy_hold=1;
+            IOLog("AMETHYST G8: [nmh] the presenter is off: the picture is held still until the restart, code -891; an old copy can still land: %u\n",native_gop_copy_out);
+        }
+        return native_legacy_hold;
+    }
+    bool copyOut() {return nativeLegacyHoldOn() && native_gop_copy_out;}
+    void holdDone(unsigned how) {
+        native_legacy_hold=2;native_legacy_hold_counts[2]=how;dropShown();
+        if(how==HOLD_COPIED && amethyst_hold_text)amethyst_hold_text();   // in the same moment as the picture
+        IOLog("AMETHYST G8: [nmh] the last change is made: %s; frames kept back before %u\n",how==HOLD_COPIED?"the newest finished picture":how==HOLD_LANDED?"the late copy landed":"none was needed",
+              native_legacy_hold_counts[0]);
+    }
+    // A frame that must not be drawn now: kept as the newest (an old copy may still land), or not at all (still).
+    bool holdsBack(OSObject *surface) {
+        const unsigned h=holdPicture();
+        if(h==2 || (h && !surface)) {native_legacy_hold_counts[1]=native_legacy_hold_counts[1]+1;return true;}   // black is no picture to hold
+        if(!copyOut())return false;
+        native_legacy_hold_counts[0]=native_legacy_hold_counts[0]+1;keepShown(surface);++copiesDone;return true;   // counted: a late frame that waits is older than this one
+    }
+    void staleTick() {if(stalePending)gpuStale();}
+    // The late copy ended. True: nothing more to do here.
+    bool holdStale() {
+        if(!nativeLegacyHoldOn())return false;
+        const unsigned h=holdPicture();
+        stalePending=false;
+        if(h==2)return true;
+        if(native_legacy_frozen && !gpuRequest) {stalePending=true;if(fenceTimer)fenceTimer->setTimeoutUS(1000);return true;}   // the recovery's freeze: asked again after it
+        if(h && !outShown) {holdDone(HOLD_LANDED);return true;}
+        if(h && (!shownNewer || !shown)) {holdDone(HOLD_AS_IT_WAS);return true;}
+        return false;
+    }
 public:   // called from native_legacy_gpu_stale
     void gpuStale() {
+        if(holdStale())return;
         if(!shownNewer || gpuRequest || native_legacy_frozen)return;   // gpuRequest: a newer frame is already on its way to the GPU
         if(shown?lateCopy(shown):shownBlank && blackScreen()) {
             native_legacy_repaints=native_legacy_repaints+1;G8D_WHOLE();   // not copiesDone: no new frame, and a waiting late frame is newer than this one
+            if(holdPicture())holdDone(HOLD_COPIED);
         }
     }
 protected:
@@ -451,8 +500,9 @@ protected:
         const int step=native_legacy_late_step(&late,known,submitted,retired,copiesDone,pending!=nullptr,pendingSurface,ns/1000,250000);
         if(step==NATIVE_LEGACY_LATE_WAIT){fenceTimer->setTimeoutUS(1000);return;}
         if(native_legacy_frozen) {native_legacy_frozen_counts[1]=native_legacy_frozen_counts[1]+1;dropLate(12);return;}   // GR-1a2
+        if(step==NATIVE_LEGACY_LATE_PRESENT && holdsBack(const_cast<OSObject *>(static_cast<const OSObject *>(late.surface)))) {G8D_WHOLE();dropLate(12);return;}
         if(step==NATIVE_LEGACY_LATE_PRESENT) {
-            if(lateCopy(const_cast<OSObject *>(static_cast<const OSObject *>(late.surface)))){keepShown(const_cast<OSObject *>(static_cast<const OSObject *>(late.surface)));++copiesDone;G8D_WHOLE();native_legacy_cpu_shown=native_legacy_cpu_shown+1;dropLate(11);}
+            if(lateCopy(const_cast<OSObject *>(static_cast<const OSObject *>(late.surface)))){keepShown(const_cast<OSObject *>(static_cast<const OSObject *>(late.surface)));++copiesDone;G8D_WHOLE();native_legacy_cpu_shown=native_legacy_cpu_shown+1;dropLate(11);if(holdPicture())holdDone(HOLD_COPIED);}
             else dropLate(13);
             return;
         }
@@ -660,6 +710,7 @@ public:
         // synchronous CPU surfaces, with no GPU or display fence fabricated.
         OSObject *surface=nullptr;
         memcpy(&surface,reinterpret_cast<const unsigned char *>(request)+2624,sizeof(surface));
+        if(!surface && holdsBack(nullptr)) {G8D_WHOLE();transferred=true;finishTransfer(request);return;}
         if(!surface) {
             // Validated blank swap (all layers disabled over black): solid-fill the actual GOP.
             PE_Video blank={};
@@ -686,6 +737,7 @@ public:
             return;
         }
         if(!surface->metaCast("IOSurface"))return;
+        if(holdPicture()==2) {native_legacy_hold_counts[1]=native_legacy_hold_counts[1]+1;transferred=true;finishTransfer(request);return;}
         if(native_legacy_frozen) {   // GR-1a2: keep the last good frame
             native_legacy_frozen_counts[0]=native_legacy_frozen_counts[0]+1;
             transferred=true;finishTransfer(request);return;
@@ -764,6 +816,7 @@ public:
         if(early) {   // refused after all: never the CPU copy of an unfinished frame, wait as before (gpuWrote's 200 us poll is armed)
             ++native_legacy_early.refused;presentQueue=before;publishPresent();transferred=true;return;
         }
+        if(!gpuBypass && holdsBack(surface)) {G8D_WHOLE();transferred=true;finishTransfer(request);return;}
         IOMemoryMap *source=memory->map(kIOMapAnywhere|kIOMapReadOnly);
         if(!source || !source->getVirtualAddress() || source->getLength()<allocation) {
             OSSafeReleaseNULL(source);native_legacy_transfer_observed(kIOReturnNoMemory,request,0);return;
@@ -834,6 +887,8 @@ public:
         native_legacy_transfer_observed(kIOReturnSuccess,request,length);
         ++copiesDone;G8D_WHOLE();native_legacy_cpu_shown=native_legacy_cpu_shown+1;
         if(!gpuBypass)keepShown(surface);   // kb13: not the CPU copy of the late frame itself
+        if(gpuBypass)outShown=true;
+        if(holdPicture())holdDone(HOLD_COPIED);
         finishTransfer(request);
     }
     // The GPU client reported its copy (status 0) or lost it. Success retires the swap like a finished copy; anything else uses the CPU copy.
@@ -847,9 +902,12 @@ public:
             if(gpuEarly && native_adreno_fences(&submitted,&retired) && (int32_t)(retired-gpuEarlyTarget)<0 && !native_legacy_early.broken++)
                 IOLog("AMETHYST G8: [sp1] a copy ended before its drawing (job %u, finished %u): code -881, no frame goes early any more\n",gpuEarlyTarget,retired);
             native_legacy_transfer_observed(kIOReturnSuccess,request,gpuLength);
+            if(holdPicture()==1)holdDone(HOLD_LANDED);   // it was on its way when the presenter went off: the last change
             finishTransfer(request,true);return;
         }
         if(gpuEarly)++native_legacy_early.unfinished;   // sp1
+        outShown=false;
+        if(holdPicture()==2) {finishTransfer(request,true);return;}
         // G8b-3: a copy that only missed the deadline while a newer swap waits is dropped (no CPU copy of an old frame).
         if(presentOn) {
             const void *newer=nullptr;memcpy(&newer,reinterpret_cast<const unsigned char *>(request)+2960,sizeof(newer));

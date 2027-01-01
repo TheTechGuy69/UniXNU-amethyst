@@ -705,7 +705,9 @@ if G8D:
         ('display: both unshown retirements carry their change', kick.count('G8D_SKIPPED(request);') == 2
             and 'if(d==NGQ_SKIP)G8D_SKIPPED(request);' in kick and kick.index('if(d==NGQ_SKIP)G8D_SKIPPED(request);') < kick.index('if(d==NGQ_SKIP) {dropLate(12);')),
         ('display: the request is named right before the offer', 'if(!gpuBypass)G8D_NEXT(request);\n        if(!gpuBypass && native_legacy_gpu_offer(this,' in nld),
-        ('display: every CPU-written frame is whole (late copy, blank fill, CPU copy)', nld.count('++copiesDone;G8D_WHOLE();') == 3 and nld.count('++copiesDone;') == 3),
+        ('display: every CPU-written frame is whole (late copy, blank fill, CPU copy)', nld.count('++copiesDone;G8D_WHOLE();') == 3
+            and nld.count('++copiesDone;') == 3 + nld.count('keepShown(surface);++copiesDone;return true;')   # g9a-nm-fix-1: a frame kept back is counted, not drawn
+            and len(re.findall(r'holdsBack\((?!OSObject)[^{]*\{G8D_WHOLE\(\);', nld)) == len(re.findall(r'holdsBack\((?!OSObject)', nld))),
         ('display: the hooks are no-ops outside G8d', '#define G8D_SKIPPED(r) ((void)0)' in nld and '#define G8D_WHOLE() ((void)0)' in nld and '#define G8D_NEXT(r) ((void)0)' in nld),
         ('presenter: the report decides only a pending, on-time swap', 'if(rc==NGS_OK)ngd_done(&g8dDamage,!status,!a.notify,report!=nullptr,' in complete_fn),
         ('presenter: on by default, amethyst-damage=0 turns it off', 'amethyst-damage' in pres and 'ngd_init(&g8dDamage,on==1,' in pres),

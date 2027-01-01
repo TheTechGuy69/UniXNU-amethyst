@@ -58,7 +58,8 @@ def window(old=False):
     return bytes(b)
 def slot_run(exe, d, name, how, n, start):
     f = d / f'{name}.bin'; f.write_bytes(start); p = subprocess.run([exe, f, how, str(n)], capture_output=True, text=True, timeout=60)
-    return p.returncode, p.stdout + p.stderr[-600:], f.read_bytes()
+    img = f.read_bytes(); f.unlink()   # 32 MiB each: about 2.8 GB together when they stay until the end
+    return p.returncode, p.stdout + p.stderr[-600:], img
 def slot_all(exe, d, rd, full_cut=True):
     """Everything the slot promises; the first broken promise as text, '' = none."""
     d.mkdir(); start = window(True); rc, out, img = slot_run(exe, d, 'full', 'none', 0, start)

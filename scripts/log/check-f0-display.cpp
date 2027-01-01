@@ -17,9 +17,10 @@ enum {kIOReturnSuccess=0,kIOReturnNotReady=1,kIOReturnBadArgument=2,kIOReturnNoM
 #define OSSafeReleaseNULL(x) ((x)=nullptr)
 struct OriginalLegacySwapRequest {unsigned char raw[3200];};
 static uint32_t gSwitches;
+static uint64_t gWide;   // g9a-nm-fix-1: bits 38 and 42
 static bool gEarly;   // sp1: bit 33
 static bool gEvict;   // kb13: bit 32 of the switch number, seen only by a 64-bit read
-static bool PE_parse_boot_argn(const char *name,void *v,unsigned long n) {if(!strcmp(name,"amethyst-webkit-lc")) {if(n==8)*(uint64_t *)v=gSwitches|(gEvict?1ull<<32:0)|(gEarly?1ull<<33:0);else *(uint32_t *)v=gSwitches;return true;}return false;}
+static bool PE_parse_boot_argn(const char *name,void *v,unsigned long n) {if(!strcmp(name,"amethyst-webkit-lc")) {if(n==8)*(uint64_t *)v=gSwitches|gWide|(gEvict?1ull<<32:0)|(gEarly?1ull<<33:0);else *(uint32_t *)v=gSwitches;return true;}return false;}
 static unsigned legacyArg(const char *,unsigned preset,unsigned) {return preset;}
 static uint64_t gNow=1000000;
 static uint64_t mach_absolute_time() {return gNow;}
@@ -53,6 +54,7 @@ static void native_legacy_swap_stage(unsigned) {}
 static uint32_t gSent,gEnded;static bool gKnown,gTakes=true;   // sp1: the GPU's jobs, and what the presenter answers when asked first
 static bool native_adreno_fences(uint32_t *s,uint32_t *r) {if(gKnown){*s=gSent;*r=gEnded;}return gKnown;}
 extern "C" {volatile uint64_t native_adreno_recent[16][3],native_adreno_drain[2];bool native_legacy_gpu_ready(void) {return gTakes;}}
+extern "C" {volatile uint32_t native_gop_held,native_gop_copy_out;}   // g9a-nm-fix-1: the presenter's
 static uint32_t native_legacy_copy_fence[14],native_legacy_frozen;static uint64_t native_legacy_frozen_counts[3];
 static uint32_t amethyst_kb_probe_request,amethyst_kb_probe_done;
 static void amethyst_kb_probe(uint32_t,IOMemoryDescriptor *,OSObject *,uint32_t,uint32_t,uint64_t,uint64_t,const PE_Video &) {}

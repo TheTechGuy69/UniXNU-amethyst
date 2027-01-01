@@ -112,7 +112,12 @@ extern "C" {
 #include "AmethystGpuShaderLog.h"
 #define AMETHYST_HAVE_NSL 1
 #endif
+#if __has_include("NativeAdrenoLongWait.h")   // g9a-nm-fix-1: the same; its board half needs this file's own functions and comes further down
+#include "NativeAdrenoLongWait.h"
+#define AMETHYST_HAVE_NAW 1
+#endif
 #include "AmethystStageScreen.h"
+#include "AmethystSwitches.h"
 #include "AmethystDigitGuide.h"   // W5c A6 bit 4096
 
 // G7a: amethyst-gpu-log. 2 = every line and flush as the earlier stages did; 1 (default) = a line per step, no per-store dumps or flushes; 0 = verdicts,
@@ -1013,9 +1018,23 @@ IOMemoryMap *gFbMap;
 uint64_t gFbRowBytes;
 uint32_t gFbWidth;
 uint32_t gFbHeight;   // W5c A6: the digit guide checks its band fits
+extern "C" volatile uint32_t native_legacy_hold __attribute__((weak));   // g9a-nm-fix-1 (NativeLegacyDisplay.cpp): 1, 2 = the picture is held still
+bool holdOn() {   // the flicker lock's switch, as the display reads it
+    static int on = -1;
+    if (on < 0) {uint64_t wide = 0; on = PE_parse_boot_argn("amethyst-webkit-lc", &wide, sizeof wide) && (wide & (AMS_HOLD | AMS_NATIVE)) == (AMS_HOLD | AMS_NATIVE) && (wide >> 32 & 1u);}
+    return on == 1;
+}
+bool pictureHeld() {return &native_legacy_hold && native_legacy_hold;}
 void g5dShow(const char *line1, const char *line2) {
+    if (!gFb || pictureHeld()) return;
+    if (holdOn()) ag5s_draw_steady(gFb, gFbRowBytes, gFbWidth, line1, line2);
+    else ag5s_draw(gFb, gFbRowBytes, gFbWidth, line1, line2);
+    __asm__ volatile("dsb sy" ::: "memory");
+}
+// Called by the display right after the held picture's copy, once a boot: the one text the held picture carries.
+extern "C" void amethyst_hold_text(void) {
     if (!gFb) return;
-    ag5s_draw(gFb, gFbRowBytes, gFbWidth, line1, line2);
+    ag5s_draw_steady(gFb, gFbRowBytes, gFbWidth, "PICTURE HELD CODE -891", "HOLD POWER TO RESTART");
     __asm__ volatile("dsb sy" ::: "memory");
 }
 void g5Flush(unsigned &ok, unsigned &failed) {
@@ -2336,6 +2355,9 @@ int g7lMapIdle(void *) {
     if (g5dGate(nullptr)) {if (!amethyst_gpu_g7f.stop) amethyst_gpu_g7f.stop = AG7F_GX; ++gG7lMapStops; return 1;}
     return 0;
 }
+#ifdef AMETHYST_HAVE_NAW
+#include "AmethystGpuLongWait.h"
+#endif
 int g7fStopped() {return amethyst_gpu_g7e_guard.refused || amethyst_gpu_g7f.stop == AG7F_GX;}
 // 0, or the AG4F_ failure for G4f's clean stop (as g7eTest).
 unsigned g7fTest() {
@@ -2439,12 +2461,12 @@ void guideThread(void *, wait_result_t) {
     for (;;) {
         IOSleep(shown ? 16 : 30);
         const bool lit = !&native_legacy_display_power_state || native_legacy_display_power_state;
-        if (native_hid_digit_guide && lit) {
+        if (native_hid_digit_guide && lit && !pictureHeld()) {
             if (!shown) {adg_save(gFb, gFbRowBytes, gFbWidth, gGuideKeep); shown = true;}
             adg_draw(gFb, gFbRowBytes, gFbWidth);
             __asm__ volatile("dsb sy" ::: "memory");
         } else if (shown) {
-            adg_restore(gFb, gFbRowBytes, gFbWidth, gGuideKeep);
+            if (!pictureHeld()) adg_restore(gFb, gFbRowBytes, gFbWidth, gGuideKeep);
             __asm__ volatile("dsb sy" ::: "memory");
             shown = false;
         }
@@ -2579,6 +2601,9 @@ void g7iForward() {
         gG7jDiagReads = true;
         if (&native_adreno_power_probe) native_adreno_power_probe = g7kPower;   // G7f-1e P1/P2
         if (&native_adreno_map_idle) native_adreno_map_idle = g7lMapIdle;      // G7f-1g
+#ifdef AMETHYST_HAVE_NAW
+        alw_setup();   // g9a-nm-fix-1: only the real clock gets here (g7fTest); never taken back: a closed service ends the waits itself
+#endif
         AGV("AMETHYST GPU-CX: g7f1 forwarding backboardd's opens to the driver; every other opener refused\n");
         AGV("AMETHYST GPU-CX: g7f1e power readings: %s\n", &native_adreno_power_probe ? "at the driver's hook (healthy 1/64, early kick, cleared, stage 1)" : "none (no hook in this driver)");
         AGV("AMETHYST GPU-CX: g7f1g map waits: %s\n", &native_adreno_map_idle ? "own idle (no 50 ms merge; 500 ms of 1 ms slices)" : "the service's idle (no hook in this driver)");
@@ -3796,6 +3821,9 @@ unsigned g7iHold() {
 #endif
 #ifdef AMETHYST_HAVE_NSL
         asl_second(s.seconds);
+#endif
+#ifdef AMETHYST_HAVE_NAW
+        alw_second(s.seconds);
 #endif
         if (gGrStop && !gGrRestarted) grCountdown(s.seconds);
         if (gGrStop && !(s.seconds % 10u) && !gGrRestarted) grSinkRow(s.seconds);              // GR-1a2: what the sink answered

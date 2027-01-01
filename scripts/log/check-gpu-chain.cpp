@@ -1080,6 +1080,7 @@ static std::string gG7hFault;
 static const int kG9aFiles = AG7H_FILES_G9A;
 extern "C" void native_adreno_health(uint32_t *) {CHECK(!"the plugin choice ran without its switch");}
 extern "C" void proc_signal(int, int) {CHECK(!"a process ended without the switch");}
+extern "C" {int current_thread_aborted(void) {return 0;} int get_system_inshutdown(void) {return 0;}}   // g9a-nm-fix-1: check-long-wait.py tests them
 #else
 static const int kG9aFiles = 0;
 #endif
