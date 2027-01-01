@@ -105,14 +105,16 @@ index d4a2db6147e59854efbef42bc0e6243d6a15087f..02ce41d634370d872b95b96a6e8e1603
      lopts.raster_sample_count = lopts.single_sample
 diff --git a/objc/NativeAdrenoMetalV2/NMV2Picture.h b/objc/NativeAdrenoMetalV2/NMV2Picture.h
 new file mode 100644
-index 0000000000000000000000000000000000000000..2715641ced5e18921624c8de146a62522b75e3ec
+index 0000000000000000000000000000000000000000..f80b320243e9689b53849d3f1b6dd2f5c32f5fd2
 --- /dev/null
 +++ b/objc/NativeAdrenoMetalV2/NMV2Picture.h
-@@ -0,0 +1,74 @@
+@@ -0,0 +1,94 @@
 +// SPDX-License-Identifier: BSD-2-Clause-Patent
 +// Video colours on iPadOS 17: what the plugin is asked to do (the kernel driver knows, from its boot argument) and what it tells back. QuartzCore draws a
 +// video surface from two planes and turns Y, Cb, Cr into RGB with 12 half floats in a fragment buffer that its shader calls ycbcr_matrix.
-+//   kLog      tell the surface (format, planes, its matrix attribute) and the draw (route, buffer address, offset, the 12 numbers). No picture, no names.
++//   kLog      tell the surface (format, planes, size, range, its matrix attribute) and the draw (route, buffer address, offset, the 12 numbers). No picture, no names.
++//             Surfaces: every video, every texture that asks for Apple's one-texture video formats (500 and up), and every other large picture, because a
++//             wallpaper that reaches the compositor as finished RGB needs its cure somewhere else.
 +//   kAlign    the draw reads the 12 numbers from a copy that starts at a multiple of 64
 +//   kFresh    the draw reads them from a buffer made for this draw alone, as far from a multiple of 64 as the original
 +//   kBuiltIn  the shader has BT.709's numbers in its code and reads no buffer (proof only; + kVideoRange: numbers for 16 to 235)
@@ -129,7 +131,7 @@ index 0000000000000000000000000000000000000000..2715641ced5e18921624c8de146a6252
 +constexpr uint32_t kAsk = 5, kTell = 6;                                                        // Note.kind
 +enum Switch : uint32_t {kLog = 1, kAlign = 2, kFresh = 4, kBuiltIn = 8, kVideoRange = 16, kAll = 31};
 +constexpr uint32_t kSwitches = 5;
-+enum Part : uint32_t {kSurface = 0x10, kDraw = 0x20, kWhere = 0x21, kFirst = 0x22, kSecond = 0x23, kCopy = 0x24, kShader = 0x30};
++enum Part : uint32_t {kSurface = 0x10, kSize = 0x11, kDraw = 0x20, kWhere = 0x21, kFirst = 0x22, kSecond = 0x23, kCopy = 0x24, kShader = 0x30};
 +enum Route : uint32_t {kNone = 0, kPlanesMatrix = 1, kOneTexture = 2, kPlanesPlain = 3, kOneTextureMatrix = 4, kMatrixOnly = 5};
 +constexpr uint32_t kMatrixBytes = 24;
 +constexpr char kMatrixName[] = "ycbcr_matrix";
@@ -147,6 +149,23 @@ index 0000000000000000000000000000000000000000..2715641ced5e18921624c8de146a6252
 +}
 +
 +inline bool isVideo(uint32_t fourcc, uint64_t planes) {return planes == 2 && fourcc != 0;}
++// Apple's private formats for video in one texture: 500 to 549 (500 is 4:2:0 with 8 bits). 550 and up are RGB with more range.
++inline bool isOneTextureFormat(uint64_t format) {return format >= 500 && format <= 549;}
++constexpr uint64_t kLargePicture = 1000000;                                                    // in pixels; the screen has 3.3 million
++inline bool isWorthARow(uint32_t fourcc, uint64_t planes, uint64_t format, uint64_t width, uint64_t height) {
++    return isVideo(fourcc, planes) || planes == 3 || isOneTextureFormat(format) || (height != 0 && width >= (kLargePicture + height - 1) / height);
++}
++// What the four letters of a surface say about its numbers: 1 = 16 to 235, 2 = 0 to 255, 0 = they do not say. Apple's TN3121 lists &8v0, &8f0, &xv0, -8f0, -xv0
++// with their ranges; 420v, 420f, x420 are CoreVideo's. xf20 as the full range of x420, and '|': LIKELY, no table of Apple's seen. The row has the letters too.
++enum Range : uint32_t {kNotSaid = 0, kSixteen = 1, kFull = 2};
++inline uint32_t range(uint32_t fourcc) {
++    const uint8_t c[4] = {(uint8_t)(fourcc >> 24), (uint8_t)(fourcc >> 16), (uint8_t)(fourcc >> 8), (uint8_t)fourcc};
++    if (c[0] == '4' && (c[1] == '2' || c[1] == '4')) return c[3] == 'v' ? kSixteen : c[3] == 'f' ? kFull : kNotSaid;             // 420v 422f 444v
++    if (c[0] == 'x' && c[1] == '4') return kSixteen;                                                                            // x420 x422 x444
++    if (c[0] == 'x' && c[1] == 'f') return kFull;                                                                               // xf20 xf22 xf44
++    if ((c[0] == '&' || c[0] == '-' || c[0] == '|') && (c[1] == '8' || c[1] == 'x')) return c[2] == 'v' ? kSixteen : c[2] == 'f' ? kFull : kNotSaid; // compressed: &8v0 &8f0
++    return kNotSaid;
++}
 +inline uint32_t route(bool matrix, bool oneTexture, bool planes) {
 +    if (oneTexture) return matrix ? kOneTextureMatrix : kOneTexture;
 +    if (planes) return matrix ? kPlanesMatrix : kPlanesPlain;
@@ -158,6 +177,7 @@ index 0000000000000000000000000000000000000000..2715641ced5e18921624c8de146a6252
 +// A draw with the same route, formats, place within 64 bytes and numbers is told again after ten seconds at the earliest, with how often it came.
 +class Teller {
 +public:
++    explicit Teller(uint32_t first = 0) : next_(first) {}
 +    bool due(uint64_t key, uint64_t nowNs, uint32_t *number, uint32_t *count) {
 +        while (busy_.test_and_set(std::memory_order_acquire)) {}
 +        uint32_t i = 0;
@@ -178,13 +198,13 @@ index 0000000000000000000000000000000000000000..2715641ced5e18921624c8de146a6252
 +    struct Seen {uint64_t key, lastNs; uint32_t count;};
 +    std::atomic_flag busy_ = ATOMIC_FLAG_INIT;
 +    Seen seen_[kMost] = {};
-+    uint32_t used_ = 0, next_ = 0;
++    uint32_t used_ = 0, next_;
 +};
 +inline uint64_t mix(uint64_t key, uint64_t v) {return (key ^ v) * 1099511628211ull;}            // FNV-1a with words
 +
 +}  // namespace nm_v2_picture
 diff --git a/objc/NativeAdrenoMetalV2/NativeAdrenoMetalV2.mm b/objc/NativeAdrenoMetalV2/NativeAdrenoMetalV2.mm
-index 4420c2541a7c45f18d5df2ab231735d27e70bcda..94d24ed5d582e657b13070a2f8c71066ceb9fa5b 100644
+index 4420c2541a7c45f18d5df2ab231735d27e70bcda..e5dfa72a3584297c23902b4cf1059dd5ca8941fa 100644
 --- a/objc/NativeAdrenoMetalV2/NativeAdrenoMetalV2.mm
 +++ b/objc/NativeAdrenoMetalV2/NativeAdrenoMetalV2.mm
 @@ -131,6 +131,7 @@ static inline kern_return_t nm_v2_mach_vm_region_recurse(vm_map_read_t target_ta
@@ -211,11 +231,11 @@ index 4420c2541a7c45f18d5df2ab231735d27e70bcda..94d24ed5d582e657b13070a2f8c71066
      uint64_t _usedTexSlotMaskLo;
      uint64_t _usedTexSlotMaskHi;
      uint64_t _vsUsedTexSlotMaskLo;
-@@ -19311,7 +19314,37 @@ static void nm_v2_note_refused_pipeline(NMV2DeviceState *st, MTLRenderPipelineDe
+@@ -19311,7 +19314,42 @@ static void nm_v2_note_refused_pipeline(NMV2DeviceState *st, MTLRenderPipelineDe
      asked.error = (int32_t)error.code;
      nm_v2_send_refusal(st->_dev, nm_v2_refusal::kPipeline, nm_v2_refusal::why(asked));
  }
-+static nm_v2_picture::Teller gNmV2Pictures;
++static nm_v2_picture::Teller gNmV2Pictures, gNmV2LargePictures{30000};   // apart, with numbers of their own: many large pictures never hide a video
 +static void nm_v2_tell_picture(NmV2Device *dev, const nm_v2_shader_note::Note &note) {
 +    (void)nm_v2_device_note_shader(dev, &note.kind, sizeof(note) / sizeof(uint32_t));
 +}
@@ -231,15 +251,20 @@ index 4420c2541a7c45f18d5df2ab231735d27e70bcda..94d24ed5d582e657b13070a2f8c71066
 +}
 +static void nm_v2_tell_video_surface(NmV2Device *dev, IOSurfaceRef surface, uint64_t format, uint64_t plane, uint64_t planes) {
 +    const uint32_t fourcc = (uint32_t)IOSurfaceGetPixelFormat(surface);
-+    if (!(nm_v2_picture_switches(dev) & nm_v2_picture::kLog) || !nm_v2_picture::isVideo(fourcc, planes)) return;
++    const uint64_t width = IOSurfaceGetWidth(surface), height = IOSurfaceGetHeight(surface);
++    if (!(nm_v2_picture_switches(dev) & nm_v2_picture::kLog) || !nm_v2_picture::isWorthARow(fourcc, planes, format, width, height)) return;
 +    // The same question QuartzCore asks (IOSurface.framework's own number, not in Apple's headers). 0: the surface has no matrix; 1 and the number above it; 2: cannot ask.
 +    static int (*const sGet)(IOSurfaceRef, uint32_t *) = (int (*)(IOSurfaceRef, uint32_t *))dlsym(RTLD_DEFAULT, "IOSurfaceGetYCbCrMatrix");
 +    uint32_t matrix = 0u;
 +    const uint32_t attribute = !sGet ? 2u : sGet(surface, &matrix) == 0 ? 1u | (matrix & 0xffffffu) << 8 : 0u;
 +    const uint32_t shape = ((uint32_t)format & 0xffffu) | ((uint32_t)plane & 255u) << 16 | ((uint32_t)planes & 255u) << 24;
 +    uint32_t number = 0, count = 0;
-+    const uint64_t key = nm_v2_picture::mix(nm_v2_picture::mix(nm_v2_picture::mix(nm_v2_picture::kSurface, fourcc), shape), attribute);
-+    if (gNmV2Pictures.due(key, nm_v2_uptime_ns(), &number, &count)) nm_v2_tell_picture(dev, nm_v2_picture::tell(nm_v2_picture::kSurface, number, fourcc, shape, attribute));
++    const uint32_t size = ((uint32_t)width & 0xffffu) | ((uint32_t)height & 0xffffu) << 16;
++    const uint64_t key = nm_v2_picture::mix(nm_v2_picture::mix(nm_v2_picture::mix(nm_v2_picture::mix(nm_v2_picture::kSurface, fourcc), shape), attribute), size);
++    const bool video = nm_v2_picture::isVideo(fourcc, planes) || planes == 3 || nm_v2_picture::isOneTextureFormat(format);
++    if (!(video ? gNmV2Pictures : gNmV2LargePictures).due(key, nm_v2_uptime_ns(), &number, &count)) return;
++    nm_v2_tell_picture(dev, nm_v2_picture::tell(nm_v2_picture::kSurface, number, fourcc, shape, attribute));
++    nm_v2_tell_picture(dev, nm_v2_picture::tell(nm_v2_picture::kSize, number, size, nm_v2_picture::range(fourcc), count));
 +}
  #else
 +static uint32_t nm_v2_picture_switches(NmV2Device *) { return 0u; }
@@ -249,7 +274,7 @@ index 4420c2541a7c45f18d5df2ab231735d27e70bcda..94d24ed5d582e657b13070a2f8c71066
  static void nm_v2_note_refused_texture(NmV2Device *, uint64_t, nm_v2_refusal::Why) {}
  static void nm_v2_note_refused_compute(NMV2DeviceState *, NSError *) {}
  static void nm_v2_note_refused_pipeline(NMV2DeviceState *, MTLRenderPipelineDescriptor *, NSError *) {}
-@@ -19675,6 +19708,32 @@ static BOOL nm_v2_compile_air_function_ex(NMV2DeviceState *st, NMV2Function *fn,
+@@ -19675,6 +19713,32 @@ static BOOL nm_v2_compile_air_function_ex(NMV2DeviceState *st, NMV2Function *fn,
              }
          }
  #endif
@@ -282,7 +307,7 @@ index 4420c2541a7c45f18d5df2ab231735d27e70bcda..94d24ed5d582e657b13070a2f8c71066
          if (ast == NM_AIR_ERR_MISSING_LINKED_FUNCTION && allowDeferOnMissingLinked &&
              resolvedLinked.count == 0) {
              // Stage B Run #8 (#385.1): Functions referencing visible/stitched callees (e.g. RenderBox
-@@ -19857,6 +19916,7 @@ static BOOL nm_v2_compile_air_function_ex(NMV2DeviceState *st, NMV2Function *fn,
+@@ -19857,6 +19921,7 @@ static BOOL nm_v2_compile_air_function_ex(NMV2DeviceState *st, NMV2Function *fn,
          memset(fn->_uboSlotSizes, 0, sizeof(fn->_uboSlotSizes));
          fn->_usedBufSlotMask = 0;
          fn->_directBindlessBufMask = 0;
@@ -290,7 +315,7 @@ index 4420c2541a7c45f18d5df2ab231735d27e70bcda..94d24ed5d582e657b13070a2f8c71066
          fn->_rwBufSlotMask = 0;
          fn->_usedTexSlotMaskLo = 0;
          fn->_usedTexSlotMaskHi = 0;
-@@ -19961,6 +20021,7 @@ static BOOL nm_v2_compile_air_function_ex(NMV2DeviceState *st, NMV2Function *fn,
+@@ -19961,6 +20026,7 @@ static BOOL nm_v2_compile_air_function_ex(NMV2DeviceState *st, NMV2Function *fn,
                         fn->_dynTgSlotCount < kNMV2MaxComputeBufferSlots) {
                  fn->_dynTgSlots[fn->_dynTgSlotCount++] = b.metal_index;
              } else if (b.kind == NM_AIR_BIND_BUFFER_DEVICE && b.metal_index < kNMV2MaxComputeBufferSlots) {
@@ -298,7 +323,7 @@ index 4420c2541a7c45f18d5df2ab231735d27e70bcda..94d24ed5d582e657b13070a2f8c71066
                  fn->_usedBufSlotMask |= (1u << b.metal_index);
                  fn->_directBindlessBufMask |= (1u << b.metal_index);
                  if (b.access & NM_AIR_ACCESS_WRITE) {
-@@ -21839,6 +21900,7 @@ static NMV2Function *nm_v2_clone_compiled_function(NMV2Function *src) {
+@@ -21839,6 +21905,7 @@ static NMV2Function *nm_v2_clone_compiled_function(NMV2Function *src) {
      memcpy(fn->_uboSpecValues, src->_uboSpecValues, sizeof(fn->_uboSpecValues));
      fn->_usedBufSlotMask = src->_usedBufSlotMask;
      fn->_directBindlessBufMask = src->_directBindlessBufMask;
@@ -306,7 +331,7 @@ index 4420c2541a7c45f18d5df2ab231735d27e70bcda..94d24ed5d582e657b13070a2f8c71066
      fn->_rwBufSlotMask = src->_rwBufSlotMask;
      fn->_usedTexSlotMaskLo = src->_usedTexSlotMaskLo;
      fn->_usedTexSlotMaskHi = src->_usedTexSlotMaskHi;
-@@ -34247,6 +34309,24 @@ destinationBytesPerImage:(NSUInteger)destinationBytesPerImage {
+@@ -34247,6 +34314,24 @@ destinationBytesPerImage:(NSUInteger)destinationBytesPerImage {
  }
  @end
  
@@ -331,7 +356,7 @@ index 4420c2541a7c45f18d5df2ab231735d27e70bcda..94d24ed5d582e657b13070a2f8c71066
  @implementation NMV2RenderCommandEncoder
  + (const char *)nmV2ReferenceIOGPUClassName { return "IOGPUMetalRenderCommandEncoder"; }
  - (id<MTLDevice>)device { return _cmdBuf ? _cmdBuf->_device : nil; }
-@@ -35399,6 +35479,80 @@ destinationBytesPerImage:(NSUInteger)destinationBytesPerImage {
+@@ -35399,6 +35484,80 @@ destinationBytesPerImage:(NSUInteger)destinationBytesPerImage {
      return YES;
  }
  
@@ -412,7 +437,7 @@ index 4420c2541a7c45f18d5df2ab231735d27e70bcda..94d24ed5d582e657b13070a2f8c71066
  - (BOOL)_flushDrawStateAndCommitDraw:(const NmV2DrawBundle *)drawTail {
      NM_CPUPROF_SCOPE(kNmProfDraw);
      if (_ended || !_slots || !_cmdBuf || !_cmdBuf->_batch) return NO;
-@@ -35466,6 +35620,12 @@ destinationBytesPerImage:(NSUInteger)destinationBytesPerImage {
+@@ -35466,6 +35625,12 @@ destinationBytesPerImage:(NSUInteger)destinationBytesPerImage {
          return NO;
      }
  
@@ -425,16 +450,16 @@ index 4420c2541a7c45f18d5df2ab231735d27e70bcda..94d24ed5d582e657b13070a2f8c71066
      NmV2DrawBundle bnd{};
      NmV2RenderPipelineDesc pipeDesc;
      NmV2ViewportScissorEntry vpEntries[kNMV2MaxViewports];
-@@ -40542,6 +40702,8 @@ static inline BOOL nm_v2_validate_iosurface_plane_rows(size_t pBpr,
+@@ -40542,6 +40707,8 @@ static inline BOOL nm_v2_validate_iosurface_plane_rows(size_t pBpr,
      if (bindBiPlanarYCbCr && nm_v2_photos_grid_converts(__builtin_extract_return_addr(__builtin_return_address(0)))) return nil;
  #endif
  
-+    if (planeCount == 2) nm_v2_tell_video_surface(st->_dev, iosurface, rawMtlFmt, plane, planeCount);
++    nm_v2_tell_video_surface(st->_dev, iosurface, rawMtlFmt, plane, planeCount);
 +
      // Bracket IOSurface address queries with IOSurfaceLock/Unlock and compute tight per-plane
      // upper bounds (stopping before any higher plane!) before creating views or shadow copies (#179.4, #510).
      const IOReturn lockRc = IOSurfaceLock(iosurface, kIOSurfaceLockReadOnly, nullptr);
-@@ -45812,6 +45974,7 @@ static NMV2Function *nm_v2_make_empty_depth_only_fs(id<MTLDevice> device) {
+@@ -45812,6 +45979,7 @@ static NMV2Function *nm_v2_make_empty_depth_only_fs(id<MTLDevice> device) {
          (fsFn->_hasBindingReflection && !fsFn->_usesArgbufSlots && !fsFn->_usesBufferVaTable)
              ? fsFn->_directBindlessBufMask : 0xFFFFFFFFu;
      pso->_directBindlessBufMask = pso->_vsDirectBindlessBufMask | pso->_fsDirectBindlessBufMask;

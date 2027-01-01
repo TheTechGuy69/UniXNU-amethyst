@@ -2,7 +2,8 @@
 // g9a-nm-fix-2 to -5 (PLAN-gpu-G9.md 22): the switches for video colours in NativeMetal (the wallpaper is a video) and its rows about them. amethyst-webkit-lc
 // bits 43 to 47, so an image chooses them in its command line: bit 43 rows, 44 fix A, 45 fix B, 46 proof C, 47 C's numbers for 16 to 235. The plugin asks the
 // driver (NMV2Picture.h there, NativeAdrenoShaderLog.h kinds 5 and 6); without a bit it draws as before. All of this is for every video that QuartzCore draws
-// from two planes, not for the wallpaper alone. Rows hold formats, addresses and the 12 numbers that turn Y, Cb, Cr into RGB: no picture, no names.
+// from two planes, not for the wallpaper alone. The rows also tell Apple's one-texture video formats (500 to 549) and every other picture of a million pixels
+// and more, for a wallpaper that arrives in another way. Rows hold formats, sizes, addresses and the 12 numbers that turn Y, Cb, Cr into RGB: no picture, no names.
 // Included by AmethystGpuShaderLog.h, which reads the ring and hands the rows over. check-picture.py runs this file.
 #ifndef AMETHYST_GPU_PICTURE_H
 #define AMETHYST_GPU_PICTURE_H
@@ -11,10 +12,10 @@
 #define AGP_VERDICT_S 120u
 extern "C" void native_adreno_picture_setup(uint32_t switches) __attribute__((weak));
 enum : uint32_t {AGP_LOG = 1, AGP_ALIGN = 2, AGP_FRESH = 4, AGP_BUILT = 8, AGP_VIDEO = 16};
-enum : uint32_t {AGP_SURFACE = 0x10, AGP_DRAW = 0x20, AGP_WHERE = 0x21, AGP_FIRST = 0x22, AGP_SECOND = 0x23, AGP_COPY = 0x24, AGP_SHADER = 0x30};
+enum : uint32_t {AGP_SURFACE = 0x10, AGP_SIZE = 0x11, AGP_DRAW = 0x20, AGP_WHERE = 0x21, AGP_FIRST = 0x22, AGP_SECOND = 0x23, AGP_COPY = 0x24, AGP_SHADER = 0x30};
 static uint32_t gAgpWant, gAgpOn;
 static struct {
-    uint32_t surfaces, draws, matrix, copies, failed, built, unbuilt;
+    uint32_t surfaces, single, large, draws, matrix, copies, failed, built, unbuilt;
     char name[16]; uint32_t number; int32_t first[6]; bool half;   // the first six numbers wait for the other six of the same draw
 } gAgp;
 static inline void agp_setup() {
@@ -57,10 +58,13 @@ static inline void agp_row(unsigned t, const NativeAdrenoShaderRow &r) {
             char f[5]; for (unsigned i = 0; i < 4; ++i) {const char c = static_cast<char>(r.hash >> (24 - 8 * i)); f[i] = c > 32 && c < 127 ? c : '?';} f[4] = 0;
             char a[40];
             if ((r.bytes & 255u) == 1) snprintf(a, sizeof a, "is %u", r.bytes >> 8); else snprintf(a, sizeof a, "%s", r.bytes ? "cannot be asked" : "is missing");
-            ++gAgp.surfaces;
-            snprintf(text, sizeof text, "video surface '%s', plane %u of %u as pixel format %u, its matrix attribute %s", f, r.us >> 16 & 255u, r.us >> 24, r.us & 0xffffu, a);
+            const uint32_t format = r.us & 0xffffu, planes = r.us >> 24; const bool single = format >= 500 && format <= 549, video = single || planes == 2 || planes == 3;
+            if (single) ++gAgp.single; else if (video) ++gAgp.surfaces; else ++gAgp.large;
+            snprintf(text, sizeof text, "%s '%s', plane %u of %u as pixel format %u, its matrix attribute %s", single ? "ONE-TEXTURE VIDEO surface" : video ? "video surface" : "large surface, no video format,", f, r.us >> 16 & 255u, planes, format, a);
             break;
         }
+        case AGP_SIZE:
+            snprintf(text, sizeof text, "that surface: %u x %u, range %s, asked for %u times", r.hash & 0xffffu, r.hash >> 16, r.us == 1 ? "16 to 235" : r.us == 2 ? "0 to 255" : "not said", r.bytes); break;
         case AGP_DRAW: {
             static const char *const route[] = {"?", "two planes with the matrix", "ONE texture", "two planes, NO matrix", "one texture with the matrix", "the matrix, planes not seen"};
             const uint32_t way = r.hash & 255u;
@@ -99,7 +103,7 @@ static inline int agp_verdict() {
 }
 static inline void agp_second(unsigned t) {
     if (!gAgpWant || t != AGP_VERDICT_S) return;
-    IOLog("AMETHYST GPU-GR: [nmp] t=%u s video surfaces %u, draws told %u (%u with the matrix), copies %u (failed %u), shaders with own numbers %u (not built %u), verdict %d\n", t,
-          gAgp.surfaces, gAgp.draws, gAgp.matrix, gAgp.copies, gAgp.failed, gAgp.built, gAgp.unbuilt, agp_verdict());
+    IOLog("AMETHYST GPU-GR: [nmp] t=%u s video surfaces %u, one-texture video surfaces %u, large others %u, draws told %u (%u with the matrix), copies %u (failed %u), shaders with own numbers %u (not built %u), verdict %d\n", t,
+          gAgp.surfaces, gAgp.single, gAgp.large, gAgp.draws, gAgp.matrix, gAgp.copies, gAgp.failed, gAgp.built, gAgp.unbuilt, agp_verdict());
 }
 #endif

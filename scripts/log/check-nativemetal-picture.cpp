@@ -10,6 +10,8 @@
 #include <map>
 #include <memory>
 #include <vector>
+#include <sys/wait.h>
+#include <unistd.h>
 #include "NMV2Picture.h"
 #include "NativeAdrenoShaderLog.h"
 #include "native_metal/resource_contract.h"
@@ -24,9 +26,11 @@ static uint8_t gPool[1 << 16], gOld[1 << 16]; constexpr uint64_t GPU = 0x1200000
 struct NmV2ResourceInfo {uint64_t token_id, gpu_va, size_bytes; void *cpu_ptr;};
 struct NMV2Buffer {NmV2ResourceInfo _res; uint64_t _length;};
 struct NMV2TransientBO {NmV2ResourceInfo _res;};
-struct Surface {uint32_t format; size_t planes;}; typedef Surface *IOSurfaceRef;
+struct Surface {uint32_t format; size_t planes, width = 0, height = 0; int matrix = -1;}; typedef Surface *IOSurfaceRef;
 static uint32_t IOSurfaceGetPixelFormat(IOSurfaceRef s) {return s->format;}
 static size_t IOSurfaceGetPlaneCount(IOSurfaceRef s) {return s->planes;}
+static size_t IOSurfaceGetWidth(IOSurfaceRef s) {return s->width;}
+static size_t IOSurfaceGetHeight(IOSurfaceRef s) {return s->height;}
 struct Desc {uint64_t pixelFormat;};
 struct NMV2Texture {NMV2Texture *_parentTexture; IOSurfaceRef _iosurface; uint64_t _iosurfacePlane; Desc _desc; uint16_t _nmPixelFormat;};
 constexpr uint32_t kSlots = 31;
@@ -46,9 +50,40 @@ static NMV2TransientBO *nm_v2_alloc_pooled_staging_bo_state(NMV2DeviceState *, c
 static BOOL nm_v2_cb_data_arena_slice_fast(NMV2CommandBuffer *, const void *b, size_t n, size_t all, NMV2TransientBO **out, uint64_t *off) {
     CHECK(n <= all && all % 64 == 0); ++gSlices; *out = nullptr; if (gNoMemory) return NO; gFree = (gFree + 63) & ~63ull; const uint64_t block = gFree & ~4095ull; *off = gFree - block;
     memcpy(gPool + gFree, b, n); gAll.push_back(std::make_unique<NMV2TransientBO>(NMV2TransientBO{{1, GPU + block, 4096, gPool + block}})); *out = gAll.back().get(); gFree += all; return YES;}
-static nm_v2_picture::Teller *gTeller;
+static nm_v2_picture::Teller *gTeller, *gLarge;
 #define gNmV2Pictures (*gTeller)
+#define gNmV2LargePictures (*gLarge)
 static void nm_v2_tell_picture(NmV2Device *dev, const nm_v2_shader_note::Note &note) {(void)nm_v2_device_note_shader(dev, &note.kind, 6);}
+// what QuartzCore's texture from a surface tells: nm_v2_tell_video_surface, the plugin's own code too
+static uint32_t gSwitches; static uint32_t nm_v2_picture_switches(NmV2Device *) {return gSwitches;}
+static bool gCannotAsk; static int matrixOf(IOSurfaceRef s, uint32_t *m) {if (s->matrix < 0) return -1; *m = (uint32_t)s->matrix; return 0;}
+#define RTLD_DEFAULT nullptr
+#define dlsym(a, name) (!strcmp(name, "IOSurfaceGetYCbCrMatrix") && !gCannotAsk ? (void *)matrixOf : nullptr)
+#include "tell.inc"
+static void surfaces() {
+    using namespace nm_v2_picture; static NativeAdrenoShaderLog log; nsl_pictures(&log, 1); NmV2Device dev = {&log}; NativeAdrenoShaderRow r[128]; NativeAdrenoShaderTotals t; nsl_read(&log, r, 0, &t);
+    Teller a, b(30000); gTeller = &a; gLarge = &b; gSwitches = 1;
+    const auto tell = [&](Surface s, uint64_t format, uint64_t plane) {nm_v2_tell_video_surface(&dev, &s, format, plane, s.planes); nsl_read(&log, r, 0, &t); return nsl_read(&log, r, 128, &t);};
+    const auto is = [&](unsigned n, uint32_t number, uint32_t cc, uint32_t shape, uint32_t attribute, uint32_t size, uint32_t range) {
+        return n == 2 && (r[0].status & 0xffffffu) == (number << 8 | kSurface) && r[0].hash == cc && r[0].us == shape && r[0].bytes == attribute && (r[1].status & 0xffffffu) == (number << 8 | kSize) && r[1].hash == size && r[1].us == range && r[1].bytes == 1;};
+    const uint32_t v420 = 0x34323076, f420 = 0x34323066, bgra = 0x42475241;
+    if (gCannotAsk) {CHECK(tell({f420, 2, 640, 480, 1}, 10, 0) == 2 && r[0].bytes == 2); return;}
+    for (const uint32_t off : {0u, 2u, 4u, 8u, 30u}) {gSwitches = off; CHECK(!tell({v420, 2, 1920, 1080, 1}, 500, 0) && !tell({bgra, 0, 1220, 2712, -1}, 80, 0));} gSwitches = 1;   // off: no row
+    CHECK(is(tell({v420, 2, 1920, 1080, 1}, 500, 0), 0, v420, 2u << 24 | 500, 1 | 1 << 8, 1080u << 16 | 1920, 1));      // format 500: format, size, range, matrix
+    CHECK(!tell({v420, 2, 1920, 1080, 1}, 500, 0));                                                                     // the same one: not again at once
+    CHECK(is(tell({v420, 2, 1280, 720, 1}, 500, 0), 1, v420, 2u << 24 | 500, 1 | 1 << 8, 720u << 16 | 1280, 1));        // another size is another surface
+    CHECK(is(tell({f420, 2, 64, 32, 0}, 30, 1), 2, f420, 2u << 24 | 1u << 16 | 30, 1, 32u << 16 | 64, 2));              // two planes, small
+    CHECK(is(tell({bgra, 0, 64, 32, -1}, 500, 0), 3, bgra, 500, 0, 32u << 16 | 64, 0) && is(tell({bgra, 1, 8, 8, -1}, 549, 0), 4, bgra, 1u << 24 | 549, 0, 8u << 16 | 8, 0));   // asked as video, whatever the letters say
+    CHECK(is(tell({0x79343230, 3, 64, 32, -1}, 10, 2), 5, 0x79343230, 3u << 24 | 2u << 16 | 10, 0, 32u << 16 | 64, 0));
+    CHECK(is(tell({bgra, 0, 1220, 2712, -1}, 80, 0), 30000, bgra, 80, 0, 2712u << 16 | 1220, 0));                       // a large picture without a video format
+    CHECK(tell({bgra, 0, 1000, 1000, -1}, 550, 0) == 2 && !tell({bgra, 0, 1000, 999, -1}, 80, 0) && !tell({bgra, 0, 1001, 999, -1}, 80, 0) && !tell({bgra, 0, 999, 1000, -1}, 499, 0) && !tell({bgra, 0, 5000000, 0, -1}, 80, 0) && !tell({bgra, 1, 64, 64, -1}, 550, 0));
+    for (uint32_t i = 0; i < 60; ++i) tell({bgra, 0, 2000 + i, 2000, -1}, 80, 0);
+    CHECK(!tell({bgra, 0, 1999, 2000, -1}, 80, 0) && tell({v420, 2, 640, 480, 1}, 500, 0) == 2);                        // many large pictures: the next video still has its rows
+    const auto says = [](const char *c) {return range((uint32_t)(uint8_t)c[0] << 24 | (uint32_t)(uint8_t)c[1] << 16 | (uint32_t)(uint8_t)c[2] << 8 | (uint8_t)c[3]);};
+    for (const char *c : {"420v", "422v", "444v", "x420", "x422", "x444", "&8v0", "-8v0", "|8v0", "&xv0", "-xv2"}) CHECK(says(c) == kSixteen);
+    for (const char *c : {"420f", "422f", "444f", "xf20", "xf22", "xf44", "&8f0", "-8f0", "|8f0", "&xf0"}) CHECK(says(c) == kFull);
+    for (const char *c : {"BGRA", "&BGA", "b3a8", "w30r", "4444", "&b38", "430v"}) CHECK(says(c) == kNotSaid);
+}
 struct Encoder {
     NMV2RenderSlotTable *_slots; NMV2CommandBuffer *_cmdBuf; Pipeline *_pipeline; uint64_t _fsTexMaskLo; uint32_t _fsDirtyBufMask;
 #include "draw.inc"
@@ -64,6 +99,9 @@ static Seen gpu(Encoder &e, uint32_t on, bool stale) {
 }
 int main() {
     using namespace nm_v2_picture;
+    // the plugin looks Apple's function up once per process: a process without it, then this one
+    if (const pid_t child = fork(); !child) {gCannotAsk = true; surfaces(); fflush(stdout); _exit(bad);} else {int how = 1; CHECK(child > 0 && waitpid(child, &how, 0) == child && how == 0);}
+    surfaces();
     CHECK(kAsk == NSL_ASK && kTell == NSL_TOLD && sizeof(Note) == sizeof(NativeAdrenoAbiShaderNote));
     for (uint32_t w = 0; w < 64; ++w) {
         static NativeAdrenoShaderLog l; l = {}; nsl_pictures(&l, w); unsigned asks = 0;

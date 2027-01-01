@@ -38,11 +38,14 @@ static int pictures(unsigned bits, bool shaders) {
     need(lines("\n") == 1, "video: one verdict"); out.clear(); gAgp = keep;
     const uint16_t good[12] = {0x3c00, 0x3c00, 0x3c00, 0, 0xb1fe, 0x3f6c, 0x3e4c, 0xb77e, 0, 0xba53, 0x3543, 0xbb74}, none[12] = {0x3c00, 0, 0, 0, 0x3c00, 0, 0, 0, 0x3c00, 0, 0, 0}, odd[12] = {0x3c00, 0x7c00, 0xfc00, 1, 0x8001, 0x7bff}, ninth[12] = {0x3c00, 0, 0, 0, 0x3c00, 0, 0, 0, 0x3800, 0, 0, 0};
     told(b, 0x10, 0, 0x34323066, 2u << 24 | 1u << 16 | 30, 0); told(b, 0x10, 1, 0x34323076, 2u << 24 | 10, 1u | 7u << 8); told(b, 0x10, 2, 0x78343230, 2u << 24 | 10, 2);
+    told(b, 0x10, 30000, 0x42475241, 80, 0); told(b, 0x11, 30000, 2712u << 16 | 1220, 0, 7); told(b, 0x10, 40, 0x34323076, 2u << 24 | 500, 1u | 1u << 8); told(b, 0x11, 40, 1080u << 16 | 1920, 1, 1); told(b, 0x10, 41, 0x26387630, 2u << 24 | 549, 0); told(b, 0x11, 41, 1, 2, 3); told(b, 0x10, 42, 0x26387630, 550, 0);
     told(b, 0x20, 3, 1 | 3u << 8 | 4u << 16, 30u << 16 | 10, 5); told(b, 0x21, 3, 0x20000430, 1, 1072); numbers(b, 3, good);
     if (shaders) note(b, 0x77, 1, 1);
     told(b, 0x22, 4, 0, 0, 0); told(b, 0x23, 44, 0, 0, 0); told(b, 0x22, 4, 0, 0, 0); told("SpringBoard", 0x23, 4, 0, 0, 0);
     numbers(b, 5, none); asl_second(2); asl_second(3);
     need(has("t=3 s backboardd #0 video surface '420f', plane 1 of 2 as pixel format 30, its matrix attribute is missing\n") && has("#1 video surface '420v', plane 0 of 2 as pixel format 10, its matrix attribute is 7\n") && has("#2 video surface 'x420', plane 0 of 2 as pixel format 10, its matrix attribute cannot be asked\n"), "video: surface");
+    need(has("#30000 large surface, no video format, 'BGRA', plane 0 of 0 as pixel format 80, its matrix attribute is missing\n") && has("#30000 that surface: 1220 x 2712, range not said, asked for 7 times\n") && has("#42 large surface, no video format, '&8v0', plane 0 of 0 as pixel format 550,"), "video: a large picture");
+    need(has("#40 ONE-TEXTURE VIDEO surface '420v', plane 0 of 2 as pixel format 500, its matrix attribute is 1\n") && has("#40 that surface: 1920 x 1080, range 16 to 235, asked for 1 times\n") && has("#41 ONE-TEXTURE VIDEO surface '&8v0', plane 0 of 2 as pixel format 549,") && has("#41 that surface: 1 x 0, range 0 to 255, asked for 3 times\n"), "video: one texture");
     need(has("#3 draw: two planes with the matrix, pixel formats 10 and 30, buffer 3, switches 3, drawn 5 times\n") && has("#3 numbers at 0x120000430 (48 after a multiple of 64), offset 1072\n"), "video: draw");
     need(has("#3 numbers (thousandths) Y 1000 1000 1000, Cb 0 -187 1855, Cr 1574 -468 0, plus -791 329 -932 = BT.709, 0 to 255\n") && has("#5 numbers (thousandths) Y 1000 0 0, Cb 0 1000 0, Cr 0 0 1000, plus 0 0 0 = CHANGES NOTHING: wrong colours\n"), "video: numbers");
     need(lines("the first half was lost") == 2 && lines("ALL ZERO") == 0, "video: halves of two draws are never put together");
@@ -60,7 +63,7 @@ static int pictures(unsigned bits, bool shaders) {
     if (on & 6) told(b, 0x24, 3, 0x20000030, 1, 0);
     if (on & 8) told(b, 0x30, 0, on, 0, 512);
     asl_second(8); asl_second(9); const auto was = gAgp; if (on & 6) need(has("#3 read from a copy at 0x120000030 (48 after a multiple of 64)\n"), "video: copy"); if (on & 8) need(has("shader with BT.709's own numbers: built, status 0, 512 bytes\n"), "video: shader"); out.clear();
-    asl_second(120); need(has("t=120 s video surfaces 3, draws told 3 (1 with the matrix), ") && has("verdict 1\n"), "video: verdict"); out.clear(); gAgp = was;
+    asl_second(120); need(has("t=120 s video surfaces 3, one-texture video surfaces 2, large others 2, draws told 3 (1 with the matrix), ") && has("verdict 1\n"), "video: verdict"); out.clear(); gAgp = was;
     told(b, 0x24, 3, 0, 0, 0); told(b, 0x30, 0, on, 0xfffffff8u, 384); asl_second(10); asl_second(11); need(has("the copy FAILED, drawn as before") && has("NOT built, drawn as before, status -8, 384 bytes\n"), "video: failures"); out.clear();
     asl_second(120); snprintf(v, sizeof v, "verdict %d\n", on & 8 ? -896 : on & 4 ? -895 : on & 2 ? -894 : 1); need(has(v), "video: a failure is the verdict"); out.clear();
     for (unsigned i = 0; i < 20; ++i) told(b, 0x20, i, 1, 2, 3);

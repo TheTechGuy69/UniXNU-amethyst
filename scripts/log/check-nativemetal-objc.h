@@ -51,7 +51,7 @@ struct NMV2WebTotal {explicit NMV2WebTotal(const char *);};
 #include "NMV2Picture.h"
 #include "native_metal/resource_contract.h"
 typedef struct __IOSurface *IOSurfaceRef;
-uint32_t IOSurfaceGetPixelFormat(IOSurfaceRef); size_t IOSurfaceGetPlaneCount(IOSurfaceRef);
+uint32_t IOSurfaceGetPixelFormat(IOSurfaceRef); size_t IOSurfaceGetPlaneCount(IOSurfaceRef); size_t IOSurfaceGetWidth(IOSurfaceRef); size_t IOSurfaceGetHeight(IOSurfaceRef);
 uint64_t nm_v2_uptime_ns(void);
 #define NMV2_LOCK(x)
 #define NMV2_AIR_COMPILER_LOCK(x)
