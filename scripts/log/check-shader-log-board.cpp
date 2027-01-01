@@ -19,21 +19,21 @@ static void need(bool ok, const char *w) {if (!ok) {printf("FAIL board: %s\n%s\n
 static bool has(const char *t) {return out.find(t) != std::string::npos;}
 static unsigned lines(const char *t) {unsigned n = 0; for (size_t p = 0; (p = out.find(t, p)) != std::string::npos; ++p) ++n; return n;}
 static uint32_t note(const char *who, uint32_t hash, uint32_t us, uint32_t bytes, uint32_t status = 0, uint32_t hits = 0) {const NativeAdrenoAbiShaderNote q = {NSL_MISS, hash, us, bytes, status, hits}; return nsl_note(&gL, who, &q, sizeof q);}
-// g9a-nm-fix-2: the switches for video colours (bits 43 to 47) and their rows. "pictures N A": N the bits, A = 1 with the shader rows on too.
+// g9a-nm-fix-2: the switches for video colours (bits 43 to 48) and their rows. "pictures N A": N the bits, A = 1 with the shader rows on too.
 static uint32_t told(const char *who, uint32_t part, uint32_t n, uint32_t a, uint32_t b, uint32_t c) {const NativeAdrenoAbiShaderNote q = {NSL_TOLD, a, b, c, n << 8 | part, 0}; return nsl_note(&gL, who, &q, sizeof q);}
 static bool asked(uint32_t i) {const NativeAdrenoAbiShaderNote q = {NSL_ASK, i, 0, 0, 0, 0}; return nsl_note(&gL, "backboardd", &q, sizeof q) == NSL_OK;}
 static void numbers(const char *who, uint32_t n, const uint16_t *h) {uint32_t w[6]; memcpy(w, h, 24); told(who, 0x22, n, w[0], w[1], w[2]); told(who, 0x23, n, w[3], w[4], w[5]);}
 static int pictures(unsigned bits, bool shaders) {
-    gArg = 8186201110519ull - (shaders ? 0 : 1ull << 40) + ((unsigned long long)bits << 43) + (1ull << 48);   // and a bit that is none of ours
+    gArg = 8186201110519ull - (shaders ? 0 : 1ull << 40) + ((unsigned long long)bits << 43) + (1ull << 50);   // and a bit that is none of ours
     asl_setup();
     const unsigned on = (bits & 6) == 6 ? bits - 4 : bits;
-    char sw[160]; snprintf(sw, sizeof sw, "[nmp] switch: video colours: rows %d, A aligned copy %d, B fresh buffer %d, C built-in BT.709 %d (16 to 235: %d)\n", bits & 1, on >> 1 & 1, on >> 2 & 1, on >> 3 & 1, on >> 4 & 1);
+    char sw[160]; snprintf(sw, sizeof sw, "[nmp] switch: video colours: rows %d, A aligned copy %d, B fresh buffer %d, C built-in BT.709 %d (16 to 235: %d), D RGB copy of a one-texture video %d\n", bits & 1, on >> 1 & 1, on >> 2 & 1, on >> 3 & 1, on >> 4 & 1, on >> 5 & 1);
     need(has(sw) && !has("WANTED"), "video: switch row");
-    for (unsigned i = 0; i < 40; ++i) need(asked(i) == (i < 5 && (on >> i & 1)), "video: the plugin hears each switch");
+    for (unsigned i = 0; i < 40; ++i) need(asked(i) == (i < 6 && (on >> i & 1)), "video: the plugin hears each switch");
     const char *b = "backboardd"; out.clear();
     if (!on) {need(told(b, 0x20, 1, 1, 2, 3) == NSL_OFF, "video: off"); for (unsigned t = 1; t < 400; ++t) asl_second(t); need(out.empty(), "video: off, no row"); puts("ok"); return 0;}
     asl_second(1); asl_second(119); need(out.empty(), "video: nothing yet"); const auto keep = gAgp;
-    asl_second(120); char v[40]; snprintf(v, sizeof v, "verdict %d\n", on & 8 ? -896 : on & 4 ? -895 : on & 2 ? -894 : -893); need(has(v) && lines("\n") == 1, "video: nothing seen = the switch's own code");
+    asl_second(120); char v[40]; snprintf(v, sizeof v, "verdict %d\n", on & 32 ? -898 : on & 8 ? -896 : on & 4 ? -895 : on & 2 ? -894 : -893); need(has(v) && lines("\n") == 1, "video: nothing seen = the switch's own code");
     for (unsigned t = 121; t < 300; ++t) asl_second(t);
     need(lines("\n") == 1, "video: one verdict"); out.clear(); gAgp = keep;
     const uint16_t good[12] = {0x3c00, 0x3c00, 0x3c00, 0, 0xb1fe, 0x3f6c, 0x3e4c, 0xb77e, 0, 0xba53, 0x3543, 0xbb74}, none[12] = {0x3c00, 0, 0, 0, 0x3c00, 0, 0, 0, 0x3c00, 0, 0, 0}, odd[12] = {0x3c00, 0x7c00, 0xfc00, 1, 0x8001, 0x7bff}, ninth[12] = {0x3c00, 0, 0, 0, 0x3c00, 0, 0, 0, 0x3800, 0, 0, 0};
@@ -62,10 +62,15 @@ static int pictures(unsigned bits, bool shaders) {
     need(lines("= BT.709, 0 to 255\n") == 1 && lines("= BT.709, 16 to 235\n") == 1 && lines("= BT.601, 0 to 255\n") == 1 && lines("= BT.601, 16 to 235\n") == 1 && lines("= none that we know\n") == 2, "video: the standards, and BT.2020 is not one of them"); out.clear();
     if (on & 6) told(b, 0x24, 3, 0x20000030, 1, 0);
     if (on & 8) told(b, 0x30, 0, on, 0, 512);
-    asl_second(8); asl_second(9); const auto was = gAgp; if (on & 6) need(has("#3 read from a copy at 0x120000030 (48 after a multiple of 64)\n"), "video: copy"); if (on & 8) need(has("shader with BT.709's own numbers: built, status 0, 512 bytes\n"), "video: shader"); out.clear();
+    if (on & 32) {told(b, 0x31, 50, 0u | 0u << 8 | 1u << 16 | 1u << 17 | 6u << 24, 41234, 45u | 90u << 12 | 1u << 24); told(b, 0x31, 51, 2u << 8 | 9u << 24, 7, 46u | 91u << 12 | 200u << 24);}
+    asl_second(8); asl_second(9); const auto was = gAgp; if (on & 6) need(has("#3 read from a copy at 0x120000030 (48 after a multiple of 64)\n"), "video: copy"); if (on & 8) need(has("shader with BT.709's own numbers: built, status 0, 512 bytes\n"), "video: shader");
+    if (on & 32) need(has("#50 RGB copy of a video surface made, BT.601, 0 to 255, its matrix attribute 6, 41234 us, copies hold 45 MB (most 90), 1 times\n") && has("#51 RGB copy of a video surface made, BT.2020, 16 to 235, its matrix attribute none, 7 us, copies hold 46 MB (most 91), 200 times\n"), "video: RGB copy");
+    out.clear();
     asl_second(120); need(has("t=120 s video surfaces 3, one-texture video surfaces 2, large others 2, draws told 3 (1 with the matrix), ") && has("verdict 1\n"), "video: verdict"); out.clear(); gAgp = was;
-    told(b, 0x24, 3, 0, 0, 0); told(b, 0x30, 0, on, 0xfffffff8u, 384); asl_second(10); asl_second(11); need(has("the copy FAILED, drawn as before") && has("NOT built, drawn as before, status -8, 384 bytes\n"), "video: failures"); out.clear();
-    asl_second(120); snprintf(v, sizeof v, "verdict %d\n", on & 8 ? -896 : on & 4 ? -895 : on & 2 ? -894 : 1); need(has(v), "video: a failure is the verdict"); out.clear();
+    told(b, 0x24, 3, 0, 0, 0); told(b, 0x30, 0, on, 0xfffffff8u, 384); told(b, 0x31, 52, 4u | 1u << 8 | 1u << 17 | 1u << 24, 9, 0); told(b, 0x31, 53, 1, 0, 0); told(b, 0x31, 54, 2, 0, 0); told(b, 0x31, 55, 3, 0, 0); told(b, 0x31, 56, 5, 0, 0); asl_second(10); asl_second(11);
+    need(has("#52 RGB copy of a video surface NOT made: the GPU job failed, BT.709, 16 to 235, its matrix attribute 1, 9 us") && has("#53 RGB copy of a video surface NOT made: no shader, ") && has("#54 RGB copy of a video surface NOT made: no memory, ") && has("#55 RGB copy of a video surface NOT made: over the limit, ") && has("#56 RGB copy of a video surface NOT made: the app draws into it, "), "video: no RGB copy");
+    need(has("the copy FAILED, drawn as before") && has("NOT built, drawn as before, status -8, 384 bytes\n"), "video: failures"); out.clear();
+    asl_second(120); snprintf(v, sizeof v, "verdict %d\n", on & 32 ? -898 : on & 8 ? -896 : on & 4 ? -895 : on & 2 ? -894 : 1); need(has(v), "video: a failure is the verdict"); out.clear();
     for (unsigned i = 0; i < 20; ++i) told(b, 0x20, i, 1, 2, 3);
     asl_second(200); asl_second(201); need(lines("drawn 3 times") == 20 && longest < 300, "video: many"); out.clear(); asl_second(600); need(has("last minute") == shaders, "video: the shaders' minute only with their switch"); puts("ok"); return 0;
 }

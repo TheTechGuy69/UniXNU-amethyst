@@ -49,6 +49,8 @@ struct NMV2WebTotal {explicit NMV2WebTotal(const char *);};
 #include <dlfcn.h>
 #include <cstring>
 #include "NMV2Picture.h"
+#include "NMV2VideoCopy.h"
+extern nm_v2_video_copy::Budget gNmV2VideoCopies;   // 0009
 #include "native_metal/resource_contract.h"
 typedef struct __IOSurface *IOSurfaceRef;
 uint32_t IOSurfaceGetPixelFormat(IOSurfaceRef); size_t IOSurfaceGetPlaneCount(IOSurfaceRef); size_t IOSurfaceGetWidth(IOSurfaceRef); size_t IOSurfaceGetHeight(IOSurfaceRef);
@@ -60,7 +62,7 @@ constexpr BOOL YES = 1, NO = 0;
 @interface MTLTextureDescriptor : NSObject @property MTLPixelFormat pixelFormat; @end
 @interface NMV2Buffer : NSObject {@public NmV2ResourceInfo _res;} @end
 @interface NMV2TransientBO : NSObject {@public NmV2ResourceInfo _res;} @end
-@interface NMV2Texture : NSObject {@public NMV2Texture *_parentTexture; IOSurfaceRef _iosurface; NSUInteger _iosurfacePlane; MTLTextureDescriptor *_desc; uint16_t _nmPixelFormat;} @end
+@interface NMV2Texture : NSObject {@public NMV2Texture *_parentTexture; IOSurfaceRef _iosurface; NSUInteger _iosurfacePlane; MTLTextureDescriptor *_desc; uint16_t _nmPixelFormat, _ycbcrCscFmt;} @end
 @interface NMV2CommandBuffer : NSObject {@public NSMutableArray *_retainedObjects;} @end
 @interface NMV2RenderPipelineState : NSObject {@public uint32_t _fsVideoMatrixBuffer; uint64_t _fsUsedTexSlotMaskLo;} @end
 struct NMV2RenderSlotTable {__unsafe_unretained NMV2Buffer *fragmentBuffers[31]; __unsafe_unretained NMV2TransientBO *fragmentTransientBuffers[31]; uint64_t fragmentOffsets[31], fragmentSizes[31]; __unsafe_unretained NMV2Texture *fragmentTextures[128];};

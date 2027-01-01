@@ -48,6 +48,10 @@ static inline int ags_stage_is(const char *shown, const char *prefix) {
     return 1;
 }
 
+// g9a-nm-fix-6: the name on the screen only. With NativeMetal switched on (bit 38) that is G9A; the stage itself stays what amethyst-stage says, because
+// ags_stage_is() decides the bandwidth raise, the panel driver, the clock climb and the add-on file count by it, and the log names it.
+static inline const char *ags_shown(const char *stage, int native) {return native ? "G9A" : stage;}
+
 // line1: "<STAGE> P=ON V=1 T=120" (with a status) or "<STAGE> LIVE T=120"; line2: "CPU=12 63.5 64.3 HOT" or "GPU 63.5 C 64.3 C HOT".
 static inline void ags_lines(char *l1, size_t n1, char *l2, size_t n2, const char *stage, int have, int on, int verdict, uint64_t cpu,
                              unsigned seconds, const char *t1, const char *t2, int hot) {

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: BSD-2-Clause-Patent
-// g9a-nm-fix-2 to -5 (PLAN-gpu-G9.md 22): the switches for video colours in NativeMetal (the wallpaper is a video) and its rows about them. amethyst-webkit-lc
-// bits 43 to 47, so an image chooses them in its command line: bit 43 rows, 44 fix A, 45 fix B, 46 proof C, 47 C's numbers for 16 to 235. The plugin asks the
+// g9a-nm-fix-2 to -6 (PLAN-gpu-G9.md 22): the switches for video colours in NativeMetal (the wallpaper is a video) and its rows about them. amethyst-webkit-lc
+// bits 43 to 48, so an image chooses them in its command line: bit 43 rows, 44 fix A, 45 fix B, 46 proof C, 47 C's numbers for 16 to 235, 48 fix D: a video that
+// is asked for as ONE texture (the wallpaper, log of g9a-nm-fix-2) becomes an RGB copy, made by the GPU before anybody reads it. The plugin asks the
 // driver (NMV2Picture.h there, NativeAdrenoShaderLog.h kinds 5 and 6); without a bit it draws as before. All of this is for every video that QuartzCore draws
 // from two planes, not for the wallpaper alone. The rows also tell Apple's one-texture video formats (500 to 549) and every other picture of a million pixels
 // and more, for a wallpaper that arrives in another way. Rows hold formats, sizes, addresses and the 12 numbers that turn Y, Cb, Cr into RGB: no picture, no names.
@@ -11,21 +12,21 @@
 #include "NativeAdrenoShaderLog.h"
 #define AGP_VERDICT_S 120u
 extern "C" void native_adreno_picture_setup(uint32_t switches) __attribute__((weak));
-enum : uint32_t {AGP_LOG = 1, AGP_ALIGN = 2, AGP_FRESH = 4, AGP_BUILT = 8, AGP_VIDEO = 16};
-enum : uint32_t {AGP_SURFACE = 0x10, AGP_SIZE = 0x11, AGP_DRAW = 0x20, AGP_WHERE = 0x21, AGP_FIRST = 0x22, AGP_SECOND = 0x23, AGP_COPY = 0x24, AGP_SHADER = 0x30};
+enum : uint32_t {AGP_LOG = 1, AGP_ALIGN = 2, AGP_FRESH = 4, AGP_BUILT = 8, AGP_VIDEO = 16, AGP_CONVERT = 32};
+enum : uint32_t {AGP_SURFACE = 0x10, AGP_SIZE = 0x11, AGP_DRAW = 0x20, AGP_WHERE = 0x21, AGP_FIRST = 0x22, AGP_SECOND = 0x23, AGP_COPY = 0x24, AGP_SHADER = 0x30, AGP_CONVERTED = 0x31};
 static uint32_t gAgpWant, gAgpOn;
 static struct {
-    uint32_t surfaces, single, large, draws, matrix, copies, failed, built, unbuilt;
+    uint32_t surfaces, single, large, draws, matrix, copies, failed, built, unbuilt, made, unmade;
     char name[16]; uint32_t number; int32_t first[6]; bool half;   // the first six numbers wait for the other six of the same draw
 } gAgp;
 static inline void agp_setup() {
     uint64_t wide = 0;
-    gAgpWant = PE_parse_boot_argn("amethyst-webkit-lc", &wide, sizeof wide) ? static_cast<uint32_t>(wide >> AMS_PICTURE_SHIFT) & 31u : 0u;
+    gAgpWant = PE_parse_boot_argn("amethyst-webkit-lc", &wide, sizeof wide) ? static_cast<uint32_t>(wide >> AMS_PICTURE_SHIFT) & 63u : 0u;
     if ((gAgpWant & AGP_ALIGN) && (gAgpWant & AGP_FRESH)) gAgpWant &= ~AGP_FRESH;   // one change per start; the plugin does the same
     gAgpOn = native_adreno_picture_setup ? gAgpWant : 0u;
     if (gAgpOn) native_adreno_picture_setup(gAgpOn);
-    IOLog("AMETHYST GPU-GR: [nmp] switch: video colours: rows %d, A aligned copy %d, B fresh buffer %d, C built-in BT.709 %d (16 to 235: %d)%s\n", !!(gAgpOn & AGP_LOG), !!(gAgpOn & AGP_ALIGN),
-          !!(gAgpOn & AGP_FRESH), !!(gAgpOn & AGP_BUILT), !!(gAgpOn & AGP_VIDEO), gAgpWant && !gAgpOn ? " (WANTED, BUT NOT IN THIS DRIVER)" : "");
+    IOLog("AMETHYST GPU-GR: [nmp] switch: video colours: rows %d, A aligned copy %d, B fresh buffer %d, C built-in BT.709 %d (16 to 235: %d), D RGB copy of a one-texture video %d%s\n", !!(gAgpOn & AGP_LOG), !!(gAgpOn & AGP_ALIGN),
+          !!(gAgpOn & AGP_FRESH), !!(gAgpOn & AGP_BUILT), !!(gAgpOn & AGP_VIDEO), !!(gAgpOn & AGP_CONVERT), gAgpWant && !gAgpOn ? " (WANTED, BUT NOT IN THIS DRIVER)" : "");
 }
 // A half float in thousandths, rounded; the kernel has no floating point.
 static inline int32_t agp_thousandths(uint32_t h) {
@@ -79,6 +80,16 @@ static inline void agp_row(unsigned t, const NativeAdrenoShaderRow &r) {
         case AGP_SHADER:
             if (r.us) ++gAgp.unbuilt; else ++gAgp.built;
             snprintf(text, sizeof text, "shader with BT.709's own numbers: %s, status %d, %u bytes", r.us ? "NOT built, drawn as before" : "built", static_cast<int>(r.us), r.bytes); break;
+        case AGP_CONVERTED: {   // NMV2VideoCopy.h: result, matrix, range, whether the surface names a matrix, its number; us; MB now and at most, how often
+            static const char *const why[] = {"made", "NOT made: no shader", "NOT made: no memory", "NOT made: over the limit", "NOT made: the GPU job failed", "NOT made: the app draws into it"};
+            static const char *const matrix[] = {"BT.601", "BT.709", "BT.2020", "SMPTE 240M"};
+            const uint32_t how = r.hash & 255u, m = r.hash >> 8 & 255u;
+            if (how) ++gAgp.unmade; else ++gAgp.made;
+            char a[24]; if (r.hash >> 17 & 1u) snprintf(a, sizeof a, "%u", r.hash >> 24); else snprintf(a, sizeof a, "none");
+            snprintf(text, sizeof text, "RGB copy of a video surface %s, %s, %s, its matrix attribute %s, %u us, copies hold %u MB (most %u), %u times", how < 6 ? why[how] : "?", m < 4 ? matrix[m] : "?", r.hash >> 16 & 1u ? "0 to 255" : "16 to 235", a, r.us,
+                     r.bytes & 0xfffu, r.bytes >> 12 & 0xfffu, r.bytes >> 24);
+            break;
+        }
         case AGP_FIRST: case AGP_SECOND: {
             const uint32_t w[3] = {r.hash, r.us, r.bytes}; int32_t v[12];
             for (unsigned i = 0; i < 6; ++i) v[i] = agp_thousandths(w[i / 2] >> (i % 2 * 16) & 0xffffu);
@@ -96,6 +107,7 @@ static inline void agp_row(unsigned t, const NativeAdrenoShaderRow &r) {
 }
 // Did the switch do its work? 1: yes. It does not say that the colours are right: that is for the person in front of the screen.
 static inline int agp_verdict() {
+    if (gAgpWant & AGP_CONVERT) return gAgp.made && !gAgp.unmade ? 1 : -898;
     if (gAgpWant & AGP_BUILT) return gAgp.built && !gAgp.unbuilt ? 1 : -896;
     if (gAgpWant & AGP_FRESH) return gAgp.copies && !gAgp.failed ? 1 : -895;
     if (gAgpWant & AGP_ALIGN) return gAgp.copies && !gAgp.failed ? 1 : -894;
@@ -103,7 +115,7 @@ static inline int agp_verdict() {
 }
 static inline void agp_second(unsigned t) {
     if (!gAgpWant || t != AGP_VERDICT_S) return;
-    IOLog("AMETHYST GPU-GR: [nmp] t=%u s video surfaces %u, one-texture video surfaces %u, large others %u, draws told %u (%u with the matrix), copies %u (failed %u), shaders with own numbers %u (not built %u), verdict %d\n", t,
-          gAgp.surfaces, gAgp.single, gAgp.large, gAgp.draws, gAgp.matrix, gAgp.copies, gAgp.failed, gAgp.built, gAgp.unbuilt, agp_verdict());
+    IOLog("AMETHYST GPU-GR: [nmp] t=%u s video surfaces %u, one-texture video surfaces %u, large others %u, draws told %u (%u with the matrix), copies %u (failed %u), shaders with own numbers %u (not built %u), RGB copies %u (not made %u), verdict %d\n", t,
+          gAgp.surfaces, gAgp.single, gAgp.large, gAgp.draws, gAgp.matrix, gAgp.copies, gAgp.failed, gAgp.built, gAgp.unbuilt, gAgp.made, gAgp.unmade, agp_verdict());
 }
 #endif

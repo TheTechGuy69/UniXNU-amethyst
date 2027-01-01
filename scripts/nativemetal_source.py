@@ -18,7 +18,7 @@ PATCHES = Path(__file__).resolve().parents[1] / 'patches/nativemetal'
 
 def patches():
     found = sorted(PATCHES.glob('*.patch'))
-    if len(found) != 8: sys.exit(f"{PATCHES}: {len(found)} patches, expected 8")
+    if len(found) != 9: sys.exit(f"{PATCHES}: {len(found)} patches, expected 9")
     return found
 
 

@@ -32,7 +32,7 @@ static size_t IOSurfaceGetPlaneCount(IOSurfaceRef s) {return s->planes;}
 static size_t IOSurfaceGetWidth(IOSurfaceRef s) {return s->width;}
 static size_t IOSurfaceGetHeight(IOSurfaceRef s) {return s->height;}
 struct Desc {uint64_t pixelFormat;};
-struct NMV2Texture {NMV2Texture *_parentTexture; IOSurfaceRef _iosurface; uint64_t _iosurfacePlane; Desc _desc; uint16_t _nmPixelFormat;};
+struct NMV2Texture {NMV2Texture *_parentTexture; IOSurfaceRef _iosurface; uint64_t _iosurfacePlane; Desc _desc; uint16_t _nmPixelFormat, _ycbcrCscFmt = 0;};
 constexpr uint32_t kSlots = 31;
 struct NMV2RenderSlotTable {NMV2Buffer *fragmentBuffers[kSlots]; NMV2TransientBO *fragmentTransientBuffers[kSlots]; uint64_t fragmentOffsets[kSlots], fragmentSizes[kSlots]; NMV2Texture *fragmentTextures[128];};
 struct NmV2Device {NativeAdrenoShaderLog *log;};
@@ -106,7 +106,7 @@ int main() {
     for (uint32_t w = 0; w < 64; ++w) {
         static NativeAdrenoShaderLog l; l = {}; nsl_pictures(&l, w); unsigned asks = 0;
         const uint32_t got = answers([&](const Note &n) {++asks; return nsl_note(&l, "x", &n, sizeof n) == NSL_OK ? 0 : -5;});
-        CHECK(got == ((w & 31) & ((w & 6) == 6 ? ~4u : ~0u)) && asks == 5);
+        CHECK(got == ((w & 63) & ((w & 6) == 6 ? ~4u : ~0u)) && asks == 6);
     }
     CHECK(answers([](const Note &) {return -5;}) == 0 && answers([](const Note &) {return 1;}) == 0);
     {   Teller t; uint32_t n = 99, c = 99; const uint64_t s = 1000000000ull; CHECK(t.due(1, 50 * s, &n, &c) && n == 0 && c == 1); CHECK(!t.due(1, 59 * s, &n, &c) && t.due(2, 59 * s, &n, &c) && n == 1 && c == 1);
@@ -151,10 +151,11 @@ int main() {
         slots.fragmentBuffers[3] = nullptr; gpu(e, on, false);                                                                       // nothing bound
     }
     {   // the other ways, and a draw that is none of ours
-        static NativeAdrenoShaderLog log; nsl_pictures(&log, 31); std::unique_ptr<Teller> teller; const auto again = [&] {teller = std::make_unique<Teller>(); gTeller = teller.get();}; again(); NmV2Device dev = {&log}; NMV2DeviceState st = {&dev}; NMV2CommandBuffer cb = {&st, {}}; NMV2RenderSlotTable slots = {}; Pipeline p = {0, 7};
+        static NativeAdrenoShaderLog log; nsl_pictures(&log, 63); std::unique_ptr<Teller> teller; const auto again = [&] {teller = std::make_unique<Teller>(); gTeller = teller.get();}; again(); NmV2Device dev = {&log}; NMV2DeviceState st = {&dev}; NMV2CommandBuffer cb = {&st, {}}; NMV2RenderSlotTable slots = {}; Pipeline p = {0, 7};
         NMV2Texture one = {nullptr, &video, 0, {500}, NM_FMT_YCBCR_420F}, y = {nullptr, &video, 0, {10}, 1}, other = {nullptr, &plain, 0, {80}, 3}; Encoder e = {&slots, &cb, &p, 7, 0};
         NativeAdrenoShaderRow r[8]; NativeAdrenoShaderTotals t; const auto way = [&](NMV2Texture *x) {slots.fragmentTextures[0] = x; {Encoder::NMV2PictureUndo u; e._videoDraw(1, &u);} nsl_read(&log, r, 0, &t); return nsl_read(&log, r, 8, &t) ? r[0].hash & 255 : 99u;};
         CHECK(way(&other) == 99 && way(nullptr) == 99 && way(&one) == kOneTexture && way(&y) == kPlanesPlain && !e._fsDirtyBufMask);
+        NMV2Texture rgb = {nullptr, &video, 0, {80}, 3, NM_FMT_YCBCR_420F}; again(); CHECK(way(&rgb) == kOneTexture);   // 0009: its RGB copy is still told as one texture
         e._fsTexMaskLo = 0; again(); CHECK(way(&one) == 99);   // not bound by the app: an old entry of the table is not followed
         CHECK(route(true, true, false) == kOneTextureMatrix && route(true, false, false) == kMatrixOnly && route(false, false, false) == kNone);
     }

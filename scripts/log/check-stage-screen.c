@@ -43,6 +43,9 @@ int main(void) {
     ags_driver_line(l2, sizeof l2, "TP-889", 0, 0, "100.0", "64.3", 1, 0, 0); CHECK(!strcmp(l2, "TP-889 GPU 100.0 C HOT"));
     ags_driver_line(l2, sizeof l2, "TP-889", 1, 7, "50.0", "51.0", 0, 12, 1253); CHECK(!strcmp(l2, "TP-889 803 X12 T=1253"));
     ags_driver_line(l2, sizeof l2, "TP-889", 1, ~0ull, "100.0", "100.0", 1, 4294967295u, 4294967295u); CHECK(strlen(l2) == 25);   // cut, never overrun
+    // g9a-nm-fix-6: another name on the screen, the stage and what hangs on it stay
+    CHECK(ags_name("g8d2", n) && !strcmp(ags_shown(n, 1), "G9A") && !strcmp(ags_shown(n, 0), "G8D2") && ags_shown(n, 0) == n && !strcmp(n, "G8D2") && ags_stage_is(n, "g8d") && ags_stage_is(n, "g8d2"));
+    ags_lines(l1, sizeof l1, l2, sizeof l2, ags_shown(n, 1), 1, 1, 1, 0, 120, "48.1", "48.3", 0); CHECK(!strcmp(l1, "G9A P=ON V=1 T=120"));
     if (fails) {printf("check-stage-screen: %d failures\n", fails); return 1;}
     printf("PASS check-stage-screen: stage name (case, length 1-8, characters), status lines (on/off, live verdict, CPU fallbacks, HOT), "
            "no-status lines, 25-column fit\n");

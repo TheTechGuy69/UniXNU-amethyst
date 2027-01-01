@@ -1,0 +1,1196 @@
+NativeMetal 5fceae0 (IOS4Amethyst/NativeMetal, BSD-2-Clause-Patent), for UniXNU-amethyst.
+A video surface that is asked for as ONE texture (Apple's private formats 500 to 505; the wallpaper is 500 on a 420f surface) becomes an RGB copy, made by
+the GPU before anybody can read the texture. Without the switch kConvert (amethyst-webkit-lc bit 48) nothing changes: such a texture stays raw.
+The copy (compute shader, pipeline, dispatch, refresh of a changed surface) is UniXNU/NativeMetal b41ac01 (#129), with the shader fix of 100be55 (#137:
+fmad and frcp, because ir3 knows no ffma), both by Sharky Wang, BSD-2-Clause-Patent. What differs is listed in NMV2VideoCopy.h; the channel order is given
+in the copy's own descriptor only, not as the new default for every texture of these formats.
+
+diff --git a/cpp/air-to-nir/include/air_to_nir/air_to_nir_cabi.h b/cpp/air-to-nir/include/air_to_nir/air_to_nir_cabi.h
+index b04ad258dc436e5eeeb9ed6dce2e4b1f1a0b1f4c..4dc200d20c2958ba02bdaeebf3a14225371bb246 100644
+--- a/cpp/air-to-nir/include/air_to_nir/air_to_nir_cabi.h
++++ b/cpp/air-to-nir/include/air_to_nir/air_to_nir_cabi.h
+@@ -618,6 +618,28 @@ void        nm_air_shader_free(NmAirCompiledShader *shader);
+ NmAirStatus nm_air_link_vs_fs(const NmAirReflection *vs,
+                               const NmAirReflection *fs,
+                               NmAirVsFsLinkage *out_link);
++/* YCbCr->RGB matrix selection matching Mesa 85fda3b36405 src/util/u_ycbcr.h. */
++typedef enum NmAirYCbCrMatrix {
++    NM_AIR_YCBCR_BT601  = 0,
++    NM_AIR_YCBCR_BT709  = 1,
++    NM_AIR_YCBCR_BT2020 = 2,
++    NM_AIR_YCBCR_SMPTE240M = 3,   /* iPadOS 17 build */
++} NmAirYCbCrMatrix;
++
++/* Build and compile a pure-GPU Turnip-standard YCbCr (2-plane NV12/P010) -> BGRA8Unorm
++ * compute CSC shader directly via nir_builder + ir3_compile_shader_nir (zero AIR/MTLCompiler).
++ * Bindless desc_set=0 layout:
++ *   slot 0: 2-plane FMT6_R8_G8B8_2PLANE_420_UNORM or FMT6_P010 texture (fd6_view.cc swiz {Z,X,Y,W})
++ *   slot 1: linear CLAMP_TO_EDGE sampler (chroma_linear=1)
++ *   slot 2: destination BGRA8Unorm SSBO (FMT6_16_UINT)
++ *   slot 3: params UBO { uint32_t width, height, dst_stride_bytes, 0 }
++ * Dispatch grid: ceil(width / 8) x ceil(height / 8) x 1, local_size: 8 x 8 x 1. */
++NmAirStatus nm_air_compile_ycbcr_csc_cs(NmAirCompiler *compiler,
++                                        uint32_t matrix,
++                                        int full_range,
++                                        int is_p010,
++                                        NmAirCompiledShader *out_shader);
++
+ 
+ #ifdef __cplusplus
+ }
+diff --git a/cpp/air-to-nir/src/air_to_nir_cabi.cpp b/cpp/air-to-nir/src/air_to_nir_cabi.cpp
+index 02ce41d634370d872b95b96a6e8e1603bf305428..0da0d69e1add904f0341e9be168dab8c97e313a1 100644
+--- a/cpp/air-to-nir/src/air_to_nir_cabi.cpp
++++ b/cpp/air-to-nir/src/air_to_nir_cabi.cpp
+@@ -2916,4 +2916,42 @@ NmAirStatus nm_air_link_vs_fs(const NmAirReflection *vs,
+     return NM_AIR_OK;
+ }
+ 
++NmAirStatus nm_air_compile_ycbcr_csc_cs(NmAirCompiler *compiler,
++                                        uint32_t matrix,
++                                        int full_range,
++                                        int is_p010,
++                                        NmAirCompiledShader *out_shader) {
++    if (!compiler || !out_shader) return NM_AIR_ERR_INVALID_ARGUMENT;
++    std::memset(out_shader, 0, sizeof(*out_shader));
++#ifdef NM_AIR_HAS_MESA
++    void *ir3_handle = compiler->ir3;
++#else
++    void *ir3_handle = nullptr;
++#endif
++    nm::air::LoweringResult res = nm::air::compile_ycbcr_csc_cs(
++        ir3_handle, compiler->chip_id, matrix, full_range != 0, is_p010 != 0);
++    if (res.status != NM_AIR_OK) {
++        out_shader->error_detail_utf8 = dup_string(res.error_detail);
++        return res.status;
++    }
++
++    out_shader->ir3_bytes = static_cast<uint8_t *>(std::malloc(res.ir3_bytes.size()));
++    if (!out_shader->ir3_bytes) {
++        out_shader->error_detail_utf8 = dup_string("out of memory allocating IR3 binary buffer");
++        return NM_AIR_ERR_OUT_OF_MEMORY;
++    }
++    std::memcpy(out_shader->ir3_bytes, res.ir3_bytes.data(), res.ir3_bytes.size());
++    out_shader->ir3_byte_count = res.ir3_bytes.size();
++
++    bool oom = false;
++    out_shader->reflection = res.reflection;
++    out_shader->reflection.imm_words = dup_vec(res.imm_words, &out_shader->reflection.imm_word_count, oom);
++    if (oom) {
++        nm_air_shader_free(out_shader);
++        out_shader->error_detail_utf8 = dup_string("out of memory duplicating shader reflection tables");
++        return NM_AIR_ERR_OUT_OF_MEMORY;
++    }
++    return NM_AIR_OK;
++}
++
+ } // extern "C"
+diff --git a/cpp/air-to-nir/src/air_to_nir_internal.hpp b/cpp/air-to-nir/src/air_to_nir_internal.hpp
+index 2a6fb7bc6583643ae663b9112eb54e294d785977..524b7f1ccbaeb5f1578413d7f19cca3ecf12fb7f 100644
+--- a/cpp/air-to-nir/src/air_to_nir_internal.hpp
++++ b/cpp/air-to-nir/src/air_to_nir_internal.hpp
+@@ -52,6 +52,12 @@ NirBuildOutput lower_air_to_nir(struct ir3_compiler *compiler,
+                                 const AirModule &mod,
+                                 const AirEntryPointMeta &entry,
+                                 const LoweringOptions &opts);
++
++LoweringResult compile_ycbcr_csc_cs(void *mesa_ir3_compiler,
++                                    uint32_t chip_id,
++                                    uint32_t matrix,
++                                    bool full_range,
++                                    bool is_p010);
+ #endif
+ 
+ } // namespace nm::air
+diff --git a/cpp/air-to-nir/src/ir3_pipeline.cpp b/cpp/air-to-nir/src/ir3_pipeline.cpp
+index 2c578087e38c78ca9832826351308fdc323ea9c0..bf0a427d84d2c48df63402f6a2ed0d7069ded4c0 100644
+--- a/cpp/air-to-nir/src/ir3_pipeline.cpp
++++ b/cpp/air-to-nir/src/ir3_pipeline.cpp
+@@ -18,6 +18,7 @@
+ extern "C" {
+ #include "util/half_float.h"
+ #include "util/hash_table.h"
++#include "util/u_ycbcr.h"
+ /* Weak fallbacks for optional out-of-tree Mesa ir3 tuning hooks so NativeMetal
+  * compiles and links cleanly against stock pinned Mesa as well as patched trees. */
+ __attribute__((weak)) void ir3_sched_set_tight_sy_cap(int cap) { (void)cap; }
+@@ -11842,4 +11843,282 @@ LoweringResult compile_air_entry_to_ir3(void *mesa_ir3_compiler,
+ #endif
+ }
+ 
++// YCbCr -> RGB copy: UniXNU/NativeMetal b41ac01 (#129) with the shader fix of 100be55 (#137), by Sharky Wang, BSD-2-Clause-Patent; SMPTE 240M added for the iPadOS 17 build.
++LoweringResult compile_ycbcr_csc_cs(void *mesa_ir3_compiler,
++                                    uint32_t chip_id,
++                                    uint32_t matrix,
++                                    bool full_range,
++                                    bool is_p010) {
++    LoweringResult res;
++#ifndef NM_AIR_HAS_MESA
++    (void)mesa_ir3_compiler;
++    (void)chip_id;
++    (void)matrix;
++    (void)full_range;
++    (void)is_p010;
++    res.status = NM_AIR_ERR_BACKEND_UNAVAILABLE;
++    res.error_detail = "Mesa NIR/IR3 backend not linked";
++    return res;
++#else
++    if (!mesa_ir3_compiler) {
++        res.status = NM_AIR_ERR_BACKEND_UNAVAILABLE;
++        res.error_detail = "Mesa ir3_compiler handle is null";
++        return res;
++    }
++    if (matrix > NM_AIR_YCBCR_SMPTE240M) {
++        res.status = NM_AIR_ERR_INVALID_ARGUMENT;
++        res.error_detail = "invalid YCbCr matrix selector";
++        return res;
++    }
++
++    // Compute exact Mesa 85fda3b36405 YCbCr->RGB matrix matching nir_lower_tex.c:350-415 & u_ycbcr.h.
++    const unsigned bpc = is_p010 ? 10u : 8u;
++    const unsigned bpcs[3] = {bpc, bpc, bpc};
++    float range[3][2]{};
++    if (full_range) {
++        util_get_full_range_coeffs(range, bpcs);
++    } else {
++        util_get_narrow_range_coeffs(range, bpcs);
++    }
++    float mat[3][4]{};
++    if (matrix == NM_AIR_YCBCR_BT709) {
++        util_get_ycbcr_to_rgb_matrix(mat, util_ycbcr_bt709_coeffs);
++    } else if (matrix == NM_AIR_YCBCR_BT2020) {
++        util_get_ycbcr_to_rgb_matrix(mat, util_ycbcr_bt2020_coeffs);
++    } else if (matrix == NM_AIR_YCBCR_SMPTE240M) {
++        util_get_ycbcr_to_rgb_matrix(mat, util_ycbcr_smpte240m_coeffs);
++    } else {
++        util_get_ycbcr_to_rgb_matrix(mat, util_ycbcr_bt601_coeffs);
++    }
++    util_ycbcr_adjust_from_range(mat, range);
++    // Apple 'x420'/'xf20' and Adreno FMT6_P010 store 10-bit samples MSB-aligned (bits 15..6),
++    // so full-scale 1023 maps to 65472/65535 as UNORM16.
++    const float p010_scale = is_p010 ? (65535.0f / 65472.0f) : 1.0f;
++
++    struct ir3_compiler *compiler = static_cast<struct ir3_compiler *>(mesa_ir3_compiler);
++    nir_builder b = nir_builder_init_simple_shader(
++        MESA_SHADER_COMPUTE, ir3_get_compiler_options(compiler), "nm_ycbcr_csc");
++    b.shader->info.internal = true;
++    b.shader->info.workgroup_size[0] = 8u;
++    b.shader->info.workgroup_size[1] = 8u;
++    b.shader->info.workgroup_size[2] = 1u;
++    b.shader->info.workgroup_size_variable = false;
++    b.shader->info.num_textures = 1u;
++    b.shader->info.num_ubos = 1u;
++    b.shader->info.num_ssbos = 1u;
++    BITSET_SET(b.shader->info.textures_used, 0);
++
++    // Global invocation coordinate: wg_id * (8, 8, 1) + local_id (zero driver_params needed).
++    nir_def *wg_id = nir_load_workgroup_id(&b);
++    nir_def *lid = nir_load_local_invocation_id(&b);
++    nir_def *gid = nir_iadd(&b, nir_imul(&b, wg_id, nir_imm_ivec3(&b, 8, 8, 1)), lid);
++    nir_def *gx = nir_channel(&b, gid, 0);
++    nir_def *gy = nir_channel(&b, gid, 1);
++
++    // Bindless slot 3: params UBO { uint32_t width, height, dst_stride_bytes, 0 }.
++    struct _nir_bindless_resource_ir3_indices bi{};
++    bi.desc_set = 0u;
++    nir_def *ubo_h = _nir_build_bindless_resource_ir3(&b, 32, nir_imm_int(&b, 3), bi);
++    struct _nir_load_ubo_indices ubo_idx{};
++    ubo_idx.align_mul = 16u;
++    ubo_idx.align_offset = 0u;
++    ubo_idx.range_base = 0u;
++    ubo_idx.range = 16u;
++    nir_def *params = _nir_build_load_ubo(&b, 4, 32, ubo_h, nir_imm_int(&b, 0), ubo_idx);
++    nir_def *width = nir_channel(&b, params, 0);
++    nir_def *height = nir_channel(&b, params, 1);
++    nir_def *dst_stride = nir_channel(&b, params, 2);
++
++    nir_def *in_bounds = nir_iand(&b, nir_ult(&b, gx, width), nir_ult(&b, gy, height));
++    nir_if *nif = nir_push_if(&b, in_bounds);
++
++    // Normalized texel-center UV matching Vulkan/Turnip bilinear chroma sampling.
++    // Emit fmul+frcp directly (ir3_compiler.c:127 sets .lower_fdiv = true; nir_op_fdiv is unhandled in emit_alu).
++    nir_def *fx = nir_fadd_imm(&b, nir_u2f32(&b, gx), 0.5);
++    nir_def *fy = nir_fadd_imm(&b, nir_u2f32(&b, gy), 0.5);
++    nir_def *u = nir_fmul(&b, fx, nir_frcp(&b, nir_u2f32(&b, width)));
++    nir_def *v = nir_fmul(&b, fy, nir_frcp(&b, nir_u2f32(&b, height)));
++    nir_def *uv = nir_vec2(&b, u, v);
++
++    // Bindless slot 0: 2-plane YCbCr texture (fd6_view.cc:46-68 swiz {Z,X,Y,W} => .x=Cr,.y=Y,.z=Cb,.w=1).
++    // Bindless slot 1: linear CLAMP_TO_EDGE sampler (chroma_linear=1).
++    nir_def *tex_h = _nir_build_bindless_resource_ir3(&b, 32, nir_imm_int(&b, 0), bi);
++    nir_def *smp_h = _nir_build_bindless_resource_ir3(&b, 32, nir_imm_int(&b, 1), bi);
++    nir_tex_instr *tex = nir_tex_instr_create(b.shader, 4u);
++    tex->op = nir_texop_txl;
++    tex->sampler_dim = GLSL_SAMPLER_DIM_2D;
++    tex->is_array = false;
++    tex->is_shadow = false;
++    tex->coord_components = 2;
++    tex->dest_type = nir_type_float32;
++    tex->src[0] = nir_tex_src_for_ssa(nir_tex_src_texture_handle, tex_h);
++    tex->src[1] = nir_tex_src_for_ssa(nir_tex_src_sampler_handle, smp_h);
++    tex->src[2] = nir_tex_src_for_ssa(nir_tex_src_coord, uv);
++    tex->src[3] = nir_tex_src_for_ssa(nir_tex_src_lod, nir_imm_float(&b, 0.0f));
++    nir_def_init(&tex->instr, &tex->def, 4, 32);
++    nir_builder_instr_insert(&b, &tex->instr);
++
++    nir_def *y = nir_channel(&b, &tex->def, 1);
++    nir_def *cb = nir_channel(&b, &tex->def, 2);
++    nir_def *cr = nir_channel(&b, &tex->def, 0);
++    if (is_p010) {
++        y = nir_fmul_imm(&b, y, p010_scale);
++        cb = nir_fmul_imm(&b, cb, p010_scale);
++        cr = nir_fmul_imm(&b, cr, p010_scale);
++    }
++
++    // Use nir_fmad (not nir_ffma): Mesa 85fda3b36405 ir3_compiler.c:134 sets
++    // float_mul_add32 = has_fmad | fuse (no has_ffma), so nir_opt_algebraic never
++    // lowers strict nir_op_ffma and ir3 emit_alu aborts with "Unhandled ALU op: ffma".
++    auto eval_row = [&](int r) -> nir_def * {
++        nir_def *acc = nir_imm_float(&b, mat[r][3]);
++        if (mat[r][2] != 0.0f) acc = nir_fmad(&b, cr, nir_imm_float(&b, mat[r][2]), acc);
++        if (mat[r][1] != 0.0f) acc = nir_fmad(&b, cb, nir_imm_float(&b, mat[r][1]), acc);
++        if (mat[r][0] != 0.0f) acc = nir_fmad(&b, y, nir_imm_float(&b, mat[r][0]), acc);
++        return nir_fsat(&b, acc);
++    };
++    nir_def *out_r = eval_row(0);
++    nir_def *out_g = eval_row(1);
++    nir_def *out_b = eval_row(2);
++
++    // Pack little-endian BGRA8Unorm: byte0=B, byte1=G, byte2=R, byte3=A(255).
++    nir_def *ub = nir_f2u32(&b, nir_fround_even(&b, nir_fmul_imm(&b, out_b, 255.0)));
++    nir_def *ug = nir_f2u32(&b, nir_fround_even(&b, nir_fmul_imm(&b, out_g, 255.0)));
++    nir_def *ur = nir_f2u32(&b, nir_fround_even(&b, nir_fmul_imm(&b, out_r, 255.0)));
++    nir_def *ua = nir_imm_int(&b, 255);
++    nir_def *packed = nir_ior(&b,
++                              nir_ior(&b, ub, nir_ishl_imm(&b, ug, 8)),
++                              nir_ior(&b, nir_ishl_imm(&b, ur, 16), nir_ishl_imm(&b, ua, 24)));
++
++    // Bindless slot 2: destination BGRA8Unorm SSBO (FMT6_16_UINT).
++    nir_def *dst_h = _nir_build_bindless_resource_ir3(&b, 32, nir_imm_int(&b, 2), bi);
++    nir_def *byte_off = nir_iadd(&b, nir_imul(&b, gy, dst_stride), nir_ishl_imm(&b, gx, 2));
++    struct _nir_store_ssbo_indices ssbo_idx{};
++    ssbo_idx.write_mask = 0x1u;
++    ssbo_idx.align_mul = 4u;
++    ssbo_idx.align_offset = 0u;
++    _nir_build_store_ssbo(&b, packed, dst_h, byte_off, ssbo_idx);
++
++    nir_pop_if(&b, nif);
++
++    nir_shader *nir = b.shader;
++    struct ir3_shader_nir_options ir3_nir_opts{};
++    ir3_finalize_nir(compiler, &ir3_nir_opts, nir);
++
++    struct ir3_shader_options sh_opts{};
++    sh_opts.api_wavesize = IR3_SINGLE_ONLY;
++    sh_opts.real_wavesize = IR3_SINGLE_ONLY;
++    struct ir3_shader *shader = ir3_shader_from_nir(compiler, nir, &sh_opts);
++    if (!shader) {
++        ralloc_free(nir);
++        res.status = NM_AIR_ERR_IR3_COMPILE_FAILED;
++        res.error_detail = "ir3_shader_from_nir failed for nm_ycbcr_csc";
++        return res;
++    }
++
++    struct ir3_shader_key key{};
++    struct ir3_shader_variant *variant =
++        ir3_shader_get_variant(shader, &key, false, false, nullptr, nullptr);
++    if (!variant || !variant->bin || variant->info.size == 0 || variant->info.sizedwords == 0) {
++        ir3_shader_destroy(shader);
++        res.status = NM_AIR_ERR_IR3_COMPILE_FAILED;
++        res.error_detail = "ir3_shader_get_variant failed for nm_ycbcr_csc";
++        return res;
++    }
++
++    res.ir3_bytes.resize(variant->info.size);
++    std::memcpy(res.ir3_bytes.data(), variant->bin, variant->info.size);
++
++    NmAirReflection &refl = res.reflection;
++    std::memset(&refl, 0, sizeof(refl));
++    refl.chip_id = chip_id;
++    refl.stage = NM_AIR_STAGE_COMPUTE;
++    refl.sizedwords = variant->info.sizedwords;
++    refl.binary_bytes = variant->info.size;
++    refl.constlen_vec4s = variant->constlen;
++    refl.instrlen_blocks = variant->instrlen;
++    refl.max_full_reg = variant->info.max_reg;
++    refl.max_half_reg = variant->info.max_half_reg;
++    refl.full_reg_footprint = (variant->info.max_reg >= 0) ? static_cast<uint32_t>(variant->info.max_reg + 1) : 0u;
++    refl.half_reg_footprint = (variant->info.max_half_reg >= 0) ? static_cast<uint32_t>(variant->info.max_half_reg + 1) : 0u;
++    refl.branchstack = ir3_shader_branchstack_hw(variant);
++    refl.shared_size_bytes = variant->shared_size;
++    refl.pvtmem_size_bytes = variant->pvtmem_size;
++    refl.subgroup_size = variant->info.subgroup_size;
++    refl.max_waves = variant->info.max_waves;
++    refl.local_size[0] = 8u;
++    refl.local_size[1] = 8u;
++    refl.local_size[2] = 1u;
++    refl.num_uavs = variant->num_uavs;
++    refl.num_samp = (variant->num_samp > 0) ? static_cast<uint32_t>(variant->num_samp) : 0u;
++    refl.flags = NM_AIR_REFL_USES_BINDLESS;
++    if (variant->info.max_half_reg >= 0) refl.flags |= NM_AIR_REFL_USES_FP16;
++    if (variant->info.double_threadsize) refl.flags |= NM_AIR_REFL_DOUBLE_THREADSIZE;
++    if (variant->early_preamble) refl.flags |= NM_AIR_REFL_EARLY_PREAMBLE;
++    if (variant->mergedregs) refl.flags |= NM_AIR_REFL_MERGED_REGS;
++    if (variant->pvtmem_per_wave) refl.flags |= NM_AIR_REFL_PVTMEM_PER_WAVE;
++    sha256_bytes(res.ir3_bytes.data(), res.ir3_bytes.size(), refl.binary_sha256);
++
++    constexpr uint32_t kInvalidReg = NM_AIR_INVALID_REGID;
++    constexpr uint32_t kInvalidLoc = 0xFFu;
++    refl.consts_ubo_idx = -1;
++    refl.constant_data_offset = variant->info.constant_data_offset;
++    refl.constant_data_size = variant->constant_data_size;
++    refl.cs_local_id_regid = ir3_find_sysval_regid(variant, SYSTEM_VALUE_LOCAL_INVOCATION_ID);
++    refl.cs_wgid_constid = ir3_find_sysval_regid(variant, SYSTEM_VALUE_WORKGROUP_ID);
++    refl.cs_wgsize_constid = kInvalidReg;
++    refl.cs_num_workgroups_constid = kInvalidReg;
++    refl.vs_vertex_id_regid = kInvalidReg;
++    refl.vs_instance_id_regid = kInvalidReg;
++    refl.vs_pos_regid = kInvalidReg;
++    refl.vs_psize_regid = kInvalidReg;
++    refl.vs_layer_regid = kInvalidReg;
++    refl.vs_viewport_regid = kInvalidReg;
++    refl.vs_clip_dist0_regid = kInvalidReg;
++    refl.vs_clip_dist1_regid = kInvalidReg;
++    refl.fs_face_regid = kInvalidReg;
++    refl.fs_sample_id_regid = kInvalidReg;
++    refl.fs_sample_mask_in_regid = kInvalidReg;
++    refl.fs_coord_xy_regid = kInvalidReg;
++    refl.fs_coord_zw_regid = kInvalidReg;
++    for (int i = 0; i < 7; ++i) refl.fs_ij_regid[i] = kInvalidReg;
++    refl.fs_depth_regid = kInvalidReg;
++    refl.fs_smask_out_regid = kInvalidReg;
++    refl.fs_stencilref_regid = kInvalidReg;
++    for (int i = 0; i < 8; ++i) refl.fs_mrt_regid[i] = kInvalidReg;
++    refl.fs_primid_loc = kInvalidLoc;
++    refl.fs_viewid_loc = kInvalidLoc;
++
++    const struct ir3_const_state *cs = ir3_const_state(variant);
++    if (cs) {
++        refl.consts_ubo_idx = cs->consts_ubo.idx;
++        if (cs->num_driver_params > 0) {
++            const uint32_t dp_base = cs->allocs.consts[IR3_CONST_ALLOC_DRIVER_PARAMS].offset_vec4 * 4u;
++            refl.cs_wgsize_constid = dp_base + IR3_DP_CS(local_group_size_x);
++            refl.cs_num_workgroups_constid = dp_base + IR3_DP_CS(num_work_groups_x);
++        }
++        refl.imm_const_offset_vec4 = cs->allocs.max_const_offset_vec4;
++        if (variant->imm_state.values && variant->imm_state.count > 0 &&
++            !compiler->info->props.load_shader_consts_via_preamble) {
++            const uint32_t base = cs->allocs.max_const_offset_vec4;
++            const int32_t raw_vec4s = static_cast<int32_t>((variant->imm_state.count + 3u) / 4u);
++            const int32_t clamped_vec4s = std::max<int32_t>(
++                std::min<int32_t>(raw_vec4s + static_cast<int32_t>(base), static_cast<int32_t>(variant->constlen)) -
++                    static_cast<int32_t>(base),
++                0);
++            const uint32_t imm_dwords = static_cast<uint32_t>(clamped_vec4s) * 4u;
++            if (imm_dwords > 0) {
++                res.imm_words.assign(imm_dwords, 0u);
++                const uint32_t copy_n = std::min<uint32_t>(imm_dwords, variant->imm_state.count);
++                std::memcpy(res.imm_words.data(), variant->imm_state.values, copy_n * sizeof(uint32_t));
++            }
++        }
++    }
++
++    ir3_shader_destroy(shader);
++    res.status = NM_AIR_OK;
++    return res;
++#endif
++}
++
+ } // namespace nm::air
+diff --git a/objc/NativeAdrenoMetalV2/NMV2Picture.h b/objc/NativeAdrenoMetalV2/NMV2Picture.h
+index f80b320243e9689b53849d3f1b6dd2f5c32f5fd2..c66203eb402ba535297774f186d29377ac4f1e70 100644
+--- a/objc/NativeAdrenoMetalV2/NMV2Picture.h
++++ b/objc/NativeAdrenoMetalV2/NMV2Picture.h
+@@ -7,6 +7,7 @@
+ //   kAlign    the draw reads the 12 numbers from a copy that starts at a multiple of 64
+ //   kFresh    the draw reads them from a buffer made for this draw alone, as far from a multiple of 64 as the original
+ //   kBuiltIn  the shader has BT.709's numbers in its code and reads no buffer (proof only; + kVideoRange: numbers for 16 to 235)
++//   kConvert  a surface asked for as ONE texture of a video format (500 to 505) becomes an RGB copy (NMV2VideoCopy.h)
+ // Every switch off, or a driver that does not know the question: nothing here runs. Call 0x4d42 (NativeAdrenoShaderLog.h in the driver), kinds 5 and 6.
+ #pragma once
+ #include <atomic>
+@@ -18,9 +19,9 @@
+ namespace nm_v2_picture {
+ 
+ constexpr uint32_t kAsk = 5, kTell = 6;                                                        // Note.kind
+-enum Switch : uint32_t {kLog = 1, kAlign = 2, kFresh = 4, kBuiltIn = 8, kVideoRange = 16, kAll = 31};
+-constexpr uint32_t kSwitches = 5;
+-enum Part : uint32_t {kSurface = 0x10, kSize = 0x11, kDraw = 0x20, kWhere = 0x21, kFirst = 0x22, kSecond = 0x23, kCopy = 0x24, kShader = 0x30};
++enum Switch : uint32_t {kLog = 1, kAlign = 2, kFresh = 4, kBuiltIn = 8, kVideoRange = 16, kConvert = 32, kAll = 63};
++constexpr uint32_t kSwitches = 6;
++enum Part : uint32_t {kSurface = 0x10, kSize = 0x11, kDraw = 0x20, kWhere = 0x21, kFirst = 0x22, kSecond = 0x23, kCopy = 0x24, kShader = 0x30, kConverted = 0x31};
+ enum Route : uint32_t {kNone = 0, kPlanesMatrix = 1, kOneTexture = 2, kPlanesPlain = 3, kOneTextureMatrix = 4, kMatrixOnly = 5};
+ constexpr uint32_t kMatrixBytes = 24;
+ constexpr char kMatrixName[] = "ycbcr_matrix";
+diff --git a/objc/NativeAdrenoMetalV2/NMV2VideoCopy.h b/objc/NativeAdrenoMetalV2/NMV2VideoCopy.h
+new file mode 100644
+index 0000000000000000000000000000000000000000..88ebabb6e1b81d9da198fff67aeec106eae736eb
+--- /dev/null
++++ b/objc/NativeAdrenoMetalV2/NMV2VideoCopy.h
+@@ -0,0 +1,46 @@
++// SPDX-License-Identifier: BSD-2-Clause-Patent
++// A video surface as one texture of Apple's private formats 500 to 505: Apple's GPUs turn Y, Cb, Cr into RGB while they read it, the Adreno does not. With the
++// switch kConvert (NMV2Picture.h) the texture is an RGB copy that the GPU makes before anybody can read it. The copy itself (shader, pipeline, dispatch) is
++// UniXNU/NativeMetal b41ac01 (#129) and 100be55 (#137) by Sharky Wang, BSD-2-Clause-Patent. Different here: it is a switch; the matrix is chosen as iPadOS 17's QuartzCore does; the
++// first copy is waited for; a copy that fails leaves the raw texture as it was without the switch; the memory of all copies together has a limit.
++#pragma once
++#include <atomic>
++#include <cstdint>
++
++namespace nm_v2_video_copy {
++
++// Only what asks for a video format. 540 and every other format, and "no format", stay raw.
++inline bool wanted(uint64_t mtlPixelFormat) {return mtlPixelFormat >= 500 && mtlPixelFormat <= 505;}
++
++enum Matrix : uint32_t {kBt601 = 0, kBt709 = 1, kBt2020 = 2, kSmpte240M = 3};                  // NmAirYCbCrMatrix
++// The number of the surface's attribute, read as CA::Render::iosurface_ycbcr_matrix in 21H461's QuartzCore reads it: 1 is BT.709, 7 SMPTE 240M, 9 BT.2020;
++// everything else (the wallpaper has 6) and a surface without the attribute is BT.601.
++inline uint32_t matrix(bool known, uint32_t attribute) {
++    if (!known) return kBt601;
++    return attribute == 1 ? kBt709 : attribute == 7 ? kSmpte240M : attribute == 9 ? kBt2020 : kBt601;
++}
++// 420f and xf20 use 0 to 255 (0 to 1023), 420v and x420 use 16 to 235.
++inline bool fullRange(uint32_t fourcc) {return fourcc == 0x34323066u || fourcc == 0x78663230u;}
++
++// All copies of this process. The wallpaper's is 47 MB (3416 x 3416); two fit, for the moment in which a new wallpaper replaces the old one.
++constexpr uint64_t kMostBytes = 96ull << 20;
++class Budget {
++public:
++    bool take(uint64_t bytes) {
++        uint64_t had = now_.load(std::memory_order_relaxed);
++        do {if (bytes > kMostBytes || had > kMostBytes - bytes) return false;} while (!now_.compare_exchange_weak(had, had + bytes, std::memory_order_relaxed));
++        uint64_t top = peak_.load(std::memory_order_relaxed);
++        while (top < had + bytes && !peak_.compare_exchange_weak(top, had + bytes, std::memory_order_relaxed)) {}
++        return true;
++    }
++    void give(uint64_t bytes) {now_.fetch_sub(bytes, std::memory_order_relaxed);}
++    uint32_t nowMiB() const {return (uint32_t)((now_.load(std::memory_order_relaxed) + 0xfffffu) >> 20);}
++    uint32_t peakMiB() const {return (uint32_t)((peak_.load(std::memory_order_relaxed) + 0xfffffu) >> 20);}
++private:
++    std::atomic<uint64_t> now_{0}, peak_{0};
++};
++
++// What became of a copy, for the row.
++enum Result : uint32_t {kCopied = 0, kNoShader = 1, kNoMemory = 2, kOverLimit = 3, kGpu = 4, kNotReadOnly = 5};
++
++}  // namespace nm_v2_video_copy
+diff --git a/objc/NativeAdrenoMetalV2/NativeAdrenoMetalV2.mm b/objc/NativeAdrenoMetalV2/NativeAdrenoMetalV2.mm
+index e5dfa72a3584297c23902b4cf1059dd5ca8941fa..1d7e23545e0c217d920d3d27d6eacb34f96aca49 100644
+--- a/objc/NativeAdrenoMetalV2/NativeAdrenoMetalV2.mm
++++ b/objc/NativeAdrenoMetalV2/NativeAdrenoMetalV2.mm
+@@ -132,6 +132,7 @@ static inline kern_return_t nm_v2_mach_vm_region_recurse(vm_map_read_t target_ta
+ #include "NMV2IPadOS17.h"
+ #include "NMV2RefusalNote.h"
+ #include "NMV2Picture.h"
++#include "NMV2VideoCopy.h"
+ #include <condition_variable>
+ #include <deque>
+ #include <map>
+@@ -3388,6 +3389,30 @@ struct NMV2BufVaEntry {
+     __weak NMV2Buffer *owner;
+ };
+ 
++#if NM_V2_HAS_AIR_COMPILER
++// The RGB copy of a video surface: UniXNU/NativeMetal b41ac01 (#129) and 100be55 (#137) by Sharky Wang, BSD-2-Clause-Patent; see NMV2VideoCopy.h for what differs.
++struct NMV2YCbCrCscPipeline {
++    NmV2ResourceInfo shaderRes;
++    NMV2ShaderBinarySlab *shaderSlab;
++    uint32_t constlenVec4s;
++    uint32_t fullRegs;
++    uint32_t halfRegs;
++    uint32_t branchstack;
++    uint32_t instrlenBlocks;
++    uint32_t threadsizeMode;
++    uint32_t reflectFlags;
++    uint32_t localIdRegid;
++    uint32_t wgidConstid;
++    int32_t constsUboIdx;
++    uint32_t constDataOffset;
++    uint32_t constDataSize;
++    uint32_t immConstOffsetVec4;
++    NSData *immWords;
++    BOOL attempted;
++    BOOL ok;
++};
++#endif
++
+ @interface NMV2DeviceState : NSObject {
+ @public
+     NMV2Lock _lock;
+@@ -3557,6 +3582,9 @@ struct NMV2BufVaEntry {
+     NmAirCompiler *_airCompiler;
+     uint64_t _airCompilerLastUseNs;       // guarded by NMV2_AIR_COMPILER_LOCK
+     BOOL _airCompilerTeardownPending;     // guarded by NMV2_AIR_COMPILER_LOCK
++    std::mutex _ycbcrCscPipeMu;           // guards _ycbcrCscPipelines (never held across a compile)
++    std::mutex _ycbcrCscDispatchMu;       // serializes the look at a surface's seed and the copy
++    NMV2YCbCrCscPipeline _ycbcrCscPipelines[16];
+ #endif
+ }
+ - (instancetype)initWithAcceleratorPort:(io_service_t)port;
+@@ -6471,6 +6499,108 @@ static inline uint64_t nm_v2_air_compiler_idle_teardown_ns(void) {
+     return 10000ULL * 1000ULL * 1000ULL;
+ }
+ 
++- (BOOL)_ycbcrCscPipelineForMatrix:(uint8_t)matrix
++                         fullRange:(BOOL)fullRange
++                            isP010:(BOOL)isP010
++                           outPipe:(NMV2YCbCrCscPipeline *)outPipe {
++    if (!outPipe || matrix > NM_AIR_YCBCR_SMPTE240M) return NO;
++    const uint32_t idx = (uint32_t)matrix * 4u + (fullRange ? 2u : 0u) + (isP010 ? 1u : 0u);
++    {
++        std::lock_guard<std::mutex> g(_ycbcrCscPipeMu);
++        if (_ycbcrCscPipelines[idx].attempted) {
++            if (!_ycbcrCscPipelines[idx].ok) return NO;
++            *outPipe = _ycbcrCscPipelines[idx];
++            return YES;
++        }
++    }
++    NmAirCompiledShader compiled{};
++    NmAirStatus st = NM_AIR_ERR_BACKEND_UNAVAILABLE;
++    BOOL needArmTeardown = NO;
++    NMV2_AIR_COMPILER_LOCK(self) {
++        if (!_airCompiler) (void)nm_air_compiler_create(_devInfo.chip_id ? _devInfo.chip_id : NM_AIR_CHIP_ADRENO_740, &_airCompiler);
++        if (_airCompiler) {
++            st = nm_air_compile_ycbcr_csc_cs(_airCompiler, (uint32_t)matrix, fullRange ? 1 : 0, isP010 ? 1 : 0, &compiled);
++            _airCompilerLastUseNs = nm_v2_uptime_ns();
++            if (!_airCompilerTeardownPending) {
++                _airCompilerTeardownPending = YES;
++                needArmTeardown = YES;
++            }
++        }
++    }
++    if (needArmTeardown) [self _armAirCompilerTeardownWithDelayNs:nm_v2_air_compiler_idle_teardown_ns()];
++    if (st != NM_AIR_OK || !compiled.ir3_bytes || compiled.ir3_byte_count == 0) {
++        nm_v2_diag_logf("ycbcr_csc_compile_fail mat=%u full=%d p010=%d st=%d err=%s",
++                        (unsigned)matrix, fullRange ? 1 : 0, isP010 ? 1 : 0, (int)st,
++                        compiled.error_detail_utf8 ? compiled.error_detail_utf8 : "");
++        nm_air_shader_free(&compiled);
++        std::lock_guard<std::mutex> g(_ycbcrCscPipeMu);
++        _ycbcrCscPipelines[idx].attempted = YES;
++        _ycbcrCscPipelines[idx].ok = NO;
++        return NO;
++    }
++
++    NmV2ResourceInfo shaderRes{};
++    NMV2ShaderBinarySlab *shaderSlab = nil;
++    int32_t allocRc = NM_V2_OK;
++    const BOOL uploaded = [self _allocShaderBinaryBytes:(uint64_t)compiled.ir3_byte_count
++                                                  bytes:compiled.ir3_bytes
++                                                outSlab:&shaderSlab
++                                                outInfo:&shaderRes
++                                                  outRc:&allocRc];
++    if (!uploaded || shaderRes.token_id == 0) {
++        nm_v2_diag_logf("ycbcr_csc_upload_fail mat=%u full=%d p010=%d rc=%d",
++                        (unsigned)matrix, fullRange ? 1 : 0, isP010 ? 1 : 0, (int)allocRc);
++        nm_air_shader_free(&compiled);
++        return NO;
++    }
++
++    const NmAirReflection &r = compiled.reflection;
++    NMV2YCbCrCscPipeline built{};
++    built.shaderRes = shaderRes;
++    built.shaderSlab = shaderSlab;
++    built.constlenVec4s = r.constlen_vec4s;
++    built.fullRegs = r.full_reg_footprint;
++    built.halfRegs = r.half_reg_footprint;
++    built.branchstack = r.branchstack;
++    built.instrlenBlocks = r.instrlen_blocks ? r.instrlen_blocks
++        : (uint32_t)((compiled.ir3_byte_count + 127u) / 128u);
++    built.threadsizeMode = (r.flags & NM_AIR_REFL_DOUBLE_THREADSIZE) ? 1u : 0u;
++    built.reflectFlags = r.flags;
++    built.localIdRegid = r.cs_local_id_regid;
++    built.wgidConstid = r.cs_wgid_constid;
++    built.constsUboIdx = r.consts_ubo_idx;
++    built.constDataOffset = r.constant_data_offset;
++    built.constDataSize = r.constant_data_size;
++    built.immConstOffsetVec4 = r.imm_const_offset_vec4;
++    if (r.imm_words && r.imm_word_count > 0) {
++        built.immWords = [NSData dataWithBytes:r.imm_words
++                                        length:(NSUInteger)r.imm_word_count * sizeof(uint32_t)];
++    }
++    built.attempted = YES;
++    built.ok = YES;
++    nm_air_shader_free(&compiled);
++
++    NMV2ShaderBinarySlab *dupSlab = nil;
++    NmV2ResourceInfo dupRes{};
++    {
++        std::lock_guard<std::mutex> g(_ycbcrCscPipeMu);
++        if (_ycbcrCscPipelines[idx].attempted && _ycbcrCscPipelines[idx].ok) {
++            dupSlab = built.shaderSlab;
++            dupRes = built.shaderRes;
++            *outPipe = _ycbcrCscPipelines[idx];
++        } else {
++            _ycbcrCscPipelines[idx] = built;
++            *outPipe = built;
++        }
++    }
++    if (dupRes.token_id != 0 && _dev) {
++        nm_v2_resource_destroy(_dev, dupRes.token_id, dupRes.token_generation,
++                               dupRes.token_kind, dupRes.token_flags);
++    }
++    dupSlab = nil;
++    return YES;
++}
++
+ - (void)_armAirCompilerTeardownWithDelayNs:(uint64_t)delayNs {
+     dispatch_queue_t q = dispatch_get_global_queue(QOS_CLASS_UTILITY, 0);
+     __weak NMV2DeviceState *weakSelf = self;
+@@ -9239,6 +9369,16 @@ nmv2_ios_root_unlocked:
+         }
+     }
+ #if NM_V2_HAS_AIR_COMPILER
++    for (int i = 0; i < 16; ++i) {
++        NMV2YCbCrCscPipeline &p = _ycbcrCscPipelines[i];
++        if (_dev && p.shaderRes.token_id != 0) {
++            nm_v2_resource_destroy(_dev, p.shaderRes.token_id, p.shaderRes.token_generation,
++                                   p.shaderRes.token_kind, p.shaderRes.token_flags);
++        }
++        p.shaderRes = NmV2ResourceInfo{};
++        p.shaderSlab = nil;
++        p.immWords = nil;
++    }
+     if (_airCompiler) {
+         nm_air_compiler_destroy(_airCompiler);
+         _airCompiler = nullptr;
+@@ -10230,6 +10370,19 @@ static void nm_v2_register_spi_protocols(void);
+     uint64_t _wsUbwcLastCbKey;
+     NMV2IoSurfaceRoot *_retiredWsLinearRoot;
+     NmV2ResourceInfo _retiredWsLinearRes;
++    // The RGB copy of a video surface (NMV2VideoCopy.h): where it comes from. _ycbcrCscFmt 0: this texture is no copy.
++    NmV2ResourceInfo _ycbcrCscSrcPlane0;
++    NmV2ResourceInfo _ycbcrCscSrcPlane1;
++    NMV2IoSurfaceShadowRoot *_ycbcrCscP0ShadowRoot;
++    NMV2IoSurfaceShadowRoot *_ycbcrCscP1ShadowRoot;
++    uint16_t _ycbcrCscFmt;
++    uint8_t _ycbcrCscMatrix;
++    uint8_t _ycbcrCscFullRange;
++    uint32_t _ycbcrCscPlane0Stride;
++    uint32_t _ycbcrCscPlane1Stride;
++    uint32_t _ycbcrCscLastSeed;
++    BOOL _ycbcrCscValid;
++    uint64_t _ycbcrCscBytes;
+ }
+ @property(copy, nullable) NSString *label;
+ - (BOOL)_packA740Descriptor:(uint32_t[16])outDwords;
+@@ -12800,10 +12953,427 @@ static inline BOOL nm_v2_is_ws_linear_iosurface_write(NMV2Texture *tex) {
+     return YES;
+ }
+ 
++// The RGB copy of a video surface. From UniXNU/NativeMetal b41ac01 (#129) and 100be55 (#137) by Sharky Wang, BSD-2-Clause-Patent; NMV2VideoCopy.h says what differs.
++static nm_v2_video_copy::Budget gNmV2VideoCopies;
++#if NM_V2_HAS_AIR_COMPILER
++static uint32_t nm_v2_picture_switches(NmV2Device *dev);
++static void nm_v2_tell_video_copy(NmV2Device *dev, uint32_t result, uint32_t matrix, bool full, bool known, uint32_t attribute, uint64_t ns);
++static BOOL nm_v2_refresh_ycbcr_raw_shadow_plane(NMV2DeviceState *st,
++                                                 NMV2IoSurfaceShadowRoot *sr,
++                                                 uint32_t curSeed) {
++    if (!st || !st->_dev || !sr || !sr->_iosurface || !sr->_res.cpu_ptr) return NO;
++    BOOL needsUpload = NO;
++    [st->_shadowCond lock];
++    needsUpload = (!sr->_shadowHasValidData || sr->_lastSyncedSeed != curSeed);
++    [st->_shadowCond unlock];
++    if (!needsUpload) return YES;
++
++    if (IOSurfaceLock(sr->_iosurface, kIOSurfaceLockReadOnly, nullptr) != kIOReturnSuccess) {
++        return NO;
++    }
++    BOOL copyOk = YES;
++    void *surfBase = IOSurfaceGetBaseAddress(sr->_iosurface);
++    const size_t allocSize = IOSurfaceGetAllocSize(sr->_iosurface);
++    if (!surfBase || sr->_physRange.relOffset > (uint64_t)allocSize ||
++        sr->_physRange.byteExtent > (uint64_t)allocSize - sr->_physRange.relOffset) {
++        copyOk = NO;
++    } else {
++        const uint8_t *srcBase = (const uint8_t *)surfBase + sr->_physRange.relOffset;
++        uint8_t *dstBase = (uint8_t *)sr->_res.cpu_ptr;
++        for (size_t y = 0; y < sr->_planeHeight; ++y) {
++            const size_t rowCopy = (y + 1u < sr->_planeHeight) ? sr->_origBpr : sr->_lastRowCopyBytes;
++            uint8_t *dstRow = dstBase + y * (size_t)sr->_shadowBpr;
++            memcpy(dstRow, srcBase + y * sr->_origBpr, rowCopy);
++            if ((size_t)sr->_shadowBpr > rowCopy) {
++                memset(dstRow + rowCopy, 0, (size_t)sr->_shadowBpr - rowCopy);
++            }
++        }
++    }
++    const IOReturn unlockRc = IOSurfaceUnlock(sr->_iosurface, kIOSurfaceLockReadOnly, nullptr);
++    if (!copyOk || unlockRc != kIOReturnSuccess) {
++        [st->_shadowCond lock];
++        sr->_shadowHasValidData = NO;
++        [st->_shadowCond unlock];
++        return NO;
++    }
++    if (nm_v2_resource_mark_cpu_written(st->_dev, sr->_res.token_id, sr->_res.token_generation,
++                                        sr->_res.token_kind, sr->_res.token_flags) != NM_V2_OK) {
++        [st->_shadowCond lock];
++        sr->_shadowHasValidData = NO;
++        [st->_shadowCond unlock];
++        return NO;
++    }
++    [st->_shadowCond lock];
++    sr->_lastSyncedSeed = curSeed;
++    sr->_shadowHasValidData = YES;
++    [st->_shadowCond unlock];
++    st->_diagShadowUploadCount.fetch_add(1ULL, std::memory_order_relaxed);
++    return YES;
++}
++
++static BOOL nm_v2_dispatch_ycbcr_csc_if_needed(NMV2DeviceState *st,
++                                               __unsafe_unretained NMV2Texture *tex,
++                                               BOOL waitFence) {
++    if (!st || !st->_dev || !tex || tex->_ycbcrCscFmt == 0u || !tex->_iosurface || !tex->_desc) {
++        return NO;
++    }
++    uint64_t waitFenceVal = 0ULL;
++    BOOL needWait = NO;
++    {
++        std::lock_guard<std::mutex> dg(st->_ycbcrCscDispatchMu);
++        const uint32_t curSeed = IOSurfaceGetSeed(tex->_iosurface);
++        if (tex->_ycbcrCscValid && tex->_ycbcrCscLastSeed == curSeed) {
++            if (!waitFence) return YES;
++        } else {
++            const uint32_t w = (uint32_t)tex->_desc.width;
++            const uint32_t h = (uint32_t)tex->_desc.height;
++            const uint32_t dstBpr = (uint32_t)tex->_bytesPerRow;
++            if (w == 0u || h == 0u || dstBpr == 0u ||
++                tex->_ycbcrCscSrcPlane0.token_id == 0u || tex->_ycbcrCscSrcPlane1.token_id == 0u ||
++                tex->_res.token_id == 0u) {
++                return NO;
++            }
++            const BOOL isP010 = (tex->_ycbcrCscFmt == NM_FMT_YCBCR_P010);
++            NMV2YCbCrCscPipeline pipe{};
++            if (![st _ycbcrCscPipelineForMatrix:tex->_ycbcrCscMatrix
++                                      fullRange:(tex->_ycbcrCscFullRange != 0u)
++                                         isP010:isP010
++                                        outPipe:&pipe]) {
++                return NO;
++            }
++            // Refresh raw byte staging ONLY for unaligned planes (aligned planes are 100% zero-copy).
++            if (tex->_ycbcrCscP0ShadowRoot &&
++                !nm_v2_refresh_ycbcr_raw_shadow_plane(st, tex->_ycbcrCscP0ShadowRoot, curSeed)) {
++                return NO;
++            }
++            if (tex->_ycbcrCscP1ShadowRoot &&
++                !nm_v2_refresh_ycbcr_raw_shadow_plane(st, tex->_ycbcrCscP1ShadowRoot, curSeed)) {
++                return NO;
++            }
++
++            // Pack bindless desc_set=0: slot0=2-plane YCbCr tex, slot1=linear sampler,
++            // slot2=dst BGRA8 SSBO, slot3=params UBO (data at +256).
++            NmV2ResourceInfo descPool{};
++            if (nm_v2_resource_alloc(st->_dev, NM_RES_DESCRIPTOR_POOL, 4096ULL, 4096u, NM_FMT_NONE,
++                                     4096u, 1u, 4096u, 0ULL, &descPool) != NM_V2_OK ||
++                descPool.token_id == 0u || !descPool.cpu_ptr || descPool.gpu_va == 0ULL) {
++                return NO;
++            }
++            uint8_t *poolPtr = (uint8_t *)descPool.cpu_ptr;
++            memset(poolPtr, 0, 320u);
++
++            NmA740TextureDescParams tp{};
++            tp.gpu_va = tex->_ycbcrCscSrcPlane0.gpu_va;
++            tp.plane1_gpu_va = tex->_ycbcrCscSrcPlane1.gpu_va;
++            tp.width = w;
++            tp.height = h;
++            tp.depth_or_layers = 1u;
++            tp.stride_bytes = tex->_ycbcrCscPlane0Stride;
++            tp.plane1_stride_bytes = tex->_ycbcrCscPlane1Stride;
++            tp.mip_levels = 1u;
++            tp.sample_count = 1u;
++            tp.pixel_format = tex->_ycbcrCscFmt;
++            tp.layout = NM_LAYOUT_LINEAR;
++            tp.tex_type = NM_A740_TEX_2D;
++            tp.chroma_midpoint_x = 1u;
++            tp.chroma_midpoint_y = 1u;
++
++            NmA740SamplerDescParams sp{};
++            sp.min_filter = NM_A740_FILTER_LINEAR;
++            sp.mag_filter = NM_A740_FILTER_LINEAR;
++            sp.mip_filter = NM_A740_MIP_NONE;
++            sp.max_anisotropy = 1u;
++            sp.addr_s = NM_A740_ADDR_CLAMP_TO_EDGE;
++            sp.addr_t = NM_A740_ADDR_CLAMP_TO_EDGE;
++            sp.addr_r = NM_A740_ADDR_CLAMP_TO_EDGE;
++            sp.border_color = NM_A740_BORDER_TRANSPARENT_BLACK;
++            sp.chroma_linear = 1u;
++            sp.lod_max_clamp = 1000.0f;
++
++            // The GPU reads (Y, Cb, Cr, 1); the shader wants (Cr, Y, Cb, 1), as Mesa 85fda3b36405 fd6_view.cc fdl6_format_swiz. Upstream changes the order for
++            // every texture of these formats; here only for this read, so that raw textures stay as they were.
++            static const uint8_t kCrYCb[4] = {NM_A740_SWIZ_BLUE, NM_A740_SWIZ_RED, NM_A740_SWIZ_GREEN, NM_A740_SWIZ_ALPHA};
++            const uint64_t dstBytes = (uint64_t)dstBpr * (uint64_t)h;
++            const BOOL packOk =
++                (nm_a740_pack_texture_descriptor_ex(&tp, kCrYCb, 0.0f, (uint32_t *)(poolPtr + 0u)) == NM_EMIT_OK) &&
++                (nm_a740_pack_sampler_descriptor(&sp, (uint32_t *)(poolPtr + 64u)) == NM_EMIT_OK) &&
++                (nm_a740_pack_buffer_descriptor(tex->_res.gpu_va, dstBytes,
++                                                 (uint32_t *)(poolPtr + 128u)) == NM_EMIT_OK) &&
++                (nm_a740_pack_ubo_descriptor(descPool.gpu_va + 256ULL, 16ULL,
++                                              (uint32_t *)(poolPtr + 192u)) == NM_EMIT_OK);
++            uint32_t *uboParams = (uint32_t *)(poolPtr + 256u);
++            uboParams[0] = w;
++            uboParams[1] = h;
++            uboParams[2] = dstBpr;
++            uboParams[3] = 0u;
++            if (!packOk ||
++                nm_v2_resource_mark_cpu_written(st->_dev, descPool.token_id, descPool.token_generation,
++                                                descPool.token_kind, descPool.token_flags) != NM_V2_OK) {
++                nm_v2_resource_destroy(st->_dev, descPool.token_id, descPool.token_generation,
++                                       descPool.token_kind, descPool.token_flags);
++                return NO;
++            }
++
++            NmV2CommandBatch *cscBatch = nullptr;
++            if (nm_v2_batch_create(st->_dev, &cscBatch) != NM_V2_OK || !cscBatch) {
++                nm_v2_resource_destroy(st->_dev, descPool.token_id, descPool.token_generation,
++                                       descPool.token_kind, descPool.token_flags);
++                return NO;
++            }
++
++            int32_t rc = nm_v2_batch_use_resource(
++                cscBatch, tex->_ycbcrCscSrcPlane0.token_id, tex->_ycbcrCscSrcPlane0.token_generation,
++                tex->_ycbcrCscSrcPlane0.token_kind, tex->_ycbcrCscSrcPlane0.token_flags, 0u);
++            if (rc == NM_V2_OK) {
++                rc = nm_v2_batch_use_resource(
++                    cscBatch, tex->_ycbcrCscSrcPlane1.token_id, tex->_ycbcrCscSrcPlane1.token_generation,
++                    tex->_ycbcrCscSrcPlane1.token_kind, tex->_ycbcrCscSrcPlane1.token_flags, 0u);
++            }
++            if (rc == NM_V2_OK) {
++                rc = nm_v2_batch_use_resource(
++                    cscBatch, tex->_res.token_id, tex->_res.token_generation,
++                    tex->_res.token_kind, tex->_res.token_flags, 1u);
++            }
++            if (rc == NM_V2_OK) {
++                rc = nm_v2_batch_use_resource(
++                    cscBatch, pipe.shaderRes.token_id, pipe.shaderRes.token_generation,
++                    pipe.shaderRes.token_kind, pipe.shaderRes.token_flags, 0u);
++            }
++            if (rc == NM_V2_OK) {
++                rc = nm_v2_batch_use_resource(
++                    cscBatch, descPool.token_id, descPool.token_generation,
++                    descPool.token_kind, descPool.token_flags, 0u);
++            }
++            if (rc == NM_V2_OK) {
++                rc = nm_v2_batch_bind_compute_pipeline_ex2(
++                    cscBatch,
++                    pipe.shaderRes.token_id, pipe.shaderRes.token_generation,
++                    pipe.shaderRes.token_kind, pipe.shaderRes.token_flags,
++                    0ULL,
++                    pipe.constlenVec4s, pipe.fullRegs, pipe.halfRegs,
++                    pipe.branchstack, pipe.instrlenBlocks,
++                    0u,
++                    pipe.threadsizeMode, pipe.reflectFlags,
++                    pipe.localIdRegid, pipe.wgidConstid,
++                    0xFCu, 0xFCu,
++                    0ULL, 0u, 0u, 0u,
++                    0u, 0u, 0u, 0u);
++            }
++            if (rc == NM_V2_OK) {
++                const uint64_t refIds[4] = {
++                    tex->_ycbcrCscSrcPlane0.token_id,
++                    tex->_ycbcrCscSrcPlane1.token_id,
++                    tex->_res.token_id,
++                    descPool.token_id,
++                };
++                const uint32_t refGens[4] = {
++                    tex->_ycbcrCscSrcPlane0.token_generation,
++                    tex->_ycbcrCscSrcPlane1.token_generation,
++                    tex->_res.token_generation,
++                    descPool.token_generation,
++                };
++                const uint16_t refKinds[4] = {
++                    tex->_ycbcrCscSrcPlane0.token_kind,
++                    tex->_ycbcrCscSrcPlane1.token_kind,
++                    tex->_res.token_kind,
++                    descPool.token_kind,
++                };
++                const uint16_t refFlags[4] = {
++                    tex->_ycbcrCscSrcPlane0.token_flags,
++                    tex->_ycbcrCscSrcPlane1.token_flags,
++                    tex->_res.token_flags,
++                    descPool.token_flags,
++                };
++                const uint8_t refWrites[4] = {0u, 0u, 1u, 0u};
++
++                NmV2ComputeBundle bnd{};
++                bnd.flags = NM_V2_COMPUTE_BUNDLE_BINDLESS | NM_V2_COMPUTE_BUNDLE_DISPATCH;
++                bnd.bl_slot = 0u;
++                bnd.bl_pool_id = descPool.token_id;
++                bnd.bl_pool_gen = descPool.token_generation;
++                bnd.bl_pool_kind = descPool.token_kind;
++                bnd.bl_pool_flags = descPool.token_flags;
++                bnd.bl_offset = 0ULL;
++                bnd.bl_slice_bytes = 256ULL;
++                bnd.bl_ref_ids = refIds;
++                bnd.bl_ref_gens = refGens;
++                bnd.bl_ref_kinds = refKinds;
++                bnd.bl_ref_flags = refFlags;
++                bnd.bl_ref_writes = refWrites;
++                bnd.bl_ref_count = 4u;
++                if (pipe.constsUboIdx >= 0 && pipe.constDataSize > 0u) {
++                    bnd.flags |= NM_V2_COMPUTE_BUNDLE_CONSTS_UBO;
++                    bnd.ubo_idx = (uint32_t)pipe.constsUboIdx;
++                    bnd.ubo_id = pipe.shaderRes.token_id;
++                    bnd.ubo_gen = pipe.shaderRes.token_generation;
++                    bnd.ubo_kind = pipe.shaderRes.token_kind;
++                    bnd.ubo_flags = pipe.shaderRes.token_flags;
++                    bnd.ubo_offset = (uint64_t)pipe.constDataOffset;
++                    bnd.ubo_size = (uint64_t)pipe.constDataSize;
++                }
++                if (pipe.immWords.length > 0) {
++                    bnd.flags |= NM_V2_COMPUTE_BUNDLE_IMM_CONSTS;
++                    bnd.imm_dst_off_vec4s = pipe.immConstOffsetVec4;
++                    bnd.imm_byte_len = (uint32_t)pipe.immWords.length;
++                    bnd.imm_data = (const uint8_t *)pipe.immWords.bytes;
++                }
++                bnd.gx = (w + 7u) / 8u;
++                bnd.gy = (h + 7u) / 8u;
++                bnd.gz = 1u;
++                bnd.lx = 8u;
++                bnd.ly = 8u;
++                bnd.lz = 1u;
++                bnd.last_lx = 8u;
++                bnd.last_ly = 8u;
++                bnd.last_lz = 1u;
++                rc = nm_v2_batch_commit_compute_bundle(cscBatch, &bnd);
++            }
++            if (rc == NM_V2_OK) {
++                rc = nm_v2_batch_barrier(cscBatch, 1u, 1u);
++            }
++            if (rc == NM_V2_OK) {
++                if (tex->_iosurfaceRoot && tex->_iosurfaceRoot->_res.token_id != 0u) {
++                    const NmV2ImportSeed seed{tex->_iosurfaceRoot->_res.token_id, curSeed, 0u};
++                    rc = nm_v2_batch_commit_with_seeds(st->_dev, cscBatch, &seed, 1u, &waitFenceVal);
++                } else {
++                    rc = nm_v2_batch_commit(st->_dev, cscBatch, &waitFenceVal);
++                }
++            }
++            nm_v2_batch_destroy(cscBatch);
++            nm_v2_resource_destroy(st->_dev, descPool.token_id, descPool.token_generation,
++                                   descPool.token_kind, descPool.token_flags);
++            if (rc != NM_V2_OK) {
++                nm_v2_diag_logf("ycbcr_csc_dispatch_fail rc=%d %ux%u fmt=%u",
++                                (int)rc, w, h, (unsigned)tex->_ycbcrCscFmt);
++                return NO;
++            }
++            tex->_ycbcrCscLastSeed = curSeed;
++            tex->_ycbcrCscValid = YES;
++            needWait = (waitFence && waitFenceVal != 0ULL);
++        }
++    }
++    if (waitFence) {
++        if (needWait) {
++            if (nm_v2_wait_fence(st->_dev, waitFenceVal, nm_v2_fence_wait_timeout_ns()) != NM_V2_OK) return NO;   // not finished: not shown
++        } else {
++            (void)nm_v2_resource_wait_idle(st->_dev, tex->_res.token_id, tex->_res.token_generation,
++                                           tex->_res.token_kind, tex->_res.token_flags,
++                                           nm_v2_fence_wait_timeout_ns());
++        }
++    }
++    return YES;
++}
++
++// Turns a raw video texture into its RGB copy, or leaves it exactly as it is. The caller has not handed the texture out yet; the copy is finished when this returns.
++static void nm_v2_make_video_copy(NMV2DeviceState *st, __unsafe_unretained NMV2Texture *tex, uint16_t ycbcrFmt, uint64_t usage) {
++    static nm_v2_video_copy::Budget &budget = gNmV2VideoCopies;
++    static int (*const sGet)(IOSurfaceRef, uint32_t *) = (int (*)(IOSurfaceRef, uint32_t *))dlsym(RTLD_DEFAULT, "IOSurfaceGetYCbCrMatrix");
++    const uint64_t startNs = nm_v2_uptime_ns();
++    uint32_t attribute = 0u;
++    const bool known = sGet && sGet(tex->_iosurface, &attribute) == 0;
++    const uint32_t matrix = nm_v2_video_copy::matrix(known, attribute), fourcc = (uint32_t)IOSurfaceGetPixelFormat(tex->_iosurface);
++    const uint32_t width = (uint32_t)tex->_desc.width, height = (uint32_t)tex->_desc.height;
++    const uint64_t bpr = ((uint64_t)width * 4ull + 63ull) & ~63ull, bytes = bpr * (((uint64_t)height + 3ull) & ~3ull);
++    const uint64_t pageMask = (uint64_t)getpagesize() - 1ull, allocBytes = (bytes + pageMask) & ~pageMask;
++    uint32_t result = nm_v2_video_copy::kCopied;
++    NmV2ResourceInfo copy{};
++    if ((usage & (MTLTextureUsageRenderTarget | MTLTextureUsageShaderWrite)) != 0) result = nm_v2_video_copy::kNotReadOnly;
++    NMV2YCbCrCscPipeline pipe{};
++    if (result == nm_v2_video_copy::kCopied &&
++        ![st _ycbcrCscPipelineForMatrix:(uint8_t)matrix fullRange:nm_v2_video_copy::fullRange(fourcc) isP010:(ycbcrFmt == NM_FMT_YCBCR_P010) outPipe:&pipe]) {
++        result = nm_v2_video_copy::kNoShader;
++    }
++    if (result == nm_v2_video_copy::kCopied && !budget.take(allocBytes)) result = nm_v2_video_copy::kOverLimit;
++    if (result == nm_v2_video_copy::kCopied) {
++        if (nm_v2_resource_alloc_with_layout(st->_dev, NM_RES_TEXTURE_2D, allocBytes, 4096u, NM_FMT_BGRA8_UNORM, NM_LAYOUT_LINEAR, width, height,
++                                             (uint32_t)bpr, 0ull, &copy) != NM_V2_OK || copy.token_id == 0u || copy.gpu_va == 0ull) {
++            if (copy.token_id != 0u) nm_v2_resource_destroy(st->_dev, copy.token_id, copy.token_generation, copy.token_kind, copy.token_flags);
++            budget.give(allocBytes);
++            result = nm_v2_video_copy::kNoMemory;
++        }
++    }
++    if (result == nm_v2_video_copy::kCopied) {
++        const NmV2ResourceInfo raw0 = tex->_res, raw1 = tex->_plane1Res;
++        NMV2IoSurfaceShadowRoot *shadow0 = tex->_iosurfaceShadowRoot, *shadow1 = tex->_plane1ShadowRoot;
++        const NMV2PhysRange range0 = tex->_physRange, range1 = tex->_plane1PhysRange;
++        MTLTextureDescriptor *rawDesc = tex->_desc;
++        const NSUInteger rawBpr = tex->_bytesPerRow, rawBpr1 = tex->_plane1BytesPerRow, rawImage = tex->_bytesPerImage, rawOffset = tex->_bufferOffset;
++        const uint16_t rawFormat = tex->_nmPixelFormat, rawLayout = tex->_layout;
++        const BOOL rawRo = tex->_gpuReadOnly, rawImmutable = tex->_isImmutableGpuRo;
++
++        tex->_ycbcrCscSrcPlane0 = raw0;
++        tex->_ycbcrCscSrcPlane1 = raw1;
++        tex->_ycbcrCscP0ShadowRoot = shadow0;
++        tex->_ycbcrCscP1ShadowRoot = shadow1;
++        tex->_ycbcrCscPlane0Stride = (uint32_t)rawBpr;
++        tex->_ycbcrCscPlane1Stride = (uint32_t)rawBpr1;
++        tex->_ycbcrCscMatrix = (uint8_t)matrix;
++        tex->_ycbcrCscFullRange = nm_v2_video_copy::fullRange(fourcc) ? 1u : 0u;
++        tex->_ycbcrCscBytes = allocBytes;
++        tex->_ycbcrCscValid = NO;
++        tex->_ycbcrCscFmt = ycbcrFmt;
++        tex->_res = copy;
++        tex->_plane1Res = NmV2ResourceInfo{};
++        tex->_iosurfaceShadowRoot = nil;
++        tex->_plane1ShadowRoot = nil;
++        tex->_physRange = NMV2PhysRange{};      // the copy is memory of this process alone
++        tex->_plane1PhysRange = NMV2PhysRange{};
++        MTLTextureDescriptor *rgb = [rawDesc copy];
++        rgb.pixelFormat = MTLPixelFormatBGRA8Unorm;
++        rgb.usage = MTLTextureUsageShaderRead;
++        tex->_desc = rgb;
++        tex->_bytesPerRow = (NSUInteger)bpr;
++        tex->_plane1BytesPerRow = 0u;
++        tex->_bytesPerImage = (NSUInteger)bytes;
++        tex->_bufferOffset = 0u;
++        tex->_nmPixelFormat = NM_FMT_BGRA8_UNORM;
++        tex->_layout = NM_LAYOUT_LINEAR;
++        tex->_gpuReadOnly = YES;
++        tex->_isImmutableGpuRo = YES;
++        if (!nm_v2_dispatch_ycbcr_csc_if_needed(st, tex, YES)) {
++            tex->_ycbcrCscFmt = 0u;
++            tex->_ycbcrCscValid = NO;
++            tex->_ycbcrCscBytes = 0ull;
++            tex->_ycbcrCscSrcPlane0 = NmV2ResourceInfo{};
++            tex->_ycbcrCscSrcPlane1 = NmV2ResourceInfo{};
++            tex->_ycbcrCscP0ShadowRoot = nil;
++            tex->_ycbcrCscP1ShadowRoot = nil;
++            tex->_res = raw0;
++            tex->_plane1Res = raw1;
++            tex->_iosurfaceShadowRoot = shadow0;
++            tex->_plane1ShadowRoot = shadow1;
++            tex->_physRange = range0;
++            tex->_plane1PhysRange = range1;
++            tex->_desc = rawDesc;
++            tex->_bytesPerRow = rawBpr;
++            tex->_plane1BytesPerRow = rawBpr1;
++            tex->_bytesPerImage = rawImage;
++            tex->_bufferOffset = rawOffset;
++            tex->_nmPixelFormat = rawFormat;
++            tex->_layout = rawLayout;
++            tex->_gpuReadOnly = rawRo;
++            tex->_isImmutableGpuRo = rawImmutable;
++            nm_v2_resource_destroy(st->_dev, copy.token_id, copy.token_generation, copy.token_kind, copy.token_flags);
++            budget.give(allocBytes);
++            result = nm_v2_video_copy::kGpu;
++        }
++    }
++    nm_v2_tell_video_copy(st->_dev, result, matrix, nm_v2_video_copy::fullRange(fourcc), known, attribute, nm_v2_uptime_ns() - startNs);
++}
++#endif
++
+ static inline void nm_v2_append_texture_accesses(std::vector<NMV2CmdPhysAccess> &out,
+                                                  NMV2Texture *tex,
+                                                  BOOL isWrite) {
+     if (!tex) return;
++#if NM_V2_HAS_AIR_COMPILER
++    __unsafe_unretained NMV2Texture *videoCopy = tex;
++    while (videoCopy->_ycbcrCscFmt == 0u && videoCopy->_parentTexture) videoCopy = videoCopy->_parentTexture;   // a view of a copy
++    if (__builtin_expect(videoCopy->_ycbcrCscFmt != 0u, 0)) {
++        if (!isWrite) (void)nm_v2_dispatch_ycbcr_csc_if_needed(nm_v2_state(videoCopy->_device), videoCopy, NO);
++        return;
++    }
++#endif
+     if (tex->_isBufferShadow) {
+         nm_v2_sync_buffer_shadow_tex(tex);
+     }
+@@ -15795,6 +16365,12 @@ static void nm_v2_decode_pvrtc1_rgba8(const uint8_t *src, uint32_t width, uint32
+         return;
+     }
+     const NSUInteger dstImageStride = bytesPerImage ? bytesPerImage : (dstStride * copyBy);
++#if NM_V2_HAS_AIR_COMPILER
++    if (_ycbcrCscFmt != 0u) {
++        NMV2DeviceState *cscSt = nm_v2_state(_device);
++        if (!cscSt || !nm_v2_dispatch_ycbcr_csc_if_needed(cscSt, self, YES)) return;
++    }
++#endif
+     if (_iosurfaceShadowRoot) {
+         // #510: Read directly from the real IOSurface after acquiring the shadow root reservation
+         // (guaranteeing any pending GPU writeback has already published to the IOSurface).
+@@ -16496,6 +17072,20 @@ static void nm_v2_decode_pvrtc1_rgba8(const uint8_t *src, uint32_t width, uint32
+             nm_v2_resource_destroy(dev, _plane1Res.token_id, _plane1Res.token_generation,
+                                    _plane1Res.token_kind, _plane1Res.token_flags);
+         }
++        if (!_parentTexture && _ycbcrCscSrcPlane1.token_id != 0 && _ycbcrCscSrcPlane1.token_id != _res.token_id) {
++            nm_v2_resource_destroy(dev, _ycbcrCscSrcPlane1.token_id, _ycbcrCscSrcPlane1.token_generation,
++                                   _ycbcrCscSrcPlane1.token_kind, _ycbcrCscSrcPlane1.token_flags);
++            _ycbcrCscSrcPlane1 = NmV2ResourceInfo{};
++        }
++        if (!_parentTexture && _ycbcrCscSrcPlane0.token_id != 0 && _ycbcrCscSrcPlane0.token_id != _res.token_id) {
++            nm_v2_resource_destroy(dev, _ycbcrCscSrcPlane0.token_id, _ycbcrCscSrcPlane0.token_generation,
++                                   _ycbcrCscSrcPlane0.token_kind, _ycbcrCscSrcPlane0.token_flags);
++            _ycbcrCscSrcPlane0 = NmV2ResourceInfo{};
++        }
++        if (_ycbcrCscBytes != 0ull) {
++            gNmV2VideoCopies.give(_ycbcrCscBytes);
++            _ycbcrCscBytes = 0ull;
++        }
+         if (_smallSlab) {
+             const NmV2ResourceInfo savedRes = _res;
+             uint32_t sliceDestroyStatus = NM_V2_DESTROY_FREED;
+@@ -16560,6 +17150,8 @@ static void nm_v2_decode_pvrtc1_rgba8(const uint8_t *src, uint32_t width, uint32
+         if (st) {
+             if (_iosurfaceShadowRoot) [st _releaseShadowRoot:_iosurfaceShadowRoot];
+             if (_plane1ShadowRoot) [st _releaseShadowRoot:_plane1ShadowRoot];
++            if (_ycbcrCscP0ShadowRoot) [st _releaseShadowRoot:_ycbcrCscP0ShadowRoot];
++            if (_ycbcrCscP1ShadowRoot) [st _releaseShadowRoot:_ycbcrCscP1ShadowRoot];
+         }
+         _ownsShadowRootRef = NO;
+     }
+@@ -19345,8 +19937,16 @@ static void nm_v2_tell_video_surface(NmV2Device *dev, IOSurfaceRef surface, uint
+     nm_v2_tell_picture(dev, nm_v2_picture::tell(nm_v2_picture::kSurface, number, fourcc, shape, attribute));
+     nm_v2_tell_picture(dev, nm_v2_picture::tell(nm_v2_picture::kSize, number, size, nm_v2_picture::range(fourcc), count));
+ }
++static void nm_v2_tell_video_copy(NmV2Device *dev, uint32_t result, uint32_t matrix, bool full, bool known, uint32_t attribute, uint64_t ns) {
++    const uint32_t how = (result & 255u) | (matrix & 255u) << 8 | (full ? 1u : 0u) << 16 | (known ? 1u : 0u) << 17 | (attribute > 255u ? 255u : attribute) << 24;
++    uint32_t number = 0, count = 0;
++    if (!gNmV2Pictures.due(nm_v2_picture::mix(nm_v2_picture::kConverted, how), nm_v2_uptime_ns(), &number, &count)) return;
++    nm_v2_tell_picture(dev, nm_v2_picture::tell(nm_v2_picture::kConverted, number, how, ns / 1000u > 0xffffffffull ? 0xffffffffu : (uint32_t)(ns / 1000u),
++                                                (gNmV2VideoCopies.nowMiB() & 0xfffu) | (gNmV2VideoCopies.peakMiB() & 0xfffu) << 12 | (count > 255u ? 255u : count) << 24));
++}
+ #else
+ static uint32_t nm_v2_picture_switches(NmV2Device *) { return 0u; }
++static void __attribute__((unused)) nm_v2_tell_video_copy(NmV2Device *, uint32_t, uint32_t, bool, bool, uint32_t, uint64_t) {}
+ static void nm_v2_tell_picture(NmV2Device *, const nm_v2_shader_note::Note &) {}
+ static nm_v2_picture::Teller gNmV2Pictures;
+ static void nm_v2_tell_video_surface(NmV2Device *, IOSurfaceRef, uint64_t, uint64_t, uint64_t) {}
+@@ -35497,7 +36097,7 @@ struct NMV2PictureUndo {
+         fourcc = (uint32_t)IOSurfaceGetPixelFormat(base->_iosurface);
+         formats[base->_iosurfacePlane ? 1 : 0] = (uint32_t)base->_desc.pixelFormat;
+         const uint16_t f = base->_nmPixelFormat;
+-        if (f == NM_FMT_YCBCR_420V || f == NM_FMT_YCBCR_420F || f == NM_FMT_YCBCR_P010) oneTexture = true; else planes = true;
++        if (base->_ycbcrCscFmt != 0u || f == NM_FMT_YCBCR_420V || f == NM_FMT_YCBCR_420F || f == NM_FMT_YCBCR_P010) oneTexture = true; else planes = true;
+     }
+     const uint32_t route = nm_v2_picture::route(slot != 0u, oneTexture, planes);
+     if (route == nm_v2_picture::kNone) return;
+@@ -41333,6 +41933,11 @@ static inline BOOL nm_v2_validate_iosurface_plane_rows(size_t pBpr,
+                 tex->_nonNativeScanout = (!nativeSize && !nm_v2_is_window_server_proc());
+             }
+             nm_v2_init_swizzle_from_channels(desc.swizzle, tex->_swizzle);
++#if NM_V2_HAS_AIR_COMPILER
++            if (bindBiPlanarYCbCr && nm_v2_video_copy::wanted(rawMtlFmt) && (nm_v2_picture_switches(st->_dev) & nm_v2_picture::kConvert)) {
++                nm_v2_make_video_copy(st, tex, ycbcrFmt, (uint64_t)desc.usage);
++            }
++#endif
+             return tex;
+         }
+     }
+@@ -41533,6 +42138,11 @@ static inline BOOL nm_v2_validate_iosurface_plane_rows(size_t pBpr,
+     tex->_nmPixelFormat = fmt;
+     tex->_gpuReadOnly = activeGpuRo;
+     nm_v2_init_swizzle_from_channels(desc.swizzle, tex->_swizzle);
++#if NM_V2_HAS_AIR_COMPILER
++    if (bindBiPlanarYCbCr && nm_v2_video_copy::wanted(rawMtlFmt) && (nm_v2_picture_switches(st->_dev) & nm_v2_picture::kConvert)) {
++        nm_v2_make_video_copy(st, tex, ycbcrFmt, (uint64_t)desc.usage);
++    }
++#endif
+     return tex;
+ }
+ 

@@ -3953,7 +3953,12 @@ unsigned g7iHold() {
             if (gAgStage[0]) {   // G8a boot 2: the stage's own status (g7f1's code stays in the log)
                 int on = 0, verdict = 0; uint64_t cpu = 0;
                 const int have = amethyst_stage_status && amethyst_stage_status(&on, &verdict, &cpu);
-                ags_lines(line1, sizeof line1, line2, sizeof line2, gAgStage, have, on, verdict, cpu, s.seconds, a, b, thermal.throttled);
+#ifdef AMETHYST_HAVE_NPC
+                const char *const shown = ags_shown(gAgStage, gAgnOn);
+#else
+                const char *const shown = gAgStage;
+#endif
+                ags_lines(line1, sizeof line1, line2, sizeof line2, shown, have, on, verdict, cpu, s.seconds, a, b, thermal.throttled);
                 unsigned ago = 0;
                 const unsigned late = amethyst_stage_late ? amethyst_stage_late(&ago) : 0;
                 const bool lateNow = late && s.seconds / AG7D_SCREEN_EVERY % 2u;

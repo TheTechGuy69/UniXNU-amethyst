@@ -3,7 +3,7 @@
 """g9a (PLAN-gpu-G9.md 15): the log of shaders compiled on the phone. PC only, no image, no phone.
  ring     the driver's test_shader_log.cpp on the real header (one thread, and six writers against the reader under the thread sanitizer), and planted bugs
  board    AmethystGpuShaderLog.h: switch, rows, the minute, a storm; and planted bugs
- pictures AmethystGpuPicture.h (g9a-nm-fix-2, bits 43 to 47): every switch alone and together, rows, numbers, verdict; and planted bugs
+ pictures AmethystGpuPicture.h (g9a-nm-fix-2 to -6, bits 43 to 48): every switch alone and together, rows, numbers, verdict; and planted bugs
  sources  the call takes no lock and comes before everything that does; bit 40; without the switch nothing answers
 usage: check-shader-log.py [--driver FOLDER]"""
 import re, subprocess, sys, tempfile
@@ -26,7 +26,7 @@ BOARD = [('bit 38', 'AMS_SHADERS)', 'AMS_NATIVE)'), ('32 bits read', 'uint64_t w
     ('never switched on', '    if (gAslOn) native_adreno_shader_log_setup();\n', ''), ('processes mixed', ' && !strncmp(r[i].name, r[first].name, sizeof r[i].name)', ''), ('the line is cut', ' && at < sizeof line - 48', ' && at < sizeof line'), ('six are too many', 'i < first + 6', 'i < first + 60'),
     ('a failed one looks good', 'r[i].status ? snprintf', 'false ? snprintf'), ('a row every minute', '(now.misses != last.misses || now.hits != last.hits || now.lost != last.lost || now.refused != last.refused || t == 600)', 'true'), ('refused looks compiled', 'if (r[i].status & NSL_REFUSED) {asl_refused(t, r[i++]); continue;}', ''),
     ('refused hides in a row', ' && !(r[i].status & NSL_REFUSED) &&', ' &&'), ('a texture looks like a pipeline', 'r.status == (NSL_REFUSED | NSL_PIPELINE)', 'r.status'), ('number and place swapped', 'not known", r.bytes, r.hash); break;\n        case 2', 'not known", r.hash, r.bytes); break;\n        case 2'), ('refused alone gives no minute', ' || now.refused != last.refused', ''), ('the minute is the total', '        last = now;\n', '')]
-PICTURE = [('bit 42', '(wide >> AMS_PICTURE_SHIFT)', '(wide >> 42)'), ('a sixth bit', '& 31u : 0u', '& 63u : 0u'), ('32 bits read', '(wide >> AMS', '((wide & 0xffffffffu) >> AMS'), ('A and B together', 'gAgpWant &= ~AGP_FRESH;', 'gAgpWant |= 0u;'), ('the driver is not told', '    if (gAgpOn) native_adreno_picture_setup(gAgpOn);\n', ''),
+PICTURE = [('bit 42', '(wide >> AMS_PICTURE_SHIFT)', '(wide >> 42)'), ('an eighth bit', '& 63u : 0u', '& 255u : 0u'), ('D is not heard', '& 63u : 0u', '& 31u : 0u'), ('D without a copy is fine', 'gAgp.made && !gAgp.unmade ? 1', 'true ? 1'), ('D with a failed copy is fine', 'gAgp.made && !gAgp.unmade ? 1', 'gAgp.made ? 1'), ('a failed RGB copy counts', 'if (how) ++gAgp.unmade; else', 'if (false) ++gAgp.unmade; else'), ('the matrix is the result', 'm = r.hash >> 8 & 255u', 'm = r.hash & 255u'), ('a missing number is shown', 'if (r.hash >> 17 & 1u)', 'if (true)'), ('now and most swapped', 'r.bytes & 0xfffu, r.bytes >> 12 & 0xfffu', 'r.bytes >> 12 & 0xfffu, r.bytes & 0xfffu'), ('the range backwards', 'r.hash >> 16 & 1u ? "0 to 255"', '!(r.hash >> 16 & 1u) ? "0 to 255"'), ('32 bits read', '(wide >> AMS', '((wide & 0xffffffffu) >> AMS'), ('A and B together', 'gAgpWant &= ~AGP_FRESH;', 'gAgpWant |= 0u;'), ('the driver is not told', '    if (gAgpOn) native_adreno_picture_setup(gAgpOn);\n', ''),
     ('a missing driver is hidden', 'gAgpWant && !gAgpOn ? ', 'false ? '), ('a missing driver has no verdict', 'if (!gAgpWant || t', 'if (!gAgpOn || t'), ('no rounding', ' + (1u << 23)', ''), ('numbers doubled', '(e - 1u)', 'e'), ('a zero is not zero', 'if (!e) return 0;', 'if (!e) return 1;'), ('the sign is lost', 'return h & 0x8000u ? -v : v;', 'return v;'),
     ('infinite looks real', 'if (e == 31u)', 'if (false)'), ('everything is BT.709', 'static_cast<uint32_t>(v[i]) - static_cast<uint32_t>(k.v[i]) + 12u <= 24u', 'v[i] != 123456789'), ('only too much counts', ' + 12u <= 24u', ' <= 24u'), ('only the first eight', 'i < 9; ++i) same', 'i < 8; ++i) same'), ('BT.601 is called BT.709', '{"BT.601, 0 to 255"', '{"BT.709, 0 to 255"'),
     ('high and low swapped', 'static_cast<unsigned long long>(r.us) << 32 | r.hash', 'static_cast<unsigned long long>(r.hash) << 32 | r.us'), ('halves swapped', 'i % 2 * 16', '16 - i % 2 * 16'), ('first and last six swapped', 'memcpy(v + 6, v, 6 * sizeof v[0]); memcpy(v, gAgp.first', 'memcpy(v + 6, gAgp.first'), ('halves of two draws', 'gAgp.number == n && ', ''),
@@ -57,7 +57,7 @@ def ring(x):
 def board(x):
     d, name, text, pic = x; d.mkdir(); (d / B).write_text(text); (d / P).write_text(pic); (d / 'm.cpp').write_text((KIT / 'check-shader-log-board.cpp').read_text())
     build(d, d / 'm.cpp', [KIT, D], name); build(d, d / 'm.cpp', [KIT, D], name, more=['-DMISSING'], exe='m')
-    for exe, *c in (('t', 'off'), ('t', 'on'), ('m', 'missing'), ('m', 'picmissing'), *(('t', 'pictures', str(k), a) for k in (0, 1, 3, 5, 7, 9, 25) for a in '01')):
+    for exe, *c in (('t', 'off'), ('t', 'on'), ('m', 'missing'), ('m', 'picmissing'), *(('t', 'pictures', str(k), a) for k in (0, 1, 3, 5, 7, 9, 25, 33) for a in '01')):
         bad = go(d, exe, *c)
         if bad: return name, ' '.join(c) + ': ' + bad
     return name, ''
@@ -69,7 +69,7 @@ def sources():
     need('IOLockLock' not in e[:at] and not re.search(r'IOLock|IOMalloc|\bnew\b|IOSleep|while\s*\(', e[at:e.index('tunnel_calls=', at)] + h), 'no lock, no allocation, no waiting on the way of a note')
     need(p.count('nsl_setup(') == 1 and x.count('asl_setup();') == 1 and x.index('asl_setup();') < x.index('context = new NativeAdrenoGpuContext;') and x.count('asl_second(s.seconds);') == 1, 'switched on once, before anything is published; read once a second')
     need('#define AMS_SHADERS (1ull << 40)' in (KIT / 'AmethystSwitches.h').read_text() and 489619716087 + (1 << 40) == 1589131343863, 'bit 40')
-    need('#define AMS_PICTURE_SHIFT 43 ' in (KIT / 'AmethystSwitches.h').read_text() and p.count('native_adreno_picture_setup(') == 1, 'bits 43 to 47')
+    need('#define AMS_PICTURE_SHIFT 43 ' in (KIT / 'AmethystSwitches.h').read_text() and p.count('native_adreno_picture_setup(') == 1, 'bits 43 to 48')
     print('PASS sources: before every lock, no allocation, bit 40', flush=True)
 if __name__ == '__main__':
     with tempfile.TemporaryDirectory(prefix='shader-log-') as t, ThreadPoolExecutor(6) as pool:
@@ -79,4 +79,4 @@ if __name__ == '__main__':
         p = pool.map(board, [(t / f'p{i}', n, (KIT / B).read_text(), s) for i, (n, s) in enumerate(variants((KIT / P).read_text(), PICTURE))])
         judge(list(r), RING, 'ring: order, overwritten and given up rows counted, six writers at once, off = refused')
         judge(list(b), BOARD, 'board: rows, minute, storm, bit off = no row')
-        judge(list(p), PICTURE, 'pictures: bits 43 to 47, each switch alone, numbers of a draw never mixed, verdict -893 to -896')
+        judge(list(p), PICTURE, 'pictures: bits 43 to 48, each switch alone, numbers of a draw never mixed, verdict -893 to -896 and -898')

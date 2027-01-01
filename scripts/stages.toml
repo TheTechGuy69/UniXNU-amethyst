@@ -15839,7 +15839,7 @@ expect = [
   "AMETHYST GPU-GR: [gr2c] switches: reset before every job 1",
   "AMETHYST GPU-GR: [gr2b] switches: 8 channels 1, presenter rule 1; buffer reader set",
   "AMETHYST GPU-GR: [gr2b] memory layout: the GPU runs with 8 channels, Turnip is told 8 ",
-  "AMETHYST GPU-GR: [vmf] switch: the driver's mappings are a tree 1\n",
+  # no "[vmf] switch" row: it is printed while the bring-up rows are quiet and reaches no log; "tree on" below says the same
   "AMETHYST G8: [sp1] switch off: a frame goes to the GPU copy",
   "AMETHYST GPU-GR: [g9a] switch: NativeMetal for backboardd and SpringBoard 1\n",
   "AMETHYST GPU-GR: [g9s] switch: shaders compiled on the phone are logged 1\n",
@@ -15948,7 +15948,7 @@ expect = [
   "AMETHYST GPU-GR: [gr2c] switches: reset before every job 1",
   "AMETHYST GPU-GR: [gr2b] switches: 8 channels 1, presenter rule 1; buffer reader set",
   "AMETHYST GPU-GR: [gr2b] memory layout: the GPU runs with 8 channels, Turnip is told 8 ",
-  "AMETHYST GPU-GR: [vmf] switch: the driver's mappings are a tree 1\n",
+  # no "[vmf] switch" row: it is printed while the bring-up rows are quiet and reaches no log; "tree on" below says the same
   "AMETHYST G8: [sp1] switch off: a frame goes to the GPU copy",
   "AMETHYST GPU-GR: [g9a] switch: NativeMetal for backboardd and SpringBoard 1\n",
   "AMETHYST GPU-GR: [g9s] switch: shaders compiled on the phone are logged 1\n",
@@ -16058,7 +16058,7 @@ expect = [
   "AMETHYST GPU-GR: [gr2c] switches: reset before every job 1",
   "AMETHYST GPU-GR: [gr2b] switches: 8 channels 1, presenter rule 1; buffer reader set",
   "AMETHYST GPU-GR: [gr2b] memory layout: the GPU runs with 8 channels, Turnip is told 8 ",
-  "AMETHYST GPU-GR: [vmf] switch: the driver's mappings are a tree 1\n",
+  # no "[vmf] switch" row: it is printed while the bring-up rows are quiet and reaches no log; "tree on" below says the same
   "AMETHYST G8: [sp1] switch off: a frame goes to the GPU copy",
   "AMETHYST GPU-GR: [g9a] switch: NativeMetal for backboardd and SpringBoard 1\n",
   "AMETHYST GPU-GR: [g9s] switch: shaders compiled on the phone are logged 1\n",
@@ -16170,7 +16170,7 @@ expect = [
   "AMETHYST GPU-GR: [gr2c] switches: reset before every job 1",
   "AMETHYST GPU-GR: [gr2b] switches: 8 channels 1, presenter rule 1; buffer reader set",
   "AMETHYST GPU-GR: [gr2b] memory layout: the GPU runs with 8 channels, Turnip is told 8 ",
-  "AMETHYST GPU-GR: [vmf] switch: the driver's mappings are a tree 1\n",
+  # no "[vmf] switch" row: it is printed while the bring-up rows are quiet and reaches no log; "tree on" below says the same
   "AMETHYST G8: [sp1] switch off: a frame goes to the GPU copy",
   "AMETHYST GPU-GR: [g9a] switch: NativeMetal for backboardd and SpringBoard 1\n",
   "AMETHYST GPU-GR: [g9s] switch: shaders compiled on the phone are logged 1\n",
@@ -16287,7 +16287,7 @@ expect = [
   "AMETHYST GPU-GR: [gr2c] switches: reset before every job 1",
   "AMETHYST GPU-GR: [gr2b] switches: 8 channels 1, presenter rule 1; buffer reader set",
   "AMETHYST GPU-GR: [gr2b] memory layout: the GPU runs with 8 channels, Turnip is told 8 ",
-  "AMETHYST GPU-GR: [vmf] switch: the driver's mappings are a tree 1\n",
+  # no "[vmf] switch" row: it is printed while the bring-up rows are quiet and reaches no log; "tree on" below says the same
   "AMETHYST G8: [sp1] switch off: a frame goes to the GPU copy",
   "AMETHYST GPU-GR: [g9a] switch: NativeMetal for backboardd and SpringBoard 1\n",
   "AMETHYST GPU-GR: [g9s] switch: shaders compiled on the phone are logged 1\n",
@@ -16317,6 +16317,129 @@ expect_re = [
   "\\[gr2k\\] t=(6[0-9]|1[0-9]{2}) s jobs sent [0-9]+ = finished [0-9]+ \\+ killed [0-9]+ \\+ running [0-9]+: verdict [01]\\n",
 ]
 forbid = [
+  "code -891",
+  "code -892",
+  "verdict -892",
+  "code -890",
+  "back to Turnip for this boot:",
+  "(WANTED, BUT NOT IN THIS IMAGE: Turnip)",
+  "verdict -886",
+  "verdict -887",
+  "verdict -888",
+  "verdict -889",
+  "verdict -885",
+  "tree on, address spaces 0",
+  "verdict -884",
+  "code -881",
+  "verdict -881",
+  "panic(",
+  "AMETHYST GPU-GR: [gr] STOP code",
+  "AMETHYST GPU-GR: [gr] off: ",
+  "AMETHYST GPU-GR: [gr] planned reset",
+  "s hang injected into WebKit",
+  "this driver has no gr2 parts",
+  "(NOT IN THIS DRIVER)",
+  "code -874",
+  "code -875",
+  "code -876",
+  "code -880",
+  "verdict -874",
+  "verdict -875",
+  "verdict -876",
+  "verdict -880",
+  "verdict=-877",
+  "verdict -879",
+  "g8b fail -816",
+  "g8b fail -804",
+  "crash reason",
+]
+
+[g9a-nm-fix-6]
+# Owner 2027-01-02 (PLAN-gpu-G9.md 22.4): g9a-nm-fix-2 + fix D (bit 48): a video asked for as ONE texture (the wallpaper: format 500, 420f, 3416 x 3416) becomes an RGB copy that the GPU makes before anybody reads it: 579932247554039 -> 861407224264695, a new signed NativeMetal (patch 0009), the driver as before. The screen says G9A; the stage stays g8d2.
+builder = "scripts/log/build-gpu-g9a.py"
+loud_archive = true
+archive_log = "~/unixnu/verify-g9a-nm-fix-6/archive-build.log"
+adreno_src = "NativeAdreno-2f09394"
+script = "~/unixnu/verify-g9a-nm-fix-6/build-g9a-nm-fix-6.sh"
+build_log = "~/unixnu/log-m5-g9a-nm-fix-6-build.log"
+image = "~/unixnu/boot-m5-g9a-nm-fix-6.img"
+logdir = "~/unixnu/logs/m5-g9a-nm-fix-6"
+boot = "stamped"
+report = "~/unixnu/REPORT-boot-m5-g9a-nm-fix-6.md"
+milestone_name = "g9a-nm-fix-6-rgb-copy"
+not_tested = [
+  "videos in apps and the camera: only the wallpaper is looked at",
+  "Safari and every other app: they have no GPU in this image, on purpose",
+  "speed: the reset before every job is on, early frames are off",
+  "gr2e's GPU fault at 0x0bd55000: its own bug, a boot without it proves nothing",
+  "whether the new vertex buffer sizes are THE fix: a boot without a hang does not prove it",
+  "whether the reset is THE fix: a boot without a hang does not prove it",
+  "how much of the time per frame is GPU work of other apps while the driver lock is held: 'not known' in the row",
+  "the new hang rule as a switch: log only",
+  "the held picture, when no frame fails: then only the PC test shows it",
+  "120 Hz, camera, sound",
+]
+known_issues = [
+  ["NativeMetal refused a texture:", "a layer may stay empty; the row says the number. On a surface with 550 or 551 this is on purpose"],
+  ["back to Turnip for this boot:", "NativeMetal did not work out; the row says why (codes -886 to -889), the rest of the boot is Turnip or, after a GPU fault, the CPU"],
+  ["is ended so that it starts again with Turnip", "one respring belongs to the way back"],
+  ["[flt] t=", "a GPU fault was recorded: the result this boot is for; look at fault.txt"],
+  ["let go: nobody picked it up", "KB-13's first way (gr2c): the fix worked if the GPU row comes after it"],
+  ["let go: the process that held it is gone", "KB-13's second way (gr2d): the fix worked if the GPU row comes after it"],
+  ["fallback starts:", "the CPU took over; the row says why, the next one when the GPU was back"],
+  ["presenter OFF", "three frames FAILED: from then on the picture is held still on purpose (code -891) until the restart"],
+  ["[gr2b] late frame", "a frame was over 1 s late: the row says who had the GPU"],
+  ["touch NOT RUNNING", "the touch worker stood still for a minute: tell Claude"],
+  ["[gr2] capture t=", "a real GPU hang was recorded: the result this boot is for. No hang = not a failure, but nothing to learn about it"],
+  ["s hang detected (a real one)", "a real GPU hang; the recovery must follow"],
+  ["called hung by the new rule but finished", "a row a minute; a verdict -878 there: the new rule must not be switched on as it is"],
+  ["not needed any more", "a slow job ended before we looked: no register was written"],
+  ["g8b fail -803", "a frame was lost; the screen shows it for 60 s, then how many and when"],
+  ["C, 65.0 C reached", "the phone is warm; the clock drops at 70 C: tell Claude when"],
+  ["g8b fail -810", "a process lost its GPU: expected for the page whose job hung, not for others"],
+]
+# Counted frames, not "presenter on": the GPU shows 90 % of all frames, never two busy minutes in a row by the CPU, and the last busy minute.
+frames_shown = {min_rows = 1, busy = 60, gpu_share = 90}
+expect = [
+  "AMETHYST GPU-GR: [flt] switch: record of a GPU memory fault 1\n",
+  "AMETHYST GPU-GR: [gr] armed: hang recovery on, watch only: no planned reset, no injected hang",
+  "AMETHYST GPU-GR: [boot1] switches: f0 1, f0-816 1, killed count 1, capture 1, retirement 1, new hang rule (log only) 1",
+  "AMETHYST GPU-GR: [gr2c] switches: reset before every job 1",
+  "AMETHYST GPU-GR: [gr2b] switches: 8 channels 1, presenter rule 1; buffer reader set",
+  "AMETHYST GPU-GR: [gr2b] memory layout: the GPU runs with 8 channels, Turnip is told 8 ",
+  # no "[vmf] switch" row: it is printed while the bring-up rows are quiet and reaches no log; "tree on" below says the same
+  "AMETHYST G8: [sp1] switch off: a frame goes to the GPU copy",
+  "AMETHYST GPU-GR: [g9a] switch: NativeMetal for backboardd and SpringBoard 1\n",
+  "AMETHYST GPU-GR: [g9s] switch: shaders compiled on the phone are logged 1\n",
+  "AMETHYST GPU-GR: [nmw] switch: a GPU wait lasts as long as it was asked for 1\n",
+  "AMETHYST G8: [nmh] switch: a presenter that goes off leaves one still picture 1\n",
+  "AMETHYST GPU-GR: [nmp] switch: video colours: rows 1, A aligned copy 0, B fresh buffer 0, C built-in BT.709 0 (16 to 235: 0), D RGB copy of a one-texture video 1\n",
+  "AMETHYST GPU-GR: [nms] switch: who made the pictures that backboardd shows 1\n",
+  "s NativeMetal's FIRST FRAME is finished, ",
+  "AMETHYST WIFI: w3 done verdict=1 step=pass ",
+]
+# The question of this boot: was the wallpaper's copy made, and was every one (verdict 1, else -898)? Whether the colours are right says the person in front of the screen.
+# The verdict is at T=120 (one question per boot): the minute rows of 60 and 120 s count; what needs a hang or ten minutes is not asked for.
+expect_re = [
+  "\\[nms\\] t=120 s large or video pictures made [0-9]+, taken by backboardd [1-9][0-9]* .*, verdict (1|-897)\\n",
+  "\\[nmp\\] t=120 s video surfaces [0-9]+, one-texture video surfaces [0-9]+, large others [0-9]+, draws told [0-9]+ .*, RGB copies [1-9][0-9]* \\(not made 0\\), verdict 1\\n",
+  "\\[nmp\\] t=[0-9]+ s backboardd #[0-9]+ RGB copy of a video surface made, BT.601, 0 to 255, its matrix attribute 6, ",
+  "\\[nmp\\] t=[0-9]+ s [A-Za-z]+ #[0-9]+ (video surface|ONE-TEXTURE VIDEO surface|large surface, no video format,) ",
+  "\\[nmw\\] t=(60|120) s waits [1-9][0-9]*, longest .*; wrong 0, (code|verdict) 1\\n",
+  "\\[vmf\\] uptime [0-9]+ ms, [0-9]+ ms: [1-9][0-9]* GPU buffers freed .* tree on, address spaces [1-9][0-9]*; verdict 1",
+  "\\[g9a\\] t=[0-9]+ s NativeMetal: backboardd [0-9]+ NativeMetal, starts [0-9]+, GPU 1; SpringBoard [0-9]+ NativeMetal, starts [0-9]+, GPU 1",
+  "\\[gr2c\\] t=(6[0-9]|1[0-9]{2}) s reset before every job on: jobs \\+[0-9]+, begun with a reset \\+[0-9]+, added by the switch \\+[0-9]+",
+  "\\[gr2b\\] t=(6[0-9]|1[0-9]{2}) s touch ALIVE: ",
+  "\\[g8o\\] t=(6[0-9]|1[0-9]{2}) s presenter on: ",
+  "\\[g8e\\] t=(6[0-9]|1[0-9]{2}) s switch=on frames let go: ",
+  "\\[g8e\\] t=(6[0-9]|1[0-9]{2}) s frames shown in [0-9]+ ms: GPU \\+[0-9]+ CPU \\+[0-9]+; since boot GPU [1-9][0-9]* CPU ",
+  "\\[f0\\] t=(6[0-9]|1[0-9]{2}) s switch=on ",
+  "\\[f0r\\] t=(6[0-9]|1[0-9]{2}) s switch=on ",
+  "\\[gr2k\\] t=(6[0-9]|1[0-9]{2}) s jobs sent [0-9]+ = finished [0-9]+ \\+ killed [0-9]+ \\+ running [0-9]+: verdict [01]\\n",
+]
+forbid = [
+  "RGB copy of a video surface NOT made",
+  "verdict -898",
   "code -891",
   "code -892",
   "verdict -892",

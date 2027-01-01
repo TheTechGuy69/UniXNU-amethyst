@@ -1,0 +1,1266 @@
+# The RGB copy's compute shader (patch 0009) as Mesa 85fda3b36405 compiles it for the Adreno 810, one program per matrix, range and bit depth; made from our own source on the PC.
+# source b10bd8f4b3da3065d0a1a2d9f48690c425aaca912ff1170527384af918597519
+== 0 0 0
+bytes 512 constlen 12 full 6 half 0 branch 2 instrlen 4 flags 40122 local 0 wgid c0 ubo -1 data 0+0 imm@8 n12
+IMM 0 3f081b62
+IMM 1 bf501ea6
+IMM 2 bec89511
+IMM 3 3f950a85
+IMM 4 437f0000
+IMM 5 bf8af5f3
+IMM 6 40011a55
+IMM 7 bf5fcbb8
+IMM 8 3fcc4a9b
+IMM 9 00000000
+IMM 10 00000000
+IMM 11 00000000
+shps #l13
+getone #l13
+ldc.u.offset0.2.imm.base0 r48.w, 0, 3
+sam.base0 (f32)(xyzw)r63.x, r48.x, s#1, t#0
+mova1.u a1.x, 16
+(sy)(ss)(rpt1)cov.u32f32 r49.y, (r)r48.w
+(ss)rcp r49.y, r49.y
+rcp r49.z, r49.z
+(ss)nop
+stc.u32 c[0], r49.y, 1
+stc.u32 c[1], r49.z, 1
+ldc.4.k.imm.base0 c[a1.x], 0, 3
+(sy)(ss)shpe
+l13:
+(jp)(rpt1)shl.b r49.w, (r)r48.x, 3
+mov.f32f32 r0.w, c4.z
+(ss)(rpt1)add.u r0.x, (r)r49.w, (last)(r)r0.x
+(rpt1)nop
+cmps.u.lt p0.x, r0.x, c4.x
+(nop3) cmps.u.lt p0.y, r0.y, c4.y
+(rpt2)nop
+brao !p0.x, !p0.y, #l58
+(rpt1)cov.u32f32 r1.x, (r)r0.x
+mull.u r1.w, r0.y, c4.z
+mov.u32u32 r1.z, 0xff000000
+(rpt1)add.f r1.x, (last)(r)r1.x, (0.5)
+madsh.m16 r0.w, r0.y, r0.w, (last)r1.w
+shl.b r0.x, (last)r0.x, 2
+mul.f r1.x, (last)r1.x, c0.x
+mul.f r1.y, (last)r1.y, c0.y
+(nop3) madsh.m16 r0.y, c4.z, r0.y, (last)r0.w
+add.u r0.y, (last)r0.y, (last)r0.x
+nop
+alias.tex.b32.0 r40.x, (0x0)
+saml.base0 (f32)(xyz)r2.x, r1.x, r40.x, s#1, t#0
+(rpt1)nop
+shr.b r0.y, (last)r0.y, 2
+(sy)mad.f32 r3.x, c8.y, r2.x, c8.x
+mad.f32 r2.w, c10.x, r2.x, c9.w
+mad.f32 r3.y, c9.z, r2.z, c9.y
+mad.f32 r3.x, c8.z, r2.z, (last)r3.x
+mad.f32 (sat)r3.w, c8.w, r2.y, (last)r2.w
+mad.f32 (sat)r3.z, c8.w, r2.y, (last)r3.y
+(nop1) mad.f32 (sat)r3.x, c8.w, r2.y, (last)r3.x
+mul.f r4.y, (last)r3.w, c9.x
+mul.f r4.x, (last)r3.z, c9.x
+(nop1) mul.f r3.x, (last)r3.x, c9.x
+rndne.f r4.w, (last)r4.y
+rndne.f r4.z, (last)r4.x
+(nop1) rndne.f r3.x, (last)r3.x
+cov.f32u32 r5.y, (last)r4.w
+cov.f32u32 r5.x, (last)r4.z
+cov.f32u32 r3.x, (last)r3.x
+nop
+(nop1) shlg r5.y, 16, r5.y, (last)r1.z
+(nop3) shlg r3.x, 8, r3.x, (last)r5.x
+(nop3) or.b r3.x, (last)r3.x, (last)r5.y
+(rpt2)nop
+stib.b.untyped.1d.u32.1.imm.base0 r3.x, r0.y, 2
+l58:
+(jp)(eogm)nop
+end
+nop
+nop
+nop
+nop
+== 0 0 1
+bytes 512 constlen 12 full 6 half 0 branch 2 instrlen 4 flags 40122 local 0 wgid c0 ubo -1 data 0+0 imm@8 n12
+IMM 0 3f959f90
+IMM 1 bec95da6
+IMM 2 bf50eec5
+IMM 3 3f081b62
+IMM 4 437f0000
+IMM 5 40019b6f
+IMM 6 bf8af5f3
+IMM 7 3fcd16e6
+IMM 8 bf5fcbb8
+IMM 9 00000000
+IMM 10 00000000
+IMM 11 00000000
+shps #l13
+getone #l13
+ldc.u.offset0.2.imm.base0 r48.w, 0, 3
+sam.base0 (f32)(xyzw)r63.x, r48.x, s#1, t#0
+mova1.u a1.x, 16
+(sy)(ss)(rpt1)cov.u32f32 r49.y, (r)r48.w
+(ss)rcp r49.y, r49.y
+rcp r49.z, r49.z
+(ss)nop
+stc.u32 c[0], r49.y, 1
+stc.u32 c[1], r49.z, 1
+ldc.4.k.imm.base0 c[a1.x], 0, 3
+(sy)(ss)shpe
+l13:
+(jp)(rpt1)shl.b r49.w, (r)r48.x, 3
+mov.f32f32 r0.w, c4.z
+(ss)(rpt1)add.u r0.x, (r)r49.w, (last)(r)r0.x
+(rpt1)nop
+cmps.u.lt p0.x, r0.x, c4.x
+(nop3) cmps.u.lt p0.y, r0.y, c4.y
+(rpt2)nop
+brao !p0.x, !p0.y, #l58
+(rpt1)cov.u32f32 r1.x, (r)r0.x
+mull.u r1.w, r0.y, c4.z
+mov.u32u32 r1.z, 0xff000000
+(rpt1)add.f r1.x, (last)(r)r1.x, (0.5)
+madsh.m16 r0.w, r0.y, r0.w, (last)r1.w
+shl.b r0.x, (last)r0.x, 2
+mul.f r1.x, (last)r1.x, c0.x
+mul.f r1.y, (last)r1.y, c0.y
+(nop3) madsh.m16 r0.y, c4.z, r0.y, (last)r0.w
+add.u r0.y, (last)r0.y, (last)r0.x
+nop
+alias.tex.b32.0 r40.x, (0x0)
+saml.base0 (f32)(xyz)r2.x, r1.x, r40.x, s#1, t#0
+(rpt1)nop
+shr.b r0.y, (last)r0.y, 2
+(sy)mad.f32 r3.x, c8.z, r2.x, c8.w
+mad.f32 r2.w, c9.w, r2.x, c10.x
+mad.f32 r3.y, c9.y, r2.z, c9.z
+mad.f32 r3.x, c8.y, r2.z, (last)r3.x
+mad.f32 (sat)r3.w, c8.x, r2.y, (last)r2.w
+mad.f32 (sat)r3.z, c8.x, r2.y, (last)r3.y
+(nop1) mad.f32 (sat)r3.x, c8.x, r2.y, (last)r3.x
+mul.f r4.y, (last)r3.w, c9.x
+mul.f r4.x, (last)r3.z, c9.x
+(nop1) mul.f r3.x, (last)r3.x, c9.x
+rndne.f r4.w, (last)r4.y
+rndne.f r4.z, (last)r4.x
+(nop1) rndne.f r3.x, (last)r3.x
+cov.f32u32 r5.y, (last)r4.w
+cov.f32u32 r5.x, (last)r4.z
+cov.f32u32 r3.x, (last)r3.x
+nop
+(nop1) shlg r5.y, 16, r5.y, (last)r1.z
+(nop3) shlg r3.x, 8, r3.x, (last)r5.x
+(nop3) or.b r3.x, (last)r3.x, (last)r5.y
+(rpt2)nop
+stib.b.untyped.1d.u32.1.imm.base0 r3.x, r0.y, 2
+l58:
+(jp)(eogm)nop
+end
+nop
+nop
+nop
+nop
+== 0 1 0
+bytes 512 constlen 12 full 5 half 0 branch 2 instrlen 4 flags 40122 local 0 wgid c0 ubo -1 data 0+0 imm@8 n8
+IMM 0 3f07fd77
+IMM 1 bf36d1a2
+IMM 2 beb032a1
+IMM 3 437f0000
+IMM 4 bf63b49a
+IMM 5 3fe2d0e5
+IMM 6 bf3428e6
+IMM 7 3fb374bc
+shps #l13
+getone #l13
+ldc.u.offset0.2.imm.base0 r48.w, 0, 3
+sam.base0 (f32)(xyzw)r63.x, r48.x, s#1, t#0
+mova1.u a1.x, 16
+(sy)(ss)(rpt1)cov.u32f32 r49.y, (r)r48.w
+(ss)rcp r49.y, r49.y
+rcp r49.z, r49.z
+(ss)nop
+stc.u32 c[0], r49.y, 1
+stc.u32 c[1], r49.z, 1
+ldc.4.k.imm.base0 c[a1.x], 0, 3
+(sy)(ss)shpe
+l13:
+(jp)(rpt1)shl.b r49.w, (r)r48.x, 3
+mov.f32f32 r0.w, c4.z
+(ss)(rpt1)add.u r0.x, (r)r49.w, (last)(r)r0.x
+(rpt1)nop
+cmps.u.lt p0.x, r0.x, c4.x
+(nop3) cmps.u.lt p0.y, r0.y, c4.y
+(rpt2)nop
+brao !p0.x, !p0.y, #l58
+(rpt1)cov.u32f32 r1.x, (r)r0.x
+mull.u r1.w, r0.y, c4.z
+mov.u32u32 r1.z, 0xff000000
+(rpt1)add.f r1.x, (last)(r)r1.x, (0.5)
+madsh.m16 r0.w, r0.y, r0.w, (last)r1.w
+shl.b r0.x, (last)r0.x, 2
+mul.f r1.x, (last)r1.x, c0.x
+mul.f r1.y, (last)r1.y, c0.y
+(nop3) madsh.m16 r0.y, c4.z, r0.y, (last)r0.w
+add.u r0.y, (last)r0.y, (last)r0.x
+nop
+alias.tex.b32.0 r40.x, (0x0)
+saml.base0 (f32)(xyz)r2.x, r1.x, r40.x, s#1, t#0
+(rpt1)nop
+shr.b r0.y, (last)r0.y, 2
+(sy)mad.f32 r3.x, c8.y, r2.x, c8.x
+mad.f32 r2.w, c9.w, r2.x, c9.z
+mad.f32 r3.y, c9.y, r2.z, c9.x
+(nop1) mad.f32 r3.x, c8.z, r2.z, (last)r3.x
+(nop1) add.f (sat)r2.w, r2.y, (last)r2.w
+add.f (sat)r3.x, r2.y, (last)r3.x
+add.f (sat)r2.y, (last)r2.y, (last)r3.y
+(nop1) mul.f r3.w, (last)r2.w, c8.w
+mul.f r3.x, (last)r3.x, c8.w
+mul.f r3.z, (last)r2.y, c8.w
+(nop1) rndne.f r4.y, (last)r3.w
+rndne.f r3.x, (last)r3.x
+rndne.f r4.x, (last)r3.z
+cov.f32u32 r4.w, (last)r4.y
+nop
+cov.f32u32 r3.x, (last)r3.x
+cov.f32u32 r4.z, (last)r4.x
+(nop2) shlg r4.w, 16, r4.w, (last)r1.z
+(nop3) shlg r3.x, 8, r3.x, (last)r4.z
+(nop3) or.b r3.x, (last)r3.x, (last)r4.w
+(rpt2)nop
+stib.b.untyped.1d.u32.1.imm.base0 r3.x, r0.y, 2
+l58:
+(jp)(eogm)nop
+end
+nop
+nop
+nop
+nop
+== 0 1 1
+bytes 512 constlen 12 full 5 half 0 branch 2 instrlen 4 flags 40122 local 0 wgid c0 ubo -1 data 0+0 imm@8 n12
+IMM 0 beb05e08
+IMM 1 bf36feab
+IMM 2 3f07975f
+IMM 3 3f801f88
+IMM 4 437f0000
+IMM 5 3fe308c5
+IMM 6 bf6309a7
+IMM 7 3fb3a0f1
+IMM 8 bf33a1a4
+IMM 9 00000000
+IMM 10 00000000
+IMM 11 00000000
+shps #l13
+getone #l13
+ldc.u.offset0.2.imm.base0 r48.w, 0, 3
+sam.base0 (f32)(xyzw)r63.x, r48.x, s#1, t#0
+mova1.u a1.x, 16
+(sy)(ss)(rpt1)cov.u32f32 r49.y, (r)r48.w
+(ss)rcp r49.y, r49.y
+rcp r49.z, r49.z
+(ss)nop
+stc.u32 c[0], r49.y, 1
+stc.u32 c[1], r49.z, 1
+ldc.4.k.imm.base0 c[a1.x], 0, 3
+(sy)(ss)shpe
+l13:
+(jp)(rpt1)shl.b r49.w, (r)r48.x, 3
+mov.f32f32 r0.w, c4.z
+(ss)(rpt1)add.u r0.x, (r)r49.w, (last)(r)r0.x
+(rpt1)nop
+cmps.u.lt p0.x, r0.x, c4.x
+(nop3) cmps.u.lt p0.y, r0.y, c4.y
+(rpt2)nop
+brao !p0.x, !p0.y, #l58
+(rpt1)cov.u32f32 r1.x, (r)r0.x
+mull.u r1.w, r0.y, c4.z
+mov.u32u32 r1.z, 0xff000000
+(rpt1)add.f r1.x, (last)(r)r1.x, (0.5)
+madsh.m16 r0.w, r0.y, r0.w, (last)r1.w
+shl.b r0.x, (last)r0.x, 2
+mul.f r1.x, (last)r1.x, c0.x
+mul.f r1.y, (last)r1.y, c0.y
+(nop3) madsh.m16 r0.y, c4.z, r0.y, (last)r0.w
+add.u r0.y, (last)r0.y, (last)r0.x
+nop
+alias.tex.b32.0 r40.x, (0x0)
+saml.base0 (f32)(xyz)r2.x, r1.x, r40.x, s#1, t#0
+(rpt1)nop
+shr.b r0.y, (last)r0.y, 2
+(sy)mad.f32 r3.x, c8.y, r2.x, c8.z
+mad.f32 r2.w, c9.w, r2.x, c10.x
+mad.f32 r3.y, c9.y, r2.z, c9.z
+mad.f32 r3.x, c8.x, r2.z, (last)r3.x
+mad.f32 (sat)r2.w, c8.w, r2.y, (last)r2.w
+mad.f32 (sat)r3.x, c8.w, r2.y, (last)r3.x
+(nop1) mad.f32 (sat)r2.y, c8.w, r2.y, (last)r3.y
+mul.f r3.w, (last)r2.w, c9.x
+mul.f r3.x, (last)r3.x, c9.x
+(nop1) mul.f r3.z, (last)r2.y, c9.x
+rndne.f r4.y, (last)r3.w
+rndne.f r3.x, (last)r3.x
+(nop1) rndne.f r4.x, (last)r3.z
+cov.f32u32 r4.w, (last)r4.y
+cov.f32u32 r3.x, (last)r3.x
+cov.f32u32 r4.z, (last)r4.x
+nop
+(nop1) shlg r4.w, 16, r4.w, (last)r1.z
+(nop3) shlg r3.x, 8, r3.x, (last)r4.z
+(nop3) or.b r3.x, (last)r3.x, (last)r4.w
+(rpt2)nop
+stib.b.untyped.1d.u32.1.imm.base0 r3.x, r0.y, 2
+l58:
+(jp)(eogm)nop
+end
+nop
+nop
+nop
+nop
+== 1 0 0
+bytes 512 constlen 12 full 6 half 0 branch 2 instrlen 4 flags 40122 local 0 wgid c0 ubo -1 data 0+0 imm@8 n12
+IMM 0 3e9a5bf0
+IMM 1 bf086cbf
+IMM 2 be5a5dd9
+IMM 3 3f950a85
+IMM 4 437f0000
+IMM 5 bf911353
+IMM 6 40073198
+IMM 7 bf7912ef
+IMM 8 3fe5788b
+IMM 9 00000000
+IMM 10 00000000
+IMM 11 00000000
+shps #l13
+getone #l13
+ldc.u.offset0.2.imm.base0 r48.w, 0, 3
+sam.base0 (f32)(xyzw)r63.x, r48.x, s#1, t#0
+mova1.u a1.x, 16
+(sy)(ss)(rpt1)cov.u32f32 r49.y, (r)r48.w
+(ss)rcp r49.y, r49.y
+rcp r49.z, r49.z
+(ss)nop
+stc.u32 c[0], r49.y, 1
+stc.u32 c[1], r49.z, 1
+ldc.4.k.imm.base0 c[a1.x], 0, 3
+(sy)(ss)shpe
+l13:
+(jp)(rpt1)shl.b r49.w, (r)r48.x, 3
+mov.f32f32 r0.w, c4.z
+(ss)(rpt1)add.u r0.x, (r)r49.w, (last)(r)r0.x
+(rpt1)nop
+cmps.u.lt p0.x, r0.x, c4.x
+(nop3) cmps.u.lt p0.y, r0.y, c4.y
+(rpt2)nop
+brao !p0.x, !p0.y, #l58
+(rpt1)cov.u32f32 r1.x, (r)r0.x
+mull.u r1.w, r0.y, c4.z
+mov.u32u32 r1.z, 0xff000000
+(rpt1)add.f r1.x, (last)(r)r1.x, (0.5)
+madsh.m16 r0.w, r0.y, r0.w, (last)r1.w
+shl.b r0.x, (last)r0.x, 2
+mul.f r1.x, (last)r1.x, c0.x
+mul.f r1.y, (last)r1.y, c0.y
+(nop3) madsh.m16 r0.y, c4.z, r0.y, (last)r0.w
+add.u r0.y, (last)r0.y, (last)r0.x
+nop
+alias.tex.b32.0 r40.x, (0x0)
+saml.base0 (f32)(xyz)r2.x, r1.x, r40.x, s#1, t#0
+(rpt1)nop
+shr.b r0.y, (last)r0.y, 2
+(sy)mad.f32 r3.x, c8.y, r2.x, c8.x
+mad.f32 r2.w, c10.x, r2.x, c9.w
+mad.f32 r3.y, c9.z, r2.z, c9.y
+mad.f32 r3.x, c8.z, r2.z, (last)r3.x
+mad.f32 (sat)r3.w, c8.w, r2.y, (last)r2.w
+mad.f32 (sat)r3.z, c8.w, r2.y, (last)r3.y
+(nop1) mad.f32 (sat)r3.x, c8.w, r2.y, (last)r3.x
+mul.f r4.y, (last)r3.w, c9.x
+mul.f r4.x, (last)r3.z, c9.x
+(nop1) mul.f r3.x, (last)r3.x, c9.x
+rndne.f r4.w, (last)r4.y
+rndne.f r4.z, (last)r4.x
+(nop1) rndne.f r3.x, (last)r3.x
+cov.f32u32 r5.y, (last)r4.w
+cov.f32u32 r5.x, (last)r4.z
+cov.f32u32 r3.x, (last)r3.x
+nop
+(nop1) shlg r5.y, 16, r5.y, (last)r1.z
+(nop3) shlg r3.x, 8, r3.x, (last)r5.x
+(nop3) or.b r3.x, (last)r3.x, (last)r5.y
+(rpt2)nop
+stib.b.untyped.1d.u32.1.imm.base0 r3.x, r0.y, 2
+l58:
+(jp)(eogm)nop
+end
+nop
+nop
+nop
+nop
+== 1 0 1
+bytes 512 constlen 12 full 6 half 0 branch 2 instrlen 4 flags 40122 local 0 wgid c0 ubo -1 data 0+0 imm@8 n12
+IMM 0 3f959f90
+IMM 1 be5b3837
+IMM 2 bf08f52d
+IMM 3 3e9a5bf0
+IMM 4 437f0000
+IMM 5 4007b8ca
+IMM 6 bf911353
+IMM 7 3fe65e05
+IMM 8 bf7912ef
+IMM 9 00000000
+IMM 10 00000000
+IMM 11 00000000
+shps #l13
+getone #l13
+ldc.u.offset0.2.imm.base0 r48.w, 0, 3
+sam.base0 (f32)(xyzw)r63.x, r48.x, s#1, t#0
+mova1.u a1.x, 16
+(sy)(ss)(rpt1)cov.u32f32 r49.y, (r)r48.w
+(ss)rcp r49.y, r49.y
+rcp r49.z, r49.z
+(ss)nop
+stc.u32 c[0], r49.y, 1
+stc.u32 c[1], r49.z, 1
+ldc.4.k.imm.base0 c[a1.x], 0, 3
+(sy)(ss)shpe
+l13:
+(jp)(rpt1)shl.b r49.w, (r)r48.x, 3
+mov.f32f32 r0.w, c4.z
+(ss)(rpt1)add.u r0.x, (r)r49.w, (last)(r)r0.x
+(rpt1)nop
+cmps.u.lt p0.x, r0.x, c4.x
+(nop3) cmps.u.lt p0.y, r0.y, c4.y
+(rpt2)nop
+brao !p0.x, !p0.y, #l58
+(rpt1)cov.u32f32 r1.x, (r)r0.x
+mull.u r1.w, r0.y, c4.z
+mov.u32u32 r1.z, 0xff000000
+(rpt1)add.f r1.x, (last)(r)r1.x, (0.5)
+madsh.m16 r0.w, r0.y, r0.w, (last)r1.w
+shl.b r0.x, (last)r0.x, 2
+mul.f r1.x, (last)r1.x, c0.x
+mul.f r1.y, (last)r1.y, c0.y
+(nop3) madsh.m16 r0.y, c4.z, r0.y, (last)r0.w
+add.u r0.y, (last)r0.y, (last)r0.x
+nop
+alias.tex.b32.0 r40.x, (0x0)
+saml.base0 (f32)(xyz)r2.x, r1.x, r40.x, s#1, t#0
+(rpt1)nop
+shr.b r0.y, (last)r0.y, 2
+(sy)mad.f32 r3.x, c8.z, r2.x, c8.w
+mad.f32 r2.w, c9.w, r2.x, c10.x
+mad.f32 r3.y, c9.y, r2.z, c9.z
+mad.f32 r3.x, c8.y, r2.z, (last)r3.x
+mad.f32 (sat)r3.w, c8.x, r2.y, (last)r2.w
+mad.f32 (sat)r3.z, c8.x, r2.y, (last)r3.y
+(nop1) mad.f32 (sat)r3.x, c8.x, r2.y, (last)r3.x
+mul.f r4.y, (last)r3.w, c9.x
+mul.f r4.x, (last)r3.z, c9.x
+(nop1) mul.f r3.x, (last)r3.x, c9.x
+rndne.f r4.w, (last)r4.y
+rndne.f r4.z, (last)r4.x
+(nop1) rndne.f r3.x, (last)r3.x
+cov.f32u32 r5.y, (last)r4.w
+cov.f32u32 r5.x, (last)r4.z
+cov.f32u32 r3.x, (last)r3.x
+nop
+(nop1) shlg r5.y, 16, r5.y, (last)r1.z
+(nop3) shlg r3.x, 8, r3.x, (last)r5.x
+(nop3) or.b r3.x, (last)r3.x, (last)r5.y
+(rpt2)nop
+stib.b.untyped.1d.u32.1.imm.base0 r3.x, r0.y, 2
+l58:
+(jp)(eogm)nop
+end
+nop
+nop
+nop
+nop
+== 1 1 0
+bytes 512 constlen 12 full 5 half 0 branch 2 instrlen 4 flags 40122 local 0 wgid c0 ubo -1 data 0+0 imm@8 n8
+IMM 0 3ea873ee
+IMM 1 beefadfc
+IMM 2 be3fd1ef
+IMM 3 437f0000
+IMM 4 bf6e72c1
+IMM 5 3fed844d
+IMM 6 bf4a5d6a
+IMM 7 3fc9930c
+shps #l13
+getone #l13
+ldc.u.offset0.2.imm.base0 r48.w, 0, 3
+sam.base0 (f32)(xyzw)r63.x, r48.x, s#1, t#0
+mova1.u a1.x, 16
+(sy)(ss)(rpt1)cov.u32f32 r49.y, (r)r48.w
+(ss)rcp r49.y, r49.y
+rcp r49.z, r49.z
+(ss)nop
+stc.u32 c[0], r49.y, 1
+stc.u32 c[1], r49.z, 1
+ldc.4.k.imm.base0 c[a1.x], 0, 3
+(sy)(ss)shpe
+l13:
+(jp)(rpt1)shl.b r49.w, (r)r48.x, 3
+mov.f32f32 r0.w, c4.z
+(ss)(rpt1)add.u r0.x, (r)r49.w, (last)(r)r0.x
+(rpt1)nop
+cmps.u.lt p0.x, r0.x, c4.x
+(nop3) cmps.u.lt p0.y, r0.y, c4.y
+(rpt2)nop
+brao !p0.x, !p0.y, #l58
+(rpt1)cov.u32f32 r1.x, (r)r0.x
+mull.u r1.w, r0.y, c4.z
+mov.u32u32 r1.z, 0xff000000
+(rpt1)add.f r1.x, (last)(r)r1.x, (0.5)
+madsh.m16 r0.w, r0.y, r0.w, (last)r1.w
+shl.b r0.x, (last)r0.x, 2
+mul.f r1.x, (last)r1.x, c0.x
+mul.f r1.y, (last)r1.y, c0.y
+(nop3) madsh.m16 r0.y, c4.z, r0.y, (last)r0.w
+add.u r0.y, (last)r0.y, (last)r0.x
+nop
+alias.tex.b32.0 r40.x, (0x0)
+saml.base0 (f32)(xyz)r2.x, r1.x, r40.x, s#1, t#0
+(rpt1)nop
+shr.b r0.y, (last)r0.y, 2
+(sy)mad.f32 r3.x, c8.y, r2.x, c8.x
+mad.f32 r2.w, c9.w, r2.x, c9.z
+mad.f32 r3.y, c9.y, r2.z, c9.x
+(nop1) mad.f32 r3.x, c8.z, r2.z, (last)r3.x
+(nop1) add.f (sat)r2.w, r2.y, (last)r2.w
+add.f (sat)r3.x, r2.y, (last)r3.x
+add.f (sat)r2.y, (last)r2.y, (last)r3.y
+(nop1) mul.f r3.w, (last)r2.w, c8.w
+mul.f r3.x, (last)r3.x, c8.w
+mul.f r3.z, (last)r2.y, c8.w
+(nop1) rndne.f r4.y, (last)r3.w
+rndne.f r3.x, (last)r3.x
+rndne.f r4.x, (last)r3.z
+cov.f32u32 r4.w, (last)r4.y
+nop
+cov.f32u32 r3.x, (last)r3.x
+cov.f32u32 r4.z, (last)r4.x
+(nop2) shlg r4.w, 16, r4.w, (last)r1.z
+(nop3) shlg r3.x, 8, r3.x, (last)r4.z
+(nop3) or.b r3.x, (last)r3.x, (last)r4.w
+(rpt2)nop
+stib.b.untyped.1d.u32.1.imm.base0 r3.x, r0.y, 2
+l58:
+(jp)(eogm)nop
+end
+nop
+nop
+nop
+nop
+== 1 1 1
+bytes 512 constlen 12 full 5 half 0 branch 2 instrlen 4 flags 40122 local 0 wgid c0 ubo -1 data 0+0 imm@8 n12
+IMM 0 be400130
+IMM 1 beefe907
+IMM 2 3ea7f577
+IMM 3 3f801f88
+IMM 4 437f0000
+IMM 5 3fedbecf
+IMM 6 bf6dbfbd
+IMM 7 3fc9c4b4
+IMM 8 bf49c57d
+IMM 9 00000000
+IMM 10 00000000
+IMM 11 00000000
+shps #l13
+getone #l13
+ldc.u.offset0.2.imm.base0 r48.w, 0, 3
+sam.base0 (f32)(xyzw)r63.x, r48.x, s#1, t#0
+mova1.u a1.x, 16
+(sy)(ss)(rpt1)cov.u32f32 r49.y, (r)r48.w
+(ss)rcp r49.y, r49.y
+rcp r49.z, r49.z
+(ss)nop
+stc.u32 c[0], r49.y, 1
+stc.u32 c[1], r49.z, 1
+ldc.4.k.imm.base0 c[a1.x], 0, 3
+(sy)(ss)shpe
+l13:
+(jp)(rpt1)shl.b r49.w, (r)r48.x, 3
+mov.f32f32 r0.w, c4.z
+(ss)(rpt1)add.u r0.x, (r)r49.w, (last)(r)r0.x
+(rpt1)nop
+cmps.u.lt p0.x, r0.x, c4.x
+(nop3) cmps.u.lt p0.y, r0.y, c4.y
+(rpt2)nop
+brao !p0.x, !p0.y, #l58
+(rpt1)cov.u32f32 r1.x, (r)r0.x
+mull.u r1.w, r0.y, c4.z
+mov.u32u32 r1.z, 0xff000000
+(rpt1)add.f r1.x, (last)(r)r1.x, (0.5)
+madsh.m16 r0.w, r0.y, r0.w, (last)r1.w
+shl.b r0.x, (last)r0.x, 2
+mul.f r1.x, (last)r1.x, c0.x
+mul.f r1.y, (last)r1.y, c0.y
+(nop3) madsh.m16 r0.y, c4.z, r0.y, (last)r0.w
+add.u r0.y, (last)r0.y, (last)r0.x
+nop
+alias.tex.b32.0 r40.x, (0x0)
+saml.base0 (f32)(xyz)r2.x, r1.x, r40.x, s#1, t#0
+(rpt1)nop
+shr.b r0.y, (last)r0.y, 2
+(sy)mad.f32 r3.x, c8.y, r2.x, c8.z
+mad.f32 r2.w, c9.w, r2.x, c10.x
+mad.f32 r3.y, c9.y, r2.z, c9.z
+mad.f32 r3.x, c8.x, r2.z, (last)r3.x
+mad.f32 (sat)r2.w, c8.w, r2.y, (last)r2.w
+mad.f32 (sat)r3.x, c8.w, r2.y, (last)r3.x
+(nop1) mad.f32 (sat)r2.y, c8.w, r2.y, (last)r3.y
+mul.f r3.w, (last)r2.w, c9.x
+mul.f r3.x, (last)r3.x, c9.x
+(nop1) mul.f r3.z, (last)r2.y, c9.x
+rndne.f r4.y, (last)r3.w
+rndne.f r3.x, (last)r3.x
+(nop1) rndne.f r4.x, (last)r3.z
+cov.f32u32 r4.w, (last)r4.y
+cov.f32u32 r3.x, (last)r3.x
+cov.f32u32 r4.z, (last)r4.x
+nop
+(nop1) shlg r4.w, 16, r4.w, (last)r1.z
+(nop3) shlg r3.x, 8, r3.x, (last)r4.z
+(nop3) or.b r3.x, (last)r3.x, (last)r4.w
+(rpt2)nop
+stib.b.untyped.1d.u32.1.imm.base0 r3.x, r0.y, 2
+l58:
+(jp)(eogm)nop
+end
+nop
+nop
+nop
+nop
+== 2 0 0
+bytes 512 constlen 12 full 6 half 0 branch 2 instrlen 4 flags 40122 local 0 wgid c0 ubo -1 data 0+0 imm@8 n12
+IMM 0 3eb1e616
+IMM 1 bf268237
+IMM 2 be3fd26b
+IMM 3 3f950a85
+IMM 4 437f0000
+IMM 5 bf92f66b
+IMM 6 400912cd
+IMM 7 bf6a6a88
+IMM 8 3fd6decd
+IMM 9 00000000
+IMM 10 00000000
+IMM 11 00000000
+shps #l13
+getone #l13
+ldc.u.offset0.2.imm.base0 r48.w, 0, 3
+sam.base0 (f32)(xyzw)r63.x, r48.x, s#1, t#0
+mova1.u a1.x, 16
+(sy)(ss)(rpt1)cov.u32f32 r49.y, (r)r48.w
+(ss)rcp r49.y, r49.y
+rcp r49.z, r49.z
+(ss)nop
+stc.u32 c[0], r49.y, 1
+stc.u32 c[1], r49.z, 1
+ldc.4.k.imm.base0 c[a1.x], 0, 3
+(sy)(ss)shpe
+l13:
+(jp)(rpt1)shl.b r49.w, (r)r48.x, 3
+mov.f32f32 r0.w, c4.z
+(ss)(rpt1)add.u r0.x, (r)r49.w, (last)(r)r0.x
+(rpt1)nop
+cmps.u.lt p0.x, r0.x, c4.x
+(nop3) cmps.u.lt p0.y, r0.y, c4.y
+(rpt2)nop
+brao !p0.x, !p0.y, #l58
+(rpt1)cov.u32f32 r1.x, (r)r0.x
+mull.u r1.w, r0.y, c4.z
+mov.u32u32 r1.z, 0xff000000
+(rpt1)add.f r1.x, (last)(r)r1.x, (0.5)
+madsh.m16 r0.w, r0.y, r0.w, (last)r1.w
+shl.b r0.x, (last)r0.x, 2
+mul.f r1.x, (last)r1.x, c0.x
+mul.f r1.y, (last)r1.y, c0.y
+(nop3) madsh.m16 r0.y, c4.z, r0.y, (last)r0.w
+add.u r0.y, (last)r0.y, (last)r0.x
+nop
+alias.tex.b32.0 r40.x, (0x0)
+saml.base0 (f32)(xyz)r2.x, r1.x, r40.x, s#1, t#0
+(rpt1)nop
+shr.b r0.y, (last)r0.y, 2
+(sy)mad.f32 r3.x, c8.y, r2.x, c8.x
+mad.f32 r2.w, c10.x, r2.x, c9.w
+mad.f32 r3.y, c9.z, r2.z, c9.y
+mad.f32 r3.x, c8.z, r2.z, (last)r3.x
+mad.f32 (sat)r3.w, c8.w, r2.y, (last)r2.w
+mad.f32 (sat)r3.z, c8.w, r2.y, (last)r3.y
+(nop1) mad.f32 (sat)r3.x, c8.w, r2.y, (last)r3.x
+mul.f r4.y, (last)r3.w, c9.x
+mul.f r4.x, (last)r3.z, c9.x
+(nop1) mul.f r3.x, (last)r3.x, c9.x
+rndne.f r4.w, (last)r4.y
+rndne.f r4.z, (last)r4.x
+(nop1) rndne.f r3.x, (last)r3.x
+cov.f32u32 r5.y, (last)r4.w
+cov.f32u32 r5.x, (last)r4.z
+cov.f32u32 r3.x, (last)r3.x
+nop
+(nop1) shlg r5.y, 16, r5.y, (last)r1.z
+(nop3) shlg r3.x, 8, r3.x, (last)r5.x
+(nop3) or.b r3.x, (last)r3.x, (last)r5.y
+(rpt2)nop
+stib.b.untyped.1d.u32.1.imm.base0 r3.x, r0.y, 2
+l58:
+(jp)(eogm)nop
+end
+nop
+nop
+nop
+nop
+== 2 0 1
+bytes 512 constlen 12 full 6 half 0 branch 2 instrlen 4 flags 40122 local 0 wgid c0 ubo -1 data 0+0 imm@8 n12
+IMM 0 3f959f90
+IMM 1 be40923e
+IMM 2 bf2728b9
+IMM 3 3eb1e616
+IMM 4 437f0000
+IMM 5 40099be0
+IMM 6 bf92f66b
+IMM 7 3fd7b5ac
+IMM 8 bf6a6a88
+IMM 9 00000000
+IMM 10 00000000
+IMM 11 00000000
+shps #l13
+getone #l13
+ldc.u.offset0.2.imm.base0 r48.w, 0, 3
+sam.base0 (f32)(xyzw)r63.x, r48.x, s#1, t#0
+mova1.u a1.x, 16
+(sy)(ss)(rpt1)cov.u32f32 r49.y, (r)r48.w
+(ss)rcp r49.y, r49.y
+rcp r49.z, r49.z
+(ss)nop
+stc.u32 c[0], r49.y, 1
+stc.u32 c[1], r49.z, 1
+ldc.4.k.imm.base0 c[a1.x], 0, 3
+(sy)(ss)shpe
+l13:
+(jp)(rpt1)shl.b r49.w, (r)r48.x, 3
+mov.f32f32 r0.w, c4.z
+(ss)(rpt1)add.u r0.x, (r)r49.w, (last)(r)r0.x
+(rpt1)nop
+cmps.u.lt p0.x, r0.x, c4.x
+(nop3) cmps.u.lt p0.y, r0.y, c4.y
+(rpt2)nop
+brao !p0.x, !p0.y, #l58
+(rpt1)cov.u32f32 r1.x, (r)r0.x
+mull.u r1.w, r0.y, c4.z
+mov.u32u32 r1.z, 0xff000000
+(rpt1)add.f r1.x, (last)(r)r1.x, (0.5)
+madsh.m16 r0.w, r0.y, r0.w, (last)r1.w
+shl.b r0.x, (last)r0.x, 2
+mul.f r1.x, (last)r1.x, c0.x
+mul.f r1.y, (last)r1.y, c0.y
+(nop3) madsh.m16 r0.y, c4.z, r0.y, (last)r0.w
+add.u r0.y, (last)r0.y, (last)r0.x
+nop
+alias.tex.b32.0 r40.x, (0x0)
+saml.base0 (f32)(xyz)r2.x, r1.x, r40.x, s#1, t#0
+(rpt1)nop
+shr.b r0.y, (last)r0.y, 2
+(sy)mad.f32 r3.x, c8.z, r2.x, c8.w
+mad.f32 r2.w, c9.w, r2.x, c10.x
+mad.f32 r3.y, c9.y, r2.z, c9.z
+mad.f32 r3.x, c8.y, r2.z, (last)r3.x
+mad.f32 (sat)r3.w, c8.x, r2.y, (last)r2.w
+mad.f32 (sat)r3.z, c8.x, r2.y, (last)r3.y
+(nop1) mad.f32 (sat)r3.x, c8.x, r2.y, (last)r3.x
+mul.f r4.y, (last)r3.w, c9.x
+mul.f r4.x, (last)r3.z, c9.x
+(nop1) mul.f r3.x, (last)r3.x, c9.x
+rndne.f r4.w, (last)r4.y
+rndne.f r4.z, (last)r4.x
+(nop1) rndne.f r3.x, (last)r3.x
+cov.f32u32 r5.y, (last)r4.w
+cov.f32u32 r5.x, (last)r4.z
+cov.f32u32 r3.x, (last)r3.x
+nop
+(nop1) shlg r5.y, 16, r5.y, (last)r1.z
+(nop3) shlg r3.x, 8, r3.x, (last)r5.x
+(nop3) or.b r3.x, (last)r3.x, (last)r5.y
+(rpt2)nop
+stib.b.untyped.1d.u32.1.imm.base0 r3.x, r0.y, 2
+l58:
+(jp)(eogm)nop
+end
+nop
+nop
+nop
+nop
+== 2 1 0
+bytes 512 constlen 12 full 5 half 0 branch 2 instrlen 4 flags 40122 local 0 wgid c0 ubo -1 data 0+0 imm@8 n8
+IMM 0 3ebd217e
+IMM 1 bf124434
+IMM 2 be28809e
+IMM 3 437f0000
+IMM 4 bf71c37b
+IMM 5 3ff0d1b7
+IMM 6 bf3d7d30
+IMM 7 3fbcbfb2
+shps #l13
+getone #l13
+ldc.u.offset0.2.imm.base0 r48.w, 0, 3
+sam.base0 (f32)(xyzw)r63.x, r48.x, s#1, t#0
+mova1.u a1.x, 16
+(sy)(ss)(rpt1)cov.u32f32 r49.y, (r)r48.w
+(ss)rcp r49.y, r49.y
+rcp r49.z, r49.z
+(ss)nop
+stc.u32 c[0], r49.y, 1
+stc.u32 c[1], r49.z, 1
+ldc.4.k.imm.base0 c[a1.x], 0, 3
+(sy)(ss)shpe
+l13:
+(jp)(rpt1)shl.b r49.w, (r)r48.x, 3
+mov.f32f32 r0.w, c4.z
+(ss)(rpt1)add.u r0.x, (r)r49.w, (last)(r)r0.x
+(rpt1)nop
+cmps.u.lt p0.x, r0.x, c4.x
+(nop3) cmps.u.lt p0.y, r0.y, c4.y
+(rpt2)nop
+brao !p0.x, !p0.y, #l58
+(rpt1)cov.u32f32 r1.x, (r)r0.x
+mull.u r1.w, r0.y, c4.z
+mov.u32u32 r1.z, 0xff000000
+(rpt1)add.f r1.x, (last)(r)r1.x, (0.5)
+madsh.m16 r0.w, r0.y, r0.w, (last)r1.w
+shl.b r0.x, (last)r0.x, 2
+mul.f r1.x, (last)r1.x, c0.x
+mul.f r1.y, (last)r1.y, c0.y
+(nop3) madsh.m16 r0.y, c4.z, r0.y, (last)r0.w
+add.u r0.y, (last)r0.y, (last)r0.x
+nop
+alias.tex.b32.0 r40.x, (0x0)
+saml.base0 (f32)(xyz)r2.x, r1.x, r40.x, s#1, t#0
+(rpt1)nop
+shr.b r0.y, (last)r0.y, 2
+(sy)mad.f32 r3.x, c8.y, r2.x, c8.x
+mad.f32 r2.w, c9.w, r2.x, c9.z
+mad.f32 r3.y, c9.y, r2.z, c9.x
+(nop1) mad.f32 r3.x, c8.z, r2.z, (last)r3.x
+(nop1) add.f (sat)r2.w, r2.y, (last)r2.w
+add.f (sat)r3.x, r2.y, (last)r3.x
+add.f (sat)r2.y, (last)r2.y, (last)r3.y
+(nop1) mul.f r3.w, (last)r2.w, c8.w
+mul.f r3.x, (last)r3.x, c8.w
+mul.f r3.z, (last)r2.y, c8.w
+(nop1) rndne.f r4.y, (last)r3.w
+rndne.f r3.x, (last)r3.x
+rndne.f r4.x, (last)r3.z
+cov.f32u32 r4.w, (last)r4.y
+nop
+cov.f32u32 r3.x, (last)r3.x
+cov.f32u32 r4.z, (last)r4.x
+(nop2) shlg r4.w, 16, r4.w, (last)r1.z
+(nop3) shlg r3.x, 8, r3.x, (last)r4.z
+(nop3) or.b r3.x, (last)r3.x, (last)r4.w
+(rpt2)nop
+stib.b.untyped.1d.u32.1.imm.base0 r3.x, r0.y, 2
+l58:
+(jp)(eogm)nop
+end
+nop
+nop
+nop
+nop
+== 2 1 1
+bytes 512 constlen 12 full 5 half 0 branch 2 instrlen 4 flags 40122 local 0 wgid c0 ubo -1 data 0+0 imm@8 n12
+IMM 0 be28aa20
+IMM 1 bf12683c
+IMM 2 3ebc9380
+IMM 3 3f801f88
+IMM 4 437f0000
+IMM 5 3ff10d0a
+IMM 6 bf710dfa
+IMM 7 3fbcee31
+IMM 8 bf3ceeee
+IMM 9 00000000
+IMM 10 00000000
+IMM 11 00000000
+shps #l13
+getone #l13
+ldc.u.offset0.2.imm.base0 r48.w, 0, 3
+sam.base0 (f32)(xyzw)r63.x, r48.x, s#1, t#0
+mova1.u a1.x, 16
+(sy)(ss)(rpt1)cov.u32f32 r49.y, (r)r48.w
+(ss)rcp r49.y, r49.y
+rcp r49.z, r49.z
+(ss)nop
+stc.u32 c[0], r49.y, 1
+stc.u32 c[1], r49.z, 1
+ldc.4.k.imm.base0 c[a1.x], 0, 3
+(sy)(ss)shpe
+l13:
+(jp)(rpt1)shl.b r49.w, (r)r48.x, 3
+mov.f32f32 r0.w, c4.z
+(ss)(rpt1)add.u r0.x, (r)r49.w, (last)(r)r0.x
+(rpt1)nop
+cmps.u.lt p0.x, r0.x, c4.x
+(nop3) cmps.u.lt p0.y, r0.y, c4.y
+(rpt2)nop
+brao !p0.x, !p0.y, #l58
+(rpt1)cov.u32f32 r1.x, (r)r0.x
+mull.u r1.w, r0.y, c4.z
+mov.u32u32 r1.z, 0xff000000
+(rpt1)add.f r1.x, (last)(r)r1.x, (0.5)
+madsh.m16 r0.w, r0.y, r0.w, (last)r1.w
+shl.b r0.x, (last)r0.x, 2
+mul.f r1.x, (last)r1.x, c0.x
+mul.f r1.y, (last)r1.y, c0.y
+(nop3) madsh.m16 r0.y, c4.z, r0.y, (last)r0.w
+add.u r0.y, (last)r0.y, (last)r0.x
+nop
+alias.tex.b32.0 r40.x, (0x0)
+saml.base0 (f32)(xyz)r2.x, r1.x, r40.x, s#1, t#0
+(rpt1)nop
+shr.b r0.y, (last)r0.y, 2
+(sy)mad.f32 r3.x, c8.y, r2.x, c8.z
+mad.f32 r2.w, c9.w, r2.x, c10.x
+mad.f32 r3.y, c9.y, r2.z, c9.z
+mad.f32 r3.x, c8.x, r2.z, (last)r3.x
+mad.f32 (sat)r2.w, c8.w, r2.y, (last)r2.w
+mad.f32 (sat)r3.x, c8.w, r2.y, (last)r3.x
+(nop1) mad.f32 (sat)r2.y, c8.w, r2.y, (last)r3.y
+mul.f r3.w, (last)r2.w, c9.x
+mul.f r3.x, (last)r3.x, c9.x
+(nop1) mul.f r3.z, (last)r2.y, c9.x
+rndne.f r4.y, (last)r3.w
+rndne.f r3.x, (last)r3.x
+(nop1) rndne.f r4.x, (last)r3.z
+cov.f32u32 r4.w, (last)r4.y
+cov.f32u32 r3.x, (last)r3.x
+cov.f32u32 r4.z, (last)r4.x
+nop
+(nop1) shlg r4.w, 16, r4.w, (last)r1.z
+(nop3) shlg r3.x, 8, r3.x, (last)r4.z
+(nop3) or.b r3.x, (last)r3.x, (last)r4.w
+(rpt2)nop
+stib.b.untyped.1d.u32.1.imm.base0 r3.x, r0.y, 2
+l58:
+(jp)(eogm)nop
+end
+nop
+nop
+nop
+nop
+== 3 0 0
+bytes 512 constlen 12 full 6 half 0 branch 2 instrlen 4 flags 40122 local 0 wgid c0 ubo -1 data 0+0 imm@8 n12
+IMM 0 3ea80187
+IMM 1 bf0af004
+IMM 2 be835846
+IMM 3 3f950a85
+IMM 4 437f0000
+IMM 5 bf8efbcd
+IMM 6 40051c2a
+IMM 7 bf7930e5
+IMM 8 3fe59663
+IMM 9 00000000
+IMM 10 00000000
+IMM 11 00000000
+shps #l13
+getone #l13
+ldc.u.offset0.2.imm.base0 r48.w, 0, 3
+sam.base0 (f32)(xyzw)r63.x, r48.x, s#1, t#0
+mova1.u a1.x, 16
+(sy)(ss)(rpt1)cov.u32f32 r49.y, (r)r48.w
+(ss)rcp r49.y, r49.y
+rcp r49.z, r49.z
+(ss)nop
+stc.u32 c[0], r49.y, 1
+stc.u32 c[1], r49.z, 1
+ldc.4.k.imm.base0 c[a1.x], 0, 3
+(sy)(ss)shpe
+l13:
+(jp)(rpt1)shl.b r49.w, (r)r48.x, 3
+mov.f32f32 r0.w, c4.z
+(ss)(rpt1)add.u r0.x, (r)r49.w, (last)(r)r0.x
+(rpt1)nop
+cmps.u.lt p0.x, r0.x, c4.x
+(nop3) cmps.u.lt p0.y, r0.y, c4.y
+(rpt2)nop
+brao !p0.x, !p0.y, #l58
+(rpt1)cov.u32f32 r1.x, (r)r0.x
+mull.u r1.w, r0.y, c4.z
+mov.u32u32 r1.z, 0xff000000
+(rpt1)add.f r1.x, (last)(r)r1.x, (0.5)
+madsh.m16 r0.w, r0.y, r0.w, (last)r1.w
+shl.b r0.x, (last)r0.x, 2
+mul.f r1.x, (last)r1.x, c0.x
+mul.f r1.y, (last)r1.y, c0.y
+(nop3) madsh.m16 r0.y, c4.z, r0.y, (last)r0.w
+add.u r0.y, (last)r0.y, (last)r0.x
+nop
+alias.tex.b32.0 r40.x, (0x0)
+saml.base0 (f32)(xyz)r2.x, r1.x, r40.x, s#1, t#0
+(rpt1)nop
+shr.b r0.y, (last)r0.y, 2
+(sy)mad.f32 r3.x, c8.y, r2.x, c8.x
+mad.f32 r2.w, c10.x, r2.x, c9.w
+mad.f32 r3.y, c9.z, r2.z, c9.y
+mad.f32 r3.x, c8.z, r2.z, (last)r3.x
+mad.f32 (sat)r3.w, c8.w, r2.y, (last)r2.w
+mad.f32 (sat)r3.z, c8.w, r2.y, (last)r3.y
+(nop1) mad.f32 (sat)r3.x, c8.w, r2.y, (last)r3.x
+mul.f r4.y, (last)r3.w, c9.x
+mul.f r4.x, (last)r3.z, c9.x
+(nop1) mul.f r3.x, (last)r3.x, c9.x
+rndne.f r4.w, (last)r4.y
+rndne.f r4.z, (last)r4.x
+(nop1) rndne.f r3.x, (last)r3.x
+cov.f32u32 r5.y, (last)r4.w
+cov.f32u32 r5.x, (last)r4.z
+cov.f32u32 r3.x, (last)r3.x
+nop
+(nop1) shlg r5.y, 16, r5.y, (last)r1.z
+(nop3) shlg r3.x, 8, r3.x, (last)r5.x
+(nop3) or.b r3.x, (last)r3.x, (last)r5.y
+(rpt2)nop
+stib.b.untyped.1d.u32.1.imm.base0 r3.x, r0.y, 2
+l58:
+(jp)(eogm)nop
+end
+nop
+nop
+nop
+nop
+== 3 0 1
+bytes 512 constlen 12 full 6 half 0 branch 2 instrlen 4 flags 40122 local 0 wgid c0 ubo -1 data 0+0 imm@8 n12
+IMM 0 3f959f90
+IMM 1 be83db9e
+IMM 2 bf0b7af5
+IMM 3 3ea80187
+IMM 4 437f0000
+IMM 5 4005a146
+IMM 6 bf8efbcd
+IMM 7 3fe67bfa
+IMM 8 bf7930e5
+IMM 9 00000000
+IMM 10 00000000
+IMM 11 00000000
+shps #l13
+getone #l13
+ldc.u.offset0.2.imm.base0 r48.w, 0, 3
+sam.base0 (f32)(xyzw)r63.x, r48.x, s#1, t#0
+mova1.u a1.x, 16
+(sy)(ss)(rpt1)cov.u32f32 r49.y, (r)r48.w
+(ss)rcp r49.y, r49.y
+rcp r49.z, r49.z
+(ss)nop
+stc.u32 c[0], r49.y, 1
+stc.u32 c[1], r49.z, 1
+ldc.4.k.imm.base0 c[a1.x], 0, 3
+(sy)(ss)shpe
+l13:
+(jp)(rpt1)shl.b r49.w, (r)r48.x, 3
+mov.f32f32 r0.w, c4.z
+(ss)(rpt1)add.u r0.x, (r)r49.w, (last)(r)r0.x
+(rpt1)nop
+cmps.u.lt p0.x, r0.x, c4.x
+(nop3) cmps.u.lt p0.y, r0.y, c4.y
+(rpt2)nop
+brao !p0.x, !p0.y, #l58
+(rpt1)cov.u32f32 r1.x, (r)r0.x
+mull.u r1.w, r0.y, c4.z
+mov.u32u32 r1.z, 0xff000000
+(rpt1)add.f r1.x, (last)(r)r1.x, (0.5)
+madsh.m16 r0.w, r0.y, r0.w, (last)r1.w
+shl.b r0.x, (last)r0.x, 2
+mul.f r1.x, (last)r1.x, c0.x
+mul.f r1.y, (last)r1.y, c0.y
+(nop3) madsh.m16 r0.y, c4.z, r0.y, (last)r0.w
+add.u r0.y, (last)r0.y, (last)r0.x
+nop
+alias.tex.b32.0 r40.x, (0x0)
+saml.base0 (f32)(xyz)r2.x, r1.x, r40.x, s#1, t#0
+(rpt1)nop
+shr.b r0.y, (last)r0.y, 2
+(sy)mad.f32 r3.x, c8.z, r2.x, c8.w
+mad.f32 r2.w, c9.w, r2.x, c10.x
+mad.f32 r3.y, c9.y, r2.z, c9.z
+mad.f32 r3.x, c8.y, r2.z, (last)r3.x
+mad.f32 (sat)r3.w, c8.x, r2.y, (last)r2.w
+mad.f32 (sat)r3.z, c8.x, r2.y, (last)r3.y
+(nop1) mad.f32 (sat)r3.x, c8.x, r2.y, (last)r3.x
+mul.f r4.y, (last)r3.w, c9.x
+mul.f r4.x, (last)r3.z, c9.x
+(nop1) mul.f r3.x, (last)r3.x, c9.x
+rndne.f r4.w, (last)r4.y
+rndne.f r4.z, (last)r4.x
+(nop1) rndne.f r3.x, (last)r3.x
+cov.f32u32 r5.y, (last)r4.w
+cov.f32u32 r5.x, (last)r4.z
+cov.f32u32 r3.x, (last)r3.x
+nop
+(nop1) shlg r5.y, 16, r5.y, (last)r1.z
+(nop3) shlg r3.x, 8, r3.x, (last)r5.x
+(nop3) or.b r3.x, (last)r3.x, (last)r5.y
+(rpt2)nop
+stib.b.untyped.1d.u32.1.imm.base0 r3.x, r0.y, 2
+l58:
+(jp)(eogm)nop
+end
+nop
+nop
+nop
+nop
+== 3 1 0
+bytes 512 constlen 12 full 5 half 0 branch 2 instrlen 4 flags 40122 local 0 wgid c0 ubo -1 data 0+0 imm@8 n8
+IMM 0 3eb470cf
+IMM 1 bef4181e
+IMM 2 be66c13b
+IMM 3 437f0000
+IMM 4 bf6ac5ea
+IMM 5 3fe9db23
+IMM 6 bf4a77bc
+IMM 7 3fc9ad43
+shps #l13
+getone #l13
+ldc.u.offset0.2.imm.base0 r48.w, 0, 3
+sam.base0 (f32)(xyzw)r63.x, r48.x, s#1, t#0
+mova1.u a1.x, 16
+(sy)(ss)(rpt1)cov.u32f32 r49.y, (r)r48.w
+(ss)rcp r49.y, r49.y
+rcp r49.z, r49.z
+(ss)nop
+stc.u32 c[0], r49.y, 1
+stc.u32 c[1], r49.z, 1
+ldc.4.k.imm.base0 c[a1.x], 0, 3
+(sy)(ss)shpe
+l13:
+(jp)(rpt1)shl.b r49.w, (r)r48.x, 3
+mov.f32f32 r0.w, c4.z
+(ss)(rpt1)add.u r0.x, (r)r49.w, (last)(r)r0.x
+(rpt1)nop
+cmps.u.lt p0.x, r0.x, c4.x
+(nop3) cmps.u.lt p0.y, r0.y, c4.y
+(rpt2)nop
+brao !p0.x, !p0.y, #l58
+(rpt1)cov.u32f32 r1.x, (r)r0.x
+mull.u r1.w, r0.y, c4.z
+mov.u32u32 r1.z, 0xff000000
+(rpt1)add.f r1.x, (last)(r)r1.x, (0.5)
+madsh.m16 r0.w, r0.y, r0.w, (last)r1.w
+shl.b r0.x, (last)r0.x, 2
+mul.f r1.x, (last)r1.x, c0.x
+mul.f r1.y, (last)r1.y, c0.y
+(nop3) madsh.m16 r0.y, c4.z, r0.y, (last)r0.w
+add.u r0.y, (last)r0.y, (last)r0.x
+nop
+alias.tex.b32.0 r40.x, (0x0)
+saml.base0 (f32)(xyz)r2.x, r1.x, r40.x, s#1, t#0
+(rpt1)nop
+shr.b r0.y, (last)r0.y, 2
+(sy)mad.f32 r3.x, c8.y, r2.x, c8.x
+mad.f32 r2.w, c9.w, r2.x, c9.z
+mad.f32 r3.y, c9.y, r2.z, c9.x
+(nop1) mad.f32 r3.x, c8.z, r2.z, (last)r3.x
+(nop1) add.f (sat)r2.w, r2.y, (last)r2.w
+add.f (sat)r3.x, r2.y, (last)r3.x
+add.f (sat)r2.y, (last)r2.y, (last)r3.y
+(nop1) mul.f r3.w, (last)r2.w, c8.w
+mul.f r3.x, (last)r3.x, c8.w
+mul.f r3.z, (last)r2.y, c8.w
+(nop1) rndne.f r4.y, (last)r3.w
+rndne.f r3.x, (last)r3.x
+rndne.f r4.x, (last)r3.z
+cov.f32u32 r4.w, (last)r4.y
+nop
+cov.f32u32 r3.x, (last)r3.x
+cov.f32u32 r4.z, (last)r4.x
+(nop2) shlg r4.w, 16, r4.w, (last)r1.z
+(nop3) shlg r3.x, 8, r3.x, (last)r4.z
+(nop3) or.b r3.x, (last)r3.x, (last)r4.w
+(rpt2)nop
+stib.b.untyped.1d.u32.1.imm.base0 r3.x, r0.y, 2
+l58:
+(jp)(eogm)nop
+end
+nop
+nop
+nop
+nop
+== 3 1 1
+bytes 512 constlen 12 full 5 half 0 branch 2 instrlen 4 flags 40122 local 0 wgid c0 ubo -1 data 0+0 imm@8 n12
+IMM 0 be66fa13
+IMM 1 bef4543f
+IMM 2 3eb3e958
+IMM 3 3f801f88
+IMM 4 437f0000
+IMM 5 3fea14bf
+IMM 6 bf6a15a8
+IMM 7 3fc9def1
+IMM 8 bf49dfbb
+IMM 9 00000000
+IMM 10 00000000
+IMM 11 00000000
+shps #l13
+getone #l13
+ldc.u.offset0.2.imm.base0 r48.w, 0, 3
+sam.base0 (f32)(xyzw)r63.x, r48.x, s#1, t#0
+mova1.u a1.x, 16
+(sy)(ss)(rpt1)cov.u32f32 r49.y, (r)r48.w
+(ss)rcp r49.y, r49.y
+rcp r49.z, r49.z
+(ss)nop
+stc.u32 c[0], r49.y, 1
+stc.u32 c[1], r49.z, 1
+ldc.4.k.imm.base0 c[a1.x], 0, 3
+(sy)(ss)shpe
+l13:
+(jp)(rpt1)shl.b r49.w, (r)r48.x, 3
+mov.f32f32 r0.w, c4.z
+(ss)(rpt1)add.u r0.x, (r)r49.w, (last)(r)r0.x
+(rpt1)nop
+cmps.u.lt p0.x, r0.x, c4.x
+(nop3) cmps.u.lt p0.y, r0.y, c4.y
+(rpt2)nop
+brao !p0.x, !p0.y, #l58
+(rpt1)cov.u32f32 r1.x, (r)r0.x
+mull.u r1.w, r0.y, c4.z
+mov.u32u32 r1.z, 0xff000000
+(rpt1)add.f r1.x, (last)(r)r1.x, (0.5)
+madsh.m16 r0.w, r0.y, r0.w, (last)r1.w
+shl.b r0.x, (last)r0.x, 2
+mul.f r1.x, (last)r1.x, c0.x
+mul.f r1.y, (last)r1.y, c0.y
+(nop3) madsh.m16 r0.y, c4.z, r0.y, (last)r0.w
+add.u r0.y, (last)r0.y, (last)r0.x
+nop
+alias.tex.b32.0 r40.x, (0x0)
+saml.base0 (f32)(xyz)r2.x, r1.x, r40.x, s#1, t#0
+(rpt1)nop
+shr.b r0.y, (last)r0.y, 2
+(sy)mad.f32 r3.x, c8.y, r2.x, c8.z
+mad.f32 r2.w, c9.w, r2.x, c10.x
+mad.f32 r3.y, c9.y, r2.z, c9.z
+mad.f32 r3.x, c8.x, r2.z, (last)r3.x
+mad.f32 (sat)r2.w, c8.w, r2.y, (last)r2.w
+mad.f32 (sat)r3.x, c8.w, r2.y, (last)r3.x
+(nop1) mad.f32 (sat)r2.y, c8.w, r2.y, (last)r3.y
+mul.f r3.w, (last)r2.w, c9.x
+mul.f r3.x, (last)r3.x, c9.x
+(nop1) mul.f r3.z, (last)r2.y, c9.x
+rndne.f r4.y, (last)r3.w
+rndne.f r3.x, (last)r3.x
+(nop1) rndne.f r4.x, (last)r3.z
+cov.f32u32 r4.w, (last)r4.y
+cov.f32u32 r3.x, (last)r3.x
+cov.f32u32 r4.z, (last)r4.x
+nop
+(nop1) shlg r4.w, 16, r4.w, (last)r1.z
+(nop3) shlg r3.x, 8, r3.x, (last)r4.z
+(nop3) or.b r3.x, (last)r3.x, (last)r4.w
+(rpt2)nop
+stib.b.untyped.1d.u32.1.imm.base0 r3.x, r0.y, 2
+l58:
+(jp)(eogm)nop
+end
+nop
+nop
+nop
+nop
