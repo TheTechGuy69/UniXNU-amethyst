@@ -6,6 +6,7 @@ Linux were one). What it cannot do: compile the Objective-C++ file, which needs 
 
   check-nativemetal.py [--source CLONE] [--quick]     CLONE: a NativeMetal clone that has the pinned commit (default ~/unixnu/g9-0/NativeMetal)"""
 import argparse, os, re, subprocess, sys, tempfile
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 KIT = Path(__file__).resolve().parent
@@ -90,6 +91,37 @@ with tempfile.TemporaryDirectory() as tmp:
         else: print('  NOT caught:', repr(old[:60]), r.stderr[:200])
     say(caught == len(REFUSAL), f'planted bugs in the refusal notes caught {caught} of {len(REFUSAL)}')
 
+    # 0008: the switches for video colours. _videoDraw itself runs here, cut out of the .mm, with stand-ins for what it calls.
+    mm = (objc / 'NativeAdrenoMetalV2.mm').read_text(); picture = (objc / 'NMV2Picture.h').read_text()
+    i = mm.index('struct NMV2PictureUndo {'); undo = mm[i:mm.index('\n};\n', i) + 4]; i = mm.index('- (void)_videoDraw:'); method = mm[i:mm.index('\n}\n', i) + 3]
+    draw = undo + method.replace('- (void)_videoDraw:(uint32_t)on undo:(NMV2PictureUndo *)undo {', 'void _videoDraw(uint32_t on, NMV2PictureUndo *undo) {').replace('[_cmdBuf->_retainedObjects addObject:own];', '_cmdBuf->kept.push_back(own);')
+    def drawn(x):
+        number, head, text, strict = x; d = Path(tmp) / f'draw{number}'; d.mkdir(); (d / 'NMV2Picture.h').write_text(head); (d / 'draw.inc').write_text(text); (d / 'NMV2ShaderNote.h').write_text(note)
+        r = run(['clang++', '-std=c++20', '-O1', *(['-Wall', '-Wextra', '-Werror', '-Wno-unused-function'] if strict else ['-w']), '-fsanitize=address,undefined', '-fno-sanitize-recover=all', '-I', d, '-I', KIT.parents[1] / 'drivers/Adreno740',
+                 '-I', tree / 'schema/include', KIT / 'check-nativemetal-picture.cpp', '-o', d / 'draw'])
+        return (1, 'does not compile: ' + r.stderr[:600]) if r.returncode else (lambda q: (q.returncode, q.stdout + q.stderr[:600]))(run([d / 'draw']))
+    PICTURE = [('kAsk = 5, kTell = 6','kAsk = 6, kTell = 5'),('i < kSwitches','i < kSwitches - 1'),('asked(ask(i)) == 0','asked(ask(i)) <= 0'),('on &= ~(uint32_t)kFresh;','on |= 0u;'),('(on & kFresh) ? (address & 63u) : 0u','0u * on * address'),
+ ('(number & 0xffffu) << 8 | part','part'),('if (nowNs - seen_[i].lastNs >= kAgainNs) tellIt = true;',''),('tellIt = true;}\n','tellIt = false;}\n'),('kMost = 24','kMost = 32'),('if (i < kMost) {','if (i < kMost || (i = 0, true)) {'),('*number = next_++;','*number = next_;'),('return matrix ? kOneTextureMatrix : kOneTexture;','return kOneTexture;'),('return planes == 2 && fourcc != 0;','return fourcc != 0 || planes;'),('kAlign = 2, kFresh = 4','kAlign = 4, kFresh = 2')]
+    DRAW = [('copied = copy->_res.gpu_va + at;','copied = copy->_res.gpu_va;'),('_slots->fragmentOffsets[index] = at;',''),('_fsDirtyBufMask |= 1u << index;\n                    copied','copied'),('undo->slots = _slots;',''),('undo->offset = offset;',''),('undo->bytes = bytes;','undo->bytes = copy;'),('*dirty |= 1u << index;',''),('slots->fragmentBuffers[index] = buffer;',''),('slots->fragmentSizes[index] = size;',''),
+ ('memcpy(lead + at, words, sizeof(words));',''),('memcpy(words, (const uint8_t *)res->cpu_ptr + offset','memcpy(words, (const uint8_t *)res->cpu_ptr'),('_cmdBuf->kept.push_back(own);',''),('sizeof(words), 64u, &copy','sizeof(words), 32u, &copy'),('if (copy) {','if (true) {'),(' && res->cpu_ptr',''),('res->size_bytes - offset >= sizeof(words)','true'),('if (!(on & nm_v2_picture::kLog)) return;',''),
+ ('while (base && base->_parentTexture) base = base->_parentTexture;',''),('_fsTexMaskLo & _pipeline->_fsUsedTexSlotMaskLo','_pipeline->_fsUsedTexSlotMaskLo'),('base->_iosurfacePlane ? 1 : 0','0'),('const uint32_t index = slot - 1u;','const uint32_t index = slot;'),('words[3], words[4], words[5]','words[0], words[1], words[2]'),('route | on << 8 | slot << 16','route | on << 8'),('(uint32_t)(address >> 32), (uint32_t)offset','(uint32_t)(address >> 32), 0u'),('f == NM_FMT_YCBCR_420F || ','')]
+    jobs = [(0, picture, draw, True)]
+    for old, new in PICTURE + DRAW:
+        inHead = (old, new) in PICTURE; text = picture if inHead else draw
+        if text.count(old) != 1: say(False, f'planted bug does not fit: {old[:50]!r}'); continue
+        jobs.append((len(jobs), picture.replace(old, new) if inHead else picture, draw if inHead else draw.replace(old, new), False))
+    with ThreadPoolExecutor(6) as pool: answers8 = list(pool.map(drawn, jobs))
+    say(not answers8[0][0], 'video colours: all switches off = the app\'s own buffer and no row; A and B read a copy and put the app\'s buffer back; rows' + ('' if not answers8[0][0] else ': ' + answers8[0][1][:900]))
+    for job, (rc, text) in zip(jobs[1:], answers8[1:]):
+        if not rc or 'does not compile' in text: print('  NOT caught:', job[0], text[:200])
+    n = sum(1 for rc, text in answers8[1:] if rc and 'does not compile' not in text); say(n == len(PICTURE + DRAW), f'planted bugs in the video colours caught {n} of {len(PICTURE + DRAW)}')
+    hook = mm[mm.index('- (BOOL)_flushDrawStateAndCommitDraw:'):]; hook = hook[:hook.index('\n}\n')]
+    say(mm.count('_videoDraw:') == 2 and hook.index('NMV2PictureUndo pictureUndo;') < hook.index('if (const uint32_t pictureOn') < hook.index('[self _videoDraw:pictureOn undo:&pictureUndo];') < hook.index('NmV2DrawBundle bnd{};') and mm.count('pso->_fsVideoMatrixBuffer = fsFn->_videoMatrixBuffer;') == 1
+        and mm.count('fn->_videoMatrixBuffer = ') == 3 and mm.count('nm_v2_picture_switches(') == 5, 'video colours: asked before anything of the draw is packed, and nowhere else')
+    air = tree / 'cpp/air-to-nir'; a2n = (air / 'src/air_to_nir.cpp').read_text(); cabi = (air / 'src/air_to_nir_cabi.cpp').read_text()
+    say('NM_AIR_FLAG_BT709_FULL | NM_AIR_FLAG_BT709_VIDEO;' in (air / 'src/air_cache.cpp').read_text() and a2n.count('opts_.bt709') == 2 and a2n.index('if (opts_.bt709 != 0u && ') < a2n.index('bt709_numbers(opts_.bt709 == 2u, half);') and cabi.count('NM_AIR_FLAG_BT709_') == 2 and mm.count('NM_AIR_FLAG_BT709_') == 2
+        and 'if (pictureOn & nm_v2_picture::kBuiltIn) {' in mm, 'proof C: its own flags, in the key of the shader cache, set at one place behind its switch')
+
     # The spots only the Mac compiles: that each patch really reached them.
     mm = (objc / 'NativeAdrenoMetalV2.mm').read_text(); server = (objc / 'NMV2ScanoutServer.h').read_text(); shape = (objc / 'NMV2SpringBoardShape.h').read_text()
     say('"NativeAdrenoMetalDevice"' not in mm and '@"NativeAdrenoMetal.publish"' not in mm and mm.index('#include "NMV2IPadOS17.h"') < mm.index('@interface NativeAdrenoMetalDevice'),
@@ -109,10 +141,11 @@ with tempfile.TemporaryDirectory() as tmp:
     def cut(a, b): i = mm.index(a); return mm[i:mm.index(b, i)]
     methods = [re.search(r'^- \(id<MTL\w+State>\)' + re.escape(a) + r'[^\n]*\n +' + b + r':.*?\n\}\n', mm, re.M | re.S) for a, b in (
         ('newComputePipelineStateWithFunction:', 'error'), ('newComputePipelineStateWithDescriptor:', 'options'), ('newRenderPipelineStateWithDescriptor:', 'error'))]
-    code = cut('static nm_v2_refusal::Teller gNmV2Refusals;', '#else\n') + '@implementation Device\n' + ''.join(m[0] for m in methods if m) + '@end\n'
+    code = cut('static nm_v2_refusal::Teller gNmV2Refusals;', '#else\n') + '@implementation Device\n' + ''.join(m[0] for m in methods if m) + '@end\n' + undo + '@implementation NMV2RenderCommandEncoder\n' + method + '@end\n' \
+        + 'void builtIn(NMV2DeviceState *st, bool isFrag, NmAirStatus ast, NmAirCompileRequest req, NmAirCompiledShader compiled) {\n' + cut('        const uint32_t pictureOn = isFrag && ', '        if (ast == NM_AIR_ERR_MISSING_LINKED_FUNCTION && allowDefer') + '}\n'
     def reads(text):
         (Path(tmp) / 'added.mm').write_text('#include "check-nativemetal-objc.h"\n' + text)
-        return run(['clang++', '-x', 'objective-c++', '-std=c++20', '-fobjc-arc', '-fobjc-runtime=macosx', '-fblocks', '-fsyntax-only', '-Wall', '-Wno-unused-function', '-Wno-objc-root-class', '-Wno-incomplete-implementation', '-Werror', '-DNM_V2_IPADOS17', '-I', KIT, '-I', objc, '-I', tree / 'schema/include', Path(tmp) / 'added.mm'])
+        return run(['clang++', '-x', 'objective-c++', '-std=c++20', '-fobjc-arc', '-fobjc-runtime=macosx', '-fblocks', '-fsyntax-only', '-Wall', '-Wno-unused-function', '-Wno-objc-root-class', '-Wno-incomplete-implementation', '-Werror', '-DNM_V2_IPADOS17', '-I', KIT, '-I', objc, '-I', tree / 'schema/include', '-I', tree / 'cpp/air-to-nir/include', Path(tmp) / 'added.mm'])
     r = reads(code); say(r.returncode == 0 and code.count('nm_v2_note_refused_') == 6 and mm.index('_ir3Bytecode;') < mm.index('static nm_v2_refusal::Teller gNmV2Refusals;'), 'the added Objective-C++ compiles with stand-ins for Apple\'s classes' + ('' if not r.returncode else ': ' + r.stderr[:1500]))
     say(reads(code.replace('descriptor.vertexDescriptor;', 'descriptor.vertexDescriptors;')).returncode != 0, 'control: a misspelt property in it is seen')
 

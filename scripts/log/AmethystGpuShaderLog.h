@@ -8,6 +8,7 @@
 #define AMETHYST_GPU_SHADER_LOG_H
 #include "AmethystSwitches.h"
 #include "NativeAdrenoShaderLog.h"
+#include "AmethystGpuPicture.h"   // g9a-nm-fix-2: rows about videos come through the same ring
 #define ASL_MOST 24u
 extern "C" {
 void native_adreno_shader_log_setup(void) __attribute__((weak));
@@ -20,6 +21,7 @@ static inline void asl_setup() {
     gAslOn = want && native_adreno_shader_log_setup && native_adreno_shader_log_read;
     if (gAslOn) native_adreno_shader_log_setup();
     IOLog("AMETHYST GPU-GR: [g9s] switch: shaders compiled on the phone are logged %d%s\n", gAslOn, want && !gAslOn ? " (WANTED, BUT NOT IN THIS DRIVER)" : "");
+    agp_setup();
 }
 // The words for NMV2RefusalNote.h's Why (patches/nativemetal 0007); check-nativemetal-notes.cpp holds the two together.
 static inline void asl_refused(unsigned t, const NativeAdrenoShaderRow &r) {
@@ -42,10 +44,11 @@ static inline void asl_refused(unsigned t, const NativeAdrenoShaderRow &r) {
 static inline void asl_second(unsigned t) {
     static NativeAdrenoShaderRow r[ASL_MOST];
     static NativeAdrenoShaderTotals last;
-    if (!gAslOn) return;
+    if (!gAslOn && !gAgpOn) {agp_second(t); return;}
     NativeAdrenoShaderTotals now = {};
     const unsigned n = native_adreno_shader_log_read(r, ASL_MOST, &now);
     for (unsigned i = 0; i < n;) {
+        if (nsl_picture(r[i])) {agp_row(t, r[i++]); continue;}
         if (r[i].status & NSL_REFUSED) {asl_refused(t, r[i++]); continue;}
         char line[256];
         size_t at = 0;
@@ -55,10 +58,11 @@ static inline void asl_second(unsigned t) {
                                       : snprintf(line + at, sizeof line - at, " %08x %uus %uB", r[i].hash, r[i].us, r[i].bytes);
             if (w > 0) at += static_cast<size_t>(w);
             ++i;
-        } while (i < n && i < first + 6 && !(r[i].status & NSL_REFUSED) && at < sizeof line - 48 && !strncmp(r[i].name, r[first].name, sizeof r[i].name));
+        } while (i < n && i < first + 6 && !(r[i].status & NSL_REFUSED) && !nsl_picture(r[i]) && at < sizeof line - 48 && !strncmp(r[i].name, r[first].name, sizeof r[i].name));
         IOLog("AMETHYST GPU-GR: [g9s] t=%u s %.15s:%s\n", t, r[first].name, line);
     }
-    if (!(t % 60u) && (now.misses != last.misses || now.hits != last.hits || now.lost != last.lost || now.refused != last.refused || t == 600)) {
+    agp_second(t);
+    if (gAslOn && !(t % 60u) && (now.misses != last.misses || now.hits != last.hits || now.lost != last.lost || now.refused != last.refused || t == 600)) {
         IOLog("AMETHYST GPU-GR: [g9s] t=%u s last minute: compiled %llu in %llu ms, from a cache %llu, rows lost %llu; since the start: %llu in %llu ms, %llu, %llu, refused %llu\n", t,
               static_cast<unsigned long long>(now.misses - last.misses), static_cast<unsigned long long>((now.us - last.us) / 1000u),
               static_cast<unsigned long long>(now.hits - last.hits), static_cast<unsigned long long>(now.lost - last.lost), static_cast<unsigned long long>(now.misses),

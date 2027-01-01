@@ -1,0 +1,444 @@
+NativeMetal 5fceae0 (IOS4Amethyst/NativeMetal, BSD-2-Clause-Patent), for UniXNU-amethyst.
+Video colours: QuartzCore draws a video from two planes and turns Y, Cb, Cr into RGB with 12 numbers in the fragment buffer ycbcr_matrix. The kernel
+driver is asked (call 0x4d42) which of these are on; without a yes nothing changes: rows about the surface and the draw; the numbers from an aligned
+copy (A) or from a buffer of the draw's own (B); BT.709's numbers in the shader instead of the buffer (C, a proof only).
+
+diff --git a/cpp/air-to-nir/include/air_to_nir/air_to_nir.hpp b/cpp/air-to-nir/include/air_to_nir/air_to_nir.hpp
+index 9c3ae18cf301aaf98e127e1526f81ed8c2789d53..5e6b1361234384b05b01c9be4689fae72fe6ffdb 100644
+--- a/cpp/air-to-nir/include/air_to_nir/air_to_nir.hpp
++++ b/cpp/air-to-nir/include/air_to_nir/air_to_nir.hpp
+@@ -50,6 +50,7 @@ struct LoweringOptions {
+     bool single_sample = false;
+     bool tier2_argbuf = false;
+     bool binning_pass = false;
++    uint32_t bt709 = 0u; // Proof only: 1 = full range, 2 = video range numbers instead of the buffer ycbcr_matrix
+     bool capture_nir = false;
+     bool capture_disasm = false;
+     uint32_t raster_sample_count = 1u;
+diff --git a/cpp/air-to-nir/include/air_to_nir/air_to_nir_cabi.h b/cpp/air-to-nir/include/air_to_nir/air_to_nir_cabi.h
+index d17460886a67ebcc7918ea44751c99b19e48ddac..b04ad258dc436e5eeeb9ed6dce2e4b1f1a0b1f4c 100644
+--- a/cpp/air-to-nir/include/air_to_nir/air_to_nir_cabi.h
++++ b/cpp/air-to-nir/include/air_to_nir/air_to_nir_cabi.h
+@@ -62,6 +62,8 @@ enum NmAirCompileFlags {
+     NM_AIR_FLAG_SINGLE_SAMPLE    = 1u << 8, /* Lower texture2d_ms/MS fb-fetch/sample queries to 1x 2D */
+     NM_AIR_FLAG_TIER2_ARGBUF     = 1u << 9, /* Lower air.indirect_buffer pointers as Tier-2 64-bit GlobalAddr / desc_set 2&3 */
+     NM_AIR_FLAG_BINNING_PASS     = 1u << 10, /* Compile position-only VSC binning VS variant (ir3 v->binning) */
++    NM_AIR_FLAG_BT709_FULL       = 1u << 11, /* Proof only: loads of the buffer ycbcr_matrix give BT.709's numbers (0 to 255) from the code */
++    NM_AIR_FLAG_BT709_VIDEO      = 1u << 12, /* the same for 16 to 235 */
+ };
+ 
+ enum NmAirReflectionFlags {
+diff --git a/cpp/air-to-nir/src/air_cache.cpp b/cpp/air-to-nir/src/air_cache.cpp
+index 2bfc75803f8f8c48acb8488bcfc0c37c680e7f78..a4f0279c7ea5af10204e6d4e862089db7e640ce6 100644
+--- a/cpp/air-to-nir/src/air_cache.cpp
++++ b/cpp/air-to-nir/src/air_cache.cpp
+@@ -34,7 +34,7 @@ constexpr uint32_t kSemanticCompileFlagsMask =
+     NM_AIR_FLAG_ALLOW_FP16 | NM_AIR_FLAG_BINDLESS | NM_AIR_FLAG_FS_DESC_SET_1 |
+     NM_AIR_FLAG_RASTER_SAMPLES_2 | NM_AIR_FLAG_RASTER_SAMPLES_4 |
+     NM_AIR_FLAG_SINGLE_SAMPLE | NM_AIR_FLAG_TIER2_ARGBUF |
+-    NM_AIR_FLAG_BINNING_PASS;
++    NM_AIR_FLAG_BINNING_PASS | NM_AIR_FLAG_BT709_FULL | NM_AIR_FLAG_BT709_VIDEO;
+ 
+ std::atomic<uint64_t> g_tmp_seq{1};
+ 
+diff --git a/cpp/air-to-nir/src/air_to_nir.cpp b/cpp/air-to-nir/src/air_to_nir.cpp
+index 768cc3783b4181abfd7859f6aba531e6b14f9005..f63d751c6f40be0b4125fa3509f74f54018cf99c 100644
+--- a/cpp/air-to-nir/src/air_to_nir.cpp
++++ b/cpp/air-to-nir/src/air_to_nir.cpp
+@@ -109,6 +109,18 @@ struct PointerRef {
+     bool is_direct_st6_ubo = false;     // True iff lowered to non-bindless hardware ST6_UBO[desc_slot] (0..13)
+ };
+ 
++// Proof only (NM_AIR_FLAG_BT709_*): BT.709 as QuartzCore's ycbcr_matrix has it, 12 half floats: the columns for Y, Cb, Cr, then what is added.
++// Kr 0.2126, Kb 0.0722 (ITU-R BT.709); video range: Y 16 to 235, Cb and Cr 16 to 240.
++static void bt709_numbers(bool video, uint16_t out[12]) {
++    const double kr = 0.2126, kb = 0.0722, kg = 1.0 - kr - kb;
++    const double y = video ? 255.0 / 219.0 : 1.0, c = video ? 255.0 / 224.0 : 1.0;
++    const double column[3][3] = {{y, y, y}, {0.0, -2.0 * kb * (1.0 - kb) / kg * c, 2.0 * (1.0 - kb) * c}, {2.0 * (1.0 - kr) * c, -2.0 * kr * (1.0 - kr) / kg * c, 0.0}};
++    for (int i = 0; i < 3; ++i) {
++        for (int k = 0; k < 3; ++k) out[3 * k + i] = _mesa_float_to_half(static_cast<float>(column[k][i]));
++        out[9 + i] = _mesa_float_to_half(static_cast<float>(-(video ? 16.0 / 255.0 : 0.0) * y - 128.0 / 255.0 * (column[1][i] + column[2][i])));
++    }
++}
++
+ static uint64_t mask_for_bits(unsigned bs) {
+     if (bs >= 64u) return ~uint64_t(0);
+     if (bs == 0u) return 0u;
+@@ -5517,6 +5529,26 @@ private:
+                     return true;
+                 }
+             }
++            if (opts_.bt709 != 0u && ptr.argbuf_name == "ycbcr_matrix" && !ptr.is_promoted_tp_argbuf) {
++                uint16_t half[12];
++                bt709_numbers(opts_.bt709 == 2u, half);
++                const uint32_t lane = load_bs / 8u;
++                if ((load_bs != 16u && load_bs != 32u) || nc > 16u) return fail(NM_AIR_ERR_UNSUPPORTED_OPCODE, "BT.709 proof: unexpected load of ycbcr_matrix");
++                // The place can depend on which of the draw's images it is (24 bytes each): all of them get these numbers. Constants fold away later.
++                nir_def *at = nir_umod_imm(&b_, as_u32(off), sizeof(half));
++                nir_def *lanes[16];
++                for (uint32_t ci = 0; ci < nc; ++ci) {
++                    lanes[ci] = nir_imm_intN_t(&b_, 0, load_bs);
++                    for (uint32_t from = 0; from + (ci + 1u) * lane <= sizeof(half); from += lane) {
++                        uint32_t word = 0;
++                        memcpy(&word, reinterpret_cast<const uint8_t *>(half) + from + ci * lane, lane);
++                        lanes[ci] = nir_bcsel(&b_, nir_ieq_imm(&b_, at, from), nir_imm_intN_t(&b_, word, load_bs), lanes[ci]);
++                    }
++                }
++                nir_def *fixed = nc == 1u ? lanes[0] : nir_vec(&b_, lanes, nc);
++                out.ssa = is_half_mem && !opts_.allow_fp16 ? nir_f2f32(&b_, fixed) : fixed;
++                return true;
++            }
+             nir_def *buf = opts_.bindless
+                                ? make_bindless_handle(stage_desc_set(), ptr.desc_slot)
+                                : nir_imm_int(&b_, static_cast<int>(ptr.metal_index));
+diff --git a/cpp/air-to-nir/src/air_to_nir_cabi.cpp b/cpp/air-to-nir/src/air_to_nir_cabi.cpp
+index d4a2db6147e59854efbef42bc0e6243d6a15087f..02ce41d634370d872b95b96a6e8e1603bf305428 100644
+--- a/cpp/air-to-nir/src/air_to_nir_cabi.cpp
++++ b/cpp/air-to-nir/src/air_to_nir_cabi.cpp
+@@ -2051,6 +2051,7 @@ NmAirStatus nm_air_compile(NmAirCompiler *compiler,
+     lopts.single_sample = (req->flags & NM_AIR_FLAG_SINGLE_SAMPLE) != 0;
+     lopts.tier2_argbuf = (req->flags & NM_AIR_FLAG_TIER2_ARGBUF) != 0;
+     lopts.binning_pass = (req->flags & NM_AIR_FLAG_BINNING_PASS) != 0;
++    lopts.bt709 = (req->flags & NM_AIR_FLAG_BT709_VIDEO) ? 2u : (req->flags & NM_AIR_FLAG_BT709_FULL) ? 1u : 0u;
+     lopts.capture_disasm = (req->flags & NM_AIR_FLAG_CAPTURE_DISASM) != 0;
+     lopts.capture_nir = (req->flags & NM_AIR_FLAG_CAPTURE_NIR) != 0;
+     lopts.raster_sample_count = lopts.single_sample
+diff --git a/objc/NativeAdrenoMetalV2/NMV2Picture.h b/objc/NativeAdrenoMetalV2/NMV2Picture.h
+new file mode 100644
+index 0000000000000000000000000000000000000000..2715641ced5e18921624c8de146a62522b75e3ec
+--- /dev/null
++++ b/objc/NativeAdrenoMetalV2/NMV2Picture.h
+@@ -0,0 +1,74 @@
++// SPDX-License-Identifier: BSD-2-Clause-Patent
++// Video colours on iPadOS 17: what the plugin is asked to do (the kernel driver knows, from its boot argument) and what it tells back. QuartzCore draws a
++// video surface from two planes and turns Y, Cb, Cr into RGB with 12 half floats in a fragment buffer that its shader calls ycbcr_matrix.
++//   kLog      tell the surface (format, planes, its matrix attribute) and the draw (route, buffer address, offset, the 12 numbers). No picture, no names.
++//   kAlign    the draw reads the 12 numbers from a copy that starts at a multiple of 64
++//   kFresh    the draw reads them from a buffer made for this draw alone, as far from a multiple of 64 as the original
++//   kBuiltIn  the shader has BT.709's numbers in its code and reads no buffer (proof only; + kVideoRange: numbers for 16 to 235)
++// Every switch off, or a driver that does not know the question: nothing here runs. Call 0x4d42 (NativeAdrenoShaderLog.h in the driver), kinds 5 and 6.
++#pragma once
++#include <atomic>
++#include <cstdint>
++#include <cstring>
++
++#include "NMV2ShaderNote.h"
++
++namespace nm_v2_picture {
++
++constexpr uint32_t kAsk = 5, kTell = 6;                                                        // Note.kind
++enum Switch : uint32_t {kLog = 1, kAlign = 2, kFresh = 4, kBuiltIn = 8, kVideoRange = 16, kAll = 31};
++constexpr uint32_t kSwitches = 5;
++enum Part : uint32_t {kSurface = 0x10, kDraw = 0x20, kWhere = 0x21, kFirst = 0x22, kSecond = 0x23, kCopy = 0x24, kShader = 0x30};
++enum Route : uint32_t {kNone = 0, kPlanesMatrix = 1, kOneTexture = 2, kPlanesPlain = 3, kOneTextureMatrix = 4, kMatrixOnly = 5};
++constexpr uint32_t kMatrixBytes = 24;
++constexpr char kMatrixName[] = "ycbcr_matrix";
++
++using Note = nm_v2_shader_note::Note;
++inline Note ask(uint32_t bit) {return {kAsk, bit, 0, 0, 0, 0};}
++inline Note tell(uint32_t part, uint32_t number, uint32_t a, uint32_t b, uint32_t c) {return {kTell, a, b, c, (number & 0xffffu) << 8 | part, 0};}
++
++// What the driver said, asked once per process: ask(bit) gives 0 for yes. No yes to anything: off for good.
++template <class Ask> inline uint32_t answers(Ask &&asked) {
++    uint32_t on = 0;
++    for (uint32_t i = 0; i < kSwitches; ++i) if (asked(ask(i)) == 0) on |= 1u << i;
++    if ((on & kAlign) && (on & kFresh)) on &= ~(uint32_t)kFresh;                               // one change per start
++    return on;
++}
++
++inline bool isVideo(uint32_t fourcc, uint64_t planes) {return planes == 2 && fourcc != 0;}
++inline uint32_t route(bool matrix, bool oneTexture, bool planes) {
++    if (oneTexture) return matrix ? kOneTextureMatrix : kOneTexture;
++    if (planes) return matrix ? kPlanesMatrix : kPlanesPlain;
++    return matrix ? kMatrixOnly : kNone;
++}
++// How many bytes before the copy: 0 = it starts at a multiple of 64; otherwise as far from one as the original.
++inline uint64_t copyOffset(uint32_t on, uint64_t address) {return (on & kFresh) ? (address & 63u) : 0u;}
++
++// A draw with the same route, formats, place within 64 bytes and numbers is told again after ten seconds at the earliest, with how often it came.
++class Teller {
++public:
++    bool due(uint64_t key, uint64_t nowNs, uint32_t *number, uint32_t *count) {
++        while (busy_.test_and_set(std::memory_order_acquire)) {}
++        uint32_t i = 0;
++        while (i < used_ && seen_[i].key != key) ++i;
++        bool tellIt = false;
++        if (i < kMost) {
++            if (i == used_) {seen_[used_++] = {key, 0, 0}; tellIt = true;}
++            ++seen_[i].count;
++            if (nowNs - seen_[i].lastNs >= kAgainNs) tellIt = true;
++            if (tellIt) {seen_[i].lastNs = nowNs; *count = seen_[i].count; *number = next_++;}
++        }
++        busy_.clear(std::memory_order_release);
++        return tellIt;
++    }
++    static constexpr uint32_t kMost = 24;
++    static constexpr uint64_t kAgainNs = 10000000000ull;
++private:
++    struct Seen {uint64_t key, lastNs; uint32_t count;};
++    std::atomic_flag busy_ = ATOMIC_FLAG_INIT;
++    Seen seen_[kMost] = {};
++    uint32_t used_ = 0, next_ = 0;
++};
++inline uint64_t mix(uint64_t key, uint64_t v) {return (key ^ v) * 1099511628211ull;}            // FNV-1a with words
++
++}  // namespace nm_v2_picture
+diff --git a/objc/NativeAdrenoMetalV2/NativeAdrenoMetalV2.mm b/objc/NativeAdrenoMetalV2/NativeAdrenoMetalV2.mm
+index 4420c2541a7c45f18d5df2ab231735d27e70bcda..94d24ed5d582e657b13070a2f8c71066ceb9fa5b 100644
+--- a/objc/NativeAdrenoMetalV2/NativeAdrenoMetalV2.mm
++++ b/objc/NativeAdrenoMetalV2/NativeAdrenoMetalV2.mm
+@@ -131,6 +131,7 @@ static inline kern_return_t nm_v2_mach_vm_region_recurse(vm_map_read_t target_ta
+ #include "NMV2CompositorYCbCr.h"
+ #include "NMV2IPadOS17.h"
+ #include "NMV2RefusalNote.h"
++#include "NMV2Picture.h"
+ #include <condition_variable>
+ #include <deque>
+ #include <map>
+@@ -10767,6 +10768,7 @@ static constexpr uint32_t kNMV2MaxSamplerSlots = 16;
+     uint32_t _uboSlotMask;
+     uint32_t _uboSlotSizes[kNMV2MaxComputeBufferSlots];
+     uint32_t _usedBufSlotMask;
++    uint32_t _videoMatrixBuffer;       // index + 1 of the buffer ycbcr_matrix; 0: none (NMV2Picture.h)
+     uint32_t _directBindlessBufMask;
+     uint32_t _rwBufSlotMask;
+     uint64_t _usedTexSlotMaskLo;
+@@ -11126,6 +11128,7 @@ static constexpr uint32_t kNMV2MaxVertexAttrs = 16;
+     uint32_t _directBindlessBufMask;
+     uint32_t _vsDirectBindlessBufMask;
+     uint32_t _fsDirectBindlessBufMask;
++    uint32_t _fsVideoMatrixBuffer;   // index + 1 of the fragment buffer ycbcr_matrix; 0: none (NMV2Picture.h)
+     uint64_t _usedTexSlotMaskLo;
+     uint64_t _usedTexSlotMaskHi;
+     uint64_t _vsUsedTexSlotMaskLo;
+@@ -19311,7 +19314,37 @@ static void nm_v2_note_refused_pipeline(NMV2DeviceState *st, MTLRenderPipelineDe
+     asked.error = (int32_t)error.code;
+     nm_v2_send_refusal(st->_dev, nm_v2_refusal::kPipeline, nm_v2_refusal::why(asked));
+ }
++static nm_v2_picture::Teller gNmV2Pictures;
++static void nm_v2_tell_picture(NmV2Device *dev, const nm_v2_shader_note::Note &note) {
++    (void)nm_v2_device_note_shader(dev, &note.kind, sizeof(note) / sizeof(uint32_t));
++}
++// The switches for video colours (NMV2Picture.h), asked once per process. 0: everything as without this file.
++static uint32_t nm_v2_picture_switches(NmV2Device *dev) {
++    static std::atomic<uint32_t> sKnown{~0u};
++    uint32_t on = sKnown.load(std::memory_order_acquire);
++    if (__builtin_expect(on != ~0u, 1)) return on;
++    if (!dev) return 0u;
++    on = nm_v2_picture::answers([dev](nm_v2_shader_note::Note note) { return nm_v2_device_note_shader(dev, &note.kind, sizeof(note) / sizeof(uint32_t)); });
++    sKnown.store(on, std::memory_order_release);
++    return on;
++}
++static void nm_v2_tell_video_surface(NmV2Device *dev, IOSurfaceRef surface, uint64_t format, uint64_t plane, uint64_t planes) {
++    const uint32_t fourcc = (uint32_t)IOSurfaceGetPixelFormat(surface);
++    if (!(nm_v2_picture_switches(dev) & nm_v2_picture::kLog) || !nm_v2_picture::isVideo(fourcc, planes)) return;
++    // The same question QuartzCore asks (IOSurface.framework's own number, not in Apple's headers). 0: the surface has no matrix; 1 and the number above it; 2: cannot ask.
++    static int (*const sGet)(IOSurfaceRef, uint32_t *) = (int (*)(IOSurfaceRef, uint32_t *))dlsym(RTLD_DEFAULT, "IOSurfaceGetYCbCrMatrix");
++    uint32_t matrix = 0u;
++    const uint32_t attribute = !sGet ? 2u : sGet(surface, &matrix) == 0 ? 1u | (matrix & 0xffffffu) << 8 : 0u;
++    const uint32_t shape = ((uint32_t)format & 0xffffu) | ((uint32_t)plane & 255u) << 16 | ((uint32_t)planes & 255u) << 24;
++    uint32_t number = 0, count = 0;
++    const uint64_t key = nm_v2_picture::mix(nm_v2_picture::mix(nm_v2_picture::mix(nm_v2_picture::kSurface, fourcc), shape), attribute);
++    if (gNmV2Pictures.due(key, nm_v2_uptime_ns(), &number, &count)) nm_v2_tell_picture(dev, nm_v2_picture::tell(nm_v2_picture::kSurface, number, fourcc, shape, attribute));
++}
+ #else
++static uint32_t nm_v2_picture_switches(NmV2Device *) { return 0u; }
++static void nm_v2_tell_picture(NmV2Device *, const nm_v2_shader_note::Note &) {}
++static nm_v2_picture::Teller gNmV2Pictures;
++static void nm_v2_tell_video_surface(NmV2Device *, IOSurfaceRef, uint64_t, uint64_t, uint64_t) {}
+ static void nm_v2_note_refused_texture(NmV2Device *, uint64_t, nm_v2_refusal::Why) {}
+ static void nm_v2_note_refused_compute(NMV2DeviceState *, NSError *) {}
+ static void nm_v2_note_refused_pipeline(NMV2DeviceState *, MTLRenderPipelineDescriptor *, NSError *) {}
+@@ -19675,6 +19708,32 @@ static BOOL nm_v2_compile_air_function_ex(NMV2DeviceState *st, NMV2Function *fn,
+             }
+         }
+ #endif
++        // Proof only (NMV2Picture.h kBuiltIn): a fragment shader that reads ycbcr_matrix is built a second time, with BT.709's numbers in its code.
++        const uint32_t pictureOn = isFrag && ast == NM_AIR_OK ? nm_v2_picture_switches(st->_dev) : 0u;
++        if (pictureOn & nm_v2_picture::kBuiltIn) {
++            bool reads = false;
++            for (uint32_t i = 0; i < compiled.reflection.binding_count && compiled.reflection.bindings; ++i) {
++                reads = reads || strcmp(compiled.reflection.bindings[i].name, nm_v2_picture::kMatrixName) == 0;
++            }
++            if (reads) {
++                NmAirCompileRequest again = req;
++                again.flags |= (pictureOn & nm_v2_picture::kVideoRange) ? NM_AIR_FLAG_BT709_VIDEO : NM_AIR_FLAG_BT709_FULL;
++                NmAirCompiledShader second{};
++                NmAirStatus status = NM_AIR_ERR_BACKEND_UNAVAILABLE;
++                NMV2_AIR_COMPILER_LOCK(st) {
++                    if (!st->_airCompiler) (void)nm_air_compiler_create(st->_devInfo.chip_id ? st->_devInfo.chip_id : NM_AIR_CHIP_ADRENO_740, &st->_airCompiler);
++                    st->_airCompilerLastUseNs = nm_v2_uptime_ns();
++                    if (st->_airCompiler) status = nm_air_compile(st->_airCompiler, &again, &second);
++                }
++                if (status == NM_AIR_OK && second.ir3_bytes && second.ir3_byte_count) {
++                    nm_air_shader_free(&compiled);
++                    compiled = second;
++                } else {
++                    nm_air_shader_free(&second);   // the shader stays as it was; the row says so
++                }
++                nm_v2_tell_picture(st->_dev, nm_v2_picture::tell(nm_v2_picture::kShader, 0u, pictureOn, (uint32_t)status, compiled.ir3_byte_count));
++            }
++        }
+         if (ast == NM_AIR_ERR_MISSING_LINKED_FUNCTION && allowDeferOnMissingLinked &&
+             resolvedLinked.count == 0) {
+             // Stage B Run #8 (#385.1): Functions referencing visible/stitched callees (e.g. RenderBox
+@@ -19857,6 +19916,7 @@ static BOOL nm_v2_compile_air_function_ex(NMV2DeviceState *st, NMV2Function *fn,
+         memset(fn->_uboSlotSizes, 0, sizeof(fn->_uboSlotSizes));
+         fn->_usedBufSlotMask = 0;
+         fn->_directBindlessBufMask = 0;
++        fn->_videoMatrixBuffer = 0;
+         fn->_rwBufSlotMask = 0;
+         fn->_usedTexSlotMaskLo = 0;
+         fn->_usedTexSlotMaskHi = 0;
+@@ -19961,6 +20021,7 @@ static BOOL nm_v2_compile_air_function_ex(NMV2DeviceState *st, NMV2Function *fn,
+                        fn->_dynTgSlotCount < kNMV2MaxComputeBufferSlots) {
+                 fn->_dynTgSlots[fn->_dynTgSlotCount++] = b.metal_index;
+             } else if (b.kind == NM_AIR_BIND_BUFFER_DEVICE && b.metal_index < kNMV2MaxComputeBufferSlots) {
++                if (!(b.access & NM_AIR_ACCESS_WRITE) && strcmp(b.name, nm_v2_picture::kMatrixName) == 0) fn->_videoMatrixBuffer = b.metal_index + 1u;
+                 fn->_usedBufSlotMask |= (1u << b.metal_index);
+                 fn->_directBindlessBufMask |= (1u << b.metal_index);
+                 if (b.access & NM_AIR_ACCESS_WRITE) {
+@@ -21839,6 +21900,7 @@ static NMV2Function *nm_v2_clone_compiled_function(NMV2Function *src) {
+     memcpy(fn->_uboSpecValues, src->_uboSpecValues, sizeof(fn->_uboSpecValues));
+     fn->_usedBufSlotMask = src->_usedBufSlotMask;
+     fn->_directBindlessBufMask = src->_directBindlessBufMask;
++    fn->_videoMatrixBuffer = src->_videoMatrixBuffer;
+     fn->_rwBufSlotMask = src->_rwBufSlotMask;
+     fn->_usedTexSlotMaskLo = src->_usedTexSlotMaskLo;
+     fn->_usedTexSlotMaskHi = src->_usedTexSlotMaskHi;
+@@ -34247,6 +34309,24 @@ destinationBytesPerImage:(NSUInteger)destinationBytesPerImage {
+ }
+ @end
+ 
++// What _videoDraw replaced in the encoder's bindings; its end puts it back, so the app's next setFragmentBufferOffset: meets its own buffer again.
++struct NMV2PictureUndo {
++    NMV2RenderSlotTable *slots = nullptr;
++    uint32_t index = 0u;
++    __unsafe_unretained NMV2Buffer *buffer = nil;
++    __unsafe_unretained NMV2TransientBO *bytes = nil;
++    uint64_t offset = 0ull, size = 0ull;
++    uint32_t *dirty = nullptr;
++    ~NMV2PictureUndo() {
++        if (!slots) return;
++        slots->fragmentBuffers[index] = buffer;
++        slots->fragmentTransientBuffers[index] = bytes;
++        slots->fragmentOffsets[index] = offset;
++        slots->fragmentSizes[index] = size;
++        *dirty |= 1u << index;
++    }
++};
++
+ @implementation NMV2RenderCommandEncoder
+ + (const char *)nmV2ReferenceIOGPUClassName { return "IOGPUMetalRenderCommandEncoder"; }
+ - (id<MTLDevice>)device { return _cmdBuf ? _cmdBuf->_device : nil; }
+@@ -35399,6 +35479,80 @@ destinationBytesPerImage:(NSUInteger)destinationBytesPerImage {
+     return YES;
+ }
+ 
++// The draw that turns video into RGB: told, and with kAlign or kFresh its 12 numbers come from a copy. *undo puts the app's own binding back after the draw.
++- (void)_videoDraw:(uint32_t)on undo:(NMV2PictureUndo *)undo {
++    const uint32_t slot = _pipeline->_fsVideoMatrixBuffer;
++    uint32_t formats[2] = {0u, 0u}, fourcc = 0u;
++    bool oneTexture = false, planes = false;
++    for (uint64_t left = (on & nm_v2_picture::kLog) ? (_fsTexMaskLo & _pipeline->_fsUsedTexSlotMaskLo) : 0ull; left; left &= left - 1ull) {
++        __unsafe_unretained NMV2Texture *tex = _slots->fragmentTextures[__builtin_ctzll(left)];
++        __unsafe_unretained NMV2Texture *base = tex;
++        while (base && base->_parentTexture) base = base->_parentTexture;
++        if (!base || !base->_iosurface || !nm_v2_picture::isVideo((uint32_t)IOSurfaceGetPixelFormat(base->_iosurface), IOSurfaceGetPlaneCount(base->_iosurface))) continue;
++        fourcc = (uint32_t)IOSurfaceGetPixelFormat(base->_iosurface);
++        formats[base->_iosurfacePlane ? 1 : 0] = (uint32_t)base->_desc.pixelFormat;
++        const uint16_t f = base->_nmPixelFormat;
++        if (f == NM_FMT_YCBCR_420V || f == NM_FMT_YCBCR_420F || f == NM_FMT_YCBCR_P010) oneTexture = true; else planes = true;
++    }
++    const uint32_t route = nm_v2_picture::route(slot != 0u, oneTexture, planes);
++    if (route == nm_v2_picture::kNone) return;
++    NMV2DeviceState *st = nm_v2_cb_device_state(_cmdBuf);
++    uint32_t words[nm_v2_picture::kMatrixBytes / 4u] = {};
++    uint64_t address = 0ull, offset = 0ull, copied = 0ull;
++    if (slot != 0u) {
++        const uint32_t index = slot - 1u;
++        __unsafe_unretained NMV2Buffer *buffer = _slots->fragmentBuffers[index];
++        __unsafe_unretained NMV2TransientBO *bytes = _slots->fragmentTransientBuffers[index];
++        const NmV2ResourceInfo *res = buffer ? &buffer->_res : (bytes ? &bytes->_res : nullptr);
++        offset = _slots->fragmentOffsets[index];
++        if (res && res->gpu_va && res->cpu_ptr && offset <= res->size_bytes && res->size_bytes - offset >= sizeof(words)) {
++            address = res->gpu_va + offset;
++            memcpy(words, (const uint8_t *)res->cpu_ptr + offset, sizeof(words));
++            if (on & (nm_v2_picture::kAlign | nm_v2_picture::kFresh)) {
++                __unsafe_unretained NMV2TransientBO *copy = nil;
++                uint64_t at = nm_v2_picture::copyOffset(on, address);
++                if (on & nm_v2_picture::kFresh) {
++                    uint8_t lead[64 + sizeof(words)] = {};
++                    memcpy(lead + at, words, sizeof(words));
++                    NMV2TransientBO *own = nm_v2_alloc_pooled_staging_bo_state(st, lead, sizeof(lead), 128u, YES);
++                    if (own && own->_res.token_id && own->_res.gpu_va) {
++                        NMV2_LOCK(_cmdBuf) { [_cmdBuf->_retainedObjects addObject:own]; }
++                        copy = own;
++                    }
++                } else {
++                    (void)nm_v2_cb_data_arena_slice_fast(_cmdBuf, words, sizeof(words), 64u, &copy, &at);
++                }
++                if (copy) {
++                    undo->index = index; undo->buffer = buffer; undo->bytes = bytes; undo->offset = offset; undo->size = _slots->fragmentSizes[index];
++                    undo->dirty = &_fsDirtyBufMask; undo->slots = _slots;
++                    _slots->fragmentBuffers[index] = nil;
++                    _slots->fragmentTransientBuffers[index] = copy;
++                    _slots->fragmentOffsets[index] = at;
++                    _slots->fragmentSizes[index] = sizeof(words);
++                    _fsDirtyBufMask |= 1u << index;
++                    copied = copy->_res.gpu_va + at;
++                }
++            }
++        }
++    }
++    if (!(on & nm_v2_picture::kLog)) return;
++    const uint32_t shape = (formats[0] & 0xffffu) | (formats[1] & 0xffffu) << 16;
++    uint64_t key = nm_v2_picture::mix(nm_v2_picture::mix(nm_v2_picture::mix(nm_v2_picture::kDraw, route), shape), fourcc);
++    for (uint32_t word : words) key = nm_v2_picture::mix(key, word);
++    key = nm_v2_picture::mix(nm_v2_picture::mix(key, address & 63u), copied != 0ull);
++    uint32_t number = 0, count = 0;
++    if (!gNmV2Pictures.due(key, nm_v2_uptime_ns(), &number, &count)) return;
++    NmV2Device *dev = st->_dev;
++    nm_v2_tell_picture(dev, nm_v2_picture::tell(nm_v2_picture::kDraw, number, route | on << 8 | slot << 16, shape, count));
++    if (slot == 0u) return;
++    nm_v2_tell_picture(dev, nm_v2_picture::tell(nm_v2_picture::kWhere, number, (uint32_t)address, (uint32_t)(address >> 32), (uint32_t)offset));
++    nm_v2_tell_picture(dev, nm_v2_picture::tell(nm_v2_picture::kFirst, number, words[0], words[1], words[2]));
++    nm_v2_tell_picture(dev, nm_v2_picture::tell(nm_v2_picture::kSecond, number, words[3], words[4], words[5]));
++    if (on & (nm_v2_picture::kAlign | nm_v2_picture::kFresh)) {
++        nm_v2_tell_picture(dev, nm_v2_picture::tell(nm_v2_picture::kCopy, number, (uint32_t)copied, (uint32_t)(copied >> 32), fourcc));
++    }
++}
++
+ - (BOOL)_flushDrawStateAndCommitDraw:(const NmV2DrawBundle *)drawTail {
+     NM_CPUPROF_SCOPE(kNmProfDraw);
+     if (_ended || !_slots || !_cmdBuf || !_cmdBuf->_batch) return NO;
+@@ -35466,6 +35620,12 @@ destinationBytesPerImage:(NSUInteger)destinationBytesPerImage {
+         return NO;
+     }
+ 
++    NMV2PictureUndo pictureUndo;   // does nothing unless _videoDraw filled it
++    NMV2DeviceState *pictureState = nm_v2_cb_device_state(_cmdBuf);
++    if (const uint32_t pictureOn = pictureState ? nm_v2_picture_switches(pictureState->_dev) : 0u; __builtin_expect(pictureOn != 0u, 0)) {
++        [self _videoDraw:pictureOn undo:&pictureUndo];
++    }
++
+     NmV2DrawBundle bnd{};
+     NmV2RenderPipelineDesc pipeDesc;
+     NmV2ViewportScissorEntry vpEntries[kNMV2MaxViewports];
+@@ -40542,6 +40702,8 @@ static inline BOOL nm_v2_validate_iosurface_plane_rows(size_t pBpr,
+     if (bindBiPlanarYCbCr && nm_v2_photos_grid_converts(__builtin_extract_return_addr(__builtin_return_address(0)))) return nil;
+ #endif
+ 
++    if (planeCount == 2) nm_v2_tell_video_surface(st->_dev, iosurface, rawMtlFmt, plane, planeCount);
++
+     // Bracket IOSurface address queries with IOSurfaceLock/Unlock and compute tight per-plane
+     // upper bounds (stopping before any higher plane!) before creating views or shadow copies (#179.4, #510).
+     const IOReturn lockRc = IOSurfaceLock(iosurface, kIOSurfaceLockReadOnly, nullptr);
+@@ -45812,6 +45974,7 @@ static NMV2Function *nm_v2_make_empty_depth_only_fs(id<MTLDevice> device) {
+         (fsFn->_hasBindingReflection && !fsFn->_usesArgbufSlots && !fsFn->_usesBufferVaTable)
+             ? fsFn->_directBindlessBufMask : 0xFFFFFFFFu;
+     pso->_directBindlessBufMask = pso->_vsDirectBindlessBufMask | pso->_fsDirectBindlessBufMask;
++    pso->_fsVideoMatrixBuffer = fsFn->_videoMatrixBuffer;
+     pso->_vsUsedTexSlotMaskLo =
+         (vsFn->_hasBindingReflection && !vsFn->_usesArgbufSlots) ? vsFn->_usedTexSlotMaskLo : ~0ULL;
+     pso->_vsUsedTexSlotMaskHi =

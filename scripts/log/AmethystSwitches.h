@@ -24,5 +24,6 @@
 #define AMS_SHADERS (1ull << 40) // g9a: the shaders NativeMetal compiles on the phone are logged (AmethystGpuShaderLog.h). Log only. 64 bits, not in AMS_ALL
 #define AMS_LONGWAIT (1ull << 41) // g9a-nm-fix-1: a GPU wait lasts as long as its caller asked, not 50 ms (AmethystGpuLongWait.h). 64 bits, not in AMS_ALL
 #define AMS_HOLD (1ull << 42)     // g9a-nm-fix-1: the flicker lock: a presenter that goes off leaves one still picture (NativeLegacyDisplay.cpp; needs bits 38 and 32). 64 bits, not in AMS_ALL
+#define AMS_PICTURE_SHIFT 43      // g9a-nm-fix-2: bits 43 to 47, video colours in NativeMetal (AmethystGpuPicture.h): rows, fix A, fix B, proof C, C's numbers for 16 to 235. 64 bits, not in AMS_ALL
 #define AMS_ALL (AMS_F0 | AMS_816 | AMS_KILLED | AMS_CAPTURE | AMS_RETIRE | AMS_SHADOW | AMS_TILE8 | AMS_PRESENT | AMS_RESET)
 #endif
