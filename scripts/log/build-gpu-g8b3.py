@@ -645,9 +645,10 @@ if G8C:
         if g8c_test(vh.replace(a, b)) == 'pass': raise SystemExit(f'G8c mutant SURVIVED: {name}')
         caught += 1
     print(f'PASS check-gop-vsync + G8c mutants {caught}/{len(G8C_MUTANTS)} caught', flush=True)
-    r = _sp.run([sys.executable, str(KIT / 'check-rtc.py')], capture_output=True, text=True)
-    if r.returncode or 'PASS check-rtc' not in r.stdout: raise SystemExit('check-rtc failed:\n' + r.stdout[-800:] + r.stderr[-800:])
-    print(r.stdout.strip().splitlines()[-1], flush=True)
+    if LANE == 'checks':   # one after the other: build-gpu-g7d3.py, at the end of this chain, always runs it (owner 2027-01-01: once, it took 40 s twice)
+        r = _sp.run([sys.executable, str(KIT / 'check-rtc.py')], capture_output=True, text=True)
+        if r.returncode or 'PASS check-rtc' not in r.stdout: raise SystemExit('check-rtc failed:\n' + r.stdout[-800:] + r.stderr[-800:])
+        print(r.stdout.strip().splitlines()[-1], flush=True)
 if B5:
     xp = (DEV / 'patches/xnu/amethyst-thread-dump.patch').read_text()
     added = '\n'.join(l[1:] for l in xp.splitlines() if l.startswith('+') and not l.startswith('+++'))

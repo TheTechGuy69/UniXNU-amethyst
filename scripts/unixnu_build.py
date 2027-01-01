@@ -493,6 +493,27 @@ def base_words(script):
     return m.group(1).split()
 
 
+def kept_args(cfg, st, c):
+    """The stage's script is gone: its arguments as its milestone keeps them, only when the milestone's own checksum and the fixed start and end still fit."""
+    name = "-" + cfg.get("folder_prefix", "") + st["milestone_name"] if st.get("milestone_name") else None
+    mdir = milestones_dir()
+    hits = [d for d in os.listdir(mdir) if re.fullmatch(r"\d+" + re.escape(name), d)] if name and os.path.isdir(mdir) else []
+    if len(hits) != 1:
+        sys.exit(f"REFUSED: {tilde(xp(st['script']))} is gone and no milestone keeps its arguments")
+    p = os.path.join(mdir, hits[0], "boot-args.txt")
+    try:
+        with open(os.path.join(mdir, hits[0], "SHA256SUMS"), encoding="utf-8") as f:
+            good = [ln.split()[0] for ln in f if ln.split()[1:] == ["boot-args.txt"]] == [sha256_file(p)]
+        args = words(p)
+    except OSError as e:
+        sys.exit(f"REFUSED: {tilde(p)}: {e.strerror}")
+    pre, suf = c["prefix"].split(), c["suffix"].split()
+    if not good or args[:len(pre)] != pre or args[len(args) - len(suf):] != suf:
+        sys.exit(f"REFUSED: {tilde(p)} does not fit its SHA256SUMS or the [cmdline] of stages.toml")
+    print(f"note: {tilde(xp(st['script']))} is gone; the arguments are those of milestone {hits[0]}")
+    return args
+
+
 def cmd_milestone(a):
     cfg, st = stage_of(a.stage)
     name = st.get("milestone_name")
@@ -966,7 +987,7 @@ def cmd_cmdline(a):
     cfg, st = stage_of(a.stage)
     c = cfg.get("cmdline", {})
     warn, limit = c.get("warn", 980), c.get("limit", 1000)
-    args = c["prefix"].split() + base_words(xp(st["script"])) + c["suffix"].split()
+    args = c["prefix"].split() + base_words(xp(st["script"])) + c["suffix"].split() if os.path.isfile(xp(st["script"])) else kept_args(cfg, st, c)
     # $WIFI_LC is the supplicant's 40-character code directory hash, filled in by the image script: count it at its real length
     line = " ".join(args).replace("$WIFI_LC", "0" * 40)
     n = len(line.encode())

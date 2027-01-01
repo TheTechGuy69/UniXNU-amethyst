@@ -4,7 +4,7 @@
 Uses subprocess on the CLI. Every stamp and scratch file goes under the scratch folder (env UNIXNU_TEST_SCRATCH);
 the real ~/unixnu is only read (images are hashed, logs read), except that the g7d2 image and log are never touched.
 Milestone, push and build run only against a fake world (fake image, stages file, milestones folder, git repo)."""
-import json, os, shutil, stat, subprocess, sys, tempfile, unittest, warnings
+import hashlib, json, os, shutil, stat, subprocess, sys, tempfile, unittest, warnings
 
 warnings.simplefilter("ignore", ResourceWarning)   # the tests read small files with open().read()
 
@@ -75,11 +75,15 @@ class RealStages(unittest.TestCase):
     def test_g7d1_passes(self): self._passes("g7d1")
 
     def test_cmdline_sizes_and_build_logs(self):
-        for stage, size in (("g7d1", 987), ("g7d2", 998)):
+        for stage, size, script in (("g7d1", 987, False), ("g7d2", 998, False), ("g7d3", 842, True), ("g7f2k", 995, True), ("g8d2", 992, True)):
             r = cli("cmdline", stage)
             self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
             self.assertIn(f"{stage}: {size} bytes", r.stdout)
-            self.assertIn("WARNING", r.stdout)
+            (self.assertIn if size >= 980 else self.assertNotIn)("WARNING", r.stdout)
+            if script:   # put together from the script, not taken from a milestone (the folders verify-g7d1 and -g7d2 are gone)
+                self.assertNotIn("is gone", r.stdout)
+                self.assertIn("matches", r.stdout)
+                self.assertNotIn("DIFFERS", r.stdout)
             if os.path.exists(os.path.join(HOME, "unixnu", f"log-m5-{stage}-2-build.log")):
                 self.assertIn("matches", r.stdout)
                 self.assertNotIn("DIFFERS", r.stdout)
@@ -435,6 +439,40 @@ forbid = []
         self.assertIn("ERROR", r.stdout)
 
     # ---- gates
+    def test_cmdline_when_the_script_is_gone(self):
+        """Only a milestone whose checksum and fixed words fit may stand in; the script always comes first."""
+        d = os.path.join(self.ms, "37-gpu-fk-test"); args = os.path.join(d, "boot-args.txt"); sums = os.path.join(d, "SHA256SUMS")
+        os.chmod(self.ms, 0o755)   # the fake world keeps it read-only, as the real one
+        os.makedirs(d)
+
+        def keep(text, add=""):
+            open(args, "w").write(text)
+            open(sums, "w").write(hashlib.sha256((text + add).encode()).hexdigest() + "  boot-args.txt\n")
+        good = "-v pre msgbuf=1048576 a=1 b=2 suf=1\n"
+        keep("-v pre msgbuf=1048576 other=1 suf=1\n")
+        r = cli("cmdline", "fk", env=self.env)   # the script is there: the milestone is not asked
+        self.assertIn(f"fk: {len(good) - 1} bytes", r.stdout)
+        self.assertNotIn("is gone", r.stdout)
+        self.assertIn("matches", r.stdout)
+        os.remove(self.script)
+        r = cli("cmdline", "fk", env=self.env)   # other arguments than the build's: said
+        self.assertIn("DIFFERS", r.stdout)
+        keep(good)
+        r = cli("cmdline", "fk", env=self.env)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertIn("is gone; the arguments are those of milestone 37-gpu-fk-test", r.stdout)
+        self.assertIn("matches", r.stdout)
+        for text, add in ((good, "x"), (good.replace("-v pre", "-v other"), ""), (good.replace("suf=1", "suf=2"), "")):
+            keep(text, add)
+            r = cli("cmdline", "fk", env=self.env)
+            self.assertNotEqual(r.returncode, 0, r.stdout)
+            self.assertIn("REFUSED", r.stderr)
+        os.remove(args)
+        self.assertIn("REFUSED", cli("cmdline", "fk", env=self.env).stderr)
+        r = cli("cmdline", "nomile", env=self.env)   # never a milestone
+        self.assertNotEqual(r.returncode, 0)
+        self.assertIn("no milestone keeps its arguments", r.stderr)
+
     def test_gates_refuse_without_stamp_and_with_wrong_sha(self):
         before, tags = self.tree(), self.repo_tags()
         for args in (("milestone", "fk", "desc"), ("milestone", "fk", "desc", "--apply"), ("push", "--stage", "fk", "--apply")):
