@@ -273,11 +273,11 @@ void NativeGOPPresenter::act(const NgsAction &a) {
     if(a.notify)native_legacy_gpu_complete(a.display,a.status);
     if(a.repaint)native_legacy_gpu_stale(a.display);   // last: after the CPU copy a notify may have caused
 }
-// kb13: when the CPU took over, why, and when the GPU was back (a copy taken under the gate, say = which row is due).
+// kb13: when the GPU stopped taking frames (with the flicker lock they are kept back while a late copy is out, else the CPU copies them), why, and when the GPU was back (a copy taken under the gate, say = which row is due).
 void NativeGOPPresenter::sayFall(const NgsFall &f) {
-    if(f.say==1)IOLog("AMETHYST G8: [g8e] uptime %llu ms fallback starts: the CPU copies since uptime %llu ms: %s (frame %llu)\n",(unsigned long long)ngsNowMs(),
+    if(f.say==1)IOLog("AMETHYST G8: [g8e] uptime %llu ms fallback starts: the GPU takes no frames since uptime %llu ms: %s (frame %llu)\n",(unsigned long long)ngsNowMs(),
         (unsigned long long)f.since_ms,f.why==NGS_WHY_BUSY?"an earlier frame is still out":f.why==NGS_WHY_OFF?"the presenter is off":"no client is waiting",(unsigned long long)f.frame);
-    if(f.say==2)IOLog("AMETHYST G8: [g8e] uptime %llu ms the GPU is back after %llu ms, %llu frames copied by the CPU\n",(unsigned long long)ngsNowMs(),
+    if(f.say==2)IOLog("AMETHYST G8: [g8e] uptime %llu ms the GPU is back after %llu ms, %llu frames it did not take (kept back or copied by the CPU; copies: row frames shown)\n",(unsigned long long)ngsNowMs(),
         (unsigned long long)f.last_ms,(unsigned long long)f.last_frames);
 }
 // sp1: offer() would take a frame now (the display asks before it sends one early; a refusal after all is handled there).

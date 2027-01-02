@@ -46,7 +46,8 @@ static inline uint32_t ngr_pct(const NgrCounters *c, unsigned pct) {
     }
     return c->lat_max;
 }
-// Frames that took the CPU copy because the GPU path declined or failed them.
+// cpu= in the [g8] row and CPU= on the screen: frames the GPU declined, lost or gave up at 100 ms. NOT pictures drawn by the CPU: with the flicker
+// lock most are kept back or dropped. Drawn ones: native_legacy_cpu_shown (row "frames shown") and the repaints ("newest frame shown again").
 static inline uint64_t ngr_cpu(const NgrCounters *c) {return c->refused + c->refused_off + c->failures + c->abandoned + c->expired;}
 // Returns the length written (snprintf), or -1 when it does not fit.
 static inline int ngr_row(char *out, size_t size, unsigned seconds, const NgrCounters *c) {
