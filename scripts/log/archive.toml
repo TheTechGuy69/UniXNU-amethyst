@@ -24,7 +24,7 @@ pins_and_import_lists = [
 ]
 
 [switches]
-AMETHYST_ADRENO_SRC = "NativeAdreno-2f09394"
+AMETHYST_ADRENO_SRC = "NativeAdreno-1c6147f"
 AMETHYST_G8B2 = "1"
 AMETHYST_G8B3 = "1"
 AMETHYST_G8B3B = "1"
@@ -2804,7 +2804,7 @@ args = [
   "-I",
   "kit:scripts/log",
   "-I",
-  "project:.scratch/gpu-src/NativeAdreno-2f09394",
+  "project:.scratch/gpu-src/NativeAdreno-1c6147f",
   "-I",
   "project:.scratch/gpu-src/ArmSmmu4K",
   "-I",
@@ -3270,7 +3270,7 @@ args = [
   "-I",
   "kit:scripts/log",
   "-I",
-  "project:.scratch/gpu-src/NativeAdreno-2f09394",
+  "project:.scratch/gpu-src/NativeAdreno-1c6147f",
   "-I",
   "project:.scratch/gpu-src/ArmSmmu4K",
   "-I",
@@ -3745,7 +3745,7 @@ args = [
   "-I",
   "kit:scripts/log",
   "-I",
-  "project:.scratch/gpu-src/NativeAdreno-2f09394",
+  "project:.scratch/gpu-src/NativeAdreno-1c6147f",
   "-I",
   "project:.scratch/gpu-src/ArmSmmu4K",
   "-I",
@@ -4232,7 +4232,7 @@ args = [
   "-I",
   "kit:scripts/log",
   "-I",
-  "project:.scratch/gpu-src/NativeAdreno-2f09394",
+  "project:.scratch/gpu-src/NativeAdreno-1c6147f",
   "-I",
   "project:.scratch/gpu-src/ArmSmmu4K",
   "-I",
@@ -4452,82 +4452,82 @@ object = "kit:scripts/log/touch-build-w4/AmethystBacklight.full.o"
 flags = 2
 
 [[source]]
-source = "project:.scratch/gpu-src/NativeAdreno-2f09394/NativeAdrenoSha256.cpp"
+source = "project:.scratch/gpu-src/NativeAdreno-1c6147f/NativeAdrenoSha256.cpp"
 object = "kit:scripts/log/gpu-w3-build/obj/NativeAdrenoSha256.o"
 flags = 5
 
 [[source]]
-source = "project:.scratch/gpu-src/NativeAdreno-2f09394/NativeAdrenoMemory.cpp"
+source = "project:.scratch/gpu-src/NativeAdreno-1c6147f/NativeAdrenoMemory.cpp"
 object = "kit:scripts/log/gpu-w3-build/obj/NativeAdrenoMemory.o"
 flags = 5
 
 [[source]]
-source = "project:.scratch/gpu-src/NativeAdreno-2f09394/NativeAdrenoSmmuMemory.cpp"
+source = "project:.scratch/gpu-src/NativeAdreno-1c6147f/NativeAdrenoSmmuMemory.cpp"
 object = "kit:scripts/log/gpu-w3-build/obj/NativeAdrenoSmmuMemory.o"
 flags = 5
 
 [[source]]
-source = "project:.scratch/gpu-src/NativeAdreno-2f09394/NativeAdrenoVm.cpp"
+source = "project:.scratch/gpu-src/NativeAdreno-1c6147f/NativeAdrenoVm.cpp"
 object = "kit:scripts/log/gpu-w3-build/obj/NativeAdrenoVm.o"
 flags = 5
 
 [[source]]
-source = "project:.scratch/gpu-src/NativeAdreno-2f09394/NativeAdrenoGmuMemory.cpp"
+source = "project:.scratch/gpu-src/NativeAdreno-1c6147f/NativeAdrenoGmuMemory.cpp"
 object = "kit:scripts/log/gpu-w3-build/obj/NativeAdrenoGmuMemory.o"
 flags = 5
 
 [[source]]
-source = "project:.scratch/gpu-src/NativeAdreno-2f09394/NativeAdrenoSmmuContext.cpp"
+source = "project:.scratch/gpu-src/NativeAdreno-1c6147f/NativeAdrenoSmmuContext.cpp"
 object = "kit:scripts/log/gpu-w3-build/obj/NativeAdrenoSmmuContext.o"
 flags = 5
 
 [[source]]
-source = "project:.scratch/gpu-src/NativeAdreno-2f09394/NativeAdrenoGmuContext.cpp"
+source = "project:.scratch/gpu-src/NativeAdreno-1c6147f/NativeAdrenoGmuContext.cpp"
 object = "kit:scripts/log/gpu-w3-build/obj/NativeAdrenoGmuContext.o"
 flags = 5
 
 [[source]]
-source = "project:.scratch/gpu-src/NativeAdreno-2f09394/NativeAdrenoCpu.cpp"
+source = "project:.scratch/gpu-src/NativeAdreno-1c6147f/NativeAdrenoCpu.cpp"
 object = "kit:scripts/log/gpu-w3-build/obj/NativeAdrenoCpu.o"
 flags = 5
 
 [[source]]
-source = "project:.scratch/gpu-src/NativeAdreno-2f09394/NativeAdrenoGpuContext.cpp"
+source = "project:.scratch/gpu-src/NativeAdreno-1c6147f/NativeAdrenoGpuContext.cpp"
 object = "kit:scripts/log/gpu-w3-build/obj/NativeAdrenoGpuContext.o"
 flags = 5
 
 [[source]]
-source = "project:.scratch/gpu-src/NativeAdreno-2f09394/NativeAdrenoRing.cpp"
+source = "project:.scratch/gpu-src/NativeAdreno-1c6147f/NativeAdrenoRing.cpp"
 object = "kit:scripts/log/gpu-w3-build/obj/NativeAdrenoRing.o"
 flags = 5
 
 [[source]]
-source = "project:.scratch/gpu-src/NativeAdreno-2f09394/NativeAdrenoCpInit.cpp"
+source = "project:.scratch/gpu-src/NativeAdreno-1c6147f/NativeAdrenoCpInit.cpp"
 object = "kit:scripts/log/gpu-w3-build/obj/NativeAdrenoCpInit.o"
 flags = 5
 
 [[source]]
-source = "project:.scratch/gpu-src/NativeAdreno-2f09394/NativeAdrenoPwrup.cpp"
+source = "project:.scratch/gpu-src/NativeAdreno-1c6147f/NativeAdrenoPwrup.cpp"
 object = "kit:scripts/log/gpu-w3-build/obj/NativeAdrenoPwrup.o"
 flags = 5
 
 [[source]]
-source = "project:.scratch/gpu-src/NativeAdreno-2f09394/NativeAdrenoSubmit.cpp"
+source = "project:.scratch/gpu-src/NativeAdreno-1c6147f/NativeAdrenoSubmit.cpp"
 object = "kit:scripts/log/gpu-w3-build/obj/NativeAdrenoSubmit.o"
 flags = 5
 
 [[source]]
-source = "project:.scratch/gpu-src/NativeAdreno-2f09394/NativeAdrenoTimer.cpp"
+source = "project:.scratch/gpu-src/NativeAdreno-1c6147f/NativeAdrenoTimer.cpp"
 object = "kit:scripts/log/gpu-w3-build/obj/NativeAdrenoTimer.o"
 flags = 5
 
 [[source]]
-source = "project:.scratch/gpu-src/NativeAdreno-2f09394/NativeAdrenoUserClient.cpp"
+source = "project:.scratch/gpu-src/NativeAdreno-1c6147f/NativeAdrenoUserClient.cpp"
 object = "kit:scripts/log/gpu-w3-build/obj/NativeAdrenoUserClient.o"
 flags = 5
 
 [[source]]
-source = "project:.scratch/gpu-src/NativeAdreno-2f09394/NativeAdrenoProfile.cpp"
+source = "project:.scratch/gpu-src/NativeAdreno-1c6147f/NativeAdrenoProfile.cpp"
 object = "kit:scripts/log/gpu-w3-build/obj/NativeAdrenoProfile.o"
 flags = 5
 
@@ -4622,7 +4622,7 @@ object = "kit:scripts/log/gpu-w3-build/obj/AmethystGpuCxProbe.o"
 flags = 5
 
 [[source]]
-source = "project:.scratch/gpu-src/NativeAdreno-2f09394/NativeAdrenoPublish.cpp"
+source = "project:.scratch/gpu-src/NativeAdreno-1c6147f/NativeAdrenoPublish.cpp"
 object = "kit:scripts/log/gpu-w3-build/NativeAdrenoPublish.full.o"
 flags = 5
 
@@ -4663,11 +4663,11 @@ flags = 5
 
 [[script]]
 name = "run-archive.py"
-args = ["--serial", "--no-reuse", "scripts/log/build-gpu-g9a.py", "project:work/build-measure/wp4/archive-build.log"]
+args = ["--serial", "--no-reuse", "scripts/log/build-gpu-g9a.py", "project:work/build-measure/wp6/archive-build.log"]
 started_by = ""
-seconds = 946.5
-cpu_seconds = 3165.4
-largest_program_mb = 1604
+seconds = 957.5
+cpu_seconds = 3259.9
+largest_program_mb = 1612
 compiler_runs = 71
 archives = [
   "gpu-w3-build/libAmethystGpuW3.a",
@@ -4684,9 +4684,9 @@ reads = []
 name = "preflight.py"
 args = ["--pinned", "--builder", "build-gpu-g9a.py"]
 started_by = "run-archive.py"
-seconds = 9.0
-cpu_seconds = 42.6
-largest_program_mb = 226
+seconds = 9.4
+cpu_seconds = 42.9
+largest_program_mb = 217
 compiler_runs = 81
 archives = ["BootLog.o", "BootLogStandins.o", "AmethystCpuIdle.o", "BootLogMonitor.o", "BootCrashExport.o"]
 reads = [
@@ -4946,58 +4946,58 @@ reads = [
   "project:.scratch/gpu-src/ArmSmmu4K/ArmSmmu4KStreams.h",
   "project:.scratch/gpu-src/ArmSmmu4K/ArmSmmu4KTableMemory.c",
   "project:.scratch/gpu-src/ArmSmmu4K/ArmSmmu4KTableMemory.h",
-  "project:.scratch/gpu-src/NativeAdreno-2f09394/NativeAdrenoA740HwInit.h",
-  "project:.scratch/gpu-src/NativeAdreno-2f09394/NativeAdrenoA810HwInit.h",
-  "project:.scratch/gpu-src/NativeAdreno-2f09394/NativeAdrenoABI.h",
-  "project:.scratch/gpu-src/NativeAdreno-2f09394/NativeAdrenoBusy.h",
-  "project:.scratch/gpu-src/NativeAdreno-2f09394/NativeAdrenoCapture.h",
-  "project:.scratch/gpu-src/NativeAdreno-2f09394/NativeAdrenoCpInit.cpp",
-  "project:.scratch/gpu-src/NativeAdreno-2f09394/NativeAdrenoCpInit.h",
-  "project:.scratch/gpu-src/NativeAdreno-2f09394/NativeAdrenoCpu.cpp",
-  "project:.scratch/gpu-src/NativeAdreno-2f09394/NativeAdrenoDiag.h",
-  "project:.scratch/gpu-src/NativeAdreno-2f09394/NativeAdrenoFault.h",
-  "project:.scratch/gpu-src/NativeAdreno-2f09394/NativeAdrenoGmuContext.cpp",
-  "project:.scratch/gpu-src/NativeAdreno-2f09394/NativeAdrenoGmuContext.h",
-  "project:.scratch/gpu-src/NativeAdreno-2f09394/NativeAdrenoGmuMemory.cpp",
-  "project:.scratch/gpu-src/NativeAdreno-2f09394/NativeAdrenoGmuMemory.h",
-  "project:.scratch/gpu-src/NativeAdreno-2f09394/NativeAdrenoGpuContext.cpp",
-  "project:.scratch/gpu-src/NativeAdreno-2f09394/NativeAdrenoGpuContext.h",
-  "project:.scratch/gpu-src/NativeAdreno-2f09394/NativeAdrenoHandleIndex.h",
-  "project:.scratch/gpu-src/NativeAdreno-2f09394/NativeAdrenoHang.h",
-  "project:.scratch/gpu-src/NativeAdreno-2f09394/NativeAdrenoLongWait.h",
-  "project:.scratch/gpu-src/NativeAdreno-2f09394/NativeAdrenoMapHere.h",
-  "project:.scratch/gpu-src/NativeAdreno-2f09394/NativeAdrenoMemory.cpp",
-  "project:.scratch/gpu-src/NativeAdreno-2f09394/NativeAdrenoMemory.h",
-  "project:.scratch/gpu-src/NativeAdreno-2f09394/NativeAdrenoPluginChoice.h",
-  "project:.scratch/gpu-src/NativeAdreno-2f09394/NativeAdrenoProfile.cpp",
-  "project:.scratch/gpu-src/NativeAdreno-2f09394/NativeAdrenoProfile.h",
-  "project:.scratch/gpu-src/NativeAdreno-2f09394/NativeAdrenoPublish.cpp",
-  "project:.scratch/gpu-src/NativeAdreno-2f09394/NativeAdrenoPwrup.cpp",
-  "project:.scratch/gpu-src/NativeAdreno-2f09394/NativeAdrenoPwrup.h",
-  "project:.scratch/gpu-src/NativeAdreno-2f09394/NativeAdrenoPwrupRegs.h",
-  "project:.scratch/gpu-src/NativeAdreno-2f09394/NativeAdrenoRegisters.h",
-  "project:.scratch/gpu-src/NativeAdreno-2f09394/NativeAdrenoRing.cpp",
-  "project:.scratch/gpu-src/NativeAdreno-2f09394/NativeAdrenoRing.h",
-  "project:.scratch/gpu-src/NativeAdreno-2f09394/NativeAdrenoSha256.cpp",
-  "project:.scratch/gpu-src/NativeAdreno-2f09394/NativeAdrenoSha256.h",
-  "project:.scratch/gpu-src/NativeAdreno-2f09394/NativeAdrenoShaderLog.h",
-  "project:.scratch/gpu-src/NativeAdreno-2f09394/NativeAdrenoSink.h",
-  "project:.scratch/gpu-src/NativeAdreno-2f09394/NativeAdrenoSmmuContext.cpp",
-  "project:.scratch/gpu-src/NativeAdreno-2f09394/NativeAdrenoSmmuContext.h",
-  "project:.scratch/gpu-src/NativeAdreno-2f09394/NativeAdrenoSmmuMemory.cpp",
-  "project:.scratch/gpu-src/NativeAdreno-2f09394/NativeAdrenoSmmuMemory.h",
-  "project:.scratch/gpu-src/NativeAdreno-2f09394/NativeAdrenoStatus.h",
-  "project:.scratch/gpu-src/NativeAdreno-2f09394/NativeAdrenoStatusLog.h",
-  "project:.scratch/gpu-src/NativeAdreno-2f09394/NativeAdrenoSubmit.cpp",
-  "project:.scratch/gpu-src/NativeAdreno-2f09394/NativeAdrenoSubmit.h",
-  "project:.scratch/gpu-src/NativeAdreno-2f09394/NativeAdrenoTimer.cpp",
-  "project:.scratch/gpu-src/NativeAdreno-2f09394/NativeAdrenoTimer.h",
-  "project:.scratch/gpu-src/NativeAdreno-2f09394/NativeAdrenoTurn.h",
-  "project:.scratch/gpu-src/NativeAdreno-2f09394/NativeAdrenoUserClient.cpp",
-  "project:.scratch/gpu-src/NativeAdreno-2f09394/NativeAdrenoUserClient.h",
-  "project:.scratch/gpu-src/NativeAdreno-2f09394/NativeAdrenoVm.cpp",
-  "project:.scratch/gpu-src/NativeAdreno-2f09394/NativeAdrenoVm.h",
-  "project:.scratch/gpu-src/NativeAdreno-2f09394/NativeAdrenoVmAlias.h",
+  "project:.scratch/gpu-src/NativeAdreno-1c6147f/NativeAdrenoA740HwInit.h",
+  "project:.scratch/gpu-src/NativeAdreno-1c6147f/NativeAdrenoA810HwInit.h",
+  "project:.scratch/gpu-src/NativeAdreno-1c6147f/NativeAdrenoABI.h",
+  "project:.scratch/gpu-src/NativeAdreno-1c6147f/NativeAdrenoBusy.h",
+  "project:.scratch/gpu-src/NativeAdreno-1c6147f/NativeAdrenoCapture.h",
+  "project:.scratch/gpu-src/NativeAdreno-1c6147f/NativeAdrenoCpInit.cpp",
+  "project:.scratch/gpu-src/NativeAdreno-1c6147f/NativeAdrenoCpInit.h",
+  "project:.scratch/gpu-src/NativeAdreno-1c6147f/NativeAdrenoCpu.cpp",
+  "project:.scratch/gpu-src/NativeAdreno-1c6147f/NativeAdrenoDiag.h",
+  "project:.scratch/gpu-src/NativeAdreno-1c6147f/NativeAdrenoFault.h",
+  "project:.scratch/gpu-src/NativeAdreno-1c6147f/NativeAdrenoGmuContext.cpp",
+  "project:.scratch/gpu-src/NativeAdreno-1c6147f/NativeAdrenoGmuContext.h",
+  "project:.scratch/gpu-src/NativeAdreno-1c6147f/NativeAdrenoGmuMemory.cpp",
+  "project:.scratch/gpu-src/NativeAdreno-1c6147f/NativeAdrenoGmuMemory.h",
+  "project:.scratch/gpu-src/NativeAdreno-1c6147f/NativeAdrenoGpuContext.cpp",
+  "project:.scratch/gpu-src/NativeAdreno-1c6147f/NativeAdrenoGpuContext.h",
+  "project:.scratch/gpu-src/NativeAdreno-1c6147f/NativeAdrenoHandleIndex.h",
+  "project:.scratch/gpu-src/NativeAdreno-1c6147f/NativeAdrenoHang.h",
+  "project:.scratch/gpu-src/NativeAdreno-1c6147f/NativeAdrenoLongWait.h",
+  "project:.scratch/gpu-src/NativeAdreno-1c6147f/NativeAdrenoMapHere.h",
+  "project:.scratch/gpu-src/NativeAdreno-1c6147f/NativeAdrenoMemory.cpp",
+  "project:.scratch/gpu-src/NativeAdreno-1c6147f/NativeAdrenoMemory.h",
+  "project:.scratch/gpu-src/NativeAdreno-1c6147f/NativeAdrenoPluginChoice.h",
+  "project:.scratch/gpu-src/NativeAdreno-1c6147f/NativeAdrenoProfile.cpp",
+  "project:.scratch/gpu-src/NativeAdreno-1c6147f/NativeAdrenoProfile.h",
+  "project:.scratch/gpu-src/NativeAdreno-1c6147f/NativeAdrenoPublish.cpp",
+  "project:.scratch/gpu-src/NativeAdreno-1c6147f/NativeAdrenoPwrup.cpp",
+  "project:.scratch/gpu-src/NativeAdreno-1c6147f/NativeAdrenoPwrup.h",
+  "project:.scratch/gpu-src/NativeAdreno-1c6147f/NativeAdrenoPwrupRegs.h",
+  "project:.scratch/gpu-src/NativeAdreno-1c6147f/NativeAdrenoRegisters.h",
+  "project:.scratch/gpu-src/NativeAdreno-1c6147f/NativeAdrenoRing.cpp",
+  "project:.scratch/gpu-src/NativeAdreno-1c6147f/NativeAdrenoRing.h",
+  "project:.scratch/gpu-src/NativeAdreno-1c6147f/NativeAdrenoSha256.cpp",
+  "project:.scratch/gpu-src/NativeAdreno-1c6147f/NativeAdrenoSha256.h",
+  "project:.scratch/gpu-src/NativeAdreno-1c6147f/NativeAdrenoShaderLog.h",
+  "project:.scratch/gpu-src/NativeAdreno-1c6147f/NativeAdrenoSink.h",
+  "project:.scratch/gpu-src/NativeAdreno-1c6147f/NativeAdrenoSmmuContext.cpp",
+  "project:.scratch/gpu-src/NativeAdreno-1c6147f/NativeAdrenoSmmuContext.h",
+  "project:.scratch/gpu-src/NativeAdreno-1c6147f/NativeAdrenoSmmuMemory.cpp",
+  "project:.scratch/gpu-src/NativeAdreno-1c6147f/NativeAdrenoSmmuMemory.h",
+  "project:.scratch/gpu-src/NativeAdreno-1c6147f/NativeAdrenoStatus.h",
+  "project:.scratch/gpu-src/NativeAdreno-1c6147f/NativeAdrenoStatusLog.h",
+  "project:.scratch/gpu-src/NativeAdreno-1c6147f/NativeAdrenoSubmit.cpp",
+  "project:.scratch/gpu-src/NativeAdreno-1c6147f/NativeAdrenoSubmit.h",
+  "project:.scratch/gpu-src/NativeAdreno-1c6147f/NativeAdrenoTimer.cpp",
+  "project:.scratch/gpu-src/NativeAdreno-1c6147f/NativeAdrenoTimer.h",
+  "project:.scratch/gpu-src/NativeAdreno-1c6147f/NativeAdrenoTurn.h",
+  "project:.scratch/gpu-src/NativeAdreno-1c6147f/NativeAdrenoUserClient.cpp",
+  "project:.scratch/gpu-src/NativeAdreno-1c6147f/NativeAdrenoUserClient.h",
+  "project:.scratch/gpu-src/NativeAdreno-1c6147f/NativeAdrenoVm.cpp",
+  "project:.scratch/gpu-src/NativeAdreno-1c6147f/NativeAdrenoVm.h",
+  "project:.scratch/gpu-src/NativeAdreno-1c6147f/NativeAdrenoVmAlias.h",
   "project:.scratch/sm7635-reference/kits/Sm7635Platform/ShengGmu.c",
   "project:.scratch/sm7635-reference/kits/Sm7635Platform/ShengGmu.h",
   "project:.scratch/sm7635-reference/kits/Sm7635Platform/ShengGmuCommandDb.c",
@@ -5995,8 +5995,8 @@ reads = [
 name = "build-gpu-g9a.py"
 args = []
 started_by = "run-archive.py"
-seconds = 167.1
-cpu_seconds = 643.8
+seconds = 160.4
+cpu_seconds = 621.4
 largest_program_mb = 638
 compiler_runs = 0
 archives = []
@@ -6017,8 +6017,8 @@ reads = [
 name = "check-map-here.py"
 args = []
 started_by = "build-gpu-g9a.py"
-seconds = 7.2
-cpu_seconds = 40.8
+seconds = 7.0
+cpu_seconds = 40.2
 largest_program_mb = 181
 compiler_runs = 25
 archives = []
@@ -6139,7 +6139,6 @@ reads = [
   "kit:drivers/Adreno740/tests/test_vm_alias.cpp",
   "kit:drivers/Adreno740/tests/test_vm_tree.cpp",
   "kit:scripts/log/__pycache__/check-boot1.cpython-314.pyc",
-  "kit:scripts/log/check-boot1.py",
   "kit:scripts/log/check-map-here.py",
   "project:.scratch/gpu-src/ArmSmmu4K/ArmSmmu4K.c",
   "project:.scratch/gpu-src/ArmSmmu4K/ArmSmmu4KAudit.c",
@@ -6155,8 +6154,8 @@ reads = [
 name = "check-plugin-choice.py"
 args = []
 started_by = "build-gpu-g9a.py"
-seconds = 5.5
-cpu_seconds = 30.0
+seconds = 5.3
+cpu_seconds = 29.0
 largest_program_mb = 172
 compiler_runs = 48
 archives = []
@@ -6179,7 +6178,7 @@ name = "check-g9a-fallback.py"
 args = []
 started_by = "build-gpu-g9a.py"
 seconds = 2.0
-cpu_seconds = 9.1
+cpu_seconds = 8.9
 largest_program_mb = 172
 compiler_runs = 9
 archives = []
@@ -6197,14 +6196,15 @@ reads = [
 name = "check-g9a-frame.py"
 args = []
 started_by = "build-gpu-g9a.py"
-seconds = 4.1
-cpu_seconds = 12.0
+seconds = 4.3
+cpu_seconds = 12.4
 largest_program_mb = 188
 compiler_runs = 9
 archives = []
 reads = [
   "kit:drivers/Adreno740/NativeAdrenoPluginChoice.h",
   "kit:drivers/Adreno740/NativeAdrenoPublish.cpp",
+  "kit:drivers/Adreno740/NativeAdrenoShaderLog.h",
   "kit:drivers/NativeMobileDisplay/NativeGOPDamage.h",
   "kit:drivers/NativeMobileDisplay/NativeGOPGate.h",
   "kit:drivers/NativeMobileDisplay/NativeGOPPresenter.cpp",
@@ -6233,10 +6233,10 @@ reads = [
 name = "check-shader-log.py"
 args = []
 started_by = "build-gpu-g9a.py"
-seconds = 32.3
-cpu_seconds = 183.6
-largest_program_mb = 191
-compiler_runs = 166
+seconds = 33.4
+cpu_seconds = 194.8
+largest_program_mb = 194
+compiler_runs = 177
 archives = []
 reads = [
   "kit:drivers/Adreno740/NativeAdrenoPublish.cpp",
@@ -6255,8 +6255,8 @@ reads = [
 name = "check-fault.py"
 args = []
 started_by = "build-gpu-g9a.py"
-seconds = 58.1
-cpu_seconds = 266.5
+seconds = 52.4
+cpu_seconds = 240.5
 largest_program_mb = 638
 compiler_runs = 75
 archives = []
@@ -6404,9 +6404,9 @@ reads = [
 name = "check-long-wait.py"
 args = []
 started_by = "build-gpu-g9a.py"
-seconds = 39.7
-cpu_seconds = 36.3
-largest_program_mb = 216
+seconds = 39.5
+cpu_seconds = 35.5
+largest_program_mb = 217
 compiler_runs = 35
 archives = []
 reads = [
@@ -6545,9 +6545,9 @@ reads = [
 name = "check-hold.py"
 args = []
 started_by = "build-gpu-g9a.py"
-seconds = 13.1
-cpu_seconds = 49.4
-largest_program_mb = 167
+seconds = 11.8
+cpu_seconds = 45.1
+largest_program_mb = 168
 compiler_runs = 21
 archives = []
 reads = [
@@ -6576,9 +6576,9 @@ reads = [
 name = "check-surface-maker.py"
 args = []
 started_by = "build-gpu-g9a.py"
-seconds = 4.8
-cpu_seconds = 16.2
-largest_program_mb = 165
+seconds = 4.5
+cpu_seconds = 15.0
+largest_program_mb = 178
 compiler_runs = 47
 archives = []
 reads = [
@@ -6595,8 +6595,8 @@ reads = [
 name = "build-gpu-gr2f.py"
 args = []
 started_by = "build-gpu-g9a.py"
-seconds = 118.8
-cpu_seconds = 526.6
+seconds = 110.3
+cpu_seconds = 472.9
 largest_program_mb = 638
 compiler_runs = 0
 archives = []
@@ -6606,8 +6606,8 @@ reads = ["kit:scripts/log/build-gpu-gr2f.py", "kit:scripts/log/check-vm-tree.py"
 name = "check-vm-tree.py"
 args = []
 started_by = "build-gpu-gr2f.py"
-seconds = 118.8
-cpu_seconds = 526.6
+seconds = 110.3
+cpu_seconds = 472.8
 largest_program_mb = 444
 compiler_runs = 8
 archives = []
@@ -6740,11 +6740,288 @@ reads = [
 
 [[script]]
 name = "check-vm-tree.py"
+args = ["same", "board"]
+started_by = "check-vm-tree.py"
+seconds = 28.6
+cpu_seconds = 61.1
+largest_program_mb = 444
+compiler_runs = 9
+archives = []
+reads = [
+  "kit:drivers/Adreno740/NativeAdrenoA740HwInit.h",
+  "kit:drivers/Adreno740/NativeAdrenoA810HwInit.h",
+  "kit:drivers/Adreno740/NativeAdrenoABI.h",
+  "kit:drivers/Adreno740/NativeAdrenoAccelerator.cpp",
+  "kit:drivers/Adreno740/NativeAdrenoBoard.cpp",
+  "kit:drivers/Adreno740/NativeAdrenoBoard.h",
+  "kit:drivers/Adreno740/NativeAdrenoBusy.h",
+  "kit:drivers/Adreno740/NativeAdrenoCapture.h",
+  "kit:drivers/Adreno740/NativeAdrenoClient.cpp",
+  "kit:drivers/Adreno740/NativeAdrenoClient.h",
+  "kit:drivers/Adreno740/NativeAdrenoCpInit.cpp",
+  "kit:drivers/Adreno740/NativeAdrenoCpInit.h",
+  "kit:drivers/Adreno740/NativeAdrenoCpu.cpp",
+  "kit:drivers/Adreno740/NativeAdrenoDiag.h",
+  "kit:drivers/Adreno740/NativeAdrenoFault.h",
+  "kit:drivers/Adreno740/NativeAdrenoFirmware.cpp",
+  "kit:drivers/Adreno740/NativeAdrenoFirmware.h",
+  "kit:drivers/Adreno740/NativeAdrenoFirmwareDefaults.cpp",
+  "kit:drivers/Adreno740/NativeAdrenoGmuConfig.cpp",
+  "kit:drivers/Adreno740/NativeAdrenoGmuConfig.h",
+  "kit:drivers/Adreno740/NativeAdrenoGmuContext.cpp",
+  "kit:drivers/Adreno740/NativeAdrenoGmuContext.h",
+  "kit:drivers/Adreno740/NativeAdrenoGmuMemory.cpp",
+  "kit:drivers/Adreno740/NativeAdrenoGmuMemory.h",
+  "kit:drivers/Adreno740/NativeAdrenoGmuPlatform.cpp",
+  "kit:drivers/Adreno740/NativeAdrenoGmuPlatform.h",
+  "kit:drivers/Adreno740/NativeAdrenoGmuService.cpp",
+  "kit:drivers/Adreno740/NativeAdrenoGmuService.h",
+  "kit:drivers/Adreno740/NativeAdrenoGpu.cpp",
+  "kit:drivers/Adreno740/NativeAdrenoGpu.h",
+  "kit:drivers/Adreno740/NativeAdrenoGpuContext.cpp",
+  "kit:drivers/Adreno740/NativeAdrenoGpuContext.h",
+  "kit:drivers/Adreno740/NativeAdrenoHandleIndex.h",
+  "kit:drivers/Adreno740/NativeAdrenoHang.h",
+  "kit:drivers/Adreno740/NativeAdrenoIrq.cpp",
+  "kit:drivers/Adreno740/NativeAdrenoIrq.h",
+  "kit:drivers/Adreno740/NativeAdrenoKernelTime.cpp",
+  "kit:drivers/Adreno740/NativeAdrenoKernelTime.h",
+  "kit:drivers/Adreno740/NativeAdrenoLongWait.h",
+  "kit:drivers/Adreno740/NativeAdrenoMapHere.h",
+  "kit:drivers/Adreno740/NativeAdrenoMemory.cpp",
+  "kit:drivers/Adreno740/NativeAdrenoMemory.h",
+  "kit:drivers/Adreno740/NativeAdrenoPluginChoice.h",
+  "kit:drivers/Adreno740/NativeAdrenoProfile.cpp",
+  "kit:drivers/Adreno740/NativeAdrenoProfile.h",
+  "kit:drivers/Adreno740/NativeAdrenoPublish.cpp",
+  "kit:drivers/Adreno740/NativeAdrenoPwrup.cpp",
+  "kit:drivers/Adreno740/NativeAdrenoPwrup.h",
+  "kit:drivers/Adreno740/NativeAdrenoPwrupRegs.h",
+  "kit:drivers/Adreno740/NativeAdrenoRegisters.h",
+  "kit:drivers/Adreno740/NativeAdrenoRing.cpp",
+  "kit:drivers/Adreno740/NativeAdrenoRing.h",
+  "kit:drivers/Adreno740/NativeAdrenoService.cpp",
+  "kit:drivers/Adreno740/NativeAdrenoSha256.cpp",
+  "kit:drivers/Adreno740/NativeAdrenoSha256.h",
+  "kit:drivers/Adreno740/NativeAdrenoShaderLog.h",
+  "kit:drivers/Adreno740/NativeAdrenoSink.h",
+  "kit:drivers/Adreno740/NativeAdrenoSmmuContext.cpp",
+  "kit:drivers/Adreno740/NativeAdrenoSmmuContext.h",
+  "kit:drivers/Adreno740/NativeAdrenoSmmuMemory.cpp",
+  "kit:drivers/Adreno740/NativeAdrenoSmmuMemory.h",
+  "kit:drivers/Adreno740/NativeAdrenoSmmuService.cpp",
+  "kit:drivers/Adreno740/NativeAdrenoSmmuService.h",
+  "kit:drivers/Adreno740/NativeAdrenoStatus.h",
+  "kit:drivers/Adreno740/NativeAdrenoStatusLog.h",
+  "kit:drivers/Adreno740/NativeAdrenoSubmit.cpp",
+  "kit:drivers/Adreno740/NativeAdrenoSubmit.h",
+  "kit:drivers/Adreno740/NativeAdrenoTimer.cpp",
+  "kit:drivers/Adreno740/NativeAdrenoTimer.h",
+  "kit:drivers/Adreno740/NativeAdrenoTurn.h",
+  "kit:drivers/Adreno740/NativeAdrenoUserClient.cpp",
+  "kit:drivers/Adreno740/NativeAdrenoUserClient.h",
+  "kit:drivers/Adreno740/NativeAdrenoVm.cpp",
+  "kit:drivers/Adreno740/NativeAdrenoVm.h",
+  "kit:drivers/Adreno740/NativeAdrenoVmAlias.h",
+  "kit:drivers/Adreno740/tests/XnuMemoryFixture.h",
+  "kit:drivers/Adreno740/tests/sink_host.h",
+  "kit:drivers/Adreno740/tests/sink_stubs.cpp",
+  "kit:drivers/Adreno740/tests/test_a810_hwinit.cpp",
+  "kit:drivers/Adreno740/tests/test_bo_live.cpp",
+  "kit:drivers/Adreno740/tests/test_board.cpp",
+  "kit:drivers/Adreno740/tests/test_capture.cpp",
+  "kit:drivers/Adreno740/tests/test_client.cpp",
+  "kit:drivers/Adreno740/tests/test_cpinit.cpp",
+  "kit:drivers/Adreno740/tests/test_fault.cpp",
+  "kit:drivers/Adreno740/tests/test_gen8.cpp",
+  "kit:drivers/Adreno740/tests/test_gmuconfig.cpp",
+  "kit:drivers/Adreno740/tests/test_gmuctx.cpp",
+  "kit:drivers/Adreno740/tests/test_gmumap.cpp",
+  "kit:drivers/Adreno740/tests/test_gmumem.cpp",
+  "kit:drivers/Adreno740/tests/test_gmuplatform.cpp",
+  "kit:drivers/Adreno740/tests/test_gpu.cpp",
+  "kit:drivers/Adreno740/tests/test_gpuctx.cpp",
+  "kit:drivers/Adreno740/tests/test_hang.cpp",
+  "kit:drivers/Adreno740/tests/test_irq.cpp",
+  "kit:drivers/Adreno740/tests/test_map_here.cpp",
+  "kit:drivers/Adreno740/tests/test_memory.cpp",
+  "kit:drivers/Adreno740/tests/test_plugin_choice.cpp",
+  "kit:drivers/Adreno740/tests/test_pool.cpp",
+  "kit:drivers/Adreno740/tests/test_profile.cpp",
+  "kit:drivers/Adreno740/tests/test_pwrup.cpp",
+  "kit:drivers/Adreno740/tests/test_reset.cpp",
+  "kit:drivers/Adreno740/tests/test_ring.cpp",
+  "kit:drivers/Adreno740/tests/test_sha256.cpp",
+  "kit:drivers/Adreno740/tests/test_shader_log.cpp",
+  "kit:drivers/Adreno740/tests/test_sink.cpp",
+  "kit:drivers/Adreno740/tests/test_smmu_memory.cpp",
+  "kit:drivers/Adreno740/tests/test_smmuctx.cpp",
+  "kit:drivers/Adreno740/tests/test_submit.cpp",
+  "kit:drivers/Adreno740/tests/test_system_memory.cpp",
+  "kit:drivers/Adreno740/tests/test_timer.cpp",
+  "kit:drivers/Adreno740/tests/test_userclient.cpp",
+  "kit:drivers/Adreno740/tests/test_vm.cpp",
+  "kit:drivers/Adreno740/tests/test_vm_alias.cpp",
+  "kit:drivers/Adreno740/tests/test_vm_tree.cpp",
+  "kit:drivers/NativeMobileDisplay/NativeLegacyDisplay.cpp",
+  "kit:patches/xnu/series",
+  "kit:scripts/log/AmethystGpuCxProbe.cpp",
+  "kit:scripts/log/__pycache__/check-boot1.cpython-314.pyc",
+  "kit:scripts/log/build-gpu-g8b3.py",
+  "kit:scripts/log/check-vm-tree.py",
+  "kit:scripts/log/run-archive.py",
+  "project:.scratch/gpu-src/ArmSmmu4K/ArmSmmu4K.c",
+  "project:.scratch/gpu-src/ArmSmmu4K/ArmSmmu4KAudit.c",
+  "project:.scratch/gpu-src/ArmSmmu4K/ArmSmmu4KContext.c",
+  "project:.scratch/gpu-src/ArmSmmu4K/ArmSmmu4KLive.c",
+  "project:.scratch/gpu-src/ArmSmmu4K/ArmSmmu4KProgram.c",
+  "project:.scratch/gpu-src/ArmSmmu4K/ArmSmmu4KStreams.c",
+  "project:.scratch/gpu-src/ArmSmmu4K/ArmSmmu4KTableMemory.c",
+]
+
+[[script]]
+name = "check-vm-tree.py"
+args = ["faults", "mut"]
+started_by = "check-vm-tree.py"
+seconds = 72.4
+cpu_seconds = 197.2
+largest_program_mb = 347
+compiler_runs = 32
+archives = []
+reads = [
+  "kit:drivers/Adreno740/NativeAdrenoA740HwInit.h",
+  "kit:drivers/Adreno740/NativeAdrenoA810HwInit.h",
+  "kit:drivers/Adreno740/NativeAdrenoABI.h",
+  "kit:drivers/Adreno740/NativeAdrenoAccelerator.cpp",
+  "kit:drivers/Adreno740/NativeAdrenoBoard.cpp",
+  "kit:drivers/Adreno740/NativeAdrenoBoard.h",
+  "kit:drivers/Adreno740/NativeAdrenoBusy.h",
+  "kit:drivers/Adreno740/NativeAdrenoCapture.h",
+  "kit:drivers/Adreno740/NativeAdrenoClient.cpp",
+  "kit:drivers/Adreno740/NativeAdrenoClient.h",
+  "kit:drivers/Adreno740/NativeAdrenoCpInit.cpp",
+  "kit:drivers/Adreno740/NativeAdrenoCpInit.h",
+  "kit:drivers/Adreno740/NativeAdrenoCpu.cpp",
+  "kit:drivers/Adreno740/NativeAdrenoDiag.h",
+  "kit:drivers/Adreno740/NativeAdrenoFault.h",
+  "kit:drivers/Adreno740/NativeAdrenoFirmware.cpp",
+  "kit:drivers/Adreno740/NativeAdrenoFirmware.h",
+  "kit:drivers/Adreno740/NativeAdrenoFirmwareDefaults.cpp",
+  "kit:drivers/Adreno740/NativeAdrenoGmuConfig.cpp",
+  "kit:drivers/Adreno740/NativeAdrenoGmuConfig.h",
+  "kit:drivers/Adreno740/NativeAdrenoGmuContext.cpp",
+  "kit:drivers/Adreno740/NativeAdrenoGmuContext.h",
+  "kit:drivers/Adreno740/NativeAdrenoGmuMemory.cpp",
+  "kit:drivers/Adreno740/NativeAdrenoGmuMemory.h",
+  "kit:drivers/Adreno740/NativeAdrenoGmuPlatform.cpp",
+  "kit:drivers/Adreno740/NativeAdrenoGmuPlatform.h",
+  "kit:drivers/Adreno740/NativeAdrenoGmuService.cpp",
+  "kit:drivers/Adreno740/NativeAdrenoGmuService.h",
+  "kit:drivers/Adreno740/NativeAdrenoGpu.cpp",
+  "kit:drivers/Adreno740/NativeAdrenoGpu.h",
+  "kit:drivers/Adreno740/NativeAdrenoGpuContext.cpp",
+  "kit:drivers/Adreno740/NativeAdrenoGpuContext.h",
+  "kit:drivers/Adreno740/NativeAdrenoHandleIndex.h",
+  "kit:drivers/Adreno740/NativeAdrenoHang.h",
+  "kit:drivers/Adreno740/NativeAdrenoIrq.cpp",
+  "kit:drivers/Adreno740/NativeAdrenoIrq.h",
+  "kit:drivers/Adreno740/NativeAdrenoKernelTime.cpp",
+  "kit:drivers/Adreno740/NativeAdrenoKernelTime.h",
+  "kit:drivers/Adreno740/NativeAdrenoLongWait.h",
+  "kit:drivers/Adreno740/NativeAdrenoMapHere.h",
+  "kit:drivers/Adreno740/NativeAdrenoMemory.cpp",
+  "kit:drivers/Adreno740/NativeAdrenoMemory.h",
+  "kit:drivers/Adreno740/NativeAdrenoPluginChoice.h",
+  "kit:drivers/Adreno740/NativeAdrenoProfile.cpp",
+  "kit:drivers/Adreno740/NativeAdrenoProfile.h",
+  "kit:drivers/Adreno740/NativeAdrenoPublish.cpp",
+  "kit:drivers/Adreno740/NativeAdrenoPwrup.cpp",
+  "kit:drivers/Adreno740/NativeAdrenoPwrup.h",
+  "kit:drivers/Adreno740/NativeAdrenoPwrupRegs.h",
+  "kit:drivers/Adreno740/NativeAdrenoRegisters.h",
+  "kit:drivers/Adreno740/NativeAdrenoRing.cpp",
+  "kit:drivers/Adreno740/NativeAdrenoRing.h",
+  "kit:drivers/Adreno740/NativeAdrenoService.cpp",
+  "kit:drivers/Adreno740/NativeAdrenoSha256.cpp",
+  "kit:drivers/Adreno740/NativeAdrenoSha256.h",
+  "kit:drivers/Adreno740/NativeAdrenoShaderLog.h",
+  "kit:drivers/Adreno740/NativeAdrenoSink.h",
+  "kit:drivers/Adreno740/NativeAdrenoSmmuContext.cpp",
+  "kit:drivers/Adreno740/NativeAdrenoSmmuContext.h",
+  "kit:drivers/Adreno740/NativeAdrenoSmmuMemory.cpp",
+  "kit:drivers/Adreno740/NativeAdrenoSmmuMemory.h",
+  "kit:drivers/Adreno740/NativeAdrenoSmmuService.cpp",
+  "kit:drivers/Adreno740/NativeAdrenoSmmuService.h",
+  "kit:drivers/Adreno740/NativeAdrenoStatus.h",
+  "kit:drivers/Adreno740/NativeAdrenoStatusLog.h",
+  "kit:drivers/Adreno740/NativeAdrenoSubmit.cpp",
+  "kit:drivers/Adreno740/NativeAdrenoSubmit.h",
+  "kit:drivers/Adreno740/NativeAdrenoTimer.cpp",
+  "kit:drivers/Adreno740/NativeAdrenoTimer.h",
+  "kit:drivers/Adreno740/NativeAdrenoTurn.h",
+  "kit:drivers/Adreno740/NativeAdrenoUserClient.cpp",
+  "kit:drivers/Adreno740/NativeAdrenoUserClient.h",
+  "kit:drivers/Adreno740/NativeAdrenoVm.cpp",
+  "kit:drivers/Adreno740/NativeAdrenoVm.h",
+  "kit:drivers/Adreno740/NativeAdrenoVmAlias.h",
+  "kit:drivers/Adreno740/tests/XnuMemoryFixture.h",
+  "kit:drivers/Adreno740/tests/sink_host.h",
+  "kit:drivers/Adreno740/tests/sink_stubs.cpp",
+  "kit:drivers/Adreno740/tests/test_a810_hwinit.cpp",
+  "kit:drivers/Adreno740/tests/test_bo_live.cpp",
+  "kit:drivers/Adreno740/tests/test_board.cpp",
+  "kit:drivers/Adreno740/tests/test_capture.cpp",
+  "kit:drivers/Adreno740/tests/test_client.cpp",
+  "kit:drivers/Adreno740/tests/test_cpinit.cpp",
+  "kit:drivers/Adreno740/tests/test_fault.cpp",
+  "kit:drivers/Adreno740/tests/test_gen8.cpp",
+  "kit:drivers/Adreno740/tests/test_gmuconfig.cpp",
+  "kit:drivers/Adreno740/tests/test_gmuctx.cpp",
+  "kit:drivers/Adreno740/tests/test_gmumap.cpp",
+  "kit:drivers/Adreno740/tests/test_gmumem.cpp",
+  "kit:drivers/Adreno740/tests/test_gmuplatform.cpp",
+  "kit:drivers/Adreno740/tests/test_gpu.cpp",
+  "kit:drivers/Adreno740/tests/test_gpuctx.cpp",
+  "kit:drivers/Adreno740/tests/test_hang.cpp",
+  "kit:drivers/Adreno740/tests/test_irq.cpp",
+  "kit:drivers/Adreno740/tests/test_map_here.cpp",
+  "kit:drivers/Adreno740/tests/test_memory.cpp",
+  "kit:drivers/Adreno740/tests/test_plugin_choice.cpp",
+  "kit:drivers/Adreno740/tests/test_pool.cpp",
+  "kit:drivers/Adreno740/tests/test_profile.cpp",
+  "kit:drivers/Adreno740/tests/test_pwrup.cpp",
+  "kit:drivers/Adreno740/tests/test_reset.cpp",
+  "kit:drivers/Adreno740/tests/test_ring.cpp",
+  "kit:drivers/Adreno740/tests/test_sha256.cpp",
+  "kit:drivers/Adreno740/tests/test_shader_log.cpp",
+  "kit:drivers/Adreno740/tests/test_sink.cpp",
+  "kit:drivers/Adreno740/tests/test_smmu_memory.cpp",
+  "kit:drivers/Adreno740/tests/test_smmuctx.cpp",
+  "kit:drivers/Adreno740/tests/test_submit.cpp",
+  "kit:drivers/Adreno740/tests/test_system_memory.cpp",
+  "kit:drivers/Adreno740/tests/test_timer.cpp",
+  "kit:drivers/Adreno740/tests/test_userclient.cpp",
+  "kit:drivers/Adreno740/tests/test_vm.cpp",
+  "kit:drivers/Adreno740/tests/test_vm_alias.cpp",
+  "kit:drivers/Adreno740/tests/test_vm_tree.cpp",
+  "kit:scripts/log/__pycache__/check-boot1.cpython-314.pyc",
+  "kit:scripts/log/check-vm-tree.py",
+  "project:.scratch/gpu-src/ArmSmmu4K/ArmSmmu4K.c",
+  "project:.scratch/gpu-src/ArmSmmu4K/ArmSmmu4KAudit.c",
+  "project:.scratch/gpu-src/ArmSmmu4K/ArmSmmu4KContext.c",
+  "project:.scratch/gpu-src/ArmSmmu4K/ArmSmmu4KLive.c",
+  "project:.scratch/gpu-src/ArmSmmu4K/ArmSmmu4KProgram.c",
+  "project:.scratch/gpu-src/ArmSmmu4K/ArmSmmu4KStreams.c",
+  "project:.scratch/gpu-src/ArmSmmu4K/ArmSmmu4KTableMemory.c",
+]
+
+[[script]]
+name = "check-vm-tree.py"
 args = ["old"]
 started_by = "check-vm-tree.py"
-seconds = 77.5
-cpu_seconds = 196.9
-largest_program_mb = 345
+seconds = 68.4
+cpu_seconds = 176.5
+largest_program_mb = 347
 compiler_runs = 54
 archives = []
 reads = [
@@ -6889,285 +7166,8 @@ reads = [
 ]
 
 [[script]]
-name = "check-vm-tree.py"
-args = ["faults", "mut"]
-started_by = "check-vm-tree.py"
-seconds = 81.0
-cpu_seconds = 221.8
-largest_program_mb = 347
-compiler_runs = 32
-archives = []
-reads = [
-  "kit:drivers/Adreno740/NativeAdrenoA740HwInit.h",
-  "kit:drivers/Adreno740/NativeAdrenoA810HwInit.h",
-  "kit:drivers/Adreno740/NativeAdrenoABI.h",
-  "kit:drivers/Adreno740/NativeAdrenoAccelerator.cpp",
-  "kit:drivers/Adreno740/NativeAdrenoBoard.cpp",
-  "kit:drivers/Adreno740/NativeAdrenoBoard.h",
-  "kit:drivers/Adreno740/NativeAdrenoBusy.h",
-  "kit:drivers/Adreno740/NativeAdrenoCapture.h",
-  "kit:drivers/Adreno740/NativeAdrenoClient.cpp",
-  "kit:drivers/Adreno740/NativeAdrenoClient.h",
-  "kit:drivers/Adreno740/NativeAdrenoCpInit.cpp",
-  "kit:drivers/Adreno740/NativeAdrenoCpInit.h",
-  "kit:drivers/Adreno740/NativeAdrenoCpu.cpp",
-  "kit:drivers/Adreno740/NativeAdrenoDiag.h",
-  "kit:drivers/Adreno740/NativeAdrenoFault.h",
-  "kit:drivers/Adreno740/NativeAdrenoFirmware.cpp",
-  "kit:drivers/Adreno740/NativeAdrenoFirmware.h",
-  "kit:drivers/Adreno740/NativeAdrenoFirmwareDefaults.cpp",
-  "kit:drivers/Adreno740/NativeAdrenoGmuConfig.cpp",
-  "kit:drivers/Adreno740/NativeAdrenoGmuConfig.h",
-  "kit:drivers/Adreno740/NativeAdrenoGmuContext.cpp",
-  "kit:drivers/Adreno740/NativeAdrenoGmuContext.h",
-  "kit:drivers/Adreno740/NativeAdrenoGmuMemory.cpp",
-  "kit:drivers/Adreno740/NativeAdrenoGmuMemory.h",
-  "kit:drivers/Adreno740/NativeAdrenoGmuPlatform.cpp",
-  "kit:drivers/Adreno740/NativeAdrenoGmuPlatform.h",
-  "kit:drivers/Adreno740/NativeAdrenoGmuService.cpp",
-  "kit:drivers/Adreno740/NativeAdrenoGmuService.h",
-  "kit:drivers/Adreno740/NativeAdrenoGpu.cpp",
-  "kit:drivers/Adreno740/NativeAdrenoGpu.h",
-  "kit:drivers/Adreno740/NativeAdrenoGpuContext.cpp",
-  "kit:drivers/Adreno740/NativeAdrenoGpuContext.h",
-  "kit:drivers/Adreno740/NativeAdrenoHandleIndex.h",
-  "kit:drivers/Adreno740/NativeAdrenoHang.h",
-  "kit:drivers/Adreno740/NativeAdrenoIrq.cpp",
-  "kit:drivers/Adreno740/NativeAdrenoIrq.h",
-  "kit:drivers/Adreno740/NativeAdrenoKernelTime.cpp",
-  "kit:drivers/Adreno740/NativeAdrenoKernelTime.h",
-  "kit:drivers/Adreno740/NativeAdrenoLongWait.h",
-  "kit:drivers/Adreno740/NativeAdrenoMapHere.h",
-  "kit:drivers/Adreno740/NativeAdrenoMemory.cpp",
-  "kit:drivers/Adreno740/NativeAdrenoMemory.h",
-  "kit:drivers/Adreno740/NativeAdrenoPluginChoice.h",
-  "kit:drivers/Adreno740/NativeAdrenoProfile.cpp",
-  "kit:drivers/Adreno740/NativeAdrenoProfile.h",
-  "kit:drivers/Adreno740/NativeAdrenoPublish.cpp",
-  "kit:drivers/Adreno740/NativeAdrenoPwrup.cpp",
-  "kit:drivers/Adreno740/NativeAdrenoPwrup.h",
-  "kit:drivers/Adreno740/NativeAdrenoPwrupRegs.h",
-  "kit:drivers/Adreno740/NativeAdrenoRegisters.h",
-  "kit:drivers/Adreno740/NativeAdrenoRing.cpp",
-  "kit:drivers/Adreno740/NativeAdrenoRing.h",
-  "kit:drivers/Adreno740/NativeAdrenoService.cpp",
-  "kit:drivers/Adreno740/NativeAdrenoSha256.cpp",
-  "kit:drivers/Adreno740/NativeAdrenoSha256.h",
-  "kit:drivers/Adreno740/NativeAdrenoShaderLog.h",
-  "kit:drivers/Adreno740/NativeAdrenoSink.h",
-  "kit:drivers/Adreno740/NativeAdrenoSmmuContext.cpp",
-  "kit:drivers/Adreno740/NativeAdrenoSmmuContext.h",
-  "kit:drivers/Adreno740/NativeAdrenoSmmuMemory.cpp",
-  "kit:drivers/Adreno740/NativeAdrenoSmmuMemory.h",
-  "kit:drivers/Adreno740/NativeAdrenoSmmuService.cpp",
-  "kit:drivers/Adreno740/NativeAdrenoSmmuService.h",
-  "kit:drivers/Adreno740/NativeAdrenoStatus.h",
-  "kit:drivers/Adreno740/NativeAdrenoStatusLog.h",
-  "kit:drivers/Adreno740/NativeAdrenoSubmit.cpp",
-  "kit:drivers/Adreno740/NativeAdrenoSubmit.h",
-  "kit:drivers/Adreno740/NativeAdrenoTimer.cpp",
-  "kit:drivers/Adreno740/NativeAdrenoTimer.h",
-  "kit:drivers/Adreno740/NativeAdrenoTurn.h",
-  "kit:drivers/Adreno740/NativeAdrenoUserClient.cpp",
-  "kit:drivers/Adreno740/NativeAdrenoUserClient.h",
-  "kit:drivers/Adreno740/NativeAdrenoVm.cpp",
-  "kit:drivers/Adreno740/NativeAdrenoVm.h",
-  "kit:drivers/Adreno740/NativeAdrenoVmAlias.h",
-  "kit:drivers/Adreno740/tests/XnuMemoryFixture.h",
-  "kit:drivers/Adreno740/tests/sink_host.h",
-  "kit:drivers/Adreno740/tests/sink_stubs.cpp",
-  "kit:drivers/Adreno740/tests/test_a810_hwinit.cpp",
-  "kit:drivers/Adreno740/tests/test_bo_live.cpp",
-  "kit:drivers/Adreno740/tests/test_board.cpp",
-  "kit:drivers/Adreno740/tests/test_capture.cpp",
-  "kit:drivers/Adreno740/tests/test_client.cpp",
-  "kit:drivers/Adreno740/tests/test_cpinit.cpp",
-  "kit:drivers/Adreno740/tests/test_fault.cpp",
-  "kit:drivers/Adreno740/tests/test_gen8.cpp",
-  "kit:drivers/Adreno740/tests/test_gmuconfig.cpp",
-  "kit:drivers/Adreno740/tests/test_gmuctx.cpp",
-  "kit:drivers/Adreno740/tests/test_gmumap.cpp",
-  "kit:drivers/Adreno740/tests/test_gmumem.cpp",
-  "kit:drivers/Adreno740/tests/test_gmuplatform.cpp",
-  "kit:drivers/Adreno740/tests/test_gpu.cpp",
-  "kit:drivers/Adreno740/tests/test_gpuctx.cpp",
-  "kit:drivers/Adreno740/tests/test_hang.cpp",
-  "kit:drivers/Adreno740/tests/test_irq.cpp",
-  "kit:drivers/Adreno740/tests/test_map_here.cpp",
-  "kit:drivers/Adreno740/tests/test_memory.cpp",
-  "kit:drivers/Adreno740/tests/test_plugin_choice.cpp",
-  "kit:drivers/Adreno740/tests/test_pool.cpp",
-  "kit:drivers/Adreno740/tests/test_profile.cpp",
-  "kit:drivers/Adreno740/tests/test_pwrup.cpp",
-  "kit:drivers/Adreno740/tests/test_reset.cpp",
-  "kit:drivers/Adreno740/tests/test_ring.cpp",
-  "kit:drivers/Adreno740/tests/test_sha256.cpp",
-  "kit:drivers/Adreno740/tests/test_shader_log.cpp",
-  "kit:drivers/Adreno740/tests/test_sink.cpp",
-  "kit:drivers/Adreno740/tests/test_smmu_memory.cpp",
-  "kit:drivers/Adreno740/tests/test_smmuctx.cpp",
-  "kit:drivers/Adreno740/tests/test_submit.cpp",
-  "kit:drivers/Adreno740/tests/test_system_memory.cpp",
-  "kit:drivers/Adreno740/tests/test_timer.cpp",
-  "kit:drivers/Adreno740/tests/test_userclient.cpp",
-  "kit:drivers/Adreno740/tests/test_vm.cpp",
-  "kit:drivers/Adreno740/tests/test_vm_alias.cpp",
-  "kit:drivers/Adreno740/tests/test_vm_tree.cpp",
-  "kit:scripts/log/__pycache__/check-boot1.cpython-314.pyc",
-  "kit:scripts/log/check-vm-tree.py",
-  "project:.scratch/gpu-src/ArmSmmu4K/ArmSmmu4K.c",
-  "project:.scratch/gpu-src/ArmSmmu4K/ArmSmmu4KAudit.c",
-  "project:.scratch/gpu-src/ArmSmmu4K/ArmSmmu4KContext.c",
-  "project:.scratch/gpu-src/ArmSmmu4K/ArmSmmu4KLive.c",
-  "project:.scratch/gpu-src/ArmSmmu4K/ArmSmmu4KProgram.c",
-  "project:.scratch/gpu-src/ArmSmmu4K/ArmSmmu4KStreams.c",
-  "project:.scratch/gpu-src/ArmSmmu4K/ArmSmmu4KTableMemory.c",
-]
-
-[[script]]
-name = "check-vm-tree.py"
-args = ["same", "board"]
-started_by = "check-vm-tree.py"
-seconds = 32.2
-cpu_seconds = 69.8
-largest_program_mb = 444
-compiler_runs = 9
-archives = []
-reads = [
-  "kit:drivers/Adreno740/NativeAdrenoA740HwInit.h",
-  "kit:drivers/Adreno740/NativeAdrenoA810HwInit.h",
-  "kit:drivers/Adreno740/NativeAdrenoABI.h",
-  "kit:drivers/Adreno740/NativeAdrenoAccelerator.cpp",
-  "kit:drivers/Adreno740/NativeAdrenoBoard.cpp",
-  "kit:drivers/Adreno740/NativeAdrenoBoard.h",
-  "kit:drivers/Adreno740/NativeAdrenoBusy.h",
-  "kit:drivers/Adreno740/NativeAdrenoCapture.h",
-  "kit:drivers/Adreno740/NativeAdrenoClient.cpp",
-  "kit:drivers/Adreno740/NativeAdrenoClient.h",
-  "kit:drivers/Adreno740/NativeAdrenoCpInit.cpp",
-  "kit:drivers/Adreno740/NativeAdrenoCpInit.h",
-  "kit:drivers/Adreno740/NativeAdrenoCpu.cpp",
-  "kit:drivers/Adreno740/NativeAdrenoDiag.h",
-  "kit:drivers/Adreno740/NativeAdrenoFault.h",
-  "kit:drivers/Adreno740/NativeAdrenoFirmware.cpp",
-  "kit:drivers/Adreno740/NativeAdrenoFirmware.h",
-  "kit:drivers/Adreno740/NativeAdrenoFirmwareDefaults.cpp",
-  "kit:drivers/Adreno740/NativeAdrenoGmuConfig.cpp",
-  "kit:drivers/Adreno740/NativeAdrenoGmuConfig.h",
-  "kit:drivers/Adreno740/NativeAdrenoGmuContext.cpp",
-  "kit:drivers/Adreno740/NativeAdrenoGmuContext.h",
-  "kit:drivers/Adreno740/NativeAdrenoGmuMemory.cpp",
-  "kit:drivers/Adreno740/NativeAdrenoGmuMemory.h",
-  "kit:drivers/Adreno740/NativeAdrenoGmuPlatform.cpp",
-  "kit:drivers/Adreno740/NativeAdrenoGmuPlatform.h",
-  "kit:drivers/Adreno740/NativeAdrenoGmuService.cpp",
-  "kit:drivers/Adreno740/NativeAdrenoGmuService.h",
-  "kit:drivers/Adreno740/NativeAdrenoGpu.cpp",
-  "kit:drivers/Adreno740/NativeAdrenoGpu.h",
-  "kit:drivers/Adreno740/NativeAdrenoGpuContext.cpp",
-  "kit:drivers/Adreno740/NativeAdrenoGpuContext.h",
-  "kit:drivers/Adreno740/NativeAdrenoHandleIndex.h",
-  "kit:drivers/Adreno740/NativeAdrenoHang.h",
-  "kit:drivers/Adreno740/NativeAdrenoIrq.cpp",
-  "kit:drivers/Adreno740/NativeAdrenoIrq.h",
-  "kit:drivers/Adreno740/NativeAdrenoKernelTime.cpp",
-  "kit:drivers/Adreno740/NativeAdrenoKernelTime.h",
-  "kit:drivers/Adreno740/NativeAdrenoLongWait.h",
-  "kit:drivers/Adreno740/NativeAdrenoMapHere.h",
-  "kit:drivers/Adreno740/NativeAdrenoMemory.cpp",
-  "kit:drivers/Adreno740/NativeAdrenoMemory.h",
-  "kit:drivers/Adreno740/NativeAdrenoPluginChoice.h",
-  "kit:drivers/Adreno740/NativeAdrenoProfile.cpp",
-  "kit:drivers/Adreno740/NativeAdrenoProfile.h",
-  "kit:drivers/Adreno740/NativeAdrenoPublish.cpp",
-  "kit:drivers/Adreno740/NativeAdrenoPwrup.cpp",
-  "kit:drivers/Adreno740/NativeAdrenoPwrup.h",
-  "kit:drivers/Adreno740/NativeAdrenoPwrupRegs.h",
-  "kit:drivers/Adreno740/NativeAdrenoRegisters.h",
-  "kit:drivers/Adreno740/NativeAdrenoRing.cpp",
-  "kit:drivers/Adreno740/NativeAdrenoRing.h",
-  "kit:drivers/Adreno740/NativeAdrenoService.cpp",
-  "kit:drivers/Adreno740/NativeAdrenoSha256.cpp",
-  "kit:drivers/Adreno740/NativeAdrenoSha256.h",
-  "kit:drivers/Adreno740/NativeAdrenoShaderLog.h",
-  "kit:drivers/Adreno740/NativeAdrenoSink.h",
-  "kit:drivers/Adreno740/NativeAdrenoSmmuContext.cpp",
-  "kit:drivers/Adreno740/NativeAdrenoSmmuContext.h",
-  "kit:drivers/Adreno740/NativeAdrenoSmmuMemory.cpp",
-  "kit:drivers/Adreno740/NativeAdrenoSmmuMemory.h",
-  "kit:drivers/Adreno740/NativeAdrenoSmmuService.cpp",
-  "kit:drivers/Adreno740/NativeAdrenoSmmuService.h",
-  "kit:drivers/Adreno740/NativeAdrenoStatus.h",
-  "kit:drivers/Adreno740/NativeAdrenoStatusLog.h",
-  "kit:drivers/Adreno740/NativeAdrenoSubmit.cpp",
-  "kit:drivers/Adreno740/NativeAdrenoSubmit.h",
-  "kit:drivers/Adreno740/NativeAdrenoTimer.cpp",
-  "kit:drivers/Adreno740/NativeAdrenoTimer.h",
-  "kit:drivers/Adreno740/NativeAdrenoTurn.h",
-  "kit:drivers/Adreno740/NativeAdrenoUserClient.cpp",
-  "kit:drivers/Adreno740/NativeAdrenoUserClient.h",
-  "kit:drivers/Adreno740/NativeAdrenoVm.cpp",
-  "kit:drivers/Adreno740/NativeAdrenoVm.h",
-  "kit:drivers/Adreno740/NativeAdrenoVmAlias.h",
-  "kit:drivers/Adreno740/tests/XnuMemoryFixture.h",
-  "kit:drivers/Adreno740/tests/sink_host.h",
-  "kit:drivers/Adreno740/tests/sink_stubs.cpp",
-  "kit:drivers/Adreno740/tests/test_a810_hwinit.cpp",
-  "kit:drivers/Adreno740/tests/test_bo_live.cpp",
-  "kit:drivers/Adreno740/tests/test_board.cpp",
-  "kit:drivers/Adreno740/tests/test_capture.cpp",
-  "kit:drivers/Adreno740/tests/test_client.cpp",
-  "kit:drivers/Adreno740/tests/test_cpinit.cpp",
-  "kit:drivers/Adreno740/tests/test_fault.cpp",
-  "kit:drivers/Adreno740/tests/test_gen8.cpp",
-  "kit:drivers/Adreno740/tests/test_gmuconfig.cpp",
-  "kit:drivers/Adreno740/tests/test_gmuctx.cpp",
-  "kit:drivers/Adreno740/tests/test_gmumap.cpp",
-  "kit:drivers/Adreno740/tests/test_gmumem.cpp",
-  "kit:drivers/Adreno740/tests/test_gmuplatform.cpp",
-  "kit:drivers/Adreno740/tests/test_gpu.cpp",
-  "kit:drivers/Adreno740/tests/test_gpuctx.cpp",
-  "kit:drivers/Adreno740/tests/test_hang.cpp",
-  "kit:drivers/Adreno740/tests/test_irq.cpp",
-  "kit:drivers/Adreno740/tests/test_map_here.cpp",
-  "kit:drivers/Adreno740/tests/test_memory.cpp",
-  "kit:drivers/Adreno740/tests/test_plugin_choice.cpp",
-  "kit:drivers/Adreno740/tests/test_pool.cpp",
-  "kit:drivers/Adreno740/tests/test_profile.cpp",
-  "kit:drivers/Adreno740/tests/test_pwrup.cpp",
-  "kit:drivers/Adreno740/tests/test_reset.cpp",
-  "kit:drivers/Adreno740/tests/test_ring.cpp",
-  "kit:drivers/Adreno740/tests/test_sha256.cpp",
-  "kit:drivers/Adreno740/tests/test_shader_log.cpp",
-  "kit:drivers/Adreno740/tests/test_sink.cpp",
-  "kit:drivers/Adreno740/tests/test_smmu_memory.cpp",
-  "kit:drivers/Adreno740/tests/test_smmuctx.cpp",
-  "kit:drivers/Adreno740/tests/test_submit.cpp",
-  "kit:drivers/Adreno740/tests/test_system_memory.cpp",
-  "kit:drivers/Adreno740/tests/test_timer.cpp",
-  "kit:drivers/Adreno740/tests/test_userclient.cpp",
-  "kit:drivers/Adreno740/tests/test_vm.cpp",
-  "kit:drivers/Adreno740/tests/test_vm_alias.cpp",
-  "kit:drivers/Adreno740/tests/test_vm_tree.cpp",
-  "kit:drivers/NativeMobileDisplay/NativeLegacyDisplay.cpp",
-  "kit:patches/xnu/series",
-  "kit:scripts/log/AmethystGpuCxProbe.cpp",
-  "kit:scripts/log/__pycache__/check-boot1.cpython-314.pyc",
-  "kit:scripts/log/build-gpu-g8b3.py",
-  "kit:scripts/log/check-vm-tree.py",
-  "kit:scripts/log/run-archive.py",
-  "project:.scratch/gpu-src/ArmSmmu4K/ArmSmmu4K.c",
-  "project:.scratch/gpu-src/ArmSmmu4K/ArmSmmu4KAudit.c",
-  "project:.scratch/gpu-src/ArmSmmu4K/ArmSmmu4KContext.c",
-  "project:.scratch/gpu-src/ArmSmmu4K/ArmSmmu4KLive.c",
-  "project:.scratch/gpu-src/ArmSmmu4K/ArmSmmu4KProgram.c",
-  "project:.scratch/gpu-src/ArmSmmu4K/ArmSmmu4KStreams.c",
-  "project:.scratch/gpu-src/ArmSmmu4K/ArmSmmu4KTableMemory.c",
-]
-
-[[script]]
 name = "run-archive.py"
-args = ["project:.scratch/tests/vm-tree-r1k96qzh/good.py", "project:.scratch/tests/vm-tree-r1k96qzh/good.log"]
+args = ["project:.scratch/tests/vm-tree-xpr1bgmi/good.py", "project:.scratch/tests/vm-tree-xpr1bgmi/good.log"]
 started_by = "check-vm-tree.py"
 seconds = 0.5
 cpu_seconds = 0.1
@@ -7189,7 +7189,7 @@ reads = []
 
 [[script]]
 name = "run-archive.py"
-args = ["project:.scratch/tests/vm-tree-r1k96qzh/stopped.py", "project:.scratch/tests/vm-tree-r1k96qzh/stopped.log"]
+args = ["project:.scratch/tests/vm-tree-xpr1bgmi/stopped.py", "project:.scratch/tests/vm-tree-xpr1bgmi/stopped.log"]
 started_by = "check-vm-tree.py"
 seconds = 0.5
 cpu_seconds = 0.1
@@ -7211,7 +7211,7 @@ reads = []
 
 [[script]]
 name = "run-archive.py"
-args = ["project:.scratch/tests/vm-tree-r1k96qzh/nothing.py", "project:.scratch/tests/vm-tree-r1k96qzh/nothing.log"]
+args = ["project:.scratch/tests/vm-tree-xpr1bgmi/nothing.py", "project:.scratch/tests/vm-tree-xpr1bgmi/nothing.log"]
 started_by = "check-vm-tree.py"
 seconds = 0.5
 cpu_seconds = 0.1
@@ -7233,7 +7233,7 @@ reads = []
 
 [[script]]
 name = "run-archive.py"
-args = ["project:.scratch/tests/vm-tree-r1k96qzh/late.py", "project:.scratch/tests/vm-tree-r1k96qzh/late.log"]
+args = ["project:.scratch/tests/vm-tree-xpr1bgmi/late.py", "project:.scratch/tests/vm-tree-xpr1bgmi/late.log"]
 started_by = "check-vm-tree.py"
 seconds = 0.5
 cpu_seconds = 0.1
@@ -7257,8 +7257,8 @@ reads = []
 name = "build-gpu-gr2c.py"
 args = []
 started_by = "build-gpu-gr2f.py"
-seconds = 136.1
-cpu_seconds = 1207.7
+seconds = 141.7
+cpu_seconds = 1199.0
 largest_program_mb = 638
 compiler_runs = 0
 archives = []
@@ -7268,9 +7268,9 @@ reads = ["kit:scripts/log/build-gpu-gr2c.py", "kit:scripts/log/check-boot1.py"]
 name = "check-boot1.py"
 args = []
 started_by = "build-gpu-gr2c.py"
-seconds = 136.0
-cpu_seconds = 563.8
-largest_program_mb = 181
+seconds = 141.7
+cpu_seconds = 577.5
+largest_program_mb = 182
 compiler_runs = 199
 archives = []
 reads = [
@@ -7730,8 +7730,8 @@ reads = [
 name = "build-gpu-gr1a.py"
 args = []
 started_by = "build-gpu-gr2c.py"
-seconds = 57.0
-cpu_seconds = 762.9
+seconds = 53.6
+cpu_seconds = 694.5
 largest_program_mb = 638
 compiler_runs = 113
 archives = []
@@ -7759,121 +7759,121 @@ reads = [
   "project:.scratch/gpu-src/ArmSmmu4K/ArmSmmu4KProgram.c",
   "project:.scratch/gpu-src/ArmSmmu4K/ArmSmmu4KStreams.c",
   "project:.scratch/gpu-src/ArmSmmu4K/ArmSmmu4KTableMemory.c",
-  "project:.scratch/gpu-src/NativeAdreno-2f09394/NativeAdrenoA740HwInit.h",
-  "project:.scratch/gpu-src/NativeAdreno-2f09394/NativeAdrenoA810HwInit.h",
-  "project:.scratch/gpu-src/NativeAdreno-2f09394/NativeAdrenoABI.h",
-  "project:.scratch/gpu-src/NativeAdreno-2f09394/NativeAdrenoAccelerator.cpp",
-  "project:.scratch/gpu-src/NativeAdreno-2f09394/NativeAdrenoBoard.cpp",
-  "project:.scratch/gpu-src/NativeAdreno-2f09394/NativeAdrenoBoard.h",
-  "project:.scratch/gpu-src/NativeAdreno-2f09394/NativeAdrenoBusy.h",
-  "project:.scratch/gpu-src/NativeAdreno-2f09394/NativeAdrenoCapture.h",
-  "project:.scratch/gpu-src/NativeAdreno-2f09394/NativeAdrenoClient.cpp",
-  "project:.scratch/gpu-src/NativeAdreno-2f09394/NativeAdrenoClient.h",
-  "project:.scratch/gpu-src/NativeAdreno-2f09394/NativeAdrenoCpInit.cpp",
-  "project:.scratch/gpu-src/NativeAdreno-2f09394/NativeAdrenoCpInit.h",
-  "project:.scratch/gpu-src/NativeAdreno-2f09394/NativeAdrenoCpu.cpp",
-  "project:.scratch/gpu-src/NativeAdreno-2f09394/NativeAdrenoDiag.h",
-  "project:.scratch/gpu-src/NativeAdreno-2f09394/NativeAdrenoFault.h",
-  "project:.scratch/gpu-src/NativeAdreno-2f09394/NativeAdrenoFirmware.cpp",
-  "project:.scratch/gpu-src/NativeAdreno-2f09394/NativeAdrenoFirmware.h",
-  "project:.scratch/gpu-src/NativeAdreno-2f09394/NativeAdrenoFirmwareDefaults.cpp",
-  "project:.scratch/gpu-src/NativeAdreno-2f09394/NativeAdrenoGmuConfig.cpp",
-  "project:.scratch/gpu-src/NativeAdreno-2f09394/NativeAdrenoGmuConfig.h",
-  "project:.scratch/gpu-src/NativeAdreno-2f09394/NativeAdrenoGmuContext.cpp",
-  "project:.scratch/gpu-src/NativeAdreno-2f09394/NativeAdrenoGmuContext.h",
-  "project:.scratch/gpu-src/NativeAdreno-2f09394/NativeAdrenoGmuMemory.cpp",
-  "project:.scratch/gpu-src/NativeAdreno-2f09394/NativeAdrenoGmuMemory.h",
-  "project:.scratch/gpu-src/NativeAdreno-2f09394/NativeAdrenoGmuPlatform.cpp",
-  "project:.scratch/gpu-src/NativeAdreno-2f09394/NativeAdrenoGmuPlatform.h",
-  "project:.scratch/gpu-src/NativeAdreno-2f09394/NativeAdrenoGmuService.cpp",
-  "project:.scratch/gpu-src/NativeAdreno-2f09394/NativeAdrenoGmuService.h",
-  "project:.scratch/gpu-src/NativeAdreno-2f09394/NativeAdrenoGpu.cpp",
-  "project:.scratch/gpu-src/NativeAdreno-2f09394/NativeAdrenoGpu.h",
-  "project:.scratch/gpu-src/NativeAdreno-2f09394/NativeAdrenoGpuContext.cpp",
-  "project:.scratch/gpu-src/NativeAdreno-2f09394/NativeAdrenoGpuContext.h",
-  "project:.scratch/gpu-src/NativeAdreno-2f09394/NativeAdrenoHandleIndex.h",
-  "project:.scratch/gpu-src/NativeAdreno-2f09394/NativeAdrenoHang.h",
-  "project:.scratch/gpu-src/NativeAdreno-2f09394/NativeAdrenoIrq.cpp",
-  "project:.scratch/gpu-src/NativeAdreno-2f09394/NativeAdrenoIrq.h",
-  "project:.scratch/gpu-src/NativeAdreno-2f09394/NativeAdrenoKernelTime.cpp",
-  "project:.scratch/gpu-src/NativeAdreno-2f09394/NativeAdrenoKernelTime.h",
-  "project:.scratch/gpu-src/NativeAdreno-2f09394/NativeAdrenoLongWait.h",
-  "project:.scratch/gpu-src/NativeAdreno-2f09394/NativeAdrenoMapHere.h",
-  "project:.scratch/gpu-src/NativeAdreno-2f09394/NativeAdrenoMemory.cpp",
-  "project:.scratch/gpu-src/NativeAdreno-2f09394/NativeAdrenoMemory.h",
-  "project:.scratch/gpu-src/NativeAdreno-2f09394/NativeAdrenoPluginChoice.h",
-  "project:.scratch/gpu-src/NativeAdreno-2f09394/NativeAdrenoProfile.cpp",
-  "project:.scratch/gpu-src/NativeAdreno-2f09394/NativeAdrenoProfile.h",
-  "project:.scratch/gpu-src/NativeAdreno-2f09394/NativeAdrenoPublish.cpp",
-  "project:.scratch/gpu-src/NativeAdreno-2f09394/NativeAdrenoPwrup.cpp",
-  "project:.scratch/gpu-src/NativeAdreno-2f09394/NativeAdrenoPwrup.h",
-  "project:.scratch/gpu-src/NativeAdreno-2f09394/NativeAdrenoPwrupRegs.h",
-  "project:.scratch/gpu-src/NativeAdreno-2f09394/NativeAdrenoRegisters.h",
-  "project:.scratch/gpu-src/NativeAdreno-2f09394/NativeAdrenoRing.cpp",
-  "project:.scratch/gpu-src/NativeAdreno-2f09394/NativeAdrenoRing.h",
-  "project:.scratch/gpu-src/NativeAdreno-2f09394/NativeAdrenoService.cpp",
-  "project:.scratch/gpu-src/NativeAdreno-2f09394/NativeAdrenoSha256.cpp",
-  "project:.scratch/gpu-src/NativeAdreno-2f09394/NativeAdrenoSha256.h",
-  "project:.scratch/gpu-src/NativeAdreno-2f09394/NativeAdrenoShaderLog.h",
-  "project:.scratch/gpu-src/NativeAdreno-2f09394/NativeAdrenoSink.h",
-  "project:.scratch/gpu-src/NativeAdreno-2f09394/NativeAdrenoSmmuContext.cpp",
-  "project:.scratch/gpu-src/NativeAdreno-2f09394/NativeAdrenoSmmuContext.h",
-  "project:.scratch/gpu-src/NativeAdreno-2f09394/NativeAdrenoSmmuMemory.cpp",
-  "project:.scratch/gpu-src/NativeAdreno-2f09394/NativeAdrenoSmmuMemory.h",
-  "project:.scratch/gpu-src/NativeAdreno-2f09394/NativeAdrenoSmmuService.cpp",
-  "project:.scratch/gpu-src/NativeAdreno-2f09394/NativeAdrenoSmmuService.h",
-  "project:.scratch/gpu-src/NativeAdreno-2f09394/NativeAdrenoStatus.h",
-  "project:.scratch/gpu-src/NativeAdreno-2f09394/NativeAdrenoStatusLog.h",
-  "project:.scratch/gpu-src/NativeAdreno-2f09394/NativeAdrenoSubmit.cpp",
-  "project:.scratch/gpu-src/NativeAdreno-2f09394/NativeAdrenoSubmit.h",
-  "project:.scratch/gpu-src/NativeAdreno-2f09394/NativeAdrenoTimer.cpp",
-  "project:.scratch/gpu-src/NativeAdreno-2f09394/NativeAdrenoTimer.h",
-  "project:.scratch/gpu-src/NativeAdreno-2f09394/NativeAdrenoTurn.h",
-  "project:.scratch/gpu-src/NativeAdreno-2f09394/NativeAdrenoUserClient.cpp",
-  "project:.scratch/gpu-src/NativeAdreno-2f09394/NativeAdrenoUserClient.h",
-  "project:.scratch/gpu-src/NativeAdreno-2f09394/NativeAdrenoVm.cpp",
-  "project:.scratch/gpu-src/NativeAdreno-2f09394/NativeAdrenoVm.h",
-  "project:.scratch/gpu-src/NativeAdreno-2f09394/NativeAdrenoVmAlias.h",
-  "project:.scratch/gpu-src/NativeAdreno-2f09394/tests/XnuMemoryFixture.h",
-  "project:.scratch/gpu-src/NativeAdreno-2f09394/tests/sink_host.h",
-  "project:.scratch/gpu-src/NativeAdreno-2f09394/tests/sink_stubs.cpp",
-  "project:.scratch/gpu-src/NativeAdreno-2f09394/tests/test_a810_hwinit.cpp",
-  "project:.scratch/gpu-src/NativeAdreno-2f09394/tests/test_bo_live.cpp",
-  "project:.scratch/gpu-src/NativeAdreno-2f09394/tests/test_board.cpp",
-  "project:.scratch/gpu-src/NativeAdreno-2f09394/tests/test_capture.cpp",
-  "project:.scratch/gpu-src/NativeAdreno-2f09394/tests/test_client.cpp",
-  "project:.scratch/gpu-src/NativeAdreno-2f09394/tests/test_cpinit.cpp",
-  "project:.scratch/gpu-src/NativeAdreno-2f09394/tests/test_fault.cpp",
-  "project:.scratch/gpu-src/NativeAdreno-2f09394/tests/test_gen8.cpp",
-  "project:.scratch/gpu-src/NativeAdreno-2f09394/tests/test_gmuconfig.cpp",
-  "project:.scratch/gpu-src/NativeAdreno-2f09394/tests/test_gmuctx.cpp",
-  "project:.scratch/gpu-src/NativeAdreno-2f09394/tests/test_gmumap.cpp",
-  "project:.scratch/gpu-src/NativeAdreno-2f09394/tests/test_gmumem.cpp",
-  "project:.scratch/gpu-src/NativeAdreno-2f09394/tests/test_gmuplatform.cpp",
-  "project:.scratch/gpu-src/NativeAdreno-2f09394/tests/test_gpu.cpp",
-  "project:.scratch/gpu-src/NativeAdreno-2f09394/tests/test_gpuctx.cpp",
-  "project:.scratch/gpu-src/NativeAdreno-2f09394/tests/test_hang.cpp",
-  "project:.scratch/gpu-src/NativeAdreno-2f09394/tests/test_irq.cpp",
-  "project:.scratch/gpu-src/NativeAdreno-2f09394/tests/test_map_here.cpp",
-  "project:.scratch/gpu-src/NativeAdreno-2f09394/tests/test_memory.cpp",
-  "project:.scratch/gpu-src/NativeAdreno-2f09394/tests/test_plugin_choice.cpp",
-  "project:.scratch/gpu-src/NativeAdreno-2f09394/tests/test_pool.cpp",
-  "project:.scratch/gpu-src/NativeAdreno-2f09394/tests/test_profile.cpp",
-  "project:.scratch/gpu-src/NativeAdreno-2f09394/tests/test_pwrup.cpp",
-  "project:.scratch/gpu-src/NativeAdreno-2f09394/tests/test_reset.cpp",
-  "project:.scratch/gpu-src/NativeAdreno-2f09394/tests/test_ring.cpp",
-  "project:.scratch/gpu-src/NativeAdreno-2f09394/tests/test_sha256.cpp",
-  "project:.scratch/gpu-src/NativeAdreno-2f09394/tests/test_shader_log.cpp",
-  "project:.scratch/gpu-src/NativeAdreno-2f09394/tests/test_sink.cpp",
-  "project:.scratch/gpu-src/NativeAdreno-2f09394/tests/test_smmu_memory.cpp",
-  "project:.scratch/gpu-src/NativeAdreno-2f09394/tests/test_smmuctx.cpp",
-  "project:.scratch/gpu-src/NativeAdreno-2f09394/tests/test_submit.cpp",
-  "project:.scratch/gpu-src/NativeAdreno-2f09394/tests/test_system_memory.cpp",
-  "project:.scratch/gpu-src/NativeAdreno-2f09394/tests/test_timer.cpp",
-  "project:.scratch/gpu-src/NativeAdreno-2f09394/tests/test_userclient.cpp",
-  "project:.scratch/gpu-src/NativeAdreno-2f09394/tests/test_vm.cpp",
-  "project:.scratch/gpu-src/NativeAdreno-2f09394/tests/test_vm_alias.cpp",
-  "project:.scratch/gpu-src/NativeAdreno-2f09394/tests/test_vm_tree.cpp",
+  "project:.scratch/gpu-src/NativeAdreno-1c6147f/NativeAdrenoA740HwInit.h",
+  "project:.scratch/gpu-src/NativeAdreno-1c6147f/NativeAdrenoA810HwInit.h",
+  "project:.scratch/gpu-src/NativeAdreno-1c6147f/NativeAdrenoABI.h",
+  "project:.scratch/gpu-src/NativeAdreno-1c6147f/NativeAdrenoAccelerator.cpp",
+  "project:.scratch/gpu-src/NativeAdreno-1c6147f/NativeAdrenoBoard.cpp",
+  "project:.scratch/gpu-src/NativeAdreno-1c6147f/NativeAdrenoBoard.h",
+  "project:.scratch/gpu-src/NativeAdreno-1c6147f/NativeAdrenoBusy.h",
+  "project:.scratch/gpu-src/NativeAdreno-1c6147f/NativeAdrenoCapture.h",
+  "project:.scratch/gpu-src/NativeAdreno-1c6147f/NativeAdrenoClient.cpp",
+  "project:.scratch/gpu-src/NativeAdreno-1c6147f/NativeAdrenoClient.h",
+  "project:.scratch/gpu-src/NativeAdreno-1c6147f/NativeAdrenoCpInit.cpp",
+  "project:.scratch/gpu-src/NativeAdreno-1c6147f/NativeAdrenoCpInit.h",
+  "project:.scratch/gpu-src/NativeAdreno-1c6147f/NativeAdrenoCpu.cpp",
+  "project:.scratch/gpu-src/NativeAdreno-1c6147f/NativeAdrenoDiag.h",
+  "project:.scratch/gpu-src/NativeAdreno-1c6147f/NativeAdrenoFault.h",
+  "project:.scratch/gpu-src/NativeAdreno-1c6147f/NativeAdrenoFirmware.cpp",
+  "project:.scratch/gpu-src/NativeAdreno-1c6147f/NativeAdrenoFirmware.h",
+  "project:.scratch/gpu-src/NativeAdreno-1c6147f/NativeAdrenoFirmwareDefaults.cpp",
+  "project:.scratch/gpu-src/NativeAdreno-1c6147f/NativeAdrenoGmuConfig.cpp",
+  "project:.scratch/gpu-src/NativeAdreno-1c6147f/NativeAdrenoGmuConfig.h",
+  "project:.scratch/gpu-src/NativeAdreno-1c6147f/NativeAdrenoGmuContext.cpp",
+  "project:.scratch/gpu-src/NativeAdreno-1c6147f/NativeAdrenoGmuContext.h",
+  "project:.scratch/gpu-src/NativeAdreno-1c6147f/NativeAdrenoGmuMemory.cpp",
+  "project:.scratch/gpu-src/NativeAdreno-1c6147f/NativeAdrenoGmuMemory.h",
+  "project:.scratch/gpu-src/NativeAdreno-1c6147f/NativeAdrenoGmuPlatform.cpp",
+  "project:.scratch/gpu-src/NativeAdreno-1c6147f/NativeAdrenoGmuPlatform.h",
+  "project:.scratch/gpu-src/NativeAdreno-1c6147f/NativeAdrenoGmuService.cpp",
+  "project:.scratch/gpu-src/NativeAdreno-1c6147f/NativeAdrenoGmuService.h",
+  "project:.scratch/gpu-src/NativeAdreno-1c6147f/NativeAdrenoGpu.cpp",
+  "project:.scratch/gpu-src/NativeAdreno-1c6147f/NativeAdrenoGpu.h",
+  "project:.scratch/gpu-src/NativeAdreno-1c6147f/NativeAdrenoGpuContext.cpp",
+  "project:.scratch/gpu-src/NativeAdreno-1c6147f/NativeAdrenoGpuContext.h",
+  "project:.scratch/gpu-src/NativeAdreno-1c6147f/NativeAdrenoHandleIndex.h",
+  "project:.scratch/gpu-src/NativeAdreno-1c6147f/NativeAdrenoHang.h",
+  "project:.scratch/gpu-src/NativeAdreno-1c6147f/NativeAdrenoIrq.cpp",
+  "project:.scratch/gpu-src/NativeAdreno-1c6147f/NativeAdrenoIrq.h",
+  "project:.scratch/gpu-src/NativeAdreno-1c6147f/NativeAdrenoKernelTime.cpp",
+  "project:.scratch/gpu-src/NativeAdreno-1c6147f/NativeAdrenoKernelTime.h",
+  "project:.scratch/gpu-src/NativeAdreno-1c6147f/NativeAdrenoLongWait.h",
+  "project:.scratch/gpu-src/NativeAdreno-1c6147f/NativeAdrenoMapHere.h",
+  "project:.scratch/gpu-src/NativeAdreno-1c6147f/NativeAdrenoMemory.cpp",
+  "project:.scratch/gpu-src/NativeAdreno-1c6147f/NativeAdrenoMemory.h",
+  "project:.scratch/gpu-src/NativeAdreno-1c6147f/NativeAdrenoPluginChoice.h",
+  "project:.scratch/gpu-src/NativeAdreno-1c6147f/NativeAdrenoProfile.cpp",
+  "project:.scratch/gpu-src/NativeAdreno-1c6147f/NativeAdrenoProfile.h",
+  "project:.scratch/gpu-src/NativeAdreno-1c6147f/NativeAdrenoPublish.cpp",
+  "project:.scratch/gpu-src/NativeAdreno-1c6147f/NativeAdrenoPwrup.cpp",
+  "project:.scratch/gpu-src/NativeAdreno-1c6147f/NativeAdrenoPwrup.h",
+  "project:.scratch/gpu-src/NativeAdreno-1c6147f/NativeAdrenoPwrupRegs.h",
+  "project:.scratch/gpu-src/NativeAdreno-1c6147f/NativeAdrenoRegisters.h",
+  "project:.scratch/gpu-src/NativeAdreno-1c6147f/NativeAdrenoRing.cpp",
+  "project:.scratch/gpu-src/NativeAdreno-1c6147f/NativeAdrenoRing.h",
+  "project:.scratch/gpu-src/NativeAdreno-1c6147f/NativeAdrenoService.cpp",
+  "project:.scratch/gpu-src/NativeAdreno-1c6147f/NativeAdrenoSha256.cpp",
+  "project:.scratch/gpu-src/NativeAdreno-1c6147f/NativeAdrenoSha256.h",
+  "project:.scratch/gpu-src/NativeAdreno-1c6147f/NativeAdrenoShaderLog.h",
+  "project:.scratch/gpu-src/NativeAdreno-1c6147f/NativeAdrenoSink.h",
+  "project:.scratch/gpu-src/NativeAdreno-1c6147f/NativeAdrenoSmmuContext.cpp",
+  "project:.scratch/gpu-src/NativeAdreno-1c6147f/NativeAdrenoSmmuContext.h",
+  "project:.scratch/gpu-src/NativeAdreno-1c6147f/NativeAdrenoSmmuMemory.cpp",
+  "project:.scratch/gpu-src/NativeAdreno-1c6147f/NativeAdrenoSmmuMemory.h",
+  "project:.scratch/gpu-src/NativeAdreno-1c6147f/NativeAdrenoSmmuService.cpp",
+  "project:.scratch/gpu-src/NativeAdreno-1c6147f/NativeAdrenoSmmuService.h",
+  "project:.scratch/gpu-src/NativeAdreno-1c6147f/NativeAdrenoStatus.h",
+  "project:.scratch/gpu-src/NativeAdreno-1c6147f/NativeAdrenoStatusLog.h",
+  "project:.scratch/gpu-src/NativeAdreno-1c6147f/NativeAdrenoSubmit.cpp",
+  "project:.scratch/gpu-src/NativeAdreno-1c6147f/NativeAdrenoSubmit.h",
+  "project:.scratch/gpu-src/NativeAdreno-1c6147f/NativeAdrenoTimer.cpp",
+  "project:.scratch/gpu-src/NativeAdreno-1c6147f/NativeAdrenoTimer.h",
+  "project:.scratch/gpu-src/NativeAdreno-1c6147f/NativeAdrenoTurn.h",
+  "project:.scratch/gpu-src/NativeAdreno-1c6147f/NativeAdrenoUserClient.cpp",
+  "project:.scratch/gpu-src/NativeAdreno-1c6147f/NativeAdrenoUserClient.h",
+  "project:.scratch/gpu-src/NativeAdreno-1c6147f/NativeAdrenoVm.cpp",
+  "project:.scratch/gpu-src/NativeAdreno-1c6147f/NativeAdrenoVm.h",
+  "project:.scratch/gpu-src/NativeAdreno-1c6147f/NativeAdrenoVmAlias.h",
+  "project:.scratch/gpu-src/NativeAdreno-1c6147f/tests/XnuMemoryFixture.h",
+  "project:.scratch/gpu-src/NativeAdreno-1c6147f/tests/sink_host.h",
+  "project:.scratch/gpu-src/NativeAdreno-1c6147f/tests/sink_stubs.cpp",
+  "project:.scratch/gpu-src/NativeAdreno-1c6147f/tests/test_a810_hwinit.cpp",
+  "project:.scratch/gpu-src/NativeAdreno-1c6147f/tests/test_bo_live.cpp",
+  "project:.scratch/gpu-src/NativeAdreno-1c6147f/tests/test_board.cpp",
+  "project:.scratch/gpu-src/NativeAdreno-1c6147f/tests/test_capture.cpp",
+  "project:.scratch/gpu-src/NativeAdreno-1c6147f/tests/test_client.cpp",
+  "project:.scratch/gpu-src/NativeAdreno-1c6147f/tests/test_cpinit.cpp",
+  "project:.scratch/gpu-src/NativeAdreno-1c6147f/tests/test_fault.cpp",
+  "project:.scratch/gpu-src/NativeAdreno-1c6147f/tests/test_gen8.cpp",
+  "project:.scratch/gpu-src/NativeAdreno-1c6147f/tests/test_gmuconfig.cpp",
+  "project:.scratch/gpu-src/NativeAdreno-1c6147f/tests/test_gmuctx.cpp",
+  "project:.scratch/gpu-src/NativeAdreno-1c6147f/tests/test_gmumap.cpp",
+  "project:.scratch/gpu-src/NativeAdreno-1c6147f/tests/test_gmumem.cpp",
+  "project:.scratch/gpu-src/NativeAdreno-1c6147f/tests/test_gmuplatform.cpp",
+  "project:.scratch/gpu-src/NativeAdreno-1c6147f/tests/test_gpu.cpp",
+  "project:.scratch/gpu-src/NativeAdreno-1c6147f/tests/test_gpuctx.cpp",
+  "project:.scratch/gpu-src/NativeAdreno-1c6147f/tests/test_hang.cpp",
+  "project:.scratch/gpu-src/NativeAdreno-1c6147f/tests/test_irq.cpp",
+  "project:.scratch/gpu-src/NativeAdreno-1c6147f/tests/test_map_here.cpp",
+  "project:.scratch/gpu-src/NativeAdreno-1c6147f/tests/test_memory.cpp",
+  "project:.scratch/gpu-src/NativeAdreno-1c6147f/tests/test_plugin_choice.cpp",
+  "project:.scratch/gpu-src/NativeAdreno-1c6147f/tests/test_pool.cpp",
+  "project:.scratch/gpu-src/NativeAdreno-1c6147f/tests/test_profile.cpp",
+  "project:.scratch/gpu-src/NativeAdreno-1c6147f/tests/test_pwrup.cpp",
+  "project:.scratch/gpu-src/NativeAdreno-1c6147f/tests/test_reset.cpp",
+  "project:.scratch/gpu-src/NativeAdreno-1c6147f/tests/test_ring.cpp",
+  "project:.scratch/gpu-src/NativeAdreno-1c6147f/tests/test_sha256.cpp",
+  "project:.scratch/gpu-src/NativeAdreno-1c6147f/tests/test_shader_log.cpp",
+  "project:.scratch/gpu-src/NativeAdreno-1c6147f/tests/test_sink.cpp",
+  "project:.scratch/gpu-src/NativeAdreno-1c6147f/tests/test_smmu_memory.cpp",
+  "project:.scratch/gpu-src/NativeAdreno-1c6147f/tests/test_smmuctx.cpp",
+  "project:.scratch/gpu-src/NativeAdreno-1c6147f/tests/test_submit.cpp",
+  "project:.scratch/gpu-src/NativeAdreno-1c6147f/tests/test_system_memory.cpp",
+  "project:.scratch/gpu-src/NativeAdreno-1c6147f/tests/test_timer.cpp",
+  "project:.scratch/gpu-src/NativeAdreno-1c6147f/tests/test_userclient.cpp",
+  "project:.scratch/gpu-src/NativeAdreno-1c6147f/tests/test_vm.cpp",
+  "project:.scratch/gpu-src/NativeAdreno-1c6147f/tests/test_vm_alias.cpp",
+  "project:.scratch/gpu-src/NativeAdreno-1c6147f/tests/test_vm_tree.cpp",
   "project:.scratch/sm7635-reference/kits/Sm7635Platform/ShengGmu.c",
   "project:.scratch/sm7635-reference/kits/Sm7635Platform/ShengGmuCommandDb.c",
   "unixnu:kits/AdrenoPM4/AdrenoPM4.c",
@@ -7884,7 +7884,7 @@ name = "build-gpu-w5c.py"
 args = []
 started_by = "build-gpu-gr1a.py"
 seconds = 0.0
-cpu_seconds = 1207.7
+cpu_seconds = 1199.0
 largest_program_mb = 638
 compiler_runs = 0
 archives = []
@@ -7895,7 +7895,7 @@ name = "build-gpu-g8d2.py"
 args = []
 started_by = "build-gpu-w5c.py"
 seconds = 0.0
-cpu_seconds = 762.9
+cpu_seconds = 694.5
 largest_program_mb = 638
 compiler_runs = 0
 archives = []
@@ -7905,9 +7905,9 @@ reads = ["kit:scripts/log/build-gpu-g8d2.py"]
 name = "build-gpu-g8b3.py"
 args = []
 started_by = "build-gpu-g8d2.py"
-seconds = 454.7
-cpu_seconds = 2352.1
-largest_program_mb = 1604
+seconds = 477.9
+cpu_seconds = 2513.4
+largest_program_mb = 1612
 compiler_runs = 140
 archives = []
 reads = [
@@ -8055,53 +8055,53 @@ reads = [
   "kit:scripts/log/check-wifinet-w4-prelude.h",
   "kit:scripts/log/gpu-g9a-pin.txt",
   "kit:vendor/asteroids-wifi/drivers/Ath11kWifi/src/nw_control.c",
-  "project:.scratch/gpu-src/NativeAdreno-2f09394/NativeAdrenoA740HwInit.h",
-  "project:.scratch/gpu-src/NativeAdreno-2f09394/NativeAdrenoA810HwInit.h",
-  "project:.scratch/gpu-src/NativeAdreno-2f09394/NativeAdrenoABI.h",
-  "project:.scratch/gpu-src/NativeAdreno-2f09394/NativeAdrenoBoard.h",
-  "project:.scratch/gpu-src/NativeAdreno-2f09394/NativeAdrenoBusy.h",
-  "project:.scratch/gpu-src/NativeAdreno-2f09394/NativeAdrenoCapture.h",
-  "project:.scratch/gpu-src/NativeAdreno-2f09394/NativeAdrenoClient.h",
-  "project:.scratch/gpu-src/NativeAdreno-2f09394/NativeAdrenoCpInit.h",
-  "project:.scratch/gpu-src/NativeAdreno-2f09394/NativeAdrenoDiag.h",
-  "project:.scratch/gpu-src/NativeAdreno-2f09394/NativeAdrenoFault.h",
-  "project:.scratch/gpu-src/NativeAdreno-2f09394/NativeAdrenoFirmware.h",
-  "project:.scratch/gpu-src/NativeAdreno-2f09394/NativeAdrenoGmuConfig.h",
-  "project:.scratch/gpu-src/NativeAdreno-2f09394/NativeAdrenoGmuContext.h",
-  "project:.scratch/gpu-src/NativeAdreno-2f09394/NativeAdrenoGmuMemory.h",
-  "project:.scratch/gpu-src/NativeAdreno-2f09394/NativeAdrenoGmuPlatform.h",
-  "project:.scratch/gpu-src/NativeAdreno-2f09394/NativeAdrenoGmuService.h",
-  "project:.scratch/gpu-src/NativeAdreno-2f09394/NativeAdrenoGpu.h",
-  "project:.scratch/gpu-src/NativeAdreno-2f09394/NativeAdrenoGpuContext.h",
-  "project:.scratch/gpu-src/NativeAdreno-2f09394/NativeAdrenoHandleIndex.h",
-  "project:.scratch/gpu-src/NativeAdreno-2f09394/NativeAdrenoHang.h",
-  "project:.scratch/gpu-src/NativeAdreno-2f09394/NativeAdrenoIrq.h",
-  "project:.scratch/gpu-src/NativeAdreno-2f09394/NativeAdrenoKernelTime.h",
-  "project:.scratch/gpu-src/NativeAdreno-2f09394/NativeAdrenoLongWait.h",
-  "project:.scratch/gpu-src/NativeAdreno-2f09394/NativeAdrenoMapHere.h",
-  "project:.scratch/gpu-src/NativeAdreno-2f09394/NativeAdrenoMemory.h",
-  "project:.scratch/gpu-src/NativeAdreno-2f09394/NativeAdrenoPluginChoice.h",
-  "project:.scratch/gpu-src/NativeAdreno-2f09394/NativeAdrenoProfile.h",
-  "project:.scratch/gpu-src/NativeAdreno-2f09394/NativeAdrenoPwrup.h",
-  "project:.scratch/gpu-src/NativeAdreno-2f09394/NativeAdrenoPwrupRegs.h",
-  "project:.scratch/gpu-src/NativeAdreno-2f09394/NativeAdrenoRegisters.h",
-  "project:.scratch/gpu-src/NativeAdreno-2f09394/NativeAdrenoRing.cpp",
-  "project:.scratch/gpu-src/NativeAdreno-2f09394/NativeAdrenoRing.h",
-  "project:.scratch/gpu-src/NativeAdreno-2f09394/NativeAdrenoSha256.h",
-  "project:.scratch/gpu-src/NativeAdreno-2f09394/NativeAdrenoShaderLog.h",
-  "project:.scratch/gpu-src/NativeAdreno-2f09394/NativeAdrenoSink.h",
-  "project:.scratch/gpu-src/NativeAdreno-2f09394/NativeAdrenoSmmuContext.h",
-  "project:.scratch/gpu-src/NativeAdreno-2f09394/NativeAdrenoSmmuMemory.h",
-  "project:.scratch/gpu-src/NativeAdreno-2f09394/NativeAdrenoSmmuService.h",
-  "project:.scratch/gpu-src/NativeAdreno-2f09394/NativeAdrenoStatus.h",
-  "project:.scratch/gpu-src/NativeAdreno-2f09394/NativeAdrenoStatusLog.h",
-  "project:.scratch/gpu-src/NativeAdreno-2f09394/NativeAdrenoSubmit.cpp",
-  "project:.scratch/gpu-src/NativeAdreno-2f09394/NativeAdrenoSubmit.h",
-  "project:.scratch/gpu-src/NativeAdreno-2f09394/NativeAdrenoTimer.h",
-  "project:.scratch/gpu-src/NativeAdreno-2f09394/NativeAdrenoTurn.h",
-  "project:.scratch/gpu-src/NativeAdreno-2f09394/NativeAdrenoUserClient.h",
-  "project:.scratch/gpu-src/NativeAdreno-2f09394/NativeAdrenoVm.h",
-  "project:.scratch/gpu-src/NativeAdreno-2f09394/NativeAdrenoVmAlias.h",
+  "project:.scratch/gpu-src/NativeAdreno-1c6147f/NativeAdrenoA740HwInit.h",
+  "project:.scratch/gpu-src/NativeAdreno-1c6147f/NativeAdrenoA810HwInit.h",
+  "project:.scratch/gpu-src/NativeAdreno-1c6147f/NativeAdrenoABI.h",
+  "project:.scratch/gpu-src/NativeAdreno-1c6147f/NativeAdrenoBoard.h",
+  "project:.scratch/gpu-src/NativeAdreno-1c6147f/NativeAdrenoBusy.h",
+  "project:.scratch/gpu-src/NativeAdreno-1c6147f/NativeAdrenoCapture.h",
+  "project:.scratch/gpu-src/NativeAdreno-1c6147f/NativeAdrenoClient.h",
+  "project:.scratch/gpu-src/NativeAdreno-1c6147f/NativeAdrenoCpInit.h",
+  "project:.scratch/gpu-src/NativeAdreno-1c6147f/NativeAdrenoDiag.h",
+  "project:.scratch/gpu-src/NativeAdreno-1c6147f/NativeAdrenoFault.h",
+  "project:.scratch/gpu-src/NativeAdreno-1c6147f/NativeAdrenoFirmware.h",
+  "project:.scratch/gpu-src/NativeAdreno-1c6147f/NativeAdrenoGmuConfig.h",
+  "project:.scratch/gpu-src/NativeAdreno-1c6147f/NativeAdrenoGmuContext.h",
+  "project:.scratch/gpu-src/NativeAdreno-1c6147f/NativeAdrenoGmuMemory.h",
+  "project:.scratch/gpu-src/NativeAdreno-1c6147f/NativeAdrenoGmuPlatform.h",
+  "project:.scratch/gpu-src/NativeAdreno-1c6147f/NativeAdrenoGmuService.h",
+  "project:.scratch/gpu-src/NativeAdreno-1c6147f/NativeAdrenoGpu.h",
+  "project:.scratch/gpu-src/NativeAdreno-1c6147f/NativeAdrenoGpuContext.h",
+  "project:.scratch/gpu-src/NativeAdreno-1c6147f/NativeAdrenoHandleIndex.h",
+  "project:.scratch/gpu-src/NativeAdreno-1c6147f/NativeAdrenoHang.h",
+  "project:.scratch/gpu-src/NativeAdreno-1c6147f/NativeAdrenoIrq.h",
+  "project:.scratch/gpu-src/NativeAdreno-1c6147f/NativeAdrenoKernelTime.h",
+  "project:.scratch/gpu-src/NativeAdreno-1c6147f/NativeAdrenoLongWait.h",
+  "project:.scratch/gpu-src/NativeAdreno-1c6147f/NativeAdrenoMapHere.h",
+  "project:.scratch/gpu-src/NativeAdreno-1c6147f/NativeAdrenoMemory.h",
+  "project:.scratch/gpu-src/NativeAdreno-1c6147f/NativeAdrenoPluginChoice.h",
+  "project:.scratch/gpu-src/NativeAdreno-1c6147f/NativeAdrenoProfile.h",
+  "project:.scratch/gpu-src/NativeAdreno-1c6147f/NativeAdrenoPwrup.h",
+  "project:.scratch/gpu-src/NativeAdreno-1c6147f/NativeAdrenoPwrupRegs.h",
+  "project:.scratch/gpu-src/NativeAdreno-1c6147f/NativeAdrenoRegisters.h",
+  "project:.scratch/gpu-src/NativeAdreno-1c6147f/NativeAdrenoRing.cpp",
+  "project:.scratch/gpu-src/NativeAdreno-1c6147f/NativeAdrenoRing.h",
+  "project:.scratch/gpu-src/NativeAdreno-1c6147f/NativeAdrenoSha256.h",
+  "project:.scratch/gpu-src/NativeAdreno-1c6147f/NativeAdrenoShaderLog.h",
+  "project:.scratch/gpu-src/NativeAdreno-1c6147f/NativeAdrenoSink.h",
+  "project:.scratch/gpu-src/NativeAdreno-1c6147f/NativeAdrenoSmmuContext.h",
+  "project:.scratch/gpu-src/NativeAdreno-1c6147f/NativeAdrenoSmmuMemory.h",
+  "project:.scratch/gpu-src/NativeAdreno-1c6147f/NativeAdrenoSmmuService.h",
+  "project:.scratch/gpu-src/NativeAdreno-1c6147f/NativeAdrenoStatus.h",
+  "project:.scratch/gpu-src/NativeAdreno-1c6147f/NativeAdrenoStatusLog.h",
+  "project:.scratch/gpu-src/NativeAdreno-1c6147f/NativeAdrenoSubmit.cpp",
+  "project:.scratch/gpu-src/NativeAdreno-1c6147f/NativeAdrenoSubmit.h",
+  "project:.scratch/gpu-src/NativeAdreno-1c6147f/NativeAdrenoTimer.h",
+  "project:.scratch/gpu-src/NativeAdreno-1c6147f/NativeAdrenoTurn.h",
+  "project:.scratch/gpu-src/NativeAdreno-1c6147f/NativeAdrenoUserClient.h",
+  "project:.scratch/gpu-src/NativeAdreno-1c6147f/NativeAdrenoVm.h",
+  "project:.scratch/gpu-src/NativeAdreno-1c6147f/NativeAdrenoVmAlias.h",
   "project:verify-g8d2/build-g8d2.sh",
   "unixnu:drivers/AdrenoMetal/AGENTS.md",
   "unixnu:drivers/AdrenoMetal/CacheExport.h",
@@ -8244,9 +8244,9 @@ reads = [
 name = "build-gpu-g8b2.py"
 args = []
 started_by = "build-gpu-g8b3.py"
-seconds = 432.7
-cpu_seconds = 1122.6
-largest_program_mb = 1604
+seconds = 456.6
+cpu_seconds = 1293.2
+largest_program_mb = 1612
 compiler_runs = 48
 archives = []
 reads = [
@@ -8367,53 +8367,53 @@ reads = [
   "kit:scripts/log/check-video-copy-objc.h",
   "kit:scripts/log/check-wifinet-w4-prelude.h",
   "kit:scripts/log/gpu-g9a-pin.txt",
-  "project:.scratch/gpu-src/NativeAdreno-2f09394/NativeAdrenoA740HwInit.h",
-  "project:.scratch/gpu-src/NativeAdreno-2f09394/NativeAdrenoA810HwInit.h",
-  "project:.scratch/gpu-src/NativeAdreno-2f09394/NativeAdrenoABI.h",
-  "project:.scratch/gpu-src/NativeAdreno-2f09394/NativeAdrenoBoard.h",
-  "project:.scratch/gpu-src/NativeAdreno-2f09394/NativeAdrenoBusy.h",
-  "project:.scratch/gpu-src/NativeAdreno-2f09394/NativeAdrenoCapture.h",
-  "project:.scratch/gpu-src/NativeAdreno-2f09394/NativeAdrenoClient.h",
-  "project:.scratch/gpu-src/NativeAdreno-2f09394/NativeAdrenoCpInit.h",
-  "project:.scratch/gpu-src/NativeAdreno-2f09394/NativeAdrenoDiag.h",
-  "project:.scratch/gpu-src/NativeAdreno-2f09394/NativeAdrenoFault.h",
-  "project:.scratch/gpu-src/NativeAdreno-2f09394/NativeAdrenoFirmware.h",
-  "project:.scratch/gpu-src/NativeAdreno-2f09394/NativeAdrenoGmuConfig.h",
-  "project:.scratch/gpu-src/NativeAdreno-2f09394/NativeAdrenoGmuContext.h",
-  "project:.scratch/gpu-src/NativeAdreno-2f09394/NativeAdrenoGmuMemory.h",
-  "project:.scratch/gpu-src/NativeAdreno-2f09394/NativeAdrenoGmuPlatform.h",
-  "project:.scratch/gpu-src/NativeAdreno-2f09394/NativeAdrenoGmuService.h",
-  "project:.scratch/gpu-src/NativeAdreno-2f09394/NativeAdrenoGpu.h",
-  "project:.scratch/gpu-src/NativeAdreno-2f09394/NativeAdrenoGpuContext.h",
-  "project:.scratch/gpu-src/NativeAdreno-2f09394/NativeAdrenoHandleIndex.h",
-  "project:.scratch/gpu-src/NativeAdreno-2f09394/NativeAdrenoHang.h",
-  "project:.scratch/gpu-src/NativeAdreno-2f09394/NativeAdrenoIrq.h",
-  "project:.scratch/gpu-src/NativeAdreno-2f09394/NativeAdrenoKernelTime.h",
-  "project:.scratch/gpu-src/NativeAdreno-2f09394/NativeAdrenoLongWait.h",
-  "project:.scratch/gpu-src/NativeAdreno-2f09394/NativeAdrenoMapHere.h",
-  "project:.scratch/gpu-src/NativeAdreno-2f09394/NativeAdrenoMemory.h",
-  "project:.scratch/gpu-src/NativeAdreno-2f09394/NativeAdrenoPluginChoice.h",
-  "project:.scratch/gpu-src/NativeAdreno-2f09394/NativeAdrenoProfile.h",
-  "project:.scratch/gpu-src/NativeAdreno-2f09394/NativeAdrenoPublish.cpp",
-  "project:.scratch/gpu-src/NativeAdreno-2f09394/NativeAdrenoPwrup.h",
-  "project:.scratch/gpu-src/NativeAdreno-2f09394/NativeAdrenoPwrupRegs.h",
-  "project:.scratch/gpu-src/NativeAdreno-2f09394/NativeAdrenoRegisters.h",
-  "project:.scratch/gpu-src/NativeAdreno-2f09394/NativeAdrenoRing.h",
-  "project:.scratch/gpu-src/NativeAdreno-2f09394/NativeAdrenoSha256.h",
-  "project:.scratch/gpu-src/NativeAdreno-2f09394/NativeAdrenoShaderLog.h",
-  "project:.scratch/gpu-src/NativeAdreno-2f09394/NativeAdrenoSink.h",
-  "project:.scratch/gpu-src/NativeAdreno-2f09394/NativeAdrenoSmmuContext.h",
-  "project:.scratch/gpu-src/NativeAdreno-2f09394/NativeAdrenoSmmuMemory.h",
-  "project:.scratch/gpu-src/NativeAdreno-2f09394/NativeAdrenoSmmuService.h",
-  "project:.scratch/gpu-src/NativeAdreno-2f09394/NativeAdrenoStatus.h",
-  "project:.scratch/gpu-src/NativeAdreno-2f09394/NativeAdrenoStatusLog.h",
-  "project:.scratch/gpu-src/NativeAdreno-2f09394/NativeAdrenoSubmit.cpp",
-  "project:.scratch/gpu-src/NativeAdreno-2f09394/NativeAdrenoSubmit.h",
-  "project:.scratch/gpu-src/NativeAdreno-2f09394/NativeAdrenoTimer.h",
-  "project:.scratch/gpu-src/NativeAdreno-2f09394/NativeAdrenoTurn.h",
-  "project:.scratch/gpu-src/NativeAdreno-2f09394/NativeAdrenoUserClient.h",
-  "project:.scratch/gpu-src/NativeAdreno-2f09394/NativeAdrenoVm.h",
-  "project:.scratch/gpu-src/NativeAdreno-2f09394/NativeAdrenoVmAlias.h",
+  "project:.scratch/gpu-src/NativeAdreno-1c6147f/NativeAdrenoA740HwInit.h",
+  "project:.scratch/gpu-src/NativeAdreno-1c6147f/NativeAdrenoA810HwInit.h",
+  "project:.scratch/gpu-src/NativeAdreno-1c6147f/NativeAdrenoABI.h",
+  "project:.scratch/gpu-src/NativeAdreno-1c6147f/NativeAdrenoBoard.h",
+  "project:.scratch/gpu-src/NativeAdreno-1c6147f/NativeAdrenoBusy.h",
+  "project:.scratch/gpu-src/NativeAdreno-1c6147f/NativeAdrenoCapture.h",
+  "project:.scratch/gpu-src/NativeAdreno-1c6147f/NativeAdrenoClient.h",
+  "project:.scratch/gpu-src/NativeAdreno-1c6147f/NativeAdrenoCpInit.h",
+  "project:.scratch/gpu-src/NativeAdreno-1c6147f/NativeAdrenoDiag.h",
+  "project:.scratch/gpu-src/NativeAdreno-1c6147f/NativeAdrenoFault.h",
+  "project:.scratch/gpu-src/NativeAdreno-1c6147f/NativeAdrenoFirmware.h",
+  "project:.scratch/gpu-src/NativeAdreno-1c6147f/NativeAdrenoGmuConfig.h",
+  "project:.scratch/gpu-src/NativeAdreno-1c6147f/NativeAdrenoGmuContext.h",
+  "project:.scratch/gpu-src/NativeAdreno-1c6147f/NativeAdrenoGmuMemory.h",
+  "project:.scratch/gpu-src/NativeAdreno-1c6147f/NativeAdrenoGmuPlatform.h",
+  "project:.scratch/gpu-src/NativeAdreno-1c6147f/NativeAdrenoGmuService.h",
+  "project:.scratch/gpu-src/NativeAdreno-1c6147f/NativeAdrenoGpu.h",
+  "project:.scratch/gpu-src/NativeAdreno-1c6147f/NativeAdrenoGpuContext.h",
+  "project:.scratch/gpu-src/NativeAdreno-1c6147f/NativeAdrenoHandleIndex.h",
+  "project:.scratch/gpu-src/NativeAdreno-1c6147f/NativeAdrenoHang.h",
+  "project:.scratch/gpu-src/NativeAdreno-1c6147f/NativeAdrenoIrq.h",
+  "project:.scratch/gpu-src/NativeAdreno-1c6147f/NativeAdrenoKernelTime.h",
+  "project:.scratch/gpu-src/NativeAdreno-1c6147f/NativeAdrenoLongWait.h",
+  "project:.scratch/gpu-src/NativeAdreno-1c6147f/NativeAdrenoMapHere.h",
+  "project:.scratch/gpu-src/NativeAdreno-1c6147f/NativeAdrenoMemory.h",
+  "project:.scratch/gpu-src/NativeAdreno-1c6147f/NativeAdrenoPluginChoice.h",
+  "project:.scratch/gpu-src/NativeAdreno-1c6147f/NativeAdrenoProfile.h",
+  "project:.scratch/gpu-src/NativeAdreno-1c6147f/NativeAdrenoPublish.cpp",
+  "project:.scratch/gpu-src/NativeAdreno-1c6147f/NativeAdrenoPwrup.h",
+  "project:.scratch/gpu-src/NativeAdreno-1c6147f/NativeAdrenoPwrupRegs.h",
+  "project:.scratch/gpu-src/NativeAdreno-1c6147f/NativeAdrenoRegisters.h",
+  "project:.scratch/gpu-src/NativeAdreno-1c6147f/NativeAdrenoRing.h",
+  "project:.scratch/gpu-src/NativeAdreno-1c6147f/NativeAdrenoSha256.h",
+  "project:.scratch/gpu-src/NativeAdreno-1c6147f/NativeAdrenoShaderLog.h",
+  "project:.scratch/gpu-src/NativeAdreno-1c6147f/NativeAdrenoSink.h",
+  "project:.scratch/gpu-src/NativeAdreno-1c6147f/NativeAdrenoSmmuContext.h",
+  "project:.scratch/gpu-src/NativeAdreno-1c6147f/NativeAdrenoSmmuMemory.h",
+  "project:.scratch/gpu-src/NativeAdreno-1c6147f/NativeAdrenoSmmuService.h",
+  "project:.scratch/gpu-src/NativeAdreno-1c6147f/NativeAdrenoStatus.h",
+  "project:.scratch/gpu-src/NativeAdreno-1c6147f/NativeAdrenoStatusLog.h",
+  "project:.scratch/gpu-src/NativeAdreno-1c6147f/NativeAdrenoSubmit.cpp",
+  "project:.scratch/gpu-src/NativeAdreno-1c6147f/NativeAdrenoSubmit.h",
+  "project:.scratch/gpu-src/NativeAdreno-1c6147f/NativeAdrenoTimer.h",
+  "project:.scratch/gpu-src/NativeAdreno-1c6147f/NativeAdrenoTurn.h",
+  "project:.scratch/gpu-src/NativeAdreno-1c6147f/NativeAdrenoUserClient.h",
+  "project:.scratch/gpu-src/NativeAdreno-1c6147f/NativeAdrenoVm.h",
+  "project:.scratch/gpu-src/NativeAdreno-1c6147f/NativeAdrenoVmAlias.h",
   "project:verify-g8b2/build-g8b2.sh",
 ]
 
@@ -8421,9 +8421,9 @@ reads = [
 name = "build-gpu-g8a.py"
 args = []
 started_by = "build-gpu-g8b2.py"
-seconds = 406.2
-cpu_seconds = 1092.0
-largest_program_mb = 1604
+seconds = 430.7
+cpu_seconds = 1262.7
+largest_program_mb = 1612
 compiler_runs = 68
 archives = []
 reads = [
@@ -8454,9 +8454,9 @@ reads = [
 name = "build-gpu-w4.py"
 args = []
 started_by = "build-gpu-g8a.py"
-seconds = 371.7
-cpu_seconds = 1058.1
-largest_program_mb = 1604
+seconds = 398.1
+cpu_seconds = 1230.3
+largest_program_mb = 1612
 compiler_runs = 100
 archives = ["touch-build-w4/libAmethystTouch.a"]
 reads = [
@@ -8517,9 +8517,9 @@ reads = [
 name = "build-gpu-w3.py"
 args = []
 started_by = "build-gpu-w4.py"
-seconds = 313.3
-cpu_seconds = 1001.5
-largest_program_mb = 1604
+seconds = 340.5
+cpu_seconds = 1174.4
+largest_program_mb = 1612
 compiler_runs = 53
 archives = ["gpu-w3-build/libAmethystGpuW3.a", "touch-build-w4/libAmethystTouch.a"]
 reads = [
@@ -8649,9 +8649,9 @@ reads = [
 name = "build-ath11k-wifi.py"
 args = ["kit:vendor/asteroids-wifi/drivers/Ath11kWifi", "kit:scripts/log/wifi-w3-module-build"]
 started_by = "build-gpu-w3.py"
-seconds = 8.5
+seconds = 8.4
 cpu_seconds = 8.7
-largest_program_mb = 93
+largest_program_mb = 107
 compiler_runs = 1
 archives = []
 reads = [
@@ -9373,7 +9373,7 @@ reads = [
 name = "apply-ath12k-patches.py"
 args = []
 started_by = "a shell script"
-seconds = 0.4
+seconds = 0.5
 cpu_seconds = 0.5
 largest_program_mb = 37
 compiler_runs = 0
@@ -9780,7 +9780,7 @@ reads = [
 name = "prepare-cfg80211-native.py"
 args = []
 started_by = "a shell script"
-seconds = 0.4
+seconds = 0.5
 cpu_seconds = 0.5
 largest_program_mb = 37
 compiler_runs = 0
@@ -9842,7 +9842,7 @@ name = "prepare-cfg80211-events.py"
 args = []
 started_by = "a shell script"
 seconds = 1.2
-cpu_seconds = 1.2
+cpu_seconds = 1.3
 largest_program_mb = 37
 compiler_runs = 0
 archives = []
@@ -9900,9 +9900,9 @@ reads = [
 name = "build-gpu-w2.py"
 args = []
 started_by = "build-gpu-w3.py"
-seconds = 289.6
-cpu_seconds = 977.7
-largest_program_mb = 1604
+seconds = 317.5
+cpu_seconds = 1151.1
+largest_program_mb = 1612
 compiler_runs = 59
 archives = ["BootLog.o"]
 reads = [
@@ -9932,8 +9932,8 @@ reads = [
 name = "build-log.py"
 args = []
 started_by = "build-gpu-w2.py"
-seconds = 3.2
-cpu_seconds = 3.1
+seconds = 2.9
+cpu_seconds = 2.9
 largest_program_mb = 146
 compiler_runs = 5
 archives = ["BootLog.o", "BootLogStandins.o", "AmethystCpuIdle.o", "BootLogMonitor.o", "BootCrashExport.o"]
@@ -10717,7 +10717,7 @@ args = []
 started_by = "build-gpu-w2.py"
 seconds = 0.4
 cpu_seconds = 0.4
-largest_program_mb = 136
+largest_program_mb = 151
 compiler_runs = 1
 archives = []
 reads = ["kit:scripts/log/BootLog.c", "kit:scripts/log/check-msg-write.py"]
@@ -10726,9 +10726,9 @@ reads = ["kit:scripts/log/BootLog.c", "kit:scripts/log/check-msg-write.py"]
 name = "build-gpu-w1.py"
 args = []
 started_by = "build-gpu-w2.py"
-seconds = 252.1
-cpu_seconds = 942.0
-largest_program_mb = 1604
+seconds = 281.9
+cpu_seconds = 1116.9
+largest_program_mb = 1612
 compiler_runs = 24
 archives = ["gpu-w3-build/libAmethystGpuW3.a"]
 reads = [
@@ -10761,9 +10761,9 @@ reads = [
 name = "build-gpu-n3b.py"
 args = []
 started_by = "build-gpu-w1.py"
-seconds = 237.9
-cpu_seconds = 928.0
-largest_program_mb = 1604
+seconds = 268.5
+cpu_seconds = 1103.7
+largest_program_mb = 1612
 compiler_runs = 24
 archives = []
 reads = [
@@ -10798,7 +10798,7 @@ reads = ["kit:configs/wifi-fw-pins.txt", "kit:scripts/log/AmethystWifiFwPins.h",
 
 [[script]]
 name = "make-wifi-fat-image.py"
-args = ["project:.scratch/tests/tmprx72xhkh/fat16", "fat16"]
+args = ["project:.scratch/tests/tmpr_ovdq6k/fat16", "fat16"]
 started_by = "build-gpu-n3b.py"
 seconds = 0.3
 cpu_seconds = 0.3
@@ -10809,7 +10809,7 @@ reads = ["kit:configs/wifi-fw-pins.txt", "kit:scripts/log/make-wifi-fat-image.py
 
 [[script]]
 name = "make-wifi-fat-image.py"
-args = ["project:.scratch/tests/tmprx72xhkh/fat32", "fat32"]
+args = ["project:.scratch/tests/tmpr_ovdq6k/fat32", "fat32"]
 started_by = "build-gpu-n3b.py"
 seconds = 0.4
 cpu_seconds = 0.4
@@ -10822,9 +10822,9 @@ reads = ["kit:configs/wifi-fw-pins.txt", "kit:scripts/log/make-wifi-fat-image.py
 name = "build-touch.py"
 args = []
 started_by = "build-gpu-n3b.py"
-seconds = 9.8
-cpu_seconds = 9.7
-largest_program_mb = 122
+seconds = 9.4
+cpu_seconds = 9.5
+largest_program_mb = 123
 compiler_runs = 24
 archives = ["touch-build-w4/libAmethystTouch.a"]
 reads = [
@@ -11605,9 +11605,9 @@ reads = [
 name = "build-gpu-g7f2k.py"
 args = []
 started_by = "build-gpu-n3b.py"
-seconds = 216.7
-cpu_seconds = 907.0
-largest_program_mb = 1604
+seconds = 248.1
+cpu_seconds = 1083.3
+largest_program_mb = 1612
 compiler_runs = 3
 archives = ["gpu-w3-build/libAmethystGpuW3.a"]
 reads = [
@@ -11623,6 +11623,138 @@ reads = [
   "kit:scripts/log/check-owner-trust.py",
   "kit:scripts/log/gpu-g9a-pin.txt",
   "kit:scripts/log/gpu-w3-build/libAmethystGpuW3.a",
+  "project:.scratch/gpu-src/NativeAdreno-1c6147f/.gitignore",
+  "project:.scratch/gpu-src/NativeAdreno-1c6147f/AGENTS.md",
+  "project:.scratch/gpu-src/NativeAdreno-1c6147f/GEN8.md",
+  "project:.scratch/gpu-src/NativeAdreno-1c6147f/Info.plist",
+  "project:.scratch/gpu-src/NativeAdreno-1c6147f/LICENSE",
+  "project:.scratch/gpu-src/NativeAdreno-1c6147f/NativeAdrenoA740HwInit.h",
+  "project:.scratch/gpu-src/NativeAdreno-1c6147f/NativeAdrenoA810HwInit.h",
+  "project:.scratch/gpu-src/NativeAdreno-1c6147f/NativeAdrenoABI.h",
+  "project:.scratch/gpu-src/NativeAdreno-1c6147f/NativeAdrenoAccelerator.cpp",
+  "project:.scratch/gpu-src/NativeAdreno-1c6147f/NativeAdrenoBoard.cpp",
+  "project:.scratch/gpu-src/NativeAdreno-1c6147f/NativeAdrenoBoard.h",
+  "project:.scratch/gpu-src/NativeAdreno-1c6147f/NativeAdrenoBusy.h",
+  "project:.scratch/gpu-src/NativeAdreno-1c6147f/NativeAdrenoCapture.h",
+  "project:.scratch/gpu-src/NativeAdreno-1c6147f/NativeAdrenoClient.cpp",
+  "project:.scratch/gpu-src/NativeAdreno-1c6147f/NativeAdrenoClient.h",
+  "project:.scratch/gpu-src/NativeAdreno-1c6147f/NativeAdrenoCpInit.cpp",
+  "project:.scratch/gpu-src/NativeAdreno-1c6147f/NativeAdrenoCpInit.h",
+  "project:.scratch/gpu-src/NativeAdreno-1c6147f/NativeAdrenoCpu.cpp",
+  "project:.scratch/gpu-src/NativeAdreno-1c6147f/NativeAdrenoDiag.h",
+  "project:.scratch/gpu-src/NativeAdreno-1c6147f/NativeAdrenoFault.h",
+  "project:.scratch/gpu-src/NativeAdreno-1c6147f/NativeAdrenoFirmware.cpp",
+  "project:.scratch/gpu-src/NativeAdreno-1c6147f/NativeAdrenoFirmware.h",
+  "project:.scratch/gpu-src/NativeAdreno-1c6147f/NativeAdrenoFirmwareDefaults.cpp",
+  "project:.scratch/gpu-src/NativeAdreno-1c6147f/NativeAdrenoGmuConfig.cpp",
+  "project:.scratch/gpu-src/NativeAdreno-1c6147f/NativeAdrenoGmuConfig.h",
+  "project:.scratch/gpu-src/NativeAdreno-1c6147f/NativeAdrenoGmuContext.cpp",
+  "project:.scratch/gpu-src/NativeAdreno-1c6147f/NativeAdrenoGmuContext.h",
+  "project:.scratch/gpu-src/NativeAdreno-1c6147f/NativeAdrenoGmuMemory.cpp",
+  "project:.scratch/gpu-src/NativeAdreno-1c6147f/NativeAdrenoGmuMemory.h",
+  "project:.scratch/gpu-src/NativeAdreno-1c6147f/NativeAdrenoGmuPlatform.cpp",
+  "project:.scratch/gpu-src/NativeAdreno-1c6147f/NativeAdrenoGmuPlatform.h",
+  "project:.scratch/gpu-src/NativeAdreno-1c6147f/NativeAdrenoGmuService.cpp",
+  "project:.scratch/gpu-src/NativeAdreno-1c6147f/NativeAdrenoGmuService.h",
+  "project:.scratch/gpu-src/NativeAdreno-1c6147f/NativeAdrenoGpu.cpp",
+  "project:.scratch/gpu-src/NativeAdreno-1c6147f/NativeAdrenoGpu.h",
+  "project:.scratch/gpu-src/NativeAdreno-1c6147f/NativeAdrenoGpuContext.cpp",
+  "project:.scratch/gpu-src/NativeAdreno-1c6147f/NativeAdrenoGpuContext.h",
+  "project:.scratch/gpu-src/NativeAdreno-1c6147f/NativeAdrenoHandleIndex.h",
+  "project:.scratch/gpu-src/NativeAdreno-1c6147f/NativeAdrenoHang.h",
+  "project:.scratch/gpu-src/NativeAdreno-1c6147f/NativeAdrenoIrq.cpp",
+  "project:.scratch/gpu-src/NativeAdreno-1c6147f/NativeAdrenoIrq.h",
+  "project:.scratch/gpu-src/NativeAdreno-1c6147f/NativeAdrenoKernelTime.cpp",
+  "project:.scratch/gpu-src/NativeAdreno-1c6147f/NativeAdrenoKernelTime.h",
+  "project:.scratch/gpu-src/NativeAdreno-1c6147f/NativeAdrenoLongWait.h",
+  "project:.scratch/gpu-src/NativeAdreno-1c6147f/NativeAdrenoMapHere.h",
+  "project:.scratch/gpu-src/NativeAdreno-1c6147f/NativeAdrenoMemory.cpp",
+  "project:.scratch/gpu-src/NativeAdreno-1c6147f/NativeAdrenoMemory.h",
+  "project:.scratch/gpu-src/NativeAdreno-1c6147f/NativeAdrenoPluginChoice.h",
+  "project:.scratch/gpu-src/NativeAdreno-1c6147f/NativeAdrenoProfile.cpp",
+  "project:.scratch/gpu-src/NativeAdreno-1c6147f/NativeAdrenoProfile.h",
+  "project:.scratch/gpu-src/NativeAdreno-1c6147f/NativeAdrenoPublish.cpp",
+  "project:.scratch/gpu-src/NativeAdreno-1c6147f/NativeAdrenoPwrup.cpp",
+  "project:.scratch/gpu-src/NativeAdreno-1c6147f/NativeAdrenoPwrup.h",
+  "project:.scratch/gpu-src/NativeAdreno-1c6147f/NativeAdrenoPwrupRegs.h",
+  "project:.scratch/gpu-src/NativeAdreno-1c6147f/NativeAdrenoRegisters.h",
+  "project:.scratch/gpu-src/NativeAdreno-1c6147f/NativeAdrenoRing.cpp",
+  "project:.scratch/gpu-src/NativeAdreno-1c6147f/NativeAdrenoRing.h",
+  "project:.scratch/gpu-src/NativeAdreno-1c6147f/NativeAdrenoService.cpp",
+  "project:.scratch/gpu-src/NativeAdreno-1c6147f/NativeAdrenoSha256.cpp",
+  "project:.scratch/gpu-src/NativeAdreno-1c6147f/NativeAdrenoSha256.h",
+  "project:.scratch/gpu-src/NativeAdreno-1c6147f/NativeAdrenoShaderLog.h",
+  "project:.scratch/gpu-src/NativeAdreno-1c6147f/NativeAdrenoSink.h",
+  "project:.scratch/gpu-src/NativeAdreno-1c6147f/NativeAdrenoSmmuContext.cpp",
+  "project:.scratch/gpu-src/NativeAdreno-1c6147f/NativeAdrenoSmmuContext.h",
+  "project:.scratch/gpu-src/NativeAdreno-1c6147f/NativeAdrenoSmmuMemory.cpp",
+  "project:.scratch/gpu-src/NativeAdreno-1c6147f/NativeAdrenoSmmuMemory.h",
+  "project:.scratch/gpu-src/NativeAdreno-1c6147f/NativeAdrenoSmmuService.cpp",
+  "project:.scratch/gpu-src/NativeAdreno-1c6147f/NativeAdrenoSmmuService.h",
+  "project:.scratch/gpu-src/NativeAdreno-1c6147f/NativeAdrenoStatus.h",
+  "project:.scratch/gpu-src/NativeAdreno-1c6147f/NativeAdrenoStatusLog.h",
+  "project:.scratch/gpu-src/NativeAdreno-1c6147f/NativeAdrenoSubmit.cpp",
+  "project:.scratch/gpu-src/NativeAdreno-1c6147f/NativeAdrenoSubmit.h",
+  "project:.scratch/gpu-src/NativeAdreno-1c6147f/NativeAdrenoTimer.cpp",
+  "project:.scratch/gpu-src/NativeAdreno-1c6147f/NativeAdrenoTimer.h",
+  "project:.scratch/gpu-src/NativeAdreno-1c6147f/NativeAdrenoTurn.h",
+  "project:.scratch/gpu-src/NativeAdreno-1c6147f/NativeAdrenoUserClient.cpp",
+  "project:.scratch/gpu-src/NativeAdreno-1c6147f/NativeAdrenoUserClient.h",
+  "project:.scratch/gpu-src/NativeAdreno-1c6147f/NativeAdrenoVm.cpp",
+  "project:.scratch/gpu-src/NativeAdreno-1c6147f/NativeAdrenoVm.h",
+  "project:.scratch/gpu-src/NativeAdreno-1c6147f/NativeAdrenoVmAlias.h",
+  "project:.scratch/gpu-src/NativeAdreno-1c6147f/README.md",
+  "project:.scratch/gpu-src/NativeAdreno-1c6147f/scripts/a810-inputs.json",
+  "project:.scratch/gpu-src/NativeAdreno-1c6147f/scripts/check-gmu-context-host.sh",
+  "project:.scratch/gpu-src/NativeAdreno-1c6147f/scripts/derive-a810-hwinit.py",
+  "project:.scratch/gpu-src/NativeAdreno-1c6147f/tests/XnuMemoryFixture.h",
+  "project:.scratch/gpu-src/NativeAdreno-1c6147f/tests/hostsim/builtin_cache.cpp",
+  "project:.scratch/gpu-src/NativeAdreno-1c6147f/tests/hostsim/deferred_bo.cpp",
+  "project:.scratch/gpu-src/NativeAdreno-1c6147f/tests/hostsim/host_gpu_service.cpp",
+  "project:.scratch/gpu-src/NativeAdreno-1c6147f/tests/hostsim/host_iokit_shim.cpp",
+  "project:.scratch/gpu-src/NativeAdreno-1c6147f/tests/hostsim/pipeline_cache.cpp",
+  "project:.scratch/gpu-src/NativeAdreno-1c6147f/tests/hostsim/pipeline_cache_ios.cpp",
+  "project:.scratch/gpu-src/NativeAdreno-1c6147f/tests/hostsim/plugin_smoke.cpp",
+  "project:.scratch/gpu-src/NativeAdreno-1c6147f/tests/hostsim/vulkan_smoke.c",
+  "project:.scratch/gpu-src/NativeAdreno-1c6147f/tests/sink_host.h",
+  "project:.scratch/gpu-src/NativeAdreno-1c6147f/tests/sink_stubs.cpp",
+  "project:.scratch/gpu-src/NativeAdreno-1c6147f/tests/test_a810_hwinit.cpp",
+  "project:.scratch/gpu-src/NativeAdreno-1c6147f/tests/test_bo_live.cpp",
+  "project:.scratch/gpu-src/NativeAdreno-1c6147f/tests/test_board.cpp",
+  "project:.scratch/gpu-src/NativeAdreno-1c6147f/tests/test_capture.cpp",
+  "project:.scratch/gpu-src/NativeAdreno-1c6147f/tests/test_client.cpp",
+  "project:.scratch/gpu-src/NativeAdreno-1c6147f/tests/test_cpinit.cpp",
+  "project:.scratch/gpu-src/NativeAdreno-1c6147f/tests/test_fault.cpp",
+  "project:.scratch/gpu-src/NativeAdreno-1c6147f/tests/test_gen8.cpp",
+  "project:.scratch/gpu-src/NativeAdreno-1c6147f/tests/test_gmuconfig.cpp",
+  "project:.scratch/gpu-src/NativeAdreno-1c6147f/tests/test_gmuctx.cpp",
+  "project:.scratch/gpu-src/NativeAdreno-1c6147f/tests/test_gmumap.cpp",
+  "project:.scratch/gpu-src/NativeAdreno-1c6147f/tests/test_gmumem.cpp",
+  "project:.scratch/gpu-src/NativeAdreno-1c6147f/tests/test_gmuplatform.cpp",
+  "project:.scratch/gpu-src/NativeAdreno-1c6147f/tests/test_gpu.cpp",
+  "project:.scratch/gpu-src/NativeAdreno-1c6147f/tests/test_gpuctx.cpp",
+  "project:.scratch/gpu-src/NativeAdreno-1c6147f/tests/test_hang.cpp",
+  "project:.scratch/gpu-src/NativeAdreno-1c6147f/tests/test_irq.cpp",
+  "project:.scratch/gpu-src/NativeAdreno-1c6147f/tests/test_map_here.cpp",
+  "project:.scratch/gpu-src/NativeAdreno-1c6147f/tests/test_memory.cpp",
+  "project:.scratch/gpu-src/NativeAdreno-1c6147f/tests/test_plugin_choice.cpp",
+  "project:.scratch/gpu-src/NativeAdreno-1c6147f/tests/test_pool.cpp",
+  "project:.scratch/gpu-src/NativeAdreno-1c6147f/tests/test_profile.cpp",
+  "project:.scratch/gpu-src/NativeAdreno-1c6147f/tests/test_pwrup.cpp",
+  "project:.scratch/gpu-src/NativeAdreno-1c6147f/tests/test_reset.cpp",
+  "project:.scratch/gpu-src/NativeAdreno-1c6147f/tests/test_ring.cpp",
+  "project:.scratch/gpu-src/NativeAdreno-1c6147f/tests/test_sha256.cpp",
+  "project:.scratch/gpu-src/NativeAdreno-1c6147f/tests/test_shader_log.cpp",
+  "project:.scratch/gpu-src/NativeAdreno-1c6147f/tests/test_sink.cpp",
+  "project:.scratch/gpu-src/NativeAdreno-1c6147f/tests/test_smmu_memory.cpp",
+  "project:.scratch/gpu-src/NativeAdreno-1c6147f/tests/test_smmuctx.cpp",
+  "project:.scratch/gpu-src/NativeAdreno-1c6147f/tests/test_submit.cpp",
+  "project:.scratch/gpu-src/NativeAdreno-1c6147f/tests/test_system_memory.cpp",
+  "project:.scratch/gpu-src/NativeAdreno-1c6147f/tests/test_timer.cpp",
+  "project:.scratch/gpu-src/NativeAdreno-1c6147f/tests/test_userclient.cpp",
+  "project:.scratch/gpu-src/NativeAdreno-1c6147f/tests/test_vm.cpp",
+  "project:.scratch/gpu-src/NativeAdreno-1c6147f/tests/test_vm_alias.cpp",
+  "project:.scratch/gpu-src/NativeAdreno-1c6147f/tests/test_vm_tree.cpp",
   "project:.scratch/gpu-src/NativeAdreno-25a3360/.gitignore",
   "project:.scratch/gpu-src/NativeAdreno-25a3360/AGENTS.md",
   "project:.scratch/gpu-src/NativeAdreno-25a3360/GEN8.md",
@@ -11717,138 +11849,6 @@ reads = [
   "project:.scratch/gpu-src/NativeAdreno-25a3360/tests/test_timer.cpp",
   "project:.scratch/gpu-src/NativeAdreno-25a3360/tests/test_vm.cpp",
   "project:.scratch/gpu-src/NativeAdreno-25a3360/tests/test_vm_alias.cpp",
-  "project:.scratch/gpu-src/NativeAdreno-2f09394/.gitignore",
-  "project:.scratch/gpu-src/NativeAdreno-2f09394/AGENTS.md",
-  "project:.scratch/gpu-src/NativeAdreno-2f09394/GEN8.md",
-  "project:.scratch/gpu-src/NativeAdreno-2f09394/Info.plist",
-  "project:.scratch/gpu-src/NativeAdreno-2f09394/LICENSE",
-  "project:.scratch/gpu-src/NativeAdreno-2f09394/NativeAdrenoA740HwInit.h",
-  "project:.scratch/gpu-src/NativeAdreno-2f09394/NativeAdrenoA810HwInit.h",
-  "project:.scratch/gpu-src/NativeAdreno-2f09394/NativeAdrenoABI.h",
-  "project:.scratch/gpu-src/NativeAdreno-2f09394/NativeAdrenoAccelerator.cpp",
-  "project:.scratch/gpu-src/NativeAdreno-2f09394/NativeAdrenoBoard.cpp",
-  "project:.scratch/gpu-src/NativeAdreno-2f09394/NativeAdrenoBoard.h",
-  "project:.scratch/gpu-src/NativeAdreno-2f09394/NativeAdrenoBusy.h",
-  "project:.scratch/gpu-src/NativeAdreno-2f09394/NativeAdrenoCapture.h",
-  "project:.scratch/gpu-src/NativeAdreno-2f09394/NativeAdrenoClient.cpp",
-  "project:.scratch/gpu-src/NativeAdreno-2f09394/NativeAdrenoClient.h",
-  "project:.scratch/gpu-src/NativeAdreno-2f09394/NativeAdrenoCpInit.cpp",
-  "project:.scratch/gpu-src/NativeAdreno-2f09394/NativeAdrenoCpInit.h",
-  "project:.scratch/gpu-src/NativeAdreno-2f09394/NativeAdrenoCpu.cpp",
-  "project:.scratch/gpu-src/NativeAdreno-2f09394/NativeAdrenoDiag.h",
-  "project:.scratch/gpu-src/NativeAdreno-2f09394/NativeAdrenoFault.h",
-  "project:.scratch/gpu-src/NativeAdreno-2f09394/NativeAdrenoFirmware.cpp",
-  "project:.scratch/gpu-src/NativeAdreno-2f09394/NativeAdrenoFirmware.h",
-  "project:.scratch/gpu-src/NativeAdreno-2f09394/NativeAdrenoFirmwareDefaults.cpp",
-  "project:.scratch/gpu-src/NativeAdreno-2f09394/NativeAdrenoGmuConfig.cpp",
-  "project:.scratch/gpu-src/NativeAdreno-2f09394/NativeAdrenoGmuConfig.h",
-  "project:.scratch/gpu-src/NativeAdreno-2f09394/NativeAdrenoGmuContext.cpp",
-  "project:.scratch/gpu-src/NativeAdreno-2f09394/NativeAdrenoGmuContext.h",
-  "project:.scratch/gpu-src/NativeAdreno-2f09394/NativeAdrenoGmuMemory.cpp",
-  "project:.scratch/gpu-src/NativeAdreno-2f09394/NativeAdrenoGmuMemory.h",
-  "project:.scratch/gpu-src/NativeAdreno-2f09394/NativeAdrenoGmuPlatform.cpp",
-  "project:.scratch/gpu-src/NativeAdreno-2f09394/NativeAdrenoGmuPlatform.h",
-  "project:.scratch/gpu-src/NativeAdreno-2f09394/NativeAdrenoGmuService.cpp",
-  "project:.scratch/gpu-src/NativeAdreno-2f09394/NativeAdrenoGmuService.h",
-  "project:.scratch/gpu-src/NativeAdreno-2f09394/NativeAdrenoGpu.cpp",
-  "project:.scratch/gpu-src/NativeAdreno-2f09394/NativeAdrenoGpu.h",
-  "project:.scratch/gpu-src/NativeAdreno-2f09394/NativeAdrenoGpuContext.cpp",
-  "project:.scratch/gpu-src/NativeAdreno-2f09394/NativeAdrenoGpuContext.h",
-  "project:.scratch/gpu-src/NativeAdreno-2f09394/NativeAdrenoHandleIndex.h",
-  "project:.scratch/gpu-src/NativeAdreno-2f09394/NativeAdrenoHang.h",
-  "project:.scratch/gpu-src/NativeAdreno-2f09394/NativeAdrenoIrq.cpp",
-  "project:.scratch/gpu-src/NativeAdreno-2f09394/NativeAdrenoIrq.h",
-  "project:.scratch/gpu-src/NativeAdreno-2f09394/NativeAdrenoKernelTime.cpp",
-  "project:.scratch/gpu-src/NativeAdreno-2f09394/NativeAdrenoKernelTime.h",
-  "project:.scratch/gpu-src/NativeAdreno-2f09394/NativeAdrenoLongWait.h",
-  "project:.scratch/gpu-src/NativeAdreno-2f09394/NativeAdrenoMapHere.h",
-  "project:.scratch/gpu-src/NativeAdreno-2f09394/NativeAdrenoMemory.cpp",
-  "project:.scratch/gpu-src/NativeAdreno-2f09394/NativeAdrenoMemory.h",
-  "project:.scratch/gpu-src/NativeAdreno-2f09394/NativeAdrenoPluginChoice.h",
-  "project:.scratch/gpu-src/NativeAdreno-2f09394/NativeAdrenoProfile.cpp",
-  "project:.scratch/gpu-src/NativeAdreno-2f09394/NativeAdrenoProfile.h",
-  "project:.scratch/gpu-src/NativeAdreno-2f09394/NativeAdrenoPublish.cpp",
-  "project:.scratch/gpu-src/NativeAdreno-2f09394/NativeAdrenoPwrup.cpp",
-  "project:.scratch/gpu-src/NativeAdreno-2f09394/NativeAdrenoPwrup.h",
-  "project:.scratch/gpu-src/NativeAdreno-2f09394/NativeAdrenoPwrupRegs.h",
-  "project:.scratch/gpu-src/NativeAdreno-2f09394/NativeAdrenoRegisters.h",
-  "project:.scratch/gpu-src/NativeAdreno-2f09394/NativeAdrenoRing.cpp",
-  "project:.scratch/gpu-src/NativeAdreno-2f09394/NativeAdrenoRing.h",
-  "project:.scratch/gpu-src/NativeAdreno-2f09394/NativeAdrenoService.cpp",
-  "project:.scratch/gpu-src/NativeAdreno-2f09394/NativeAdrenoSha256.cpp",
-  "project:.scratch/gpu-src/NativeAdreno-2f09394/NativeAdrenoSha256.h",
-  "project:.scratch/gpu-src/NativeAdreno-2f09394/NativeAdrenoShaderLog.h",
-  "project:.scratch/gpu-src/NativeAdreno-2f09394/NativeAdrenoSink.h",
-  "project:.scratch/gpu-src/NativeAdreno-2f09394/NativeAdrenoSmmuContext.cpp",
-  "project:.scratch/gpu-src/NativeAdreno-2f09394/NativeAdrenoSmmuContext.h",
-  "project:.scratch/gpu-src/NativeAdreno-2f09394/NativeAdrenoSmmuMemory.cpp",
-  "project:.scratch/gpu-src/NativeAdreno-2f09394/NativeAdrenoSmmuMemory.h",
-  "project:.scratch/gpu-src/NativeAdreno-2f09394/NativeAdrenoSmmuService.cpp",
-  "project:.scratch/gpu-src/NativeAdreno-2f09394/NativeAdrenoSmmuService.h",
-  "project:.scratch/gpu-src/NativeAdreno-2f09394/NativeAdrenoStatus.h",
-  "project:.scratch/gpu-src/NativeAdreno-2f09394/NativeAdrenoStatusLog.h",
-  "project:.scratch/gpu-src/NativeAdreno-2f09394/NativeAdrenoSubmit.cpp",
-  "project:.scratch/gpu-src/NativeAdreno-2f09394/NativeAdrenoSubmit.h",
-  "project:.scratch/gpu-src/NativeAdreno-2f09394/NativeAdrenoTimer.cpp",
-  "project:.scratch/gpu-src/NativeAdreno-2f09394/NativeAdrenoTimer.h",
-  "project:.scratch/gpu-src/NativeAdreno-2f09394/NativeAdrenoTurn.h",
-  "project:.scratch/gpu-src/NativeAdreno-2f09394/NativeAdrenoUserClient.cpp",
-  "project:.scratch/gpu-src/NativeAdreno-2f09394/NativeAdrenoUserClient.h",
-  "project:.scratch/gpu-src/NativeAdreno-2f09394/NativeAdrenoVm.cpp",
-  "project:.scratch/gpu-src/NativeAdreno-2f09394/NativeAdrenoVm.h",
-  "project:.scratch/gpu-src/NativeAdreno-2f09394/NativeAdrenoVmAlias.h",
-  "project:.scratch/gpu-src/NativeAdreno-2f09394/README.md",
-  "project:.scratch/gpu-src/NativeAdreno-2f09394/scripts/a810-inputs.json",
-  "project:.scratch/gpu-src/NativeAdreno-2f09394/scripts/check-gmu-context-host.sh",
-  "project:.scratch/gpu-src/NativeAdreno-2f09394/scripts/derive-a810-hwinit.py",
-  "project:.scratch/gpu-src/NativeAdreno-2f09394/tests/XnuMemoryFixture.h",
-  "project:.scratch/gpu-src/NativeAdreno-2f09394/tests/hostsim/builtin_cache.cpp",
-  "project:.scratch/gpu-src/NativeAdreno-2f09394/tests/hostsim/deferred_bo.cpp",
-  "project:.scratch/gpu-src/NativeAdreno-2f09394/tests/hostsim/host_gpu_service.cpp",
-  "project:.scratch/gpu-src/NativeAdreno-2f09394/tests/hostsim/host_iokit_shim.cpp",
-  "project:.scratch/gpu-src/NativeAdreno-2f09394/tests/hostsim/pipeline_cache.cpp",
-  "project:.scratch/gpu-src/NativeAdreno-2f09394/tests/hostsim/pipeline_cache_ios.cpp",
-  "project:.scratch/gpu-src/NativeAdreno-2f09394/tests/hostsim/plugin_smoke.cpp",
-  "project:.scratch/gpu-src/NativeAdreno-2f09394/tests/hostsim/vulkan_smoke.c",
-  "project:.scratch/gpu-src/NativeAdreno-2f09394/tests/sink_host.h",
-  "project:.scratch/gpu-src/NativeAdreno-2f09394/tests/sink_stubs.cpp",
-  "project:.scratch/gpu-src/NativeAdreno-2f09394/tests/test_a810_hwinit.cpp",
-  "project:.scratch/gpu-src/NativeAdreno-2f09394/tests/test_bo_live.cpp",
-  "project:.scratch/gpu-src/NativeAdreno-2f09394/tests/test_board.cpp",
-  "project:.scratch/gpu-src/NativeAdreno-2f09394/tests/test_capture.cpp",
-  "project:.scratch/gpu-src/NativeAdreno-2f09394/tests/test_client.cpp",
-  "project:.scratch/gpu-src/NativeAdreno-2f09394/tests/test_cpinit.cpp",
-  "project:.scratch/gpu-src/NativeAdreno-2f09394/tests/test_fault.cpp",
-  "project:.scratch/gpu-src/NativeAdreno-2f09394/tests/test_gen8.cpp",
-  "project:.scratch/gpu-src/NativeAdreno-2f09394/tests/test_gmuconfig.cpp",
-  "project:.scratch/gpu-src/NativeAdreno-2f09394/tests/test_gmuctx.cpp",
-  "project:.scratch/gpu-src/NativeAdreno-2f09394/tests/test_gmumap.cpp",
-  "project:.scratch/gpu-src/NativeAdreno-2f09394/tests/test_gmumem.cpp",
-  "project:.scratch/gpu-src/NativeAdreno-2f09394/tests/test_gmuplatform.cpp",
-  "project:.scratch/gpu-src/NativeAdreno-2f09394/tests/test_gpu.cpp",
-  "project:.scratch/gpu-src/NativeAdreno-2f09394/tests/test_gpuctx.cpp",
-  "project:.scratch/gpu-src/NativeAdreno-2f09394/tests/test_hang.cpp",
-  "project:.scratch/gpu-src/NativeAdreno-2f09394/tests/test_irq.cpp",
-  "project:.scratch/gpu-src/NativeAdreno-2f09394/tests/test_map_here.cpp",
-  "project:.scratch/gpu-src/NativeAdreno-2f09394/tests/test_memory.cpp",
-  "project:.scratch/gpu-src/NativeAdreno-2f09394/tests/test_plugin_choice.cpp",
-  "project:.scratch/gpu-src/NativeAdreno-2f09394/tests/test_pool.cpp",
-  "project:.scratch/gpu-src/NativeAdreno-2f09394/tests/test_profile.cpp",
-  "project:.scratch/gpu-src/NativeAdreno-2f09394/tests/test_pwrup.cpp",
-  "project:.scratch/gpu-src/NativeAdreno-2f09394/tests/test_reset.cpp",
-  "project:.scratch/gpu-src/NativeAdreno-2f09394/tests/test_ring.cpp",
-  "project:.scratch/gpu-src/NativeAdreno-2f09394/tests/test_sha256.cpp",
-  "project:.scratch/gpu-src/NativeAdreno-2f09394/tests/test_shader_log.cpp",
-  "project:.scratch/gpu-src/NativeAdreno-2f09394/tests/test_sink.cpp",
-  "project:.scratch/gpu-src/NativeAdreno-2f09394/tests/test_smmu_memory.cpp",
-  "project:.scratch/gpu-src/NativeAdreno-2f09394/tests/test_smmuctx.cpp",
-  "project:.scratch/gpu-src/NativeAdreno-2f09394/tests/test_submit.cpp",
-  "project:.scratch/gpu-src/NativeAdreno-2f09394/tests/test_system_memory.cpp",
-  "project:.scratch/gpu-src/NativeAdreno-2f09394/tests/test_timer.cpp",
-  "project:.scratch/gpu-src/NativeAdreno-2f09394/tests/test_userclient.cpp",
-  "project:.scratch/gpu-src/NativeAdreno-2f09394/tests/test_vm.cpp",
-  "project:.scratch/gpu-src/NativeAdreno-2f09394/tests/test_vm_alias.cpp",
-  "project:.scratch/gpu-src/NativeAdreno-2f09394/tests/test_vm_tree.cpp",
   "project:gpu-addon-gr2d/asteroids-metal.addon",
   "project:gpu-addon-gr2d/owner-trust.bundle",
   "unixnu:build/original-static-system-trust/original-static-system.bundle",
@@ -11858,9 +11858,9 @@ reads = [
 name = "build-gpu-g7d3.py"
 args = []
 started_by = "build-gpu-g7f2k.py"
-seconds = 215.8
-cpu_seconds = 906.6
-largest_program_mb = 1604
+seconds = 247.6
+cpu_seconds = 1082.8
+largest_program_mb = 1612
 compiler_runs = 67
 archives = ["gpu-w3-build/libAmethystGpuW3.a"]
 reads = [
@@ -12032,81 +12032,81 @@ reads = [
   "project:.scratch/gpu-src/ArmSmmu4K/ArmSmmu4KStreams.h",
   "project:.scratch/gpu-src/ArmSmmu4K/ArmSmmu4KTableMemory.c",
   "project:.scratch/gpu-src/ArmSmmu4K/ArmSmmu4KTableMemory.h",
-  "project:.scratch/gpu-src/NativeAdreno-2f09394/NativeAdrenoA740HwInit.h",
-  "project:.scratch/gpu-src/NativeAdreno-2f09394/NativeAdrenoA810HwInit.h",
-  "project:.scratch/gpu-src/NativeAdreno-2f09394/NativeAdrenoABI.h",
-  "project:.scratch/gpu-src/NativeAdreno-2f09394/NativeAdrenoAccelerator.cpp",
-  "project:.scratch/gpu-src/NativeAdreno-2f09394/NativeAdrenoBoard.cpp",
-  "project:.scratch/gpu-src/NativeAdreno-2f09394/NativeAdrenoBoard.h",
-  "project:.scratch/gpu-src/NativeAdreno-2f09394/NativeAdrenoBusy.h",
-  "project:.scratch/gpu-src/NativeAdreno-2f09394/NativeAdrenoCapture.h",
-  "project:.scratch/gpu-src/NativeAdreno-2f09394/NativeAdrenoClient.cpp",
-  "project:.scratch/gpu-src/NativeAdreno-2f09394/NativeAdrenoClient.h",
-  "project:.scratch/gpu-src/NativeAdreno-2f09394/NativeAdrenoCpInit.cpp",
-  "project:.scratch/gpu-src/NativeAdreno-2f09394/NativeAdrenoCpInit.h",
-  "project:.scratch/gpu-src/NativeAdreno-2f09394/NativeAdrenoCpu.cpp",
-  "project:.scratch/gpu-src/NativeAdreno-2f09394/NativeAdrenoDiag.h",
-  "project:.scratch/gpu-src/NativeAdreno-2f09394/NativeAdrenoFault.h",
-  "project:.scratch/gpu-src/NativeAdreno-2f09394/NativeAdrenoFirmware.cpp",
-  "project:.scratch/gpu-src/NativeAdreno-2f09394/NativeAdrenoFirmware.h",
-  "project:.scratch/gpu-src/NativeAdreno-2f09394/NativeAdrenoFirmwareDefaults.cpp",
-  "project:.scratch/gpu-src/NativeAdreno-2f09394/NativeAdrenoGmuConfig.cpp",
-  "project:.scratch/gpu-src/NativeAdreno-2f09394/NativeAdrenoGmuConfig.h",
-  "project:.scratch/gpu-src/NativeAdreno-2f09394/NativeAdrenoGmuContext.cpp",
-  "project:.scratch/gpu-src/NativeAdreno-2f09394/NativeAdrenoGmuContext.h",
-  "project:.scratch/gpu-src/NativeAdreno-2f09394/NativeAdrenoGmuMemory.cpp",
-  "project:.scratch/gpu-src/NativeAdreno-2f09394/NativeAdrenoGmuMemory.h",
-  "project:.scratch/gpu-src/NativeAdreno-2f09394/NativeAdrenoGmuPlatform.cpp",
-  "project:.scratch/gpu-src/NativeAdreno-2f09394/NativeAdrenoGmuPlatform.h",
-  "project:.scratch/gpu-src/NativeAdreno-2f09394/NativeAdrenoGmuService.cpp",
-  "project:.scratch/gpu-src/NativeAdreno-2f09394/NativeAdrenoGmuService.h",
-  "project:.scratch/gpu-src/NativeAdreno-2f09394/NativeAdrenoGpu.cpp",
-  "project:.scratch/gpu-src/NativeAdreno-2f09394/NativeAdrenoGpu.h",
-  "project:.scratch/gpu-src/NativeAdreno-2f09394/NativeAdrenoGpuContext.cpp",
-  "project:.scratch/gpu-src/NativeAdreno-2f09394/NativeAdrenoGpuContext.h",
-  "project:.scratch/gpu-src/NativeAdreno-2f09394/NativeAdrenoHandleIndex.h",
-  "project:.scratch/gpu-src/NativeAdreno-2f09394/NativeAdrenoHang.h",
-  "project:.scratch/gpu-src/NativeAdreno-2f09394/NativeAdrenoIrq.cpp",
-  "project:.scratch/gpu-src/NativeAdreno-2f09394/NativeAdrenoIrq.h",
-  "project:.scratch/gpu-src/NativeAdreno-2f09394/NativeAdrenoKernelTime.cpp",
-  "project:.scratch/gpu-src/NativeAdreno-2f09394/NativeAdrenoKernelTime.h",
-  "project:.scratch/gpu-src/NativeAdreno-2f09394/NativeAdrenoLongWait.h",
-  "project:.scratch/gpu-src/NativeAdreno-2f09394/NativeAdrenoMapHere.h",
-  "project:.scratch/gpu-src/NativeAdreno-2f09394/NativeAdrenoMemory.cpp",
-  "project:.scratch/gpu-src/NativeAdreno-2f09394/NativeAdrenoMemory.h",
-  "project:.scratch/gpu-src/NativeAdreno-2f09394/NativeAdrenoPluginChoice.h",
-  "project:.scratch/gpu-src/NativeAdreno-2f09394/NativeAdrenoProfile.cpp",
-  "project:.scratch/gpu-src/NativeAdreno-2f09394/NativeAdrenoProfile.h",
-  "project:.scratch/gpu-src/NativeAdreno-2f09394/NativeAdrenoPublish.cpp",
-  "project:.scratch/gpu-src/NativeAdreno-2f09394/NativeAdrenoPwrup.cpp",
-  "project:.scratch/gpu-src/NativeAdreno-2f09394/NativeAdrenoPwrup.h",
-  "project:.scratch/gpu-src/NativeAdreno-2f09394/NativeAdrenoPwrupRegs.h",
-  "project:.scratch/gpu-src/NativeAdreno-2f09394/NativeAdrenoRegisters.h",
-  "project:.scratch/gpu-src/NativeAdreno-2f09394/NativeAdrenoRing.cpp",
-  "project:.scratch/gpu-src/NativeAdreno-2f09394/NativeAdrenoRing.h",
-  "project:.scratch/gpu-src/NativeAdreno-2f09394/NativeAdrenoService.cpp",
-  "project:.scratch/gpu-src/NativeAdreno-2f09394/NativeAdrenoSha256.cpp",
-  "project:.scratch/gpu-src/NativeAdreno-2f09394/NativeAdrenoSha256.h",
-  "project:.scratch/gpu-src/NativeAdreno-2f09394/NativeAdrenoShaderLog.h",
-  "project:.scratch/gpu-src/NativeAdreno-2f09394/NativeAdrenoSink.h",
-  "project:.scratch/gpu-src/NativeAdreno-2f09394/NativeAdrenoSmmuContext.cpp",
-  "project:.scratch/gpu-src/NativeAdreno-2f09394/NativeAdrenoSmmuContext.h",
-  "project:.scratch/gpu-src/NativeAdreno-2f09394/NativeAdrenoSmmuMemory.cpp",
-  "project:.scratch/gpu-src/NativeAdreno-2f09394/NativeAdrenoSmmuMemory.h",
-  "project:.scratch/gpu-src/NativeAdreno-2f09394/NativeAdrenoSmmuService.cpp",
-  "project:.scratch/gpu-src/NativeAdreno-2f09394/NativeAdrenoSmmuService.h",
-  "project:.scratch/gpu-src/NativeAdreno-2f09394/NativeAdrenoStatus.h",
-  "project:.scratch/gpu-src/NativeAdreno-2f09394/NativeAdrenoStatusLog.h",
-  "project:.scratch/gpu-src/NativeAdreno-2f09394/NativeAdrenoSubmit.cpp",
-  "project:.scratch/gpu-src/NativeAdreno-2f09394/NativeAdrenoSubmit.h",
-  "project:.scratch/gpu-src/NativeAdreno-2f09394/NativeAdrenoTimer.cpp",
-  "project:.scratch/gpu-src/NativeAdreno-2f09394/NativeAdrenoTimer.h",
-  "project:.scratch/gpu-src/NativeAdreno-2f09394/NativeAdrenoTurn.h",
-  "project:.scratch/gpu-src/NativeAdreno-2f09394/NativeAdrenoUserClient.cpp",
-  "project:.scratch/gpu-src/NativeAdreno-2f09394/NativeAdrenoUserClient.h",
-  "project:.scratch/gpu-src/NativeAdreno-2f09394/NativeAdrenoVm.cpp",
-  "project:.scratch/gpu-src/NativeAdreno-2f09394/NativeAdrenoVm.h",
-  "project:.scratch/gpu-src/NativeAdreno-2f09394/NativeAdrenoVmAlias.h",
+  "project:.scratch/gpu-src/NativeAdreno-1c6147f/NativeAdrenoA740HwInit.h",
+  "project:.scratch/gpu-src/NativeAdreno-1c6147f/NativeAdrenoA810HwInit.h",
+  "project:.scratch/gpu-src/NativeAdreno-1c6147f/NativeAdrenoABI.h",
+  "project:.scratch/gpu-src/NativeAdreno-1c6147f/NativeAdrenoAccelerator.cpp",
+  "project:.scratch/gpu-src/NativeAdreno-1c6147f/NativeAdrenoBoard.cpp",
+  "project:.scratch/gpu-src/NativeAdreno-1c6147f/NativeAdrenoBoard.h",
+  "project:.scratch/gpu-src/NativeAdreno-1c6147f/NativeAdrenoBusy.h",
+  "project:.scratch/gpu-src/NativeAdreno-1c6147f/NativeAdrenoCapture.h",
+  "project:.scratch/gpu-src/NativeAdreno-1c6147f/NativeAdrenoClient.cpp",
+  "project:.scratch/gpu-src/NativeAdreno-1c6147f/NativeAdrenoClient.h",
+  "project:.scratch/gpu-src/NativeAdreno-1c6147f/NativeAdrenoCpInit.cpp",
+  "project:.scratch/gpu-src/NativeAdreno-1c6147f/NativeAdrenoCpInit.h",
+  "project:.scratch/gpu-src/NativeAdreno-1c6147f/NativeAdrenoCpu.cpp",
+  "project:.scratch/gpu-src/NativeAdreno-1c6147f/NativeAdrenoDiag.h",
+  "project:.scratch/gpu-src/NativeAdreno-1c6147f/NativeAdrenoFault.h",
+  "project:.scratch/gpu-src/NativeAdreno-1c6147f/NativeAdrenoFirmware.cpp",
+  "project:.scratch/gpu-src/NativeAdreno-1c6147f/NativeAdrenoFirmware.h",
+  "project:.scratch/gpu-src/NativeAdreno-1c6147f/NativeAdrenoFirmwareDefaults.cpp",
+  "project:.scratch/gpu-src/NativeAdreno-1c6147f/NativeAdrenoGmuConfig.cpp",
+  "project:.scratch/gpu-src/NativeAdreno-1c6147f/NativeAdrenoGmuConfig.h",
+  "project:.scratch/gpu-src/NativeAdreno-1c6147f/NativeAdrenoGmuContext.cpp",
+  "project:.scratch/gpu-src/NativeAdreno-1c6147f/NativeAdrenoGmuContext.h",
+  "project:.scratch/gpu-src/NativeAdreno-1c6147f/NativeAdrenoGmuMemory.cpp",
+  "project:.scratch/gpu-src/NativeAdreno-1c6147f/NativeAdrenoGmuMemory.h",
+  "project:.scratch/gpu-src/NativeAdreno-1c6147f/NativeAdrenoGmuPlatform.cpp",
+  "project:.scratch/gpu-src/NativeAdreno-1c6147f/NativeAdrenoGmuPlatform.h",
+  "project:.scratch/gpu-src/NativeAdreno-1c6147f/NativeAdrenoGmuService.cpp",
+  "project:.scratch/gpu-src/NativeAdreno-1c6147f/NativeAdrenoGmuService.h",
+  "project:.scratch/gpu-src/NativeAdreno-1c6147f/NativeAdrenoGpu.cpp",
+  "project:.scratch/gpu-src/NativeAdreno-1c6147f/NativeAdrenoGpu.h",
+  "project:.scratch/gpu-src/NativeAdreno-1c6147f/NativeAdrenoGpuContext.cpp",
+  "project:.scratch/gpu-src/NativeAdreno-1c6147f/NativeAdrenoGpuContext.h",
+  "project:.scratch/gpu-src/NativeAdreno-1c6147f/NativeAdrenoHandleIndex.h",
+  "project:.scratch/gpu-src/NativeAdreno-1c6147f/NativeAdrenoHang.h",
+  "project:.scratch/gpu-src/NativeAdreno-1c6147f/NativeAdrenoIrq.cpp",
+  "project:.scratch/gpu-src/NativeAdreno-1c6147f/NativeAdrenoIrq.h",
+  "project:.scratch/gpu-src/NativeAdreno-1c6147f/NativeAdrenoKernelTime.cpp",
+  "project:.scratch/gpu-src/NativeAdreno-1c6147f/NativeAdrenoKernelTime.h",
+  "project:.scratch/gpu-src/NativeAdreno-1c6147f/NativeAdrenoLongWait.h",
+  "project:.scratch/gpu-src/NativeAdreno-1c6147f/NativeAdrenoMapHere.h",
+  "project:.scratch/gpu-src/NativeAdreno-1c6147f/NativeAdrenoMemory.cpp",
+  "project:.scratch/gpu-src/NativeAdreno-1c6147f/NativeAdrenoMemory.h",
+  "project:.scratch/gpu-src/NativeAdreno-1c6147f/NativeAdrenoPluginChoice.h",
+  "project:.scratch/gpu-src/NativeAdreno-1c6147f/NativeAdrenoProfile.cpp",
+  "project:.scratch/gpu-src/NativeAdreno-1c6147f/NativeAdrenoProfile.h",
+  "project:.scratch/gpu-src/NativeAdreno-1c6147f/NativeAdrenoPublish.cpp",
+  "project:.scratch/gpu-src/NativeAdreno-1c6147f/NativeAdrenoPwrup.cpp",
+  "project:.scratch/gpu-src/NativeAdreno-1c6147f/NativeAdrenoPwrup.h",
+  "project:.scratch/gpu-src/NativeAdreno-1c6147f/NativeAdrenoPwrupRegs.h",
+  "project:.scratch/gpu-src/NativeAdreno-1c6147f/NativeAdrenoRegisters.h",
+  "project:.scratch/gpu-src/NativeAdreno-1c6147f/NativeAdrenoRing.cpp",
+  "project:.scratch/gpu-src/NativeAdreno-1c6147f/NativeAdrenoRing.h",
+  "project:.scratch/gpu-src/NativeAdreno-1c6147f/NativeAdrenoService.cpp",
+  "project:.scratch/gpu-src/NativeAdreno-1c6147f/NativeAdrenoSha256.cpp",
+  "project:.scratch/gpu-src/NativeAdreno-1c6147f/NativeAdrenoSha256.h",
+  "project:.scratch/gpu-src/NativeAdreno-1c6147f/NativeAdrenoShaderLog.h",
+  "project:.scratch/gpu-src/NativeAdreno-1c6147f/NativeAdrenoSink.h",
+  "project:.scratch/gpu-src/NativeAdreno-1c6147f/NativeAdrenoSmmuContext.cpp",
+  "project:.scratch/gpu-src/NativeAdreno-1c6147f/NativeAdrenoSmmuContext.h",
+  "project:.scratch/gpu-src/NativeAdreno-1c6147f/NativeAdrenoSmmuMemory.cpp",
+  "project:.scratch/gpu-src/NativeAdreno-1c6147f/NativeAdrenoSmmuMemory.h",
+  "project:.scratch/gpu-src/NativeAdreno-1c6147f/NativeAdrenoSmmuService.cpp",
+  "project:.scratch/gpu-src/NativeAdreno-1c6147f/NativeAdrenoSmmuService.h",
+  "project:.scratch/gpu-src/NativeAdreno-1c6147f/NativeAdrenoStatus.h",
+  "project:.scratch/gpu-src/NativeAdreno-1c6147f/NativeAdrenoStatusLog.h",
+  "project:.scratch/gpu-src/NativeAdreno-1c6147f/NativeAdrenoSubmit.cpp",
+  "project:.scratch/gpu-src/NativeAdreno-1c6147f/NativeAdrenoSubmit.h",
+  "project:.scratch/gpu-src/NativeAdreno-1c6147f/NativeAdrenoTimer.cpp",
+  "project:.scratch/gpu-src/NativeAdreno-1c6147f/NativeAdrenoTimer.h",
+  "project:.scratch/gpu-src/NativeAdreno-1c6147f/NativeAdrenoTurn.h",
+  "project:.scratch/gpu-src/NativeAdreno-1c6147f/NativeAdrenoUserClient.cpp",
+  "project:.scratch/gpu-src/NativeAdreno-1c6147f/NativeAdrenoUserClient.h",
+  "project:.scratch/gpu-src/NativeAdreno-1c6147f/NativeAdrenoVm.cpp",
+  "project:.scratch/gpu-src/NativeAdreno-1c6147f/NativeAdrenoVm.h",
+  "project:.scratch/gpu-src/NativeAdreno-1c6147f/NativeAdrenoVmAlias.h",
   "project:.scratch/sm7635-reference/kits/Sm7635Platform/ShengGmu.c",
   "project:.scratch/sm7635-reference/kits/Sm7635Platform/ShengGmu.h",
   "project:.scratch/sm7635-reference/kits/Sm7635Platform/ShengGmuCommandDb.c",
@@ -12522,9 +12522,9 @@ reads = [
 name = "check-gpu-chain.py"
 args = ["--no-cache"]
 started_by = "build-gpu-g7d3.py"
-seconds = 153.2
-cpu_seconds = 844.3
-largest_program_mb = 1604
+seconds = 179.2
+cpu_seconds = 1015.0
+largest_program_mb = 1612
 compiler_runs = 224
 archives = []
 reads = [
@@ -12847,82 +12847,82 @@ reads = [
   "project:.scratch/gpu-src/ArmSmmu4K/ArmSmmu4KProgram.h",
   "project:.scratch/gpu-src/ArmSmmu4K/ArmSmmu4KStreams.c",
   "project:.scratch/gpu-src/ArmSmmu4K/ArmSmmu4KStreams.h",
-  "project:.scratch/gpu-src/NativeAdreno-2f09394/NativeAdrenoA740HwInit.h",
-  "project:.scratch/gpu-src/NativeAdreno-2f09394/NativeAdrenoA810HwInit.h",
-  "project:.scratch/gpu-src/NativeAdreno-2f09394/NativeAdrenoABI.h",
-  "project:.scratch/gpu-src/NativeAdreno-2f09394/NativeAdrenoAccelerator.cpp",
-  "project:.scratch/gpu-src/NativeAdreno-2f09394/NativeAdrenoBoard.cpp",
-  "project:.scratch/gpu-src/NativeAdreno-2f09394/NativeAdrenoBoard.h",
-  "project:.scratch/gpu-src/NativeAdreno-2f09394/NativeAdrenoBusy.h",
-  "project:.scratch/gpu-src/NativeAdreno-2f09394/NativeAdrenoCapture.h",
-  "project:.scratch/gpu-src/NativeAdreno-2f09394/NativeAdrenoClient.cpp",
-  "project:.scratch/gpu-src/NativeAdreno-2f09394/NativeAdrenoClient.h",
-  "project:.scratch/gpu-src/NativeAdreno-2f09394/NativeAdrenoCpInit.cpp",
-  "project:.scratch/gpu-src/NativeAdreno-2f09394/NativeAdrenoCpInit.h",
-  "project:.scratch/gpu-src/NativeAdreno-2f09394/NativeAdrenoCpu.cpp",
-  "project:.scratch/gpu-src/NativeAdreno-2f09394/NativeAdrenoDiag.h",
-  "project:.scratch/gpu-src/NativeAdreno-2f09394/NativeAdrenoFault.h",
-  "project:.scratch/gpu-src/NativeAdreno-2f09394/NativeAdrenoFirmware.cpp",
-  "project:.scratch/gpu-src/NativeAdreno-2f09394/NativeAdrenoFirmware.h",
-  "project:.scratch/gpu-src/NativeAdreno-2f09394/NativeAdrenoFirmwareDefaults.cpp",
-  "project:.scratch/gpu-src/NativeAdreno-2f09394/NativeAdrenoGmuConfig.cpp",
-  "project:.scratch/gpu-src/NativeAdreno-2f09394/NativeAdrenoGmuConfig.h",
-  "project:.scratch/gpu-src/NativeAdreno-2f09394/NativeAdrenoGmuContext.cpp",
-  "project:.scratch/gpu-src/NativeAdreno-2f09394/NativeAdrenoGmuContext.h",
-  "project:.scratch/gpu-src/NativeAdreno-2f09394/NativeAdrenoGmuMemory.cpp",
-  "project:.scratch/gpu-src/NativeAdreno-2f09394/NativeAdrenoGmuMemory.h",
-  "project:.scratch/gpu-src/NativeAdreno-2f09394/NativeAdrenoGmuPlatform.cpp",
-  "project:.scratch/gpu-src/NativeAdreno-2f09394/NativeAdrenoGmuPlatform.h",
-  "project:.scratch/gpu-src/NativeAdreno-2f09394/NativeAdrenoGmuService.cpp",
-  "project:.scratch/gpu-src/NativeAdreno-2f09394/NativeAdrenoGmuService.h",
-  "project:.scratch/gpu-src/NativeAdreno-2f09394/NativeAdrenoGpu.cpp",
-  "project:.scratch/gpu-src/NativeAdreno-2f09394/NativeAdrenoGpu.h",
-  "project:.scratch/gpu-src/NativeAdreno-2f09394/NativeAdrenoGpuContext.cpp",
-  "project:.scratch/gpu-src/NativeAdreno-2f09394/NativeAdrenoGpuContext.h",
-  "project:.scratch/gpu-src/NativeAdreno-2f09394/NativeAdrenoHandleIndex.h",
-  "project:.scratch/gpu-src/NativeAdreno-2f09394/NativeAdrenoHang.h",
-  "project:.scratch/gpu-src/NativeAdreno-2f09394/NativeAdrenoIrq.cpp",
-  "project:.scratch/gpu-src/NativeAdreno-2f09394/NativeAdrenoIrq.h",
-  "project:.scratch/gpu-src/NativeAdreno-2f09394/NativeAdrenoKernelTime.cpp",
-  "project:.scratch/gpu-src/NativeAdreno-2f09394/NativeAdrenoKernelTime.h",
-  "project:.scratch/gpu-src/NativeAdreno-2f09394/NativeAdrenoLongWait.h",
-  "project:.scratch/gpu-src/NativeAdreno-2f09394/NativeAdrenoMapHere.h",
-  "project:.scratch/gpu-src/NativeAdreno-2f09394/NativeAdrenoMemory.cpp",
-  "project:.scratch/gpu-src/NativeAdreno-2f09394/NativeAdrenoMemory.h",
-  "project:.scratch/gpu-src/NativeAdreno-2f09394/NativeAdrenoPluginChoice.h",
-  "project:.scratch/gpu-src/NativeAdreno-2f09394/NativeAdrenoProfile.cpp",
-  "project:.scratch/gpu-src/NativeAdreno-2f09394/NativeAdrenoProfile.h",
-  "project:.scratch/gpu-src/NativeAdreno-2f09394/NativeAdrenoPublish.cpp",
-  "project:.scratch/gpu-src/NativeAdreno-2f09394/NativeAdrenoPwrup.cpp",
-  "project:.scratch/gpu-src/NativeAdreno-2f09394/NativeAdrenoPwrup.h",
-  "project:.scratch/gpu-src/NativeAdreno-2f09394/NativeAdrenoPwrupRegs.h",
-  "project:.scratch/gpu-src/NativeAdreno-2f09394/NativeAdrenoRegisters.h",
-  "project:.scratch/gpu-src/NativeAdreno-2f09394/NativeAdrenoRing.cpp",
-  "project:.scratch/gpu-src/NativeAdreno-2f09394/NativeAdrenoRing.h",
-  "project:.scratch/gpu-src/NativeAdreno-2f09394/NativeAdrenoService.cpp",
-  "project:.scratch/gpu-src/NativeAdreno-2f09394/NativeAdrenoSha256.cpp",
-  "project:.scratch/gpu-src/NativeAdreno-2f09394/NativeAdrenoSha256.h",
-  "project:.scratch/gpu-src/NativeAdreno-2f09394/NativeAdrenoShaderLog.h",
-  "project:.scratch/gpu-src/NativeAdreno-2f09394/NativeAdrenoSink.h",
-  "project:.scratch/gpu-src/NativeAdreno-2f09394/NativeAdrenoSmmuContext.cpp",
-  "project:.scratch/gpu-src/NativeAdreno-2f09394/NativeAdrenoSmmuContext.h",
-  "project:.scratch/gpu-src/NativeAdreno-2f09394/NativeAdrenoSmmuMemory.cpp",
-  "project:.scratch/gpu-src/NativeAdreno-2f09394/NativeAdrenoSmmuMemory.h",
-  "project:.scratch/gpu-src/NativeAdreno-2f09394/NativeAdrenoSmmuService.cpp",
-  "project:.scratch/gpu-src/NativeAdreno-2f09394/NativeAdrenoSmmuService.h",
-  "project:.scratch/gpu-src/NativeAdreno-2f09394/NativeAdrenoStatus.h",
-  "project:.scratch/gpu-src/NativeAdreno-2f09394/NativeAdrenoStatusLog.h",
-  "project:.scratch/gpu-src/NativeAdreno-2f09394/NativeAdrenoSubmit.cpp",
-  "project:.scratch/gpu-src/NativeAdreno-2f09394/NativeAdrenoSubmit.h",
-  "project:.scratch/gpu-src/NativeAdreno-2f09394/NativeAdrenoTimer.cpp",
-  "project:.scratch/gpu-src/NativeAdreno-2f09394/NativeAdrenoTimer.h",
-  "project:.scratch/gpu-src/NativeAdreno-2f09394/NativeAdrenoTurn.h",
-  "project:.scratch/gpu-src/NativeAdreno-2f09394/NativeAdrenoUserClient.cpp",
-  "project:.scratch/gpu-src/NativeAdreno-2f09394/NativeAdrenoUserClient.h",
-  "project:.scratch/gpu-src/NativeAdreno-2f09394/NativeAdrenoVm.cpp",
-  "project:.scratch/gpu-src/NativeAdreno-2f09394/NativeAdrenoVm.h",
-  "project:.scratch/gpu-src/NativeAdreno-2f09394/NativeAdrenoVmAlias.h",
-  "project:.scratch/gpu-src/NativeAdreno-2f09394/tests/XnuMemoryFixture.h",
+  "project:.scratch/gpu-src/NativeAdreno-1c6147f/NativeAdrenoA740HwInit.h",
+  "project:.scratch/gpu-src/NativeAdreno-1c6147f/NativeAdrenoA810HwInit.h",
+  "project:.scratch/gpu-src/NativeAdreno-1c6147f/NativeAdrenoABI.h",
+  "project:.scratch/gpu-src/NativeAdreno-1c6147f/NativeAdrenoAccelerator.cpp",
+  "project:.scratch/gpu-src/NativeAdreno-1c6147f/NativeAdrenoBoard.cpp",
+  "project:.scratch/gpu-src/NativeAdreno-1c6147f/NativeAdrenoBoard.h",
+  "project:.scratch/gpu-src/NativeAdreno-1c6147f/NativeAdrenoBusy.h",
+  "project:.scratch/gpu-src/NativeAdreno-1c6147f/NativeAdrenoCapture.h",
+  "project:.scratch/gpu-src/NativeAdreno-1c6147f/NativeAdrenoClient.cpp",
+  "project:.scratch/gpu-src/NativeAdreno-1c6147f/NativeAdrenoClient.h",
+  "project:.scratch/gpu-src/NativeAdreno-1c6147f/NativeAdrenoCpInit.cpp",
+  "project:.scratch/gpu-src/NativeAdreno-1c6147f/NativeAdrenoCpInit.h",
+  "project:.scratch/gpu-src/NativeAdreno-1c6147f/NativeAdrenoCpu.cpp",
+  "project:.scratch/gpu-src/NativeAdreno-1c6147f/NativeAdrenoDiag.h",
+  "project:.scratch/gpu-src/NativeAdreno-1c6147f/NativeAdrenoFault.h",
+  "project:.scratch/gpu-src/NativeAdreno-1c6147f/NativeAdrenoFirmware.cpp",
+  "project:.scratch/gpu-src/NativeAdreno-1c6147f/NativeAdrenoFirmware.h",
+  "project:.scratch/gpu-src/NativeAdreno-1c6147f/NativeAdrenoFirmwareDefaults.cpp",
+  "project:.scratch/gpu-src/NativeAdreno-1c6147f/NativeAdrenoGmuConfig.cpp",
+  "project:.scratch/gpu-src/NativeAdreno-1c6147f/NativeAdrenoGmuConfig.h",
+  "project:.scratch/gpu-src/NativeAdreno-1c6147f/NativeAdrenoGmuContext.cpp",
+  "project:.scratch/gpu-src/NativeAdreno-1c6147f/NativeAdrenoGmuContext.h",
+  "project:.scratch/gpu-src/NativeAdreno-1c6147f/NativeAdrenoGmuMemory.cpp",
+  "project:.scratch/gpu-src/NativeAdreno-1c6147f/NativeAdrenoGmuMemory.h",
+  "project:.scratch/gpu-src/NativeAdreno-1c6147f/NativeAdrenoGmuPlatform.cpp",
+  "project:.scratch/gpu-src/NativeAdreno-1c6147f/NativeAdrenoGmuPlatform.h",
+  "project:.scratch/gpu-src/NativeAdreno-1c6147f/NativeAdrenoGmuService.cpp",
+  "project:.scratch/gpu-src/NativeAdreno-1c6147f/NativeAdrenoGmuService.h",
+  "project:.scratch/gpu-src/NativeAdreno-1c6147f/NativeAdrenoGpu.cpp",
+  "project:.scratch/gpu-src/NativeAdreno-1c6147f/NativeAdrenoGpu.h",
+  "project:.scratch/gpu-src/NativeAdreno-1c6147f/NativeAdrenoGpuContext.cpp",
+  "project:.scratch/gpu-src/NativeAdreno-1c6147f/NativeAdrenoGpuContext.h",
+  "project:.scratch/gpu-src/NativeAdreno-1c6147f/NativeAdrenoHandleIndex.h",
+  "project:.scratch/gpu-src/NativeAdreno-1c6147f/NativeAdrenoHang.h",
+  "project:.scratch/gpu-src/NativeAdreno-1c6147f/NativeAdrenoIrq.cpp",
+  "project:.scratch/gpu-src/NativeAdreno-1c6147f/NativeAdrenoIrq.h",
+  "project:.scratch/gpu-src/NativeAdreno-1c6147f/NativeAdrenoKernelTime.cpp",
+  "project:.scratch/gpu-src/NativeAdreno-1c6147f/NativeAdrenoKernelTime.h",
+  "project:.scratch/gpu-src/NativeAdreno-1c6147f/NativeAdrenoLongWait.h",
+  "project:.scratch/gpu-src/NativeAdreno-1c6147f/NativeAdrenoMapHere.h",
+  "project:.scratch/gpu-src/NativeAdreno-1c6147f/NativeAdrenoMemory.cpp",
+  "project:.scratch/gpu-src/NativeAdreno-1c6147f/NativeAdrenoMemory.h",
+  "project:.scratch/gpu-src/NativeAdreno-1c6147f/NativeAdrenoPluginChoice.h",
+  "project:.scratch/gpu-src/NativeAdreno-1c6147f/NativeAdrenoProfile.cpp",
+  "project:.scratch/gpu-src/NativeAdreno-1c6147f/NativeAdrenoProfile.h",
+  "project:.scratch/gpu-src/NativeAdreno-1c6147f/NativeAdrenoPublish.cpp",
+  "project:.scratch/gpu-src/NativeAdreno-1c6147f/NativeAdrenoPwrup.cpp",
+  "project:.scratch/gpu-src/NativeAdreno-1c6147f/NativeAdrenoPwrup.h",
+  "project:.scratch/gpu-src/NativeAdreno-1c6147f/NativeAdrenoPwrupRegs.h",
+  "project:.scratch/gpu-src/NativeAdreno-1c6147f/NativeAdrenoRegisters.h",
+  "project:.scratch/gpu-src/NativeAdreno-1c6147f/NativeAdrenoRing.cpp",
+  "project:.scratch/gpu-src/NativeAdreno-1c6147f/NativeAdrenoRing.h",
+  "project:.scratch/gpu-src/NativeAdreno-1c6147f/NativeAdrenoService.cpp",
+  "project:.scratch/gpu-src/NativeAdreno-1c6147f/NativeAdrenoSha256.cpp",
+  "project:.scratch/gpu-src/NativeAdreno-1c6147f/NativeAdrenoSha256.h",
+  "project:.scratch/gpu-src/NativeAdreno-1c6147f/NativeAdrenoShaderLog.h",
+  "project:.scratch/gpu-src/NativeAdreno-1c6147f/NativeAdrenoSink.h",
+  "project:.scratch/gpu-src/NativeAdreno-1c6147f/NativeAdrenoSmmuContext.cpp",
+  "project:.scratch/gpu-src/NativeAdreno-1c6147f/NativeAdrenoSmmuContext.h",
+  "project:.scratch/gpu-src/NativeAdreno-1c6147f/NativeAdrenoSmmuMemory.cpp",
+  "project:.scratch/gpu-src/NativeAdreno-1c6147f/NativeAdrenoSmmuMemory.h",
+  "project:.scratch/gpu-src/NativeAdreno-1c6147f/NativeAdrenoSmmuService.cpp",
+  "project:.scratch/gpu-src/NativeAdreno-1c6147f/NativeAdrenoSmmuService.h",
+  "project:.scratch/gpu-src/NativeAdreno-1c6147f/NativeAdrenoStatus.h",
+  "project:.scratch/gpu-src/NativeAdreno-1c6147f/NativeAdrenoStatusLog.h",
+  "project:.scratch/gpu-src/NativeAdreno-1c6147f/NativeAdrenoSubmit.cpp",
+  "project:.scratch/gpu-src/NativeAdreno-1c6147f/NativeAdrenoSubmit.h",
+  "project:.scratch/gpu-src/NativeAdreno-1c6147f/NativeAdrenoTimer.cpp",
+  "project:.scratch/gpu-src/NativeAdreno-1c6147f/NativeAdrenoTimer.h",
+  "project:.scratch/gpu-src/NativeAdreno-1c6147f/NativeAdrenoTurn.h",
+  "project:.scratch/gpu-src/NativeAdreno-1c6147f/NativeAdrenoUserClient.cpp",
+  "project:.scratch/gpu-src/NativeAdreno-1c6147f/NativeAdrenoUserClient.h",
+  "project:.scratch/gpu-src/NativeAdreno-1c6147f/NativeAdrenoVm.cpp",
+  "project:.scratch/gpu-src/NativeAdreno-1c6147f/NativeAdrenoVm.h",
+  "project:.scratch/gpu-src/NativeAdreno-1c6147f/NativeAdrenoVmAlias.h",
+  "project:.scratch/gpu-src/NativeAdreno-1c6147f/tests/XnuMemoryFixture.h",
   "project:.scratch/sm7635-reference/kits/Sm7635Platform/ShengGmu.c",
   "project:.scratch/sm7635-reference/kits/Sm7635Platform/ShengGmu.h",
   "project:.scratch/sm7635-reference/kits/Sm7635Platform/ShengGmuCommandDb.c",
@@ -12936,9 +12936,9 @@ reads = [
 name = "check-rtc.py"
 args = []
 started_by = "build-gpu-g7d3.py"
-seconds = 39.8
-cpu_seconds = 39.6
-largest_program_mb = 183
+seconds = 43.1
+cpu_seconds = 42.6
+largest_program_mb = 198
 compiler_runs = 30
 archives = []
 reads = [
@@ -13005,9 +13005,9 @@ lines = [
   "PASS other: ok: last step: presents asked for, NativeMetal's display thread never came for one; 89 s since the GPU was opened: jobs sent 22 (last at +1 s), finished 22 (+1 s); presents asked for 232 (+89 s), given to NativeMetal 0; shown by the GPU: none, by the CPU 232; its display thread asked 0 times",
   "PASS check-g9a-frame: the counter sees NativeMetal's own first frame, late ones too; planted bugs 8/8 caught",
   "PASS sources: before every lock, no allocation, bit 40",
-  "PASS ring: order, overwritten and given up rows counted, six writers at once, off = refused; mutants 26/26 caught",
+  "PASS ring: order, overwritten and given up rows counted, six writers at once, off = refused; mutants #/# caught",
   "PASS board: rows, minute, storm, bit off = no row; mutants 19/19 caught",
-  "PASS pictures: bits 43 to 48, each switch alone, numbers of a draw never mixed, verdict -893 to -896 and -898; mutants 48/48 caught",
+  "PASS pictures: bits 43 to 48, each switch alone, numbers of a draw never mixed, verdict -893 to -896 and -898; mutants #/# caught",
   "PASS fault record: gr2f's address found 4 GiB higher, the zero upper half found in a state group and in a constants buffer, freed and foreign buffers named, limits and unreadable parts said, nothing changed; mutants 33/33 caught",
   "PASS slot: raw registers on storage first (13 reads, no lock waited for); cut and torn after each of 15 steps, earlier steps stay readable; busy, failing and missing storage; older boot told apart; mutants 18/18 caught",
   "PASS publish: the driver's lock is waited for 1 s at most, always given back; names and process ids; mutants 5/5 caught",
@@ -13016,9 +13016,9 @@ lines = [
   "PASS sources: first record takes no lock and no memory and comes before every row; other storage writes unchanged; the record before the close; backboardd rows only with bit 37",
   "PASS sources: the hang check has its own thread and time, a reset is announced before it touches the GPU, start-up waits keep their 50 ms",
   "PASS job 20: ok: 19 ms, other calls meanwhile #, none waited over # us",
-  "PASS job 95: ok: # ms, other calls meanwhile #, none waited over # us",
-  "PASS job 379: ok: # ms, other calls meanwhile #, none waited over # us",
-  "PASS job 2000: ok: 2000 ms, other calls meanwhile #, none waited over # us",
+  "PASS job 95: ok: 95 ms, other calls meanwhile #, none waited over # us",
+  "PASS job 379: ok: 379 ms, other calls meanwhile #, none waited over # us",
+  "PASS job 2000: ok: # ms, other calls meanwhile #, none waited over # us",
   "PASS time: ok",
   "PASS reset: ok: both waits ended # us after the reset began (it took 120 ms)",
   "PASS failedreset: ok: both waits ended # us after the reset began (it took 120 ms)",
@@ -13431,7 +13431,7 @@ lines = [
   "PASS cdhash 6888bcb69b91c67a41ce39241869aeae7001a747 = addons/NativeAdrenoMetal.bundle/libvulkan_freedreno.dylib (recomputed from the add-on)",
   "PASS cdhash 8ab3f7426a10bc1931da590d90c8ceeaadc0163a = addons/NativeAdrenoMetal.bundle/NativeAdrenoMetal (recomputed from the add-on)",
   "PASS boot constants: AG7H_VULKAN, AG7H_METAL = the add-on; control 001a9818b574c0c8c72ceaadad0cdb45f09a5de9 in the original; absent 4c69aa195a0c9323fd91e372646119fa8e726d91 in none",
-  "PASS tree: NativeAdreno-2f09394 = git archive 2f09394; vs NativeAdreno-25a3360 only ['NativeAdrenoBusy.h', 'NativeAdrenoCapture.h', 'NativeAdrenoDiag.h', 'NativeAdrenoFault.h', 'NativeAdrenoGmuContext.h', 'NativeAdrenoGpuContext.h', 'NativeAdrenoHang.h', 'NativeAdrenoLongWait.h', 'NativeAdrenoMapHere.h', 'NativeAdrenoPluginChoice.h', 'NativeAdrenoPublish.cpp', 'NativeAdrenoRing.cpp', 'NativeAdrenoRing.h', 'NativeAdrenoShaderLog.h', 'NativeAdrenoSink.h', 'NativeAdrenoSmmuContext.cpp', 'NativeAdrenoSmmuContext.h', 'NativeAdrenoStatusLog.h', 'NativeAdrenoSubmit.cpp', 'NativeAdrenoSubmit.h', 'NativeAdrenoTurn.h', 'NativeAdrenoUserClient.cpp', 'NativeAdrenoUserClient.h', 'NativeAdrenoVm.cpp', 'NativeAdrenoVm.h', 'tests/sink_host.h', 'tests/sink_stubs.cpp', 'tests/test_capture.cpp', 'tests/test_fault.cpp', 'tests/test_hang.cpp', 'tests/test_map_here.cpp', 'tests/test_plugin_choice.cpp', 'tests/test_reset.cpp', 'tests/test_shader_log.cpp', 'tests/test_sink.cpp', 'tests/test_submit.cpp', 'tests/test_userclient.cpp', 'tests/test_vm_tree.cpp']",
+  "PASS tree: NativeAdreno-1c6147f = git archive 1c6147f; vs NativeAdreno-25a3360 only ['NativeAdrenoBusy.h', 'NativeAdrenoCapture.h', 'NativeAdrenoDiag.h', 'NativeAdrenoFault.h', 'NativeAdrenoGmuContext.h', 'NativeAdrenoGpuContext.h', 'NativeAdrenoHang.h', 'NativeAdrenoLongWait.h', 'NativeAdrenoMapHere.h', 'NativeAdrenoPluginChoice.h', 'NativeAdrenoPublish.cpp', 'NativeAdrenoRing.cpp', 'NativeAdrenoRing.h', 'NativeAdrenoShaderLog.h', 'NativeAdrenoSink.h', 'NativeAdrenoSmmuContext.cpp', 'NativeAdrenoSmmuContext.h', 'NativeAdrenoStatusLog.h', 'NativeAdrenoSubmit.cpp', 'NativeAdrenoSubmit.h', 'NativeAdrenoTurn.h', 'NativeAdrenoUserClient.cpp', 'NativeAdrenoUserClient.h', 'NativeAdrenoVm.cpp', 'NativeAdrenoVm.h', 'tests/sink_host.h', 'tests/sink_stubs.cpp', 'tests/test_capture.cpp', 'tests/test_fault.cpp', 'tests/test_hang.cpp', 'tests/test_map_here.cpp', 'tests/test_plugin_choice.cpp', 'tests/test_reset.cpp', 'tests/test_shader_log.cpp', 'tests/test_sink.cpp', 'tests/test_submit.cpp', 'tests/test_userclient.cpp', 'tests/test_vm_tree.cpp']",
   "PASS check-gpu-g7f2e: the level-1 re-vote rule (armed once, packet id 30/4 words, ack 1, perf 1, bw 1, wrap-safe; 14 cases)",
   "PASS check-gpu-g7f2d: the client list (1: backboardd; 2: + SpringBoard; 4: + iconservicesagent by 16 characters, Preferences; grants as the zzw list) and the refused-opener table (8 names, counts, other); 9 = all (grant: the system askers, no wildcard), openers (16 names); 8 = all but WidgetRenderer; the exit watch",
   "PASS check-gpu-g7f2k: the closed-client row tracker (row remembered while live, reported once at the close, follow-up 5 s later; reopen in the same second; shared row 4; never-live records)",
@@ -13507,7 +13507,7 @@ lines = [
   "mutant caught (amethyst-gpu-quiet=0 ignored): case 22 no-fence7; check-gpu-chain.cpp:1707: (gLog.find(\"g6d console off\") != std::string::npos) == quieted && (gLog.find(\"g6d console restored\") != std::string::npos) == quieted",
   "mutant caught (the console not quiet by default): case 22 no-fence7; check-gpu-chain.cpp:1707: (gLog.find(\"g6d console off\") != std::string::npos) == quieted && (gLog.find(\"g6d console restored\") != std::string::npos) == quieted",
   "mutant caught (the GPU level ignored): case 22 mhz3-quiet-console; check-gpu-chain.cpp:1721: gVoteSeen[0] == vote[asked][0] && gVoteSeen[1] == vote[asked][1]",
-  "mutant caught (an unknown GPU level accepted): case 22 mhz0-quiet-console; AmethystGpuCxProbe.cpp:#:28: runtime error: reference binding to null pointer of type 'const ag4f_level'",
+  "mutant caught (an unknown GPU level accepted): case 22 mhz0-quiet-console; AmethystGpuCxProbe.cpp:7399:28: runtime error: reference binding to null pointer of type 'const ag4f_level'",
   "mutant caught (the vote payload stays at level 1): case 22 mhz3-quiet-console; check-gpu-chain.cpp:1692: amethyst_gpu_read_verdict == want && gLog.find(line) != std::string::npos",
   "mutant caught (the temperature stop ignored): case 22 hold-hot; check-gpu-chain.cpp:1507: amethyst_gpu_read_verdict == want && c.ran == (client ? 1u : 0u) && (gLog.find(\"g7d temp start\") != std::string::npos) == asked",
   "mutant caught (a stop value above 70 C): case 22 hold-hot; check-gpu-chain.cpp:1507: amethyst_gpu_read_verdict == want && c.ran == (client ? 1u : 0u) && (gLog.find(\"g7d temp start\") != std::string::npos) == asked",
@@ -13769,8 +13769,8 @@ lines = [
   "PASS check-gpu-g4a",
   "PASS handover: __ZL17board_gpu_context global in NativeAdrenoGpuContext.o, nothing else changed",
   "PASS bindings: 3 IOAcceleratorES addresses and IOGPUFamily text equal the audited base in native-owner-mobile-graphics-candidate.macho",
-  "PASS: 365 imports all present in the kernel",
-  "PASS build-gpu-w3 (NativeAdreno-2f09394): kit:scripts/log/gpu-w3-build/libAmethystGpuW3.a d6ee5b48a0cb2f81, 43 objects, 365 imports",
+  "PASS: # imports all present in the kernel",
+  "PASS build-gpu-w3 (NativeAdreno-1c6147f): kit:scripts/log/gpu-w3-build/libAmethystGpuW3.a b6669657bdf4942d, 43 objects, 366 imports",
   "PASS exports: libAmethystGpuW3.a defines _native_adreno_fences, _native_adreno_fences_detail",
   "PASS survey: libAmethystGpuW3.a defines _amethyst_dram_survey (gated by amethyst-dram-map=1)",
   "PASS g7f2a: libAmethystGpuW3.a defines _native_adreno_map_outer, _native_adreno_map_slow_ms",

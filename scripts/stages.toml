@@ -16355,11 +16355,11 @@ forbid = [
 ]
 
 [g9a-nm-fix-6]
-# Owner 2027-01-02 (PLAN-gpu-G9.md 22.4): g9a-nm-fix-2 + fix D (bit 48): a video asked for as ONE texture (the wallpaper: format 500, 420f, 3416 x 3416) becomes an RGB copy that the GPU makes before anybody reads it: 579932247554039 -> 861407224264695, a new signed NativeMetal (patch 0009), the driver as before. The screen says G9A; the stage stays g8d2.
+# Owner 2027-01-02 (PLAN-gpu-G9.md 22.4): g9a-nm-fix-2 + fix D (bit 48): a video asked for as ONE texture (the wallpaper: format 500, 420f, 3416 x 3416) becomes an RGB copy that the GPU makes before anybody reads it: 579932247554039 -> 861407224264695, a new signed NativeMetal (patch 0009), the driver also tells how long the GPU needed for the copy. The screen says G9A; the stage stays g8d2.
 builder = "scripts/log/build-gpu-g9a.py"
 loud_archive = true
 archive_log = "~/unixnu/verify-g9a-nm-fix-6/archive-build.log"
-adreno_src = "NativeAdreno-2f09394"
+adreno_src = "NativeAdreno-1c6147f"
 script = "~/unixnu/verify-g9a-nm-fix-6/build-g9a-nm-fix-6.sh"
 build_log = "~/unixnu/log-m5-g9a-nm-fix-6-build.log"
 image = "~/unixnu/boot-m5-g9a-nm-fix-6.img"
@@ -16424,6 +16424,7 @@ expect_re = [
   "\\[nms\\] t=120 s large or video pictures made [0-9]+, taken by backboardd [1-9][0-9]* .*, verdict (1|-897)\\n",
   "\\[nmp\\] t=120 s video surfaces [0-9]+, one-texture video surfaces [0-9]+, large others [0-9]+, draws told [0-9]+ .*, RGB copies [1-9][0-9]* \\(not made 0\\), verdict 1\\n",
   "\\[nmp\\] t=[0-9]+ s backboardd #[0-9]+ RGB copy of a video surface made, BT.601, 0 to 255, its matrix attribute 6, ",
+  "\\[nmp\\] t=[0-9]+ s backboardd #[0-9]+ that RGB copy on the GPU: at most [0-9]+ us from hand-over to finish, ",
   "\\[nmp\\] t=[0-9]+ s [A-Za-z]+ #[0-9]+ (video surface|ONE-TEXTURE VIDEO surface|large surface, no video format,) ",
   "\\[nmw\\] t=(60|120) s waits [1-9][0-9]*, longest .*; wrong 0, (code|verdict) 1\\n",
   "\\[vmf\\] uptime [0-9]+ ms, [0-9]+ ms: [1-9][0-9]* GPU buffers freed .* tree on, address spaces [1-9][0-9]*; verdict 1",

@@ -78,7 +78,9 @@ static IOReturn native_gop_handoff_call(uint32_t op, task_t t, const void *in, s
 static task_t current_task() {return 1;}
 struct IOExternalMethodArguments {const void *structureInput; uint32_t structureInputSize; void *structureOutput; uint32_t structureOutputSize;};
 static struct {uint32_t probes, tunnel_calls, ext_status;} native_adreno_metal_diag;
-static int gShaderLog; enum {NSL_OK, NSL_OFF, NSL_ARGUMENT}; static uint32_t nsl_note(int *, const char *, const void *, uint32_t) {return NSL_OFF;}
+#include "NativeAdrenoShaderLog.h"
+static NativeAdrenoShaderLog gShaderLog = [] {NativeAdrenoShaderLog l = {}; l.pictures = 33; return l;}(); static NativeAdrenoHandOvers gHandOvers;   // rows about videos on: the timed way runs here too
+enum : uint32_t {NativeAdrenoMethodSubmit = 5}; static uint64_t handOverUs() {return gMs * 1000;} static int current_thread() {return 1;} static uint64_t thread_tid(int) {return 7;}
 struct Accelerator {
     const char *name_ = "backboardd"; void noteStatus(uint32_t, IOReturn) {}
 #include "tunnel.inc"

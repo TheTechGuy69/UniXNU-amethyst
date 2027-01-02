@@ -28,11 +28,11 @@ def files(tree):
     need('AnswerRule rule_{true};' in s and 'while (server.serveOne(500))' in s and 'strcmp(name, "backboardd") != 0' in s, "NativeMetal's display thread")
     return {'nm.inc': 'namespace nm_v2_scanout {\n' + wire + 'enum : uint32_t {kMarkFirstFrame};\nstruct Server {\n    struct {void mark(uint32_t) {}} reporter_; Link link_; uint64_t frames_ = 0, failures_ = 0, lastTicks_ = 0; AnswerRule rule_{true};\n    bool copy(const Swap &);\n' + go + serve + '};\n}\n',
             'NMV2ScanoutAnswer.h': (tree / 'objc/NativeAdrenoMetalV2/NMV2ScanoutAnswer.h').read_text(),
-            'tunnel.inc': cut(p, 'enum : UInt32 {NativeAdrenoPluginOpenType=', '\n', 'the magic') + '\n' + cut(p, 'enum : UInt32 {NativeAdrenoHandoffBase=', '/* Open type 0x4148', 'the hand-off numbers') + 'enum : uint32_t {NativeAdrenoMethodShaderNote=0x4d42};\n'
+            'tunnel.inc': cut(p, 'enum : UInt32 {NativeAdrenoPluginOpenType=', '\n', 'the magic') + '\n' + cut(p, 'enum : UInt32 {NativeAdrenoHandoffBase=', '/* Open type 0x4148', 'the hand-off numbers') +
             '    IOReturn run(uint32_t method,const void *input,size_t input_size,void *output,size_t output_size) {\n' + run + '        return kIOReturnUnsupported;\n    }\n    IOReturn call(IOExternalMethodArguments *arguments) {\n' + ext + '        return kIOReturnUnsupported;\n    }\n',
             'gop1.inc': cut(g, 'void NativeGOPPresenter::publish() {', '// The client went away with a frame outstanding', 'publish to completeSwap'), 'gop2.inc': cut(g, 'IOReturn NativeGOPPresenter::handoffCall(', '// The scanout as a writable', 'handoffCall'),
             'driver.inc': cut(p, 'static NativeAdrenoPluginChoice gPlugin;', '/* g9a: the shaders NativeMetal compiled itself', 'the plugin choice'),
-            **{n: (G / n).read_text() for n in ('NativeGOPSwap.h', 'NativeGOPGate.h')}, 'NativeAdrenoPluginChoice.h': (D / 'NativeAdrenoPluginChoice.h').read_text(), 'AmethystGpuPlugin.h': (KIT / 'AmethystGpuPlugin.h').read_text(), 'm.cpp': (KIT / 'check-g9a-frame.cpp').read_text()}
+            **{n: (G / n).read_text() for n in ('NativeGOPSwap.h', 'NativeGOPGate.h')}, **{n: (D / n).read_text() for n in ('NativeAdrenoPluginChoice.h', 'NativeAdrenoShaderLog.h')}, 'AmethystGpuPlugin.h': (KIT / 'AmethystGpuPlugin.h').read_text(), 'm.cpp': (KIT / 'check-g9a-frame.cpp').read_text()}
 def run(x):
     d, name, have, mut = x; d.mkdir(); have = dict(have)
     if mut: need(have[mut[0]].count(mut[1]) == 1, f'{name}: text not found once'); have[mut[0]] = have[mut[0]].replace(mut[1], mut[2])

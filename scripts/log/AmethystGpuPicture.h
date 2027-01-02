@@ -13,7 +13,7 @@
 #define AGP_VERDICT_S 120u
 extern "C" void native_adreno_picture_setup(uint32_t switches) __attribute__((weak));
 enum : uint32_t {AGP_LOG = 1, AGP_ALIGN = 2, AGP_FRESH = 4, AGP_BUILT = 8, AGP_VIDEO = 16, AGP_CONVERT = 32};
-enum : uint32_t {AGP_SURFACE = 0x10, AGP_SIZE = 0x11, AGP_DRAW = 0x20, AGP_WHERE = 0x21, AGP_FIRST = 0x22, AGP_SECOND = 0x23, AGP_COPY = 0x24, AGP_SHADER = 0x30, AGP_CONVERTED = 0x31};
+enum : uint32_t {AGP_SURFACE = 0x10, AGP_SIZE = 0x11, AGP_DRAW = 0x20, AGP_WHERE = 0x21, AGP_FIRST = 0x22, AGP_SECOND = 0x23, AGP_COPY = 0x24, AGP_SHADER = 0x30, AGP_CONVERTED = 0x31, AGP_COPY_TIME = 0x32};
 static uint32_t gAgpWant, gAgpOn;
 static struct {
     uint32_t surfaces, single, large, draws, matrix, copies, failed, built, unbuilt, made, unmade;
@@ -90,6 +90,10 @@ static inline void agp_row(unsigned t, const NativeAdrenoShaderRow &r) {
                      r.bytes & 0xfffu, r.bytes >> 12 & 0xfffu, r.bytes >> 24);
             break;
         }
+        case AGP_COPY_TIME:   // from the driver, NativeAdrenoShaderLog.h: between that thread's hand-over of the job and its answer
+            if (r.bytes) snprintf(text, sizeof text, "that RGB copy on the GPU: at most %u us from hand-over to finish, the hand-over itself %u us", r.us, r.hash);
+            else snprintf(text, sizeof text, "that RGB copy on the GPU: time not known");
+            break;
         case AGP_FIRST: case AGP_SECOND: {
             const uint32_t w[3] = {r.hash, r.us, r.bytes}; int32_t v[12];
             for (unsigned i = 0; i < 6; ++i) v[i] = agp_thousandths(w[i / 2] >> (i % 2 * 16) & 0xffffu);
